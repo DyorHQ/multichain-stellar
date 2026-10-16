@@ -1,0 +1,1370 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ APY" : {
+      "comment" : "[tight] Transfer on Stellar, beside a Blend lending market: the yearly rate supplying it earns. %@ is a percentage (3.10%). APY: annual percentage yield",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ APY"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ APY"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "年化 %@"
+          }
+        }
+      }
+    },
+    "%@ test XLM added" : {
+      "comment" : "Deposit on Stellar's test network, once Friendbot's free test XLM reached the account. %@ is an amount of XLM. XLM is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se añadieron %@ XLM de prueba"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ XLM de test ajoutés"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트 XLM %@개 추가됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加 %@ 个测试 XLM"
+          }
+        }
+      }
+    },
+    "%@ · %@ APY" : {
+      "comment" : "[tight] Transfer on Stellar, the list of Earn's markets: an asset's code (XLM), then the yearly rate supplying it earns (3.10%). APY: annual percentage yield",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@ APY"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$@ APY"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$@ APY"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · 연 %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · 年化 %2$@"
+          }
+        }
+      }
+    },
+    "A memo goes only with XLM or another Stellar asset sent to a G… address. Clear it to send this." : {
+      "comment" : "Send on Stellar, under the memo: a memo can't go with a send to a contract (C…) or with a launch's coin. XLM and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un memo solo acompaña a XLM u otro activo de Stellar enviado a una dirección G…. Bórralo para enviar esto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un mémo n'accompagne que des XLM ou un autre actif Stellar envoyé à une adresse G…. Effacez-le pour envoyer ceci."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모는 G… 주소로 보내는 XLM이나 다른 Stellar 자산에만 붙일 수 있어요. 메모를 지워야 보낼 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有发送到 G… 地址的 XLM 或其他 Stellar 资产才能附带备注。请清除备注后再发送。"
+          }
+        }
+      }
+    },
+    "A text memo holds at most 28 bytes." : {
+      "comment" : "Send on Stellar, under the memo: the text typed is too long for a Stellar memo",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un memo de texto admite como máximo 28 bytes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un mémo texte contient au plus 28 octets."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트 메모는 최대 28바이트예요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文本备注最多 28 个字节。"
+          }
+        }
+      }
+    },
+    "Asset" : {
+      "comment" : "A Stellar review's row: the asset the transaction is about. The value is its code and name (USDC · USD Coin)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actif"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자산"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "资产"
+          }
+        }
+      }
+    },
+    "Available: %@ XLM · %@ locked" : {
+      "comment" : "Send on Stellar, under the amount of XLM: what the account can send, then what Stellar's minimum balance keeps in it. The values are amounts of XLM; XLM is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Available: %1$@ XLM · %2$@ locked"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disponible: %1$@ XLM · %2$@ bloqueados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disponible : %1$@ XLM · %2$@ bloqués"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 가능: %1$@ XLM · %2$@ 잠김"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用：%1$@ XLM · 锁定 %2$@"
+          }
+        }
+      }
+    },
+    "Balance %@ XLM, of which %@ XLM is locked as Stellar's minimum balance" : {
+      "comment" : "VoiceOver, Send on Stellar, under the amount of XLM: the balance, and the part Stellar's minimum balance keeps. The values are amounts of XLM; XLM and Stellar are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Balance %1$@ XLM, of which %2$@ XLM is locked as Stellar's minimum balance"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saldo %1$@ XLM, de los que %2$@ XLM están bloqueados como saldo mínimo de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solde %1$@ XLM, dont %2$@ XLM bloqués comme solde minimum de Stellar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잔액 %1$@ XLM, 이 중 %2$@ XLM은 Stellar 최소 잔액으로 잠겨 있어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "余额 %1$@ XLM，其中 %2$@ XLM 作为 Stellar 最低余额被锁定"
+          }
+        }
+      }
+    },
+    "Bridge from Monad" : {
+      "comment" : "Deposit on Stellar: a row that opens the bridge, to move USDC from the user's Monad account to this Stellar account. Monad is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puente desde Monad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridge depuis Monad"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad에서 브리지하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 Monad 跨链转入"
+          }
+        }
+      }
+    },
+    "Changes the market." : {
+      "comment" : "VoiceOver hint on Transfer's market row on Stellar: it opens the list of Earn's markets",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia el mercado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change de marché."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마켓을 바꿔요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更换市场。"
+          }
+        }
+      }
+    },
+    "Couldn't check whether this address can receive it. Check it before sending." : {
+      "comment" : "Send on Stellar, under the To field: the check of the recipient (that it exists and has enabled the asset) couldn't be made",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo comprobar si esta dirección puede recibirlo. Compruébala antes de enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier si cette adresse peut le recevoir. Vérifiez-la avant d'envoyer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 주소가 받을 수 있는지 확인하지 못했어요. 보내기 전에 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认此地址能否接收。发送前请自行核对。"
+          }
+        }
+      }
+    },
+    "Couldn't read Earn's markets or your balances, so nothing can be planned yet. Check your connection and try again." : {
+      "comment" : "Transfer on Stellar: the markets, the wallet's balances or what the user supplied couldn't be read",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer los mercados de Rendimientos ni tus saldos, así que aún no se puede planear nada. Revisa tu conexión e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire les marchés du Rendement ou vos soldes : rien ne peut encore être préparé. Vérifiez votre connexion et réessayez."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치 마켓이나 잔액을 읽지 못해 아직 아무것도 준비할 수 없어요. 연결을 확인하고 다시 시도하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取理财市场或你的余额，暂时无法规划。请检查网络连接后重试。"
+          }
+        }
+      }
+    },
+    "Deposits are paused in this pool." : {
+      "comment" : "Transfer on Stellar, Spot → Earn: the Blend pool is frozen, so it takes no deposits; withdrawals still work",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los depósitos están pausados en este pool."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les dépôts sont suspendus dans ce pool."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 풀은 예치가 일시 중지됐어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此资金池已暂停存入。"
+          }
+        }
+      }
+    },
+    "Earn → Spot" : {
+      "comment" : "[tight] Transfer on Stellar: a segment of the direction switch, withdrawing an asset from a Blend lending market (Earn) back to the wallet (Spot)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rendimientos → Spot"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rendement → Spot"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치 → 현물"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "理财 → 现货"
+          }
+        }
+      }
+    },
+    "Enable" : {
+      "comment" : "The confirm button of the Stellar review that enables an asset (a trustline), so the account can hold it [tight]",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 설정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用"
+          }
+        }
+      }
+    },
+    "Enable %@" : {
+      "comment" : "The title of the Stellar review that enables an asset (a trustline), so the account can hold it. %@ is the asset's code (USDC), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 사용 설정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用 %@"
+          }
+        }
+      }
+    },
+    "Enable %@ to receive it" : {
+      "comment" : "Deposit on Stellar: a row that opens the review enabling an asset (a Stellar trustline), which the account needs before it can receive that asset. %@ is the asset's code (USDC), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa %@ para recibirlo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez %@ pour en recevoir"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 받으려면 사용 설정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用 %@ 以接收"
+          }
+        }
+      }
+    },
+    "Exchanges often need a memo to credit you. Use the one they give you." : {
+      "comment" : "Send on Stellar, under the memo field: an exchange's deposit address is shared, and its memo says whose account to credit",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los exchanges suelen necesitar un memo para abonarte. Usa el que te den."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les plateformes d'échange demandent souvent un mémo pour vous créditer. Utilisez celui qu'elles vous donnent."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "거래소는 입금 처리를 위해 메모를 요구하는 경우가 많아요. 거래소가 알려 준 메모를 사용하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交易所通常需要备注才能为你入账。请使用它们提供的备注。"
+          }
+        }
+      }
+    },
+    "Fund with Friendbot" : {
+      "comment" : "Deposit on Stellar's test network: claims Stellar's Friendbot faucet's free test XLM for the account, once per address, ever. Friendbot is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondear con Friendbot"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Financer avec Friendbot"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Friendbot으로 충전"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 Friendbot 充值"
+          }
+        }
+      }
+    },
+    "Get %@ free test XLM, once" : {
+      "comment" : "Deposit on Stellar's test network, under Fund with Friendbot: what the one claim gives. %@ is an amount of XLM. XLM is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recibe %@ XLM de prueba gratis, una sola vez"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recevez %@ XLM de test gratuits, une seule fois"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료 테스트 XLM %@개를 한 번 받아요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免费领取 %@ 个测试 XLM，仅限一次"
+          }
+        }
+      }
+    },
+    "In wallet: %@ %@" : {
+      "comment" : "Transfer on Stellar, Spot → Earn: what the wallet can move of the asset. The values are an amount, then the asset's code (XLM), never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "In wallet: %1$@ %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En la billetera: %1$@ %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans le portefeuille : %1$@ %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지갑 보유: %1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "钱包中：%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "Issuer" : {
+      "comment" : "A Stellar review's row: the account that issues the asset (a classic Stellar asset is named by its code and its issuer). The value is the issuer's whole address",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emisor"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Émetteur"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "발행자"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发行方"
+          }
+        }
+      }
+    },
+    "Memo (optional)" : {
+      "comment" : "Send on Stellar: the placeholder of the memo field, which an exchange may ask for",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memo (opcional)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mémo (facultatif)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모(선택)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "备注（可选）"
+          }
+        }
+      }
+    },
+    "More than you have supplied." : {
+      "comment" : "Transfer on Stellar, Earn → Spot: the amount is more than the user supplied to this market",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supera lo que has aportado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supérieur à ce que vous avez fourni."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치한 금액보다 많아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超过你已存入的数额。"
+          }
+        }
+      }
+    },
+    "Move USDC from your Monad account" : {
+      "comment" : "Deposit on Stellar, under Bridge from Monad: what the bridge does. USDC and Monad are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mueve USDC desde tu cuenta de Monad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transférez des USDC depuis votre compte Monad"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad 계정에서 USDC 옮기기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从你的 Monad 账户转入 USDC"
+          }
+        }
+      }
+    },
+    "No contract exists at this address, so nothing sent there could come back." : {
+      "comment" : "Send on Stellar, under the To field: the C… address the user entered has no contract deployed",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ningún contrato en esta dirección, así que nada de lo que envíes ahí podría volver."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun contrat n'existe à cette adresse : rien de ce qui y serait envoyé ne pourrait revenir."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 주소에는 컨트랙트가 없어서 보낸 자산을 돌려받을 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此地址上没有合约，发送到这里的任何资产都无法取回。"
+          }
+        }
+      }
+    },
+    "Review Send" : {
+      "comment" : "The title of the Stellar review of a send to another Stellar address",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar envío"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier l'envoi"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보내기 검토"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认发送"
+          }
+        }
+      }
+    },
+    "Send XLM or any Stellar asset you've enabled to this address. No memo needed: this address is yours alone." : {
+      "comment" : "Deposit on Stellar, under the account's address: what can be sent to it, and that no memo is needed (an exchange may ask for one when it sends to a shared address; this one is the user's own). XLM and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía XLM o cualquier activo de Stellar que hayas activado a esta dirección. No hace falta memo: esta dirección es solo tuya."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyez des XLM ou tout actif Stellar que vous avez activé à cette adresse. Aucun mémo n'est nécessaire : cette adresse n'est qu'à vous."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 주소로 XLM 또는 사용 설정한 Stellar 자산을 보낼 수 있어요. 메모는 필요 없어요. 이 주소는 회원님만의 주소예요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可向此地址发送 XLM 或你已启用的任何 Stellar 资产。无需备注：此地址只属于你。"
+          }
+        }
+      }
+    },
+    "Send at least 1 XLM: that's what creates this account." : {
+      "comment" : "Send on Stellar, under the amount: the recipient account doesn't exist yet, and an XLM payment of at least 1 XLM creates it. XLM is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía al menos 1 XLM: es lo que crea esta cuenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyez au moins 1 XLM : c'est ce qui crée ce compte."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최소 1 XLM을 보내세요. 그래야 이 계정이 만들어져요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请至少发送 1 XLM：这样才能创建此账户。"
+          }
+        }
+      }
+    },
+    "Sent as a hash memo." : {
+      "comment" : "Send on Stellar, under the memo: the 32 bytes typed (hex or base64) go as a Stellar hash memo",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se envía como memo hash."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyé comme mémo de hachage."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해시 메모로 보내요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将作为哈希备注发送。"
+          }
+        }
+      }
+    },
+    "Sent as a memo ID." : {
+      "comment" : "Send on Stellar, under the memo: the number typed goes as a Stellar ID memo, the kind most exchanges ask for",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se envía como memo ID."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyé comme mémo ID."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID 메모로 보내요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将作为 ID 备注发送。"
+          }
+        }
+      }
+    },
+    "Sent as a text memo." : {
+      "comment" : "Send on Stellar, under the memo: the text typed goes as a Stellar text memo",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se envía como memo de texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyé comme mémo texte."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트 메모로 보내요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将作为文本备注发送。"
+          }
+        }
+      }
+    },
+    "Some assets here carry the code of another asset but have another issuer. Check the issuer before you send." : {
+      "comment" : "Send on Stellar, under the list of assets to send: some carry a listed asset's code (a look-alike) but aren't it",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algunos activos de aquí llevan el código de otro activo, pero tienen otro emisor. Comprueba el emisor antes de enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certains actifs ici portent le code d'un autre actif mais ont un autre émetteur. Vérifiez l'émetteur avant d'envoyer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여기 일부 자산은 다른 자산의 코드를 쓰지만 발행자가 달라요. 보내기 전에 발행자를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里有些资产使用了其他资产的代码，但发行方不同。发送前请核对发行方。"
+          }
+        }
+      }
+    },
+    "Spot → Earn" : {
+      "comment" : "[tight] Transfer on Stellar: a segment of the direction switch, moving an asset from the wallet (Spot) into a Blend lending market (Earn)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spot → Rendimientos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spot → Rendement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현물 → 예치"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现货 → 理财"
+          }
+        }
+      }
+    },
+    "Stellar accounts hold an asset only once it's enabled" : {
+      "comment" : "Deposit on Stellar, under Enable USDC to receive it: why the asset must be enabled first. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las cuentas de Stellar solo guardan un activo una vez activado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un compte Stellar ne détient un actif qu'une fois celui-ci activé"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 계정은 사용 설정한 자산만 보유할 수 있어요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 账户只有启用资产后才能持有它"
+          }
+        }
+      }
+    },
+    "Supplied: %@ %@" : {
+      "comment" : "Transfer on Stellar, Earn → Spot: what the user supplied to the market. The values are an amount, then the asset's code (XLM), never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Supplied: %1$@ %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aportado: %1$@ %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fourni : %1$@ %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치됨: %1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已存入：%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "Supply APY" : {
+      "comment" : "The Stellar review of a transfer to or from Earn: the yearly rate supplying the Blend market earns. APY: annual percentage yield",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "APY de aporte"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "APY de dépôt"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치 연 수익률"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存入年化收益率"
+          }
+        }
+      }
+    },
+    "Supply to Earn" : {
+      "comment" : "Transfer on Stellar, Spot → Earn: the header over the amount supplied to a Blend lending market; also the title of its review",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aportar a Rendimientos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fournir au Rendement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치에 공급"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存入理财"
+          }
+        }
+      }
+    },
+    "Swap for %@" : {
+      "comment" : "Transfer on Stellar, Spot → Earn, when the wallet holds less of the asset than the amount: opens Swap to buy it. %@ is the asset's code (USDC), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intercambiar por %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échanger contre des %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@(으)로 스왑하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兑换为 %@"
+          }
+        }
+      }
+    },
+    "That isn't a Stellar address." : {
+      "comment" : "Send on Stellar, under the To field: what was typed or pasted isn't a Stellar account (G…) or contract (C…) address. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esa no es una dirección de Stellar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce n'est pas une adresse Stellar."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 주소가 아니에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这不是 Stellar 地址。"
+          }
+        }
+      }
+    },
+    "That's a secret key, not an address. Never paste it anywhere, and never share it." : {
+      "comment" : "Send on Stellar, under the To field: what was pasted is a Stellar secret key (S…), which controls an account and must never be shared",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eso es una clave secreta, no una dirección. Nunca la pegues en ningún sitio ni la compartas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "C'est une clé secrète, pas une adresse. Ne la collez nulle part et ne la partagez jamais."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주소가 아니라 비밀 키예요. 어디에도 붙여 넣지 말고 누구와도 공유하지 마세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是私钥，不是地址。切勿粘贴到任何地方，也切勿分享给任何人。"
+          }
+        }
+      }
+    },
+    "The pool doesn't have that much free to withdraw right now." : {
+      "comment" : "Transfer on Stellar, Earn → Spot: borrowers hold too much of the market's supply for this withdrawal right now",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora mismo el pool no tiene tanto libre para retirar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le pool n'a pas autant de liquidités libres à retirer pour le moment."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 풀에 출금할 수 있는 여유 자금이 그만큼 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "资金池目前没有这么多可提取的余额。"
+          }
+        }
+      }
+    },
+    "This account doesn't exist yet. Sending at least 1 XLM creates it." : {
+      "comment" : "Send on Stellar, under the To field: the recipient account isn't on the network yet; an XLM payment of at least 1 XLM creates it. XLM is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta cuenta aún no existe. Enviar al menos 1 XLM la crea."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce compte n'existe pas encore. Envoyer au moins 1 XLM le crée."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 없는 계정이에요. 최소 1 XLM을 보내면 계정이 만들어져요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此账户尚不存在。发送至少 1 XLM 即可创建。"
+          }
+        }
+      }
+    },
+    "This account holds nothing on Stellar yet, so there's nothing to send." : {
+      "comment" : "Send on Stellar, where the asset to send is chosen: the account holds no asset. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta cuenta aún no tiene nada en Stellar, así que no hay nada que enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce compte ne détient encore rien sur Stellar : il n'y a rien à envoyer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 계정은 아직 Stellar에 보유한 자산이 없어서 보낼 게 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此账户在 Stellar 上还没有任何资产，没有可发送的内容。"
+          }
+        }
+      }
+    },
+    "Unverified assets aren't listed by DyorHQ. Anyone can issue an asset with any code, a real one's included. Check the issuer before you send." : {
+      "comment" : "Send on Stellar, under the list of assets to send: what an Unverified badge means. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no lista los activos no verificados. Cualquiera puede emitir un activo con cualquier código, incluso el de uno real. Comprueba el emisor antes de enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ne référence pas les actifs non vérifiés. N'importe qui peut émettre un actif avec n'importe quel code, y compris celui d'un vrai. Vérifiez l'émetteur avant d'envoyer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미검증 자산은 DyorHQ 목록에 없는 자산이에요. 누구나 아무 코드로나 자산을 발행할 수 있고, 진짜 자산의 코드도 쓸 수 있어요. 보내기 전에 발행자를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未验证资产不在 DyorHQ 的列表中。任何人都能用任意代码发行资产，包括真实资产的代码。发送前请核对发行方。"
+          }
+        }
+      }
+    },
+    "Your account no longer holds the %@ you picked. Choose another." : {
+      "comment" : "Send on Stellar: the asset the user had picked is no longer in the account (it was sent, or swapped). %@ is its code (USDC), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu cuenta ya no tiene el %@ que elegiste. Elige otro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre compte ne détient plus le %@ choisi. Choisissez-en un autre."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 %@을(를) 더 이상 보유하고 있지 않아요. 다른 자산을 선택하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的账户已不再持有所选的 %@。请重新选择。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
