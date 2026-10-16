@@ -419,8 +419,10 @@ struct StellarSearchSheet: View {
             StellarTokenLogo.init(symbol: entry.code, classic: entry.classic, image: entry.image, size: 32)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(verbatim: entry.code).font(.headline)
-                    if let badge = entry.badge { StellarTokenBadge(badge) }
+                    Text(verbatim: entry.code).font(.headline).lineLimit(1)
+                    // The label is read whole, Unverified above all: a long code gives way to it ("USDC-XTAR-SOROSWAP-LP"
+                    // left "No…" of Spanish's "No verificado").
+                    if let badge = entry.badge { StellarTokenBadge(badge).fixedSize() }
                 }
                 (offers(entry)
                     ? Text(verbatim: entry.detail)
