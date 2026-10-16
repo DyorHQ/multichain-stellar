@@ -51,4 +51,10 @@ public final class LitePublicReads {
     public func history(_ id: String, range: VolumePeriodKey) async throws -> StellarPriceHistory {
         try await api.marketHistory(id, range: range)
     }
+
+    /// The asset search with no account (`LiteStore.searchAssets` has the account's): by code or name, or exactly by a
+    /// C… id, an issuer's G… or `CODE:G…`. Every `held` is false.
+    public func searchAssets(_ query: String) async throws -> [StellarAssetResult] {
+        try await api.searchAssets(query, publicView: true)
+    }
 }

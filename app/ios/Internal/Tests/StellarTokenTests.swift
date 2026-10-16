@@ -1,7 +1,9 @@
 // The Stellar token page and search (docs/DESIGN-stellar-parity.md §8.3, §8.4): where a price comes from, a launch coin
 // opening its launch page, the look-alike and Unverified warnings, XLM's locked and available parts, Swap's pair and the
 // Earn tab it lands on, StellarExpert's pages, the search's lists (held first, unverified only when searched, a pasted
-// contract as unverified, a coin on its curve never offered to Swap), and the source rules both files keep.
+// contract as unverified, a coin on its curve never offered to Swap), every form a search takes (a name or code, a
+// contract, an issuer or CODE:G…, in any case; a Moment's coin), a page the search opened knowing its asset at once, and
+// the source rules both files keep.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -107,10 +109,11 @@ final class StellarTokenTests: XCTestCase {
             """)
     }
 
-    private func result(_ id: String, kind: String, code: String, contract: String, classic: String? = nil, verified: Bool) throws -> StellarAssetResult {
+    private func result(_ id: String, kind: String, code: String, contract: String, classic: String? = nil, verified: Bool,
+                        phase: String? = nil, nft: String? = nil) throws -> StellarAssetResult {
         try decode(StellarAssetResult.self, """
             {"id": "\(id)", "kind": "\(kind)", "code": "\(code)", "name": "\(code) name", "contract": "\(contract)", "classic": \(text(classic)),
-             "verified": \(verified), "held": false}
+             "verified": \(verified), "held": false, "phase": \(text(phase)), "nft": \(text(nft))}
             """)
     }
 
@@ -259,26 +262,30 @@ final class StellarTokenTests: XCTestCase {
     func testUnverifiedAssetsShowOnlyWhenASearchMatchesThem() throws {
         let holdings = try holdings()
         let others = StellarSearchList.heldOthers(holdings, registry: ["XLM", "USDC"])
-        XCTAssertEqual(StellarSearchList.unverified(others, query: "", excluding: nil), [], "never without a search")
-        XCTAssertEqual(StellarSearchList.unverified(others, query: "fo", excluding: nil).map(\.id), ["FOO:\(issuer)"])
-        XCTAssertEqual(StellarSearchList.unverified(others, query: "fo", excluding: "FOO:\(issuer)"), [], "a pasted address shows it already")
-        XCTAssertEqual(StellarSearchList.unverified(others, query: "fo", excluding: nil).first?.badge, .unverified)
+        XCTAssertEqual(StellarSearchList.unverified(others, query: "", excluding: []), [], "never without a search")
+        XCTAssertEqual(StellarSearchList.unverified(others, query: "fo", excluding: []).map(\.id), ["FOO:\(issuer)"])
+        XCTAssertEqual(StellarSearchList.unverified(others, query: "fo", excluding: ["FOO:\(issuer)"]), [], "a pasted address shows it already")
+        XCTAssertEqual(StellarSearchList.unverified(others, query: "fo", excluding: []).first?.badge, .unverified)
+        XCTAssertEqual(StellarSearchList.unverified(others, query: issuer.lowercased(), excluding: []).map(\.id), ["FOO:\(issuer)"], "by its issuer")
         XCTAssertEqual(others.first?.detail, StellarAccountID(issuer)?.short, "no name: its issuer")
     }
 
     func testAPastedContractShowsByAddressAsUnverified() throws {
         let token = try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false)
-        let entry = try XCTUnwrap(StellarSearchList.byAddress(pasted, results: [token], shown: []))
+        let entry = try XCTUnwrap(StellarSearchList.byAddress(pasted, results: [token], shown: []).first)
         XCTAssertEqual(entry.id, pasted)
         XCTAssertEqual(entry.kind, .contract)
         XCTAssertEqual(entry.badge, .unverified)
-        XCTAssertNotNil(StellarSearchList.byAddress(" \(pasted.lowercased()) ", results: [token], shown: []), "trimmed, any case")
-        XCTAssertNil(StellarSearchList.byAddress(pasted, results: [token], shown: [pasted]), "a list shows it already")
-        XCTAssertNil(StellarSearchList.byAddress("TKN", results: [token], shown: []), "only an address")
+        XCTAssertEqual(StellarSearchList.byAddress(" \(pasted.lowercased()) ", results: [token], shown: []).map(\.id), [pasted], "trimmed, any case")
+        XCTAssertEqual(StellarSearchList.byAddress(pasted, results: [token], shown: [pasted]), [], "a list shows it already")
+        XCTAssertEqual(StellarSearchList.byAddress("TKN", results: [token], shown: []), [], "only an address")
         let classic = try result("FOO:\(issuer)", kind: "classic", code: "FOO", contract: pasted, classic: "FOO:\(issuer)", verified: false)
-        XCTAssertEqual(StellarSearchList.byAddress("FOO:\(issuer)", results: [classic], shown: [])?.kind, .classic)
+        XCTAssertEqual(StellarSearchList.byAddress("FOO:\(issuer)", results: [classic], shown: []).map(\.kind), [.classic])
+        XCTAssertEqual(StellarSearchList.byAddress("FOO:\(issuer.lowercased())", results: [classic], shown: []).map(\.kind), [.classic], "its issuer in any case")
         XCTAssertTrue(StellarSearchList.isAddress(pasted))
+        XCTAssertTrue(StellarSearchList.isAddress(pasted.lowercased()))
         XCTAssertTrue(StellarSearchList.isAddress("FOO:\(issuer)"))
+        XCTAssertTrue(StellarSearchList.isAddress(issuer), "an issuer")
         XCTAssertFalse(StellarSearchList.isAddress("FOO"))
     }
 
@@ -299,6 +306,195 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(launches.first { $0.id == graduated }?.onCurve, false, "a graduated coin swaps")
         let source = try Self.source("StellarSearchSheet.swift")
         XCTAssertTrue(source.contains("purpose == .browse || !entry.onCurve"), "browsing opens its page; Swap's sides skip it")
+    }
+
+    func testWhatIsSearchedIsAnAddressInCapitalsAndACodeAsTyped() {
+        XCTAssertEqual(StellarSearchList.searchText("  \(pasted.lowercased()) "), pasted, "a pasted contract, in any case")
+        XCTAssertEqual(StellarSearchList.searchText(issuer.lowercased()), issuer, "an issuer")
+        XCTAssertEqual(StellarSearchList.searchText("FOO:\(issuer.lowercased())"), "FOO:\(issuer)", "a classic asset's issuer")
+        XCTAssertEqual(StellarSearchList.searchText("usdc:\(circle)"), "usdc:\(circle)", "Stellar tells usdc and USDC apart")
+        XCTAssertEqual(StellarSearchList.searchText(" e2e Cat "), "e2e Cat", "a name as typed")
+        XCTAssertEqual(StellarSearchList.searchText(String(pasted.dropLast()) + "A"), String(pasted.dropLast()) + "A", "a failing checksum is no address")
+    }
+
+    func testAnIssuerFindsTheRegistrysAssetAndTheAssetsItIssues() throws {
+        let registry = StellarSearchList.registry(try registryAssets(), holdings: nil, account: nil)
+        XCTAssertEqual(StellarSearchList.main(registry: registry, launches: [], query: circle).map(\.id), ["USDC"], "the registry's asset, by its issuer")
+        XCTAssertEqual(StellarSearchList.main(registry: registry, launches: [], query: circle.lowercased()).map(\.id), ["USDC"], "in any case")
+        let bar = try result("BAR:\(issuer)", kind: "classic", code: "BAR", contract: pasted, classic: "BAR:\(issuer)", verified: false)
+        let baz = try result("BAZ:\(issuer)", kind: "classic", code: "BAZ", contract: eurcContract, classic: "BAZ:\(issuer)", verified: false)
+        let elsewhere = try result("FOO:\(circle)", kind: "classic", code: "FOO", contract: blendContract, classic: "FOO:\(circle)", verified: false)
+        let found = StellarSearchList.byAddress(issuer, results: [bar, elsewhere, baz], shown: [])
+        XCTAssertEqual(found.map(\.id), ["BAR:\(issuer)", "BAZ:\(issuer)"], "everything it issues, in the server's order; no other issuer's")
+        XCTAssertEqual(found.map(\.badge), [.unverified, .unverified])
+        XCTAssertEqual(StellarSearchList.byAddress(issuer, results: [bar, baz], shown: ["BAR:\(issuer)"]).map(\.id), ["BAZ:\(issuer)"], "never twice")
+    }
+
+    func testAMomentsCoinIsADyorHQMomentWithItsMomentAndNoUnverifiedCard() throws {
+        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted)
+        let launch = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
+        let rows = StellarSearchList.moments([moment, launch], shown: [])
+        XCTAssertEqual(rows.map(\.id), [graduated], "Moment coins only")
+        XCTAssertEqual(rows.first?.kind, .moment)
+        XCTAssertEqual(rows.first?.badge, .moment)
+        XCTAssertEqual(rows.first?.onCurve, false, "a graduated Moment's coin swaps")
+        XCTAssertEqual(StellarSearchList.moments([moment], shown: [graduated]), [], "a list shows it already")
+        XCTAssertEqual(StellarTokenBadge.kind(badges: StellarSearchList.badges(of: moment), verified: true, code: "QAHOST"), .moment)
+        XCTAssertNil(Page.warning(row: nil, found: moment, holding: nil, unlisted: true, classic: false), "made on DyorHQ, not Unverified")
+        XCTAssertEqual(StellarSearchList.byAddress(graduated.lowercased(), results: [moment], shown: []).map(\.kind), [.moment], "pasted")
+        XCTAssertEqual(StellarSearchList.launches([moment, launch], query: "", shown: []).map(\.id), [coin], "never among the launches")
+    }
+
+    func testALaunchTheSearchFoundIsOnItsCurveByItsPhase() throws {
+        let curve = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
+        let pool = try result(graduated, kind: "launch", code: "GRAD", contract: graduated, verified: true, phase: "graduated")
+        let unsaid = try result(pasted, kind: "launch", code: "OLD", contract: pasted, verified: true)
+        XCTAssertEqual(StellarSearchList.launches([curve, pool, unsaid], query: "", shown: []).map(\.onCurve), [true, false, false],
+                       "the server's phase; none said: Swap answers for itself")
+        let phases = StellarSearchList.phases(markets: [try market(pasted, kind: "launch", code: "OLD", badges: ["launch"], phase: "completed")], launches: [])
+        XCTAssertEqual(StellarSearchList.launches([unsaid], query: "", shown: [], phases: phases).map(\.onCurve), [true], "else Top Tokens' phase")
+        XCTAssertTrue(Page.isOnCurve(curve))
+        XCTAssertFalse(Page.isOnCurve(pool))
+        XCTAssertTrue(Page.isOnCurve(unsaid), "a launch whose phase isn't said opens its launch page, never Swap")
+    }
+
+    func testAPageTheSearchOpenedKnowsItsAssetAtOnce() throws {
+        let saved = Page.searched
+        defer { Page.searched = saved }
+        Page.searched = [:]
+        let eurc = try result("EURC:\(issuer)", kind: "classic", code: "EURC", contract: eurcContract, classic: "EURC:\(issuer)", verified: false)
+        let launch = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
+        Page.remember([eurc, launch])
+        XCTAssertEqual(Page.searched["EURC:\(issuer)"], eurc, "by its id")
+        XCTAssertEqual(Page.searched[eurcContract], eurc, "by its contract")
+        XCTAssertEqual(Page.searched[coin], launch)
+        XCTAssertFalse(Page.mayHaveMarket(eurc), "a classic asset outside the registry has no market to wait for")
+        XCTAssertFalse(Page.mayHaveMarket(try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false)))
+        XCTAssertFalse(Page.mayHaveMarket(try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true)),
+                       "no market lists a Moment's coin")
+        XCTAssertTrue(Page.mayHaveMarket(launch))
+        XCTAssertTrue(Page.mayHaveMarket(try result("XLM", kind: "registry", code: "XLM", contract: xlmContract, classic: "native", verified: true)))
+        Page.remember((0..<Page.searchedLimit).map { _ in eurc })
+        XCTAssertLessThanOrEqual(Page.searched.count, 3, "it starts again rather than grow")
+        let source = try Self.source("StellarTokenDetailView.swift")
+        XCTAssertTrue(source.contains("_found = State(initialValue: Self.searched[asset])"), "the page starts from what the search found")
+        XCTAssertTrue(source.contains("let market = await Self.readMarket(asset, found: found, session: session)"), "and reads through readMarket")
+    }
+
+    // MARK: - The page's read, against a Lite server
+
+    /// The asset search's answer for `token`: a SEP-41 token no market lists, unverified.
+    private func searchAnswer(_ token: String) -> String {
+        #"{"results": [{"id": "\#(token)", "kind": "contract", "code": "TKN", "name": "Token", "contract": "\#(token)", "classic": null, "verified": false, "held": false}], "view": "public"}"#
+    }
+
+    /// A session with no account here (the public view), against `server`.
+    private func publicSession(_ server: TokenServer) -> LiteSession {
+        let session = LiteSession(env: server.env, stellarAddress: nil, monad: nil, keys: nil)
+        addTeardownBlock {
+            server.stop()
+            withExtendedLifetime(session) {}
+        }
+        return session
+    }
+
+    func testAContractNoMarketListsWaitsForOneAnswerNotTwo() async throws {
+        URLProtocol.registerClass(TokenStub.self)
+        defer { URLProtocol.unregisterClass(TokenStub.self) }
+        let saved = Page.searched
+        defer { Page.searched = saved }
+        let token = pasted
+        let answer = searchAnswer(token)
+        // Each answer takes a second: one after the other they take two.
+        let server = TokenServer { path in
+            if path == "/v1/markets/\(token)" { return (404, #"{"error": {"code": "not_found", "message": "Market not found."}}"#, 1) }
+            if path == "/v1/assets?q=\(token)" { return (200, answer, 1) }
+            return nil
+        }
+        let session = publicSession(server)
+        let start = Date()
+        let read = await Page.readMarket(token, found: nil, session: session)
+        let waited = Date().timeIntervalSince(start)
+        guard case .unlisted(let found?) = read else { return XCTFail("\(read)") }
+        XCTAssertEqual(found.id, token, "named by the search")
+        XCTAssertEqual(found.kind, "contract")
+        XCTAssertEqual(Set(server.requests), ["/v1/markets/\(token)", "/v1/assets?q=\(token)"], "the public search: no account named")
+        XCTAssertLessThan(waited, 1.8, "the search ran beside the market, not after its 404")
+        XCTAssertEqual(Page.searched[token], found, "what it found is kept for the page")
+    }
+
+    func testAMarketThatListsTheAssetAnswersWithoutWaitingForTheSearch() async throws {
+        URLProtocol.registerClass(TokenStub.self)
+        defer { URLProtocol.unregisterClass(TokenStub.self) }
+        let saved = Page.searched
+        defer { Page.searched = saved }
+        let row = """
+            {"row": {"id": "USDC", "kind": "registry", "contract": "\(usdcContract)", "classic": "USDC:\(circle)", "code": "USDC", "name": "USD Coin",
+             "decimals": 7, "logo": "USDC", "image": null, "verified": true, "badges": [], "note": null, "priceUsd": 1, "change24h": 0,
+             "isNew": false, "volume24hUsd": null, "marketCapUsd": null,
+             "priceSource": {"kind": "reference", "market": "Kraken USDC/USD", "quote": null, "quotePrice": null, "at": null}, "stale": false, "launch": null},
+             "about": {"contract": "\(usdcContract)", "classic": "USDC:\(circle)", "issuer": "\(circle)", "decimals": 7, "homeDomain": null}}
+            """
+        let contract = usdcContract
+        let server = TokenServer { path in
+            if path == "/v1/markets/\(contract)" { return (200, row, 0.1) }
+            if path.hasPrefix("/v1/assets") { return (200, #"{"results": [], "view": "public"}"#, 3) }
+            return nil
+        }
+        let session = publicSession(server)
+        let start = Date()
+        let read = await Page.readMarket(contract, found: nil, session: session)
+        guard case .listed(let market) = read else { return XCTFail("\(read)") }
+        XCTAssertEqual(market.row.id, "USDC")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "never held back by the slower search")
+    }
+
+    func testWhatTheSearchFoundOutsideTheMarketsIsReadNoFurther() async throws {
+        URLProtocol.registerClass(TokenStub.self)
+        defer { URLProtocol.unregisterClass(TokenStub.self) }
+        let server = TokenServer { _ in nil }
+        let session = publicSession(server)
+        let eurc = try result("EURC:\(issuer)", kind: "classic", code: "EURC", contract: eurcContract, classic: "EURC:\(issuer)", verified: false)
+        let token = try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false)
+        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: blendContract)
+        for found in [eurc, token, moment] {
+            guard case .unlisted(let kept?) = await Page.readMarket(found.contract, found: found, session: session) else { return XCTFail(found.id) }
+            XCTAssertEqual(kept, found)
+        }
+        XCTAssertEqual(server.requests, [], "no request: its page shows at once")
+        // A launch the search found reads its market, and no search again.
+        let launch = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: false, phase: "curve")
+        _ = await Page.readMarket(coin, found: launch, session: session)
+        XCTAssertEqual(server.requests, ["/v1/markets/\(coin)"])
+    }
+
+    func testTheSearchAsksTheServerWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {
+        let source = try Self.source("StellarSearchSheet.swift")
+        XCTAssertTrue(source.contains("answer = (try? await store.searchAssets(text)) ?? []"), "the account's search")
+        XCTAssertTrue(source.contains("answer = (try? await session.publicReads.searchAssets(text)) ?? []"), "no account yet: the public one")
+        XCTAssertTrue(source.contains("if !address {"), "a pasted address isn't waited out")
+        XCTAssertTrue(source.contains("StellarTokenDetailView.remember(answer)"), "what it found opens its page at once")
+        XCTAssertTrue(source.contains("guard StellarSearchList.asksServer(text), let session else {"))
+    }
+
+    func testTheServerIsAskedOnlyWhatASearchCanBeNeverAPastedSecret() {
+        XCTAssertFalse(StellarSearchList.asksServer(""))
+        XCTAssertFalse(StellarSearchList.asksServer("e"), "one character: the lists on the phone answer")
+        XCTAssertTrue(StellarSearchList.asksServer("ec"))
+        XCTAssertTrue(StellarSearchList.asksServer(pasted), "a contract")
+        XCTAssertTrue(StellarSearchList.asksServer(issuer), "an issuer")
+        XCTAssertTrue(StellarSearchList.asksServer("ABCDEFGHIJKL:\(issuer)"), "the longest CODE:G…")
+        XCTAssertFalse(StellarSearchList.asksServer("ABCDEFGHIJKLM:\(issuer)"), "longer than the server reads")
+        XCTAssertTrue(StellarSearchList.asksServer("DyorHQ Hosted Moment"), "a name")
+        let secret = StrKey.encode(.seed, [UInt8](repeating: 7, count: 32))
+        XCTAssertFalse(StellarSearchList.asksServer(secret), "a Stellar secret key")
+        XCTAssertFalse(StellarSearchList.asksServer(StellarSearchList.searchText(" \(secret.lowercased()) ")), "in any case")
+        let hex = String(repeating: "a1", count: 32)
+        XCTAssertFalse(StellarSearchList.asksServer(hex), "a 64-digit hex key")
+        XCTAssertFalse(StellarSearchList.asksServer("0x" + hex))
+        XCTAssertTrue(StellarSearchList.asksServer(String(hex.dropLast(2))), "shorter hex is no key")
+        XCTAssertFalse(StellarSearchList.asksServer("cat dog sun car big red hat run top cup map pen"), "twelve words: a recovery phrase")
+        XCTAssertTrue(StellarSearchList.asksServer("cat dog sun car big red hat run top cup map"))
     }
 
     // MARK: - Source rules
@@ -332,4 +528,72 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertTrue(page.contains("router.openStellarSwap(sell: pair.sell, buy: pair.buy)"))
         XCTAssertTrue(page.contains("dismiss()"))
     }
+}
+
+/// A Lite server for one of the page's read tests, on a host of its own under `.stellar-token.test`: what the test
+/// answers for a request's path below the API's base, with its query ("/v1/assets?q=C…"), and how long it takes to;
+/// 404 at once for anything else. It keeps every request's path.
+private final class TokenServer: @unchecked Sendable {
+    typealias Answer = @Sendable (String) -> (status: Int, body: String, delay: TimeInterval)?
+
+    let host = "lite-\(UUID().uuidString.lowercased()).stellar-token.test"
+    private let answer: Answer
+    private let lock = NSLock()
+    private var seen: [String] = []
+
+    init(_ answer: @escaping Answer) {
+        self.answer = answer
+        TokenStub.serve(host: host) { [self] in respond($0) }
+    }
+
+    var env: LiteEnvironment { LiteEnvironment(apiURL: URL(string: "https://\(host)/lite")!, pinned: .testnet, buildNumber: 1000) }
+
+    /// Every request's path, in order.
+    var requests: [String] { lock.withLock { seen } }
+
+    func stop() { TokenStub.serve(host: host, nil) }
+
+    private func respond(_ path: String) -> (status: Int, body: Data, delay: TimeInterval) {
+        lock.withLock { seen.append(path) }
+        guard let (status, body, delay) = answer(path) else {
+            return (404, Data(#"{"error": {"code": "not_found", "message": "No such route."}}"#.utf8), 0)
+        }
+        return (status, Data(body.utf8), delay)
+    }
+}
+
+/// Answers the requests to `.stellar-token.test` hosts (`URLSession.shared`, which `LiteAPI` uses, asks the registered
+/// protocols), each with its host's server and after its delay, so that two requests under way overlap as they would on
+/// the network; every other request goes out as usual.
+private final class TokenStub: URLProtocol {
+    typealias Handler = @Sendable (String) -> (status: Int, body: Data, delay: TimeInterval)
+
+    private static let lock = NSLock()
+    private static var handlers: [String: Handler] = [:]
+
+    static func serve(host: String, _ handler: Handler?) { lock.withLock { handlers[host] = handler } }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host?.hasSuffix(".stellar-token.test") ?? false
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        guard let handler = Self.lock.withLock({ Self.handlers[url.host ?? ""] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+            return
+        }
+        let path = String(url.path.dropFirst("/lite".count)) + (url.query.map { "?\($0)" } ?? "")
+        let (status, body, delay) = handler(path)
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["content-type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
 }

@@ -255,7 +255,7 @@ public final class LiteStore {
         try await api.earnHistory(pool: pool, asset: asset, range: range)
     }
 
-    /// Search by code or name, or exactly by a C… id or `CODE:G…` (a viewer read).
+    /// Search by code or name, or exactly by a C… id, an issuer's G… or `CODE:G…` (a viewer read).
     public func searchAssets(_ query: String) async throws -> [StellarAssetResult] { try await api.searchAssets(query) }
 
     /// Whether `address` can receive `asset`, before a send is reviewed.
