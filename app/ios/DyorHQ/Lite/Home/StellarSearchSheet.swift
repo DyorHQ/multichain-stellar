@@ -93,12 +93,13 @@ enum StellarSearchList {
         return text.split(whereSeparator: \.isWhitespace).count < 12
     }
 
-    /// The server's answer for `text` (`/v1/assets?q=`): the account's search once the session has one (`held` about
-    /// it), else the public search, which needs no account; none when the read fails.
+    /// The server's answer for `text` (`/v1/assets?q=`): the public search, with or without an account; none when the
+    /// read fails. What the account holds comes from its holdings (`registry`, `heldLaunches`, `heldOthers`), never
+    /// from the search's `held`, so the search names no account: the server reads no account for it, and an expired
+    /// session's renewal never holds a search up.
     @MainActor
     static func ask(_ text: String, session: LiteSession) async -> [StellarAssetResult] {
-        if let store = session.store { return (try? await store.searchAssets(text)) ?? [] }
-        return (try? await session.publicReads.searchAssets(text)) ?? []
+        (try? await session.publicReads.searchAssets(text)) ?? []
     }
 
     /// The account that issues a classic asset ("CODE:G…"); nil for XLM and anything else.
@@ -357,9 +358,9 @@ struct StellarSearchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .task(id: text) {
-                // The server's search: DyorHQ's launches and Moment coins by name and any asset by its address, the
-                // account's or, with no account yet, the public one. Typing is waited out; a pasted address is looked up
-                // at once. A search the server isn't asked (`asksServer`) clears it.
+                // The server's public search (`StellarSearchList.ask`): DyorHQ's launches and Moment coins by name and
+                // any asset by its address. Typing is waited out; a pasted address is looked up at once. A search the
+                // server isn't asked (`asksServer`) clears it.
                 let text = self.text
                 guard StellarSearchList.asksServer(text), let session else {
                     results = []

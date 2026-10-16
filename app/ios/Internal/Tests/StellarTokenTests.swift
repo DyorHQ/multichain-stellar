@@ -405,21 +405,19 @@ final class StellarTokenTests: XCTestCase {
         defer { Page.searched = saved }
         let token = pasted
         let answer = searchAnswer(token)
-        // Each answer takes a second: one after the other they take two.
+        // Each answer takes a second: asked side by side, both are under way at once; one after the other, never.
         let server = TokenServer { path in
             if path == "/v1/markets/\(token)" { return (404, #"{"error": {"code": "not_found", "message": "Market not found."}}"#, 1) }
             if path == "/v1/assets?q=\(token)" { return (200, answer, 1) }
             return nil
         }
         let session = publicSession(server)
-        let start = Date()
         let read = await Page.readMarket(token, found: nil, session: session)
-        let waited = Date().timeIntervalSince(start)
         guard case .unlisted(let found?) = read else { return XCTFail("\(read)") }
         XCTAssertEqual(found.id, token, "named by the search")
         XCTAssertEqual(found.kind, "contract")
         XCTAssertEqual(Set(server.requests), ["/v1/markets/\(token)", "/v1/assets?q=\(token)"], "the public search: no account named")
-        XCTAssertLessThan(waited, 1.8, "the search ran beside the market, not after its 404")
+        XCTAssertEqual(server.mostAtOnce, 2, "the search ran beside the market, not after its 404")
         XCTAssertEqual(Page.searched[token], found, "what it found is kept for the page")
     }
 
@@ -487,9 +485,14 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(failed, [], "a failed read finds nothing; the phone's own lists still answer")
     }
 
-    func testTheSearchAsksTheServerWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {
+    func testTheSearchAsksThePublicSearchWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {
         let source = try Self.source("StellarSearchSheet.swift")
-        XCTAssertTrue(source.contains("let answer = await StellarSearchList.ask(text, session: session)"), "the account's search, else the public one")
+        XCTAssertTrue(source.contains("let answer = await StellarSearchList.ask(text, session: session)"))
+        XCTAssertTrue(source.contains("(try? await session.publicReads.searchAssets(text)) ?? []"), "the public search")
+        for file in ["StellarSearchSheet.swift", "StellarTokenDetailView.swift"] {
+            XCTAssertFalse(try Self.source(file).contains("store.searchAssets"),
+                           "\(file): never the account's search, which reads the account and waits on an expired session's renewal")
+        }
         XCTAssertTrue(source.contains("if !address {"), "a pasted address isn't waited out")
         XCTAssertTrue(source.contains("StellarTokenDetailView.remember(answer)"), "what it found opens its page at once")
         XCTAssertTrue(source.contains("guard StellarSearchList.asksServer(text), let session else {"))
@@ -550,7 +553,7 @@ final class StellarTokenTests: XCTestCase {
 
 /// A Lite server for one of the page's read tests, on a host of its own under `.stellar-token.test`: what the test
 /// answers for a request's path below the API's base, with its query ("/v1/assets?q=C…"), and how long it takes to;
-/// 404 at once for anything else. It keeps every request's path.
+/// 404 at once for anything else. It keeps every request's path, and the most requests it had under way at once.
 private final class TokenServer: @unchecked Sendable {
     typealias Answer = @Sendable (String) -> (status: Int, body: String, delay: TimeInterval)?
 
@@ -558,6 +561,8 @@ private final class TokenServer: @unchecked Sendable {
     private let answer: Answer
     private let lock = NSLock()
     private var seen: [String] = []
+    private var underWay = 0
+    private var most = 0
 
     init(_ answer: @escaping Answer) {
         self.answer = answer
@@ -569,22 +574,32 @@ private final class TokenServer: @unchecked Sendable {
     /// Every request's path, in order.
     var requests: [String] { lock.withLock { seen } }
 
+    /// The most requests under way at once, each from its arrival until its answer goes out: 2 when two were asked side
+    /// by side, 1 when the second was asked only after the first's answer, however slow the machine running the test.
+    var mostAtOnce: Int { lock.withLock { most } }
+
     func stop() { TokenStub.serve(host: host, nil) }
 
-    private func respond(_ path: String) -> (status: Int, body: Data, delay: TimeInterval) {
-        lock.withLock { seen.append(path) }
-        guard let (status, body, delay) = answer(path) else {
-            return (404, Data(#"{"error": {"code": "not_found", "message": "No such route."}}"#.utf8), 0)
+    private func respond(_ path: String) -> TokenStub.Reply {
+        lock.withLock {
+            seen.append(path)
+            underWay += 1
+            most = max(most, underWay)
         }
-        return (status, Data(body.utf8), delay)
+        let answered: @Sendable () -> Void = { [self] in lock.withLock { underWay -= 1 } }
+        guard let (status, body, delay) = answer(path) else {
+            return (404, Data(#"{"error": {"code": "not_found", "message": "No such route."}}"#.utf8), 0, answered)
+        }
+        return (status, Data(body.utf8), delay, answered)
     }
 }
 
 /// Answers the requests to `.stellar-token.test` hosts (`URLSession.shared`, which `LiteAPI` uses, asks the registered
 /// protocols), each with its host's server and after its delay, so that two requests under way overlap as they would on
-/// the network; every other request goes out as usual.
+/// the network; every other request goes out as usual. A reply's `answered` runs just before its answer goes out.
 private final class TokenStub: URLProtocol {
-    typealias Handler = @Sendable (String) -> (status: Int, body: Data, delay: TimeInterval)
+    typealias Reply = (status: Int, body: Data, delay: TimeInterval, answered: @Sendable () -> Void)
+    typealias Handler = @Sendable (String) -> Reply
 
     private static let lock = NSLock()
     private static var handlers: [String: Handler] = [:]
@@ -604,8 +619,9 @@ private final class TokenStub: URLProtocol {
             return
         }
         let path = String(url.path.dropFirst("/lite".count)) + (url.query.map { "?\($0)" } ?? "")
-        let (status, body, delay) = handler(path)
+        let (status, body, delay, answered) = handler(path)
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
+            answered()
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["content-type": "application/json"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
