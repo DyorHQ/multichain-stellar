@@ -530,11 +530,9 @@ struct StellarTokenDetailView: View {
         }
     }
 
-    /// What the asset search says `asset` is: the account's search, else the public one; nil when it finds nothing.
+    /// What the asset search (`StellarSearchList.ask`) says `asset` is; nil when it finds nothing.
     static func lookUp(_ asset: String, session: LiteSession) async -> StellarAssetResult? {
-        let results: [StellarAssetResult]?
-        if let store = session.store { results = try? await store.searchAssets(asset) } else { results = try? await session.publicReads.searchAssets(asset) }
-        guard let results else { return nil }
+        let results = await StellarSearchList.ask(asset, session: session)
         remember(results)
         return results.first { $0.id == asset || $0.contract == asset || $0.classic == asset }
     }

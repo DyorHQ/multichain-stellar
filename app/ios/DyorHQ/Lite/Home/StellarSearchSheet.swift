@@ -93,6 +93,14 @@ enum StellarSearchList {
         return text.split(whereSeparator: \.isWhitespace).count < 12
     }
 
+    /// The server's answer for `text` (`/v1/assets?q=`): the account's search once the session has one (`held` about
+    /// it), else the public search, which needs no account; none when the read fails.
+    @MainActor
+    static func ask(_ text: String, session: LiteSession) async -> [StellarAssetResult] {
+        if let store = session.store { return (try? await store.searchAssets(text)) ?? [] }
+        return (try? await session.publicReads.searchAssets(text)) ?? []
+    }
+
     /// The account that issues a classic asset ("CODE:G…"); nil for XLM and anything else.
     static func issuer(of classic: String?) -> String? {
         guard let classic, StellarTokenDetailView.isClassicID(classic) else { return nil }
@@ -365,12 +373,7 @@ struct StellarSearchSheet: View {
                     try? await Task.sleep(for: .milliseconds(250))
                     if Task.isCancelled { return }
                 }
-                let answer: [StellarAssetResult]
-                if let store {
-                    answer = (try? await store.searchAssets(text)) ?? []
-                } else {
-                    answer = (try? await session.publicReads.searchAssets(text)) ?? []
-                }
+                let answer = await StellarSearchList.ask(text, session: session)
                 if Task.isCancelled { return }
                 StellarTokenDetailView.remember(answer)
                 results = answer

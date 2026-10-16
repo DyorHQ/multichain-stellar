@@ -468,10 +468,28 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(server.requests, ["/v1/markets/\(coin)"])
     }
 
+    func testWithNoAccountYetTheSearchAsksThePublicSearchForAPastedAddressInCapitals() async throws {
+        URLProtocol.registerClass(TokenStub.self)
+        defer { URLProtocol.unregisterClass(TokenStub.self) }
+        let token = pasted
+        let answer = searchAnswer(token)
+        let server = TokenServer { path in
+            if path == "/v1/assets?q=\(token)" { return (200, answer, 0) }
+            if path == "/v1/assets?q=ECAT" { return (500, #"{"error": {"code": "internal", "message": "Try again."}}"#, 0) }
+            return nil
+        }
+        let session = publicSession(server)
+        XCTAssertNil(session.store, "no account yet")
+        let found = await StellarSearchList.ask(StellarSearchList.searchText(" \(token.lowercased()) "), session: session)
+        XCTAssertEqual(found.map(\.id), [token], "the server finds it with no account")
+        XCTAssertEqual(server.requests, ["/v1/assets?q=\(token)"], "the public search, the address in capitals, no account named")
+        let failed = await StellarSearchList.ask("ECAT", session: session)
+        XCTAssertEqual(failed, [], "a failed read finds nothing; the phone's own lists still answer")
+    }
+
     func testTheSearchAsksTheServerWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {
         let source = try Self.source("StellarSearchSheet.swift")
-        XCTAssertTrue(source.contains("answer = (try? await store.searchAssets(text)) ?? []"), "the account's search")
-        XCTAssertTrue(source.contains("answer = (try? await session.publicReads.searchAssets(text)) ?? []"), "no account yet: the public one")
+        XCTAssertTrue(source.contains("let answer = await StellarSearchList.ask(text, session: session)"), "the account's search, else the public one")
         XCTAssertTrue(source.contains("if !address {"), "a pasted address isn't waited out")
         XCTAssertTrue(source.contains("StellarTokenDetailView.remember(answer)"), "what it found opens its page at once")
         XCTAssertTrue(source.contains("guard StellarSearchList.asksServer(text), let session else {"))
