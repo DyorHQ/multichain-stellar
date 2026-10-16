@@ -9,7 +9,7 @@
 //   fixture's, and its activity from the period's items the fixture lists (the launch buy and the bridge transfer);
 // - GET /v1/activity (activity.json), which never names a token by a stand-in, nor do the rows an API before WP-10
 //   logged with one (their summary and display name the token);
-// - GET /v1/assets: each of assets.json's results is what a search for it finds (no one query finds all four).
+// - GET /v1/assets: each of assets.json's results is what a search for it finds (no one query finds all five).
 // Two of the fixtures' figures aren't what §6.5 gives for their own rows, and the comparisons put §6.5's in their place
 // (WP-03's fixtures to be corrected): AQUA's contract (the SAC of AQUA:GAX2… on testnet is CBWKQU57…, not CALSEG…),
 // and holdings.json's 24-hour change (−$22.89, −1.17%: Σ value × c / (1 + c) over XLM, USDC, ECAT and the XLM in
@@ -40,6 +40,9 @@ const AQUA_ISSUER = "GAX2PVUCCLITL6T6ESGOJFHA234KIOUSINBZ2BNLPK47PYFS5MCZL2LO";
 const AQUA = `AQUA:${AQUA_ISSUER}`;
 const AQUA_SAC = new Asset("AQUA", AQUA_ISSUER).contractId(PASS);
 const WAVE = "CAG7HXJ65BFFSKCG4OE64UCFY7DZXSANMPNYNXO4OOGWCDP6XM7OSGWG";
+/** A graduated Moment's coin the account holds (assets.json's), and its Moment's NFT. */
+const QAHOST = "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3";
+const QAHOST_NFT = "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7";
 const NOW = Date.parse("2026-10-14T09:41:00.000Z");
 const at = (iso: string) => new Date(iso);
 /** The old stand-in for a token's name (§9), spelled in two parts so the placeholder scan finds it only where it would
@@ -297,11 +300,17 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b")) return world.activityBridges;
   if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c")) return world.cash;
   if (q.startsWith("select * from lite.launches where token = any(")) return (ps[0] as string[]).includes(ECAT) ? [ECAT_ROW] : [];
-  // The asset search: the listed launches it finds, ECAT held.
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike from lite.launches l where l.listed")) {
-    return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat")) ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false }] : [];
+  // The asset search: the listed launches it finds, ECAT held, on its curve; the graduated Moment's coin, held.
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated from lite.launches l where l.listed")) {
+    return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat"))
+      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false }]
+      : [];
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT }];
+  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft from lite.moments m")) {
+    return ps.some((p) => p === QAHOST || String(p).toLowerCase().includes("qahost")) ? [{ coin: QAHOST, symbol: "QAHOST", name: "DyorHQ Hosted Moment", nft: QAHOST_NFT }] : [];
+  }
+  if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return [{ coin: QAHOST }];
   if (q === "select token, symbol, name from lite.launches where token = ?") return [];
   throw new Error(`unexpected query: ${q}`);
 }));
@@ -504,7 +513,7 @@ Deno.test("GET /v1/assets finds each of assets.json's results, held as the owner
   world.aqua = "0.0000000";
   const expected = fixture("assets");
   const found = [];
-  for (const [q, id] of [["USDC", "USDC"], ["ECAT", ECAT], [AQUA, AQUA], [WAVE, WAVE]]) {
+  for (const [q, id] of [["USDC", "USDC"], ["ECAT", ECAT], ["QAHOST", QAHOST], [AQUA, AQUA], [WAVE, WAVE]]) {
     const r = await ask(`/assets?q=${encodeURIComponent(q)}`);
     assertEquals([r.status, r.body.view], [200, "owner"], q);
     found.push(r.body.results.find((x: { id: string }) => x.id === id));

@@ -18,7 +18,19 @@
       "contract": "CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V",
       "classic": null,
       "verified": true,
+      "phase": "curve",
       "held": true
+    },
+    {
+      "id": "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3",
+      "kind": "moment",
+      "code": "QAHOST",
+      "name": "DyorHQ Hosted Moment",
+      "contract": "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3",
+      "classic": null,
+      "verified": true,
+      "held": true,
+      "nft": "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7"
     },
     {
       "id": "AQUA:GAX2PVUCCLITL6T6ESGOJFHA234KIOUSINBZ2BNLPK47PYFS5MCZL2LO",

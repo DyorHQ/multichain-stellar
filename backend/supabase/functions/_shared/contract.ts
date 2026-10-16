@@ -652,13 +652,18 @@ export interface PriceHistory {
 
 export interface AssetResult {
   id: AssetId;
-  kind: "registry" | "launch" | "classic" | "contract";
+  /** Added: "moment", a graduated Moment's coin. */
+  kind: "registry" | "launch" | "moment" | "classic" | "contract";
   code: string;
   name: string | null;
   contract: ContractAddress;
   classic: string | null;
   verified: boolean;
   held: boolean;
+  /** Added. A launch's phase: until it graduates, it trades on its Launch page, never in Swap. */
+  phase?: LaunchPhase;
+  /** Added. A Moment coin's Moment, by its NFT's address. */
+  nft?: ContractAddress;
 }
 
 export interface AssetSearch {

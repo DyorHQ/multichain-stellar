@@ -410,6 +410,8 @@ final class LiteAPIRouteTests: XCTestCase {
         try await expect("GET", "/v1/moments?address=\(viewer)", token: false, fixture: "moments") { _ = try await $0.moments() }
         try await expect("GET", "/v1/moments/3?address=\(viewer)", token: false, fixture: "moment.public") { _ = try await $0.moment(3) }
         try await expect("GET", "/v1/assets?q=ECAT&address=\(viewer)", token: false, fixture: "assets") { _ = try await $0.searchAssets("ECAT") }
+        // The public search names no account, even with a viewer.
+        try await expect("GET", "/v1/assets?q=ECAT", token: false, fixture: "assets") { _ = try await $0.searchAssets("ECAT", publicView: true) }
 
         StubServer.serve(try ApiFixtures.data("portfolio"))
         do {
@@ -428,8 +430,12 @@ final class LiteAPIRouteTests: XCTestCase {
         }
         try await expect("GET", "/v1/assets?q=E2E%20Cat%20%26%20co", fixture: "assets") {
             let results = try await $0.searchAssets("E2E Cat & co")
-            XCTAssertEqual(results.count, 4)
+            XCTAssertEqual(results.count, 5)
+            XCTAssertEqual(results.map(\.phase), [nil, "curve", nil, nil, nil], "a launch's phase")
+            XCTAssertEqual(results.first { $0.kind == "moment" }?.nft, "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7", "a Moment coin's Moment")
         }
+        // The public search never sends the session's token.
+        try await expect("GET", "/v1/assets?q=ECAT", token: false, fixture: "assets") { _ = try await $0.searchAssets("ECAT", publicView: true) }
         try await expect("GET", "/v1/launches?section=explore&sort=near_graduation&cursor=page-2", fixture: "launches") {
             let board = try await $0.launchBoard(section: "explore", sort: "near_graduation", cursor: "page-2")
             XCTAssertEqual(board.nextCursor, "page-2")

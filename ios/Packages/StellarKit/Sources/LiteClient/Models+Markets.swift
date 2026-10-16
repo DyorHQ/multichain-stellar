@@ -111,7 +111,7 @@ public struct StellarPriceHistory: Codable, Equatable, Sendable {
 /// `GET /v1/assets?q=`: a search result.
 public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let id: String
-    /// "registry", "launch", "classic" or "contract".
+    /// "registry", "launch", "moment" (a graduated Moment's coin), "classic" or "contract".
     public let kind: String
     public let code: String
     public let name: String?
@@ -120,6 +120,11 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let verified: Bool
     /// The user holds it.
     public let held: Bool
+    /// A launch's phase ("curve", "completed", "graduated", "rescued"); nil for anything else, and from a server that
+    /// doesn't say.
+    public let phase: String?
+    /// A Moment coin's Moment, by its NFT's address; nil for anything else.
+    public let nft: String?
 }
 
 /// One venue's answer to a swap quote.

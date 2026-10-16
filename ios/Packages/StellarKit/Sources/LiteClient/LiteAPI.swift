@@ -318,11 +318,11 @@ public actor LiteAPI {
         try await request("GET", Self.path("markets/\(Self.segment(id))/history", ["range": range.rawValue]), access: .public)
     }
 
-    /// Search by code or name, or exactly by a C… id or `CODE:G…`. A viewer read: `held` is about the session's
-    /// account, or the viewer's.
-    public func searchAssets(_ query: String) async throws -> [StellarAssetResult] {
+    /// Search by code or name, or exactly by a C… id, an issuer's G… or `CODE:G…`. A viewer read: `held` is about the
+    /// session's account, or the viewer's; `publicView` asks about no account, with no token (every `held` false).
+    public func searchAssets(_ query: String, publicView: Bool = false) async throws -> [StellarAssetResult] {
         struct R: Decodable { let results: [StellarAssetResult] }
-        let r: R = try await request("GET", Self.path("assets", ["q": query]), access: .viewer(aboutAccount: false))
+        let r: R = try await request("GET", Self.path("assets", ["q": query]), access: publicView ? .public : .viewer(aboutAccount: false))
         return r.results
     }
 
