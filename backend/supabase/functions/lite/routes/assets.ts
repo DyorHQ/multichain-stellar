@@ -12,7 +12,8 @@
 //   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues (`issuedBy`): unverified, named as
 //   their issuers publish them or not at all. Outside the account's own trustlines, a classic asset is found only once
 //   its issuer put some in circulation (`issuedSupply`): any account can open a trustline to any code under any issuer,
-//   so a code nobody issued, a real issuer's name on it, is never shown;
+//   so a code nobody issued, a real issuer's name on it, is never shown, and an asset the issuer names itself (its
+//   stellar.toml, its first payments) is found however many such codes Horizon lists before it;
 // - an exact C… that is none of those: the token's own symbol(), name() and decimals(), read live, unverified (a
 //   classic asset's SAC as that asset, by the same rule). A launch the launchpad lists no more (a deployment's smoke
 //   launch) is never found (§9).
@@ -21,7 +22,7 @@ import type { Horizon } from "@stellar/stellar-sdk";
 import { classicAssetInfo, classicSpec, resolveAsset } from "../../_shared/assets.ts";
 import type { AssetResult, AssetSearch } from "../../_shared/contract.ts";
 import { sql } from "../../_shared/db.ts";
-import { directory } from "../../_shared/directory.ts";
+import { directory, publishedBy } from "../../_shared/directory.ts";
 import { env } from "../../_shared/env.ts";
 import { bad, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
 import { launchSearch } from "../../_shared/launchpad.ts";
@@ -91,11 +92,33 @@ export function issuedSupply(r: Horizon.ServerApi.AssetRecord): bigint {
     .reduce((sum, amount) => sum + BigInt(toStroops(amount ?? "0")), 0n);
 }
 
-/** The classic assets `issuer` issues ("CODE:G…"): those Horizon lists it as issuing with some in circulation
- *  (`issuedSupply`), the largest supply first, from at most ISSUED_PAGES pages of ISSUED_PAGE (Horizon lists them by
- *  code, so an issuer with more codes than that keeps those its first pages hold). What was read before a page failed,
- *  or none when Horizon can't say (logged). */
+/** The classic assets `issuer` issues ("CODE:G…"), each with some in circulation (`issuedSupply`), the largest supply
+ *  first: those Horizon lists it as issuing, from at most ISSUED_PAGES pages of ISSUED_PAGE, and, when those pages
+ *  didn't reach the list's end, those it names itself (`namedBy`). Horizon lists them by code, and anyone can add a code
+ *  to that list with a trustline, so the pages read can be codes nobody issued: an asset the issuer names is found past
+ *  them all the same. What was read before a read failed, or none when Horizon can't say (logged). */
 export async function issuedBy(issuer: string): Promise<string[]> {
+  const listed = await listedBy(issuer);
+  const supply = new Map(
+    listed.records
+      .filter((r) => r.asset_type === "credit_alphanum4" || r.asset_type === "credit_alphanum12")
+      .map((r) => [`${r.asset_code}:${r.asset_issuer}`, issuedSupply(r)]),
+  );
+  // The whole list holds every asset the issuer has in circulation: a trustline, a claimable balance, a pool or a
+  // contract holding it makes its record.
+  const named = listed.complete ? [] : await namedBy(issuer);
+  const unread = named.filter((asset) => !supply.has(asset));
+  (await Promise.all(unread.map(supplyOf))).forEach((amount, i) => supply.set(unread[i], amount));
+  return [...supply]
+    .filter(([, amount]) => amount > 0n)
+    .sort(([, a], [, b]) => (a === b ? 0 : a > b ? -1 : 1))
+    .map(([asset]) => asset);
+}
+
+/** Horizon's records of the assets it lists `issuer` as issuing, in its order (by code), from at most ISSUED_PAGES pages
+ *  of ISSUED_PAGE, and whether they are the whole list (the last page read was short): what was read before a page
+ *  failed (logged), not the whole list then. */
+async function listedBy(issuer: string): Promise<{ records: Horizon.ServerApi.AssetRecord[]; complete: boolean }> {
   const records: Horizon.ServerApi.AssetRecord[] = [];
   try {
     let page = await horizon().assets().forIssuer(issuer).limit(ISSUED_PAGE).call();
@@ -104,31 +127,58 @@ export async function issuedBy(issuer: string): Promise<string[]> {
       page = await page.next();
       records.push(...page.records);
     }
+    return { records, complete: page.records.length < ISSUED_PAGE };
   } catch (err) {
     console.warn("assets: the issuer's assets couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    return { records, complete: false };
   }
-  return records
-    .filter((r) => r.asset_type === "credit_alphanum4" || r.asset_type === "credit_alphanum12")
-    .map((r) => ({ asset: `${r.asset_code}:${r.asset_issuer}`, supply: issuedSupply(r) }))
-    .filter((r) => r.supply > 0n)
-    .sort((a, b) => (a.supply === b.supply ? 0 : a.supply > b.supply ? -1 : 1))
-    .map((r) => r.asset);
 }
 
-/** Whether some of the classic asset `asset` ("CODE:G…") is in circulation (`issuedSupply`), as Horizon's record of it
- *  says: false for a code nobody issued, and when Horizon can't say (logged), so that a code the search couldn't check
- *  is never shown under a real issuer's name. */
-export async function isIssued(asset: string): Promise<boolean> {
+/** The most assets an issuer's own word (`namedBy`) brings to its search, each read on its own. */
+const NAMED_MAX = 10;
+
+/** The classic assets ("CODE:G…") `issuer` names as its own where nobody else can add a code, at most NAMED_MAX: those
+ *  its stellar.toml publishes (directory.ts `publishedBy`), then those of its own that moved in its first ISSUED_PAGE
+ *  payments, to or from it (only an issued asset can move, and an account's first payments stay its first, however many
+ *  come after). Whether each is in circulation is read after; none from a read that failed (logged). */
+async function namedBy(issuer: string): Promise<string[]> {
+  const moved = async (): Promise<string[]> => {
+    try {
+      const page = await horizon().payments().forAccount(issuer).order("asc").limit(ISSUED_PAGE).call();
+      return page.records.flatMap((record) => {
+        const r = record as unknown as Record<string, unknown>;
+        return [[r.asset_code, r.asset_issuer], [r.source_asset_code, r.source_asset_issuer]]
+          .filter(([code, by]) => typeof code === "string" && by === issuer)
+          .map(([code]) => `${code}:${issuer}`);
+      });
+    } catch (err) {
+      console.warn("assets: the issuer's payments couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+      return [];
+    }
+  };
+  const [published, payments] = await Promise.all([publishedBy(issuer), moved()]);
+  return [...new Set([...published, ...payments])].filter((asset) => classicSpec(asset) !== null).slice(0, NAMED_MAX);
+}
+
+/** What is in circulation of the classic asset `asset` ("CODE:G…") (`issuedSupply`), as Horizon's record of it says: 0
+ *  for a code nobody issued, and when Horizon can't say (logged), so that a code the search couldn't check is never
+ *  shown under a real issuer's name. */
+async function supplyOf(asset: string): Promise<bigint> {
   const spec = classicSpec(asset);
-  if (!spec) return false;
+  if (!spec) return 0n;
   try {
     const page = await horizon().assets().forCode(spec.code).forIssuer(spec.issuer).limit(1).call();
     const record = page.records.find((r) => r.asset_code === spec.code && r.asset_issuer === spec.issuer);
-    return record !== undefined && issuedSupply(record) > 0n;
+    return record ? issuedSupply(record) : 0n;
   } catch (err) {
     console.warn("assets: the asset's supply couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
-    return false;
+    return 0n;
   }
+}
+
+/** Whether some of the classic asset `asset` ("CODE:G…") is in circulation (`supplyOf`). */
+export async function isIssued(asset: string): Promise<boolean> {
+  return (await supplyOf(asset)) > 0n;
 }
 
 /** Every Moment's coin's decimals (moment-coin DECIMALS). */

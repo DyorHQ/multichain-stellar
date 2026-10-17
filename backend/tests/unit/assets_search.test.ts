@@ -2,10 +2,11 @@
 // a person types or pastes finds its asset, through the API's router, in the public view of an account (?address=):
 // - an address in any case: a pasted contract (a launch's, or any other token's), an issuer, or a CODE:G… whose issuer
 //   was typed in small letters; a code keeps its case (`searchText`);
-// - an issuer (G…): the registry's asset it issues, the account's trustlines from it, then what Horizon lists it as
-//   issuing with some in circulation, the largest supply first, unverified, never a code only trustlines name (anyone
-//   can open one to any code under any issuer), read page by page; the search still answers when Horizon can't list
-//   them; an exact CODE:G…, or a classic asset's SAC, by the same rule;
+// - an issuer (G…): the registry's asset it issues, the account's trustlines from it, then what it issues with some in
+//   circulation, the largest supply first, unverified, never a code only trustlines name (anyone can open one to any
+//   code under any issuer): what Horizon lists it as issuing, read page by page, and what it names itself, its
+//   stellar.toml's assets and those its first payments moved, found however many codes nobody issued come first; the
+//   search still answers when Horizon can't list them; an exact CODE:G…, or a classic asset's SAC, by the same rule;
 // - a registry asset DyorHQ doesn't list (Blend's test USDC) says so, as its market row does;
 // - a launch with its phase, its creator and its launchpad (a coin on its curve trades on its Launch page, never in
 //   Swap);
@@ -32,8 +33,15 @@ const C = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n) as any
 const ISSUER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(21) as any).publicKey();
 /** An issuer whose one real asset, SRT, Horizon lists after a page and more of codes nobody issued. */
 const CROWDED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(22) as any).publicKey();
-/** An issuer whose one real asset comes after more codes nobody issued than the search reads. */
+/** Issuers whose real assets come after more codes nobody issued than the search reads: one whose first payments moved
+ *  them (no stellar.toml), one whose stellar.toml publishes its asset, one whose home domain isn't a host name, and one
+ *  that names its asset nowhere the search reads. */
 const BURIED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(23) as any).publicKey();
+const PUBLISHED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(26) as any).publicKey();
+const ODD = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(27) as any).publicKey();
+const HIDDEN = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(28) as any).publicKey();
+/** Where PUBLISHED's stellar.toml is served, as its account's home domain says. */
+const TOML_HOST = "issuer.example.com";
 const FOO = `FOO:${ISSUER}`;
 const BAR = `BAR:${ISSUER}`;
 /** A launch on its curve (held) and a graduated one. */
@@ -58,10 +66,16 @@ const ARTIST = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(24) as any).pu
 // ------------------------------------------------------------------------------------------------ the seeded world
 
 const world = {
-  /** Horizon answers /assets (an issuer's listing, and one asset's record). */
+  /** Horizon answers what the search reads of an issuer: its listing in /assets, one asset's record, its account and its
+   *  payments. */
   issuerListing: true,
   /** The pages of /assets?asset_issuer= asked for, by issuer. */
   issuerPages: {} as Record<string, number>,
+  /** The issuers whose account or payments were asked for. */
+  issuersNamed: new Set<string>(),
+  /** Requests the fake servers were asked that the search should never make. An assertion inside fetch would only throw
+   *  into the search's own catch (read as "Horizon is down"), so search() checks this instead. */
+  wrongRequests: [] as string[],
   /** The SQL of the last Moment coin search, and its parameters. */
   momentQuery: null as [string, unknown[]] | null,
 };
@@ -160,8 +174,56 @@ const ISSUED: Record<string, Issued[]> = {
     { code: "usdc", holders: 21 },
   ],
   [CROWDED]: [...junk(ISSUED_PAGE + 50), { code: "SRT", holders: 2, balance: "10.0000000" }],
-  [BURIED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, balance: "10.0000000" }],
+  [BURIED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "PTH", holders: 1, balance: "5.0000000" }, { code: "SRT", holders: 2, balance: "10.0000000" }],
+  [PUBLISHED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "FAKE", holders: 4 }, { code: "SRT", holders: 2, claimable: "10.0000000" }],
+  [ODD]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, claimable: "10.0000000" }],
+  [HIDDEN]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, claimable: "10.0000000" }],
 };
+
+/** One of Horizon's payments records: `kind` "payment" moves `asset` (XLM when null); a path payment also moves `from`. */
+const payment = (asset: string | null, from: string | null = null) => {
+  const [code, issuer] = asset ? asset.split(":") : [null, null];
+  const [fromCode, fromIssuer] = from ? from.split(":") : [null, null];
+  return from
+    ? { type: "path_payment_strict_send", asset_type: code ? "credit_alphanum4" : "native", asset_code: code ?? undefined, asset_issuer: issuer ?? undefined,
+      source_asset_type: fromCode ? "credit_alphanum4" : "native", source_asset_code: fromCode ?? undefined, source_asset_issuer: fromIssuer ?? undefined }
+    : { type: "payment", asset_type: code ? "credit_alphanum4" : "native", asset_code: code ?? undefined, asset_issuer: issuer ?? undefined };
+};
+
+/** Each issuer's first payments, to or from it (none for the others). BURIED's moved its SRT, then its PTH as a path
+ *  payment's source, beside XLM and Circle's USDC, which aren't its own. */
+const PAYMENTS: Record<string, object[]> = {
+  [BURIED]: [
+    { type: "create_account", starting_balance: "10000.0000000" },
+    payment(null),
+    payment(`SRT:${BURIED}`),
+    payment(`USDC:${CIRCLE}`),
+    payment(null, `PTH:${BURIED}`),
+  ],
+};
+
+/** What Horizon has of each issuer's account: PUBLISHED names its home domain; ODD names one that would take the toml's
+ *  URL elsewhere. */
+const ACCOUNTS: Record<string, { home_domain?: string }> = {
+  [PUBLISHED]: { home_domain: TOML_HOST },
+  [ODD]: { home_domain: `${TOML_HOST}/elsewhere?` },
+  [HIDDEN]: {},
+};
+
+/** PUBLISHED's stellar.toml: its SRT, a FAKE it never put in circulation, and an asset of another issuer's. */
+const TOML = `
+[[CURRENCIES]]
+code = "SRT"
+issuer = "${PUBLISHED}"
+
+[[CURRENCIES]]
+code = "FAKE"
+issuer = "${PUBLISHED}"
+
+[[CURRENCIES]]
+code = "USDC"
+issuer = "${CIRCLE}"
+`;
 
 const answer = (v: xdr.ScVal) => ({
   latestLedger: 1,
@@ -194,6 +256,19 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const req = input instanceof Request ? input : new Request(String(input), init);
   const url = new URL(req.url);
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === `/accounts/${ME}`) return Response.json(ACCOUNT);
+  const issuerAccount = /^\/accounts\/(G[A-Z2-7]{55})(\/payments)?$/.exec(url.pathname);
+  if (url.host === "horizon-testnet.stellar.org" && issuerAccount) {
+    if (!world.issuerListing) return new Response("down", { status: 503 });
+    const [, id, payments] = issuerAccount;
+    world.issuersNamed.add(id);
+    if (!payments) return ACCOUNTS[id] ? Response.json({ id, account_id: id, ...ACCOUNTS[id] }) : Response.json({ status: 404 }, { status: 404 });
+    if (url.searchParams.get("order") !== "asc" || url.searchParams.get("limit") !== String(ISSUED_PAGE)) world.wrongRequests.push(url.href);
+    return Response.json({ _embedded: { records: PAYMENTS[id] ?? [] }, _links: { self: { href: url.href }, next: { href: url.href }, prev: { href: url.href } } });
+  }
+  if (url.host === TOML_HOST) {
+    if (url.pathname !== "/.well-known/stellar.toml" || url.search !== "") world.wrongRequests.push(url.href);
+    return new Response(TOML);
+  }
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === "/assets") {
     if (!world.issuerListing) return new Response("down", { status: 503 });
     const issuer = url.searchParams.get("asset_issuer") ?? "";
@@ -213,7 +288,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     // (no stellar.toml published). Horizon's code filter is exact: "foo" isn't "FOO".
     const code = url.searchParams.get("asset_code");
     if (code !== null) return Response.json({ _embedded: { records: all.filter((r) => r.asset_code === code) }, _links: {} });
-    assertEquals(url.searchParams.get("limit"), String(ISSUED_PAGE));
+    if (url.searchParams.get("limit") !== String(ISSUED_PAGE)) world.wrongRequests.push(url.href);
     world.issuerPages[issuer] = (world.issuerPages[issuer] ?? 0) + 1;
     // A page after the cursor, as Horizon pages: its next link carries the last record's paging token.
     const cursor = url.searchParams.get("cursor");
@@ -236,9 +311,11 @@ type Result = {
 };
 
 async function search(q: string): Promise<Result[]> {
+  world.wrongRequests = [];
   const res = await handle(new Request(`http://127.0.0.1/functions/v1/lite/v1/assets?q=${encodeURIComponent(q)}&address=${ME}`));
   const body = await res.json();
   assertEquals([res.status, body.view], [200, "public"], q);
+  assertEquals(world.wrongRequests, [], `${q}: the requests the search made`);
   return body.results;
 }
 
@@ -286,6 +363,7 @@ Deno.test("a registry asset DyorHQ doesn't list says so, by its contract, its is
 // ------------------------------------------------------------------------------------------------ issuers
 
 Deno.test("an issuer finds what it issues: the account's trustline first, then what is in circulation, the largest supply first", async () => {
+  world.issuersNamed.clear();
   const found = await search(ISSUER);
   assertEquals(found.map((r) => [r.id, r.kind, r.code, r.verified, r.held]), [
     [FOO, "classic", "FOO", false, true],
@@ -296,6 +374,7 @@ Deno.test("an issuer finds what it issues: the account's trustline first, then w
     [`ICE:${ISSUER}`, "classic", "ICE", false, false],
   ], "in liquidity pools, contracts, claimable balances or frozen trustlines it is issued all the same; never AAA, which only trustlines name");
   assertEquals(found[1].contract, new Asset("BAR", ISSUER).contractId(PASS), "its contract is its SAC");
+  assert(!world.issuersNamed.has(ISSUER), "Horizon's whole list read: nothing else asked of the issuer");
   assertEquals(await search(ISSUER.toLowerCase()), found, "in any case");
 });
 
@@ -304,13 +383,35 @@ Deno.test("the registry's issuer: its listed asset, never twice, and never a cod
   assertEquals(found.map((r) => [r.id, r.kind, r.verified, r.held]), [["USDC", "registry", true, true]], "no USDT, usdc or BTC by Circle");
 });
 
-Deno.test("an issuer's real asset after a page of codes nobody issued is still found; past the pages read, knowingly not", async () => {
+Deno.test("an issuer's real asset after a page of codes nobody issued is still found, on Horizon's next page", async () => {
   world.issuerPages = {};
   assertEquals(ids(await search(CROWDED)), [`SRT:${CROWDED}`], "on Horizon's second page");
   assertEquals(world.issuerPages[CROWDED], 2, "a full page asks for the next; a short one ends it");
-  assertEquals(ids(await search(BURIED)), [], `after ${ISSUED_PAGE * ISSUED_PAGES} codes: not read`);
-  assertEquals(world.issuerPages[BURIED], ISSUED_PAGES, "never more pages than that");
-  assertEquals(ids(await search(`SRT:${BURIED}`)), [`SRT:${BURIED}`], "its CODE:G… finds it all the same");
+});
+
+Deno.test("codes nobody issued never push out an asset its issuer's first payments moved, however many come first", async () => {
+  world.issuerPages = {};
+  world.issuersNamed.clear();
+  const found = await search(BURIED);
+  assertEquals(found.map((r) => [r.id, r.kind, r.verified]), [[`SRT:${BURIED}`, "classic", false], [`PTH:${BURIED}`, "classic", false]],
+    "a payment's asset and a path payment's source, the largest supply first; never Circle's USDC, paid to it");
+  assertEquals(world.issuerPages[BURIED], ISSUED_PAGES, `Horizon's ${ISSUED_PAGE * ISSUED_PAGES} codes nobody issued read, never more pages`);
+  assert(world.issuersNamed.has(BURIED), "its pages ended full: its own word is asked");
+  assertEquals(ids(await search(`SRT:${BURIED}`)), [`SRT:${BURIED}`], "its CODE:G… finds it too");
+});
+
+Deno.test("codes nobody issued never push out an asset its issuer's stellar.toml publishes; only those it put in circulation show", async () => {
+  world.issuerPages = {};
+  assertEquals(ids(await search(PUBLISHED)), [`SRT:${PUBLISHED}`], "never FAKE, published but not in circulation, or another issuer's USDC");
+  assertEquals(world.issuerPages[PUBLISHED], ISSUED_PAGES);
+  assertEquals(ids(await search(ODD)), [], "a home domain that isn't a host name is never read (search() checks the toml's URL)");
+});
+
+Deno.test("an issuer that names its asset nowhere the search reads (no stellar.toml, no payment): past the pages read, knowingly not", async () => {
+  world.issuerPages = {};
+  assertEquals(ids(await search(HIDDEN)), [], `after ${ISSUED_PAGE * ISSUED_PAGES} codes nobody issued: not read`);
+  assertEquals(world.issuerPages[HIDDEN], ISSUED_PAGES);
+  assertEquals(ids(await search(`SRT:${HIDDEN}`)), [`SRT:${HIDDEN}`], "its CODE:G… finds it all the same");
 });
 
 Deno.test("an issuer Horizon can't list for now: the search still answers with what it knows", async () => {

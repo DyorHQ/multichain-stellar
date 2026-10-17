@@ -428,9 +428,11 @@ verified, held}]}`. `kind`: `registry | launch | moment | classic | contract`. A
 exactly on a C… id, an issuer's G… or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`, `name()`,
 `decimals()`) and answered as `kind: contract, verified: false`. Outside the account's own trustlines, a classic asset is
 answered only when its issuer put some in circulation (Horizon's supply on trustlines, in claimable balances, pools or
-contracts): a code only trustlines name is never listed. Optional fields: a launch's `phase`, `creator` and `generation`
-(1 for the retired launchpad, 2 for launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a contract's
-`decimals`; and `badges: ["testAsset"]` on a registry asset DyorHQ doesn't list.
+contracts): a code only trustlines name is never listed. An issuer's G… reads Horizon's list of its assets, at most 600
+by code; past a list that long, also the assets the issuer names itself (its stellar.toml's `[[CURRENCIES]]`, and those
+its first 200 payments moved), which codes nobody issued never hide. Optional fields: a launch's `phase`, `creator`
+and `generation` (1 for the retired launchpad, 2 for launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a
+contract's `decimals`; and `badges: ["testAsset"]` on a registry asset DyorHQ doesn't list.
 
 **`GET /v1/prices`** (public) → `{usd: {id: number}, reference, at}`, kept for older clients. Values come from the
 reference cache (BUSDC as USDC); an unknown price is left out, never 1.
