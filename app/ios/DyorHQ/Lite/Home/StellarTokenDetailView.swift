@@ -6,8 +6,8 @@ import DyorLite
 import StellarKit
 import SwiftUI
 
-/// The page of `asset` (a registry id, or a coin's contract), pushed. Until the port lands: a coin's launch page, or
-/// Swap buying the asset, the closest of today's screens.
+/// The page of `asset` (a registry id, or a coin's contract), pushed. Until the port lands: a DyorHQ coin's own launch
+/// page, the one the Launch tab, Portfolio and Activity open, or Swap buying the asset, the closest of today's screens.
 struct StellarTokenDetailView: View {
     let asset: String
     @Environment(\.stellarSession) private var session
@@ -20,7 +20,7 @@ struct StellarTokenDetailView: View {
     var body: some View {
         if let session {
             if StrKey.isValid(.contract, asset) {
-                LiteLegacyScreens.launch(token: asset, session: session, chrome: chrome)
+                StellarLaunchDetailView(token: asset)
             } else {
                 LiteLegacyScreens.swap(session: session, buy: asset, chrome: chrome)
             }

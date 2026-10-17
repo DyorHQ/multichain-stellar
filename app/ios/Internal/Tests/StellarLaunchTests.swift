@@ -1,7 +1,9 @@
 // The Stellar launch page and Create (docs/DESIGN-stellar-parity.md §8.10.2, §8.10.3; docs/DESIGN-stellar-contracts-v2.md
 // §21): the phase each v2 status reads as, the holders' minimum and its footnote, the price chart's points (no stray
 // one, another account's trade moving it within one read) and its distinct time labels, the page reading its coin again
-// every 20 s, a new coin's page waiting for its row, the create screen's name, description, links,
+// every 20 s, a new coin's page waiting for its row, its ticket needing only launchpad v2's state (the ticker, the coins
+// held) beside a page read that may hang, a decimal comma, Swap offered for a short USDC buy, Home opening a coin on its
+// launch page, the create screen's name, description, links,
 // ticker, XLM shortage, preview (read again for another account or once XLM is added), Advanced's footer and durations,
 // Done opening the new coin's page, actions waiting for the coin's row, no phase shown before anything is read, a retired
 // launch known from its row, and the source rules the Lite launch screens keep.
@@ -21,13 +23,17 @@ final class StellarLaunchTests: XCTestCase {
 
     /// launchpad-v2's `status` for a launch in `phase`, delayed or not, its graduation open or not.
     private func status(_ phase: String, stuck: Bool = false, graduate: Bool = false) throws -> StellarLaunchStatusV2 {
-        try decode(StellarLaunchStatusV2.self, """
-            {"token": "CAKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBJRD5", "phase": "\(phase)", "completedAt": null, "stuck": \(stuck),
-             "stuckSince": null, "markStuckAt": null, "fallbackAt": null, "rescueAdminAt": null, "rescuePublicAt": null,
-             "venue": \(Self.soroswap), "fallback": \(Self.soroswap), "venueLocked": false, "fallbackAllowed": false, "pool": null,
-             "graduatedVenue": null, "refund": null, "failure": null,
-             "actions": {"buy": false, "sell": false, "graduate": \(graduate), "graduateFallback": false, "markStuck": false, "rescue": false, "refund": false}}
-            """)
+        try decode(StellarLaunchStatusV2.self, Self.statusJSON(phase, stuck: stuck, graduate: graduate))
+    }
+
+    private static func statusJSON(_ phase: String, stuck: Bool = false, graduate: Bool = false) -> String {
+        """
+        {"token": "CAKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBJRD5", "phase": "\(phase)", "completedAt": null, "stuck": \(stuck),
+         "stuckSince": null, "markStuckAt": null, "fallbackAt": null, "rescueAdminAt": null, "rescuePublicAt": null,
+         "venue": \(soroswap), "fallback": \(soroswap), "venueLocked": false, "fallbackAllowed": false, "pool": null,
+         "graduatedVenue": null, "refund": null, "failure": null,
+         "actions": {"buy": false, "sell": false, "graduate": \(graduate), "graduateFallback": false, "markStuck": false, "rescue": false, "refund": false}}
+        """
     }
 
     /// launchpad-v2's terms for an XLM launch on Soroswap, venue-locked or not.
@@ -104,6 +110,72 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertFalse(StellarLaunchDetailView.canAct(canSign: true, symbol: ""), "no ticker for the review, the activity or the notification")
         XCTAssertFalse(StellarLaunchDetailView.canAct(canSign: false, symbol: "ECAT"))
         XCTAssertTrue(StellarLaunchDetailView.canAct(canSign: true, symbol: "ECAT"))
+    }
+
+    /// The owner's coins couldn't be bought or sold: the page's read hung, and the ticket waited for it. Its trade is
+    /// named from launchpad v2's state while the coin's row is unread, so the ticket needs no other read.
+    func testTheTicketNamesItsTradeFromTheStateWhileTheRowIsUnread() {
+        XCTAssertEqual(StellarLaunchDetailView.ticker(row: nil, state: "VHV"), "VHV")
+        XCTAssertEqual(StellarLaunchDetailView.ticker(row: "VHV", state: nil), "VHV")
+        XCTAssertEqual(StellarLaunchDetailView.ticker(row: nil, state: nil), "")
+        XCTAssertTrue(StellarLaunchDetailView.canAct(canSign: true, symbol: StellarLaunchDetailView.ticker(row: nil, state: "VHV")))
+    }
+
+    /// The page's parts land side by side: a read of the coin's page that hangs holds neither launchpad v2's state (and
+    /// with it the ticket) nor the account; past `pageDeadline` the page says so with Retry while its read goes on.
+    func testAHungPageReadHoldsNeitherTheStateNorTheAccount() async throws {
+        let landed = Reads()
+        let page = Gate()
+        let reading = Task { @MainActor in
+            await StellarLaunchDetailView.readSideBySide([
+                { await page.wait() },
+                { landed.count += 1 },
+                { landed.count += 1 },
+            ])
+        }
+        for _ in 0..<100 where landed.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(landed.count, 2, "the state and the account landed while the page's read hangs")
+        XCTAssertEqual(StellarLaunchDetailView.pageDeadline, .seconds(10))
+        page.open()
+        await reading.value
+    }
+
+    /// What a sale may take is launchpad v2's live balance, so a buy that just settled sells at once and the ticket needs
+    /// no page read; the page's (the indexer's, in the public view) only while the state doesn't say.
+    func testTheCoinsHeldAreTheStatesLiveBalance() throws {
+        XCTAssertEqual(StellarLaunchDetailView.heldCoins(state: "41000000000000", page: "0"), 41_000_000_000_000)
+        XCTAssertEqual(StellarLaunchDetailView.heldCoins(state: nil, page: "5"), 5)
+        XCTAssertNil(StellarLaunchDetailView.heldCoins(state: nil, page: nil))
+        let state = try decode(StellarLaunchStateV2.self, """
+            {"name": "Gig", "symbol": "VHV", "status": \(Self.statusJSON("curve")), "quote": {"id": "USDC", "code": "USDC", "contract": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"},
+             "recipient": "GBMH746BTRG2GBEC6KAKDE4NZLXTGLF5553ECYPRYELGTSUSUKBB6MZW", "pendingTakeover": null, "creatorFees": "0",
+             "rewards": {"sharing": false, "eligible": null, "queuedQuote": "0", "queuedToken": "0", "releasableFromLedger": null, "pendingQuote": "0", "pendingToken": "0"},
+             "you": {"isRecipient": false, "creatorOwed": "0", "balance": "41000000000000"}}
+            """)
+        XCTAssertEqual([state.name, state.symbol], ["Gig", "VHV"])
+        XCTAssertEqual(StellarLaunchDetailView.heldCoins(state: state.you?.balance, page: nil), 41_000_000_000_000)
+    }
+
+    /// The decimal pad types the region's separator: "0,5" in French or Spanish is a half, as Monad's fields read it,
+    /// never 5. Max writes the whole balance, and it reads back exactly.
+    func testTheAmountReadsADecimalCommaAsMonadsFieldsDo() {
+        XCTAssertEqual(StellarLaunchDetailView.units("0,5"), 5_000_000)
+        XCTAssertEqual(StellarLaunchDetailView.units("0.5"), 5_000_000)
+        XCTAssertEqual(StellarLaunchDetailView.units("12"), 120_000_000)
+        XCTAssertEqual(StellarLaunchDetailView.units("0.00000019"), 1, "past 7 decimals is cut")
+        XCTAssertEqual(StellarLaunchDetailView.units(""), 0)
+        XCTAssertEqual(StellarLaunchDetailView.units("1e3"), 0)
+        let whole: Int64 = 41_000_000_123_457
+        XCTAssertEqual(StellarLaunchDetailView.units(StellarFormat.plain(units: whole)), whole, "Max sells every coin")
+    }
+
+    /// A buy with USDC of more than the account holds offers Monad's way to it: Swap, set to buy USDC (enabling it
+    /// first when needed). Never for XLM, nor for a sale.
+    func testAShortUSDCBuyOffersSwapToGetIt() {
+        XCTAssertTrue(StellarLaunchDetailView.offersQuoteSwap(buying: true, quoteIsXLM: false, amount: 20_000_000, balance: 0))
+        XCTAssertFalse(StellarLaunchDetailView.offersQuoteSwap(buying: true, quoteIsXLM: false, amount: 20_000_000, balance: 20_000_000))
+        XCTAssertFalse(StellarLaunchDetailView.offersQuoteSwap(buying: true, quoteIsXLM: true, amount: 20_000_000, balance: 0))
+        XCTAssertFalse(StellarLaunchDetailView.offersQuoteSwap(buying: false, quoteIsXLM: false, amount: 20_000_000, balance: 0))
     }
 
     func testThePriceChartIsInDollarsAndEndsOnTheLivePrice() throws {
@@ -392,11 +464,148 @@ final class StellarLaunchTests: XCTestCase {
         }
     }
 
+    /// Home's search, Top Tokens and holdings open a DyorHQ coin on its launch page, as the Launch tab, Portfolio and
+    /// Activity do: never the retired launch screen, whose trades are launchpad v1's.
+    func testHomeOpensACoinOnItsLaunchPage() throws {
+        var file = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { file.deleteLastPathComponent() }
+        file.appendPathComponent("DyorHQ/Lite/Home/StellarTokenDetailView.swift")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(text.contains("StellarLaunchDetailView(token: asset)"))
+        XCTAssertFalse(text.contains("LiteLegacyScreens.launch"))
+    }
+
     func testThePageAndCreateAreNoLongerSeams() throws {
         for (name, text) in try launchSources() where ["StellarLaunchDetailView.swift", "StellarCreateLaunchView.swift"].contains(name) {
             XCTAssertFalse(text.contains("SEAM("), name)
             XCTAssertFalse(text.contains("LiteLegacyScreens"), name)
         }
+    }
+
+    // MARK: - Against a Lite server on testnet
+
+    /// Owner bug A end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack): a first
+    /// account launches a coin quoted in XLM and one quoted in USDC, and a second account, set up as the app sets one up
+    /// (USDC got on Swap's route), buys each and sells it back as the page's ticket and review do: launchpad v2's state
+    /// read first (it names the coin), the quote for the amount, its plan with the quote's minimum bound, verified,
+    /// signed, sent and settled. The second sale of each is the whole balance the state reads (Max), which leaves none.
+    /// Each trade moves the coin's curve price and lands in the account's Activity. It spends Friendbot's test XLM on
+    /// accounts it makes itself, and prints each transaction's hash.
+    func testASecondAccountBuysAndSellsLaunchCoinsOnTestnet() async throws {
+        let variables = ProcessInfo.processInfo.environment
+        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        // The sessions are kept for the whole test: each store reaches its session weakly, as on the phone.
+        let (creatorSession, creatorStore, creatorAddress) = try await liveAccount(base: base)
+        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base)
+        defer { withExtendedLifetime((creatorSession, buyerSession)) {} }
+        let creator = LaunchV2Store(store: creatorStore)
+        let launches = LaunchV2Store(store: buyerStore)
+        XCTAssertTrue(launches.isPinned, "this build signs on launchpad v2")
+        print("WP-50 creator \(creatorAddress), buyer \(buyer)")
+
+        // USDC for the USDC coin: 30 XLM's worth on Swap's best route, as Swap buys it.
+        let usdcQuote = try await buyerStore.swapQuote(sell: "XLM", buy: "USDC", amount: 300_000_000, slippageBps: 300)
+        let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: PinnedContracts.testnet.allContracts).first)
+        let usdcRun = try await buyerStore.run(try await buyerStore.swapPlan(usdcQuote, venue: route.venue), reason: "Confirm Swap")
+        XCTAssertEqual(usdcRun.last?.status, "success")
+        await buyerStore.refreshAccount()
+        let usdc = try XCTUnwrap(buyerStore.account?.balance("USDC"))
+        XCTAssertGreaterThan(usdc, 10_000_000, "at least 1 USDC to buy with")
+
+        var hashes: [String] = []
+        for (quote, spend) in [("XLM", Int64(50_000_000)), ("USDC", Int64(10_000_000))] {
+            let symbol = "W\(quote.prefix(1))\(Int.random(in: 10_000...99_999))"
+            // The first account's launch, as Create makes it (no developer buy).
+            let form = LaunchV2Form(name: "WP50 \(quote) coin", symbol: symbol, quote: quote, creatorFeeBps: 100)
+            let preview = try await creator.preview(form)
+            let created = try await creatorStore.run(try await creator.createPlan(form, terms: preview.terms, image: nil), reason: "Launch")
+            let token = try XCTUnwrap(StellarCreateLaunchView.launchedToken(created), "the new coin's contract")
+            print("WP-50 launched \(symbol) (\(quote)) \(token) in \(created.map(\.hash))")
+
+            // The second account's page: launchpad v2's state names the coin and opens its ticket, with no page read.
+            let read = try await launches.state(token)
+            let state = try XCTUnwrap(read, "a v2 launch")
+            XCTAssertEqual(state.symbol, symbol)
+            XCTAssertEqual(state.quote.id, quote)
+            XCTAssertEqual([state.status.actions.buy, state.status.actions.sell], [true, true])
+            XCTAssertEqual(state.you?.balance, "0")
+            XCTAssertTrue(StellarLaunchDetailView.canAct(canSign: true, symbol: StellarLaunchDetailView.ticker(row: nil, state: state.symbol)))
+
+            // Buy, as the ticket and its review do.
+            let buyQuote = try await launches.quote(token: token, side: .buy, amount: spend)
+            XCTAssertGreaterThan(buyQuote.out, 0)
+            let buy = try await launches.tradePlan(buyQuote, token: token, symbol: symbol, asset: state.quote)
+            XCTAssertEqual(buy.bindings.minimums[token], buyQuote.minOut, "the minimum shown is the one bound")
+            XCTAssertEqual(buy.limits[state.quote.contract], spend, "the amount typed is the one spent")
+            let buyRun = try await buyerStore.run(buy, reason: "Buy")
+            let bought = try XCTUnwrap(buyRun.last)
+            XCTAssertEqual(bought.status, "success")
+            hashes.append(bought.hash)
+            print("WP-50 bought \(symbol) with \(spend) \(quote): \(bought.hash)")
+            let afterBuy = try await launches.state(token)
+            let held = try XCTUnwrap(afterBuy?.you?.balance.flatMap { Int64($0) })
+            XCTAssertGreaterThanOrEqual(held, buyQuote.minOut, "at least the minimum bought, read live")
+
+            // Sell half, then the rest: Max sells every coin the state reads.
+            var left = held
+            for amount in [held / 2, held - held / 2] {
+                let sellQuote = try await launches.quote(token: token, side: .sell, amount: amount)
+                let sell = try await launches.tradePlan(sellQuote, token: token, symbol: symbol, asset: state.quote)
+                XCTAssertEqual(sell.bindings.minimums[state.quote.contract], sellQuote.minOut)
+                XCTAssertEqual(sell.limits[token], amount)
+                let sellRun = try await buyerStore.run(sell, reason: "Sell")
+                let sold = try XCTUnwrap(sellRun.last)
+                XCTAssertEqual(sold.status, "success")
+                hashes.append(sold.hash)
+                print("WP-50 sold \(amount) \(symbol) for at least \(sellQuote.minOut) \(quote): \(sold.hash)")
+                left -= amount
+                let afterSale = try await launches.state(token)
+                let now = try XCTUnwrap(afterSale?.you?.balance.flatMap { Int64($0) })
+                XCTAssertEqual(now, left, "the coins held, read live after the sale")
+                if left > 0 {
+                    // Max writes the whole balance back exactly: the field reads it as every coin.
+                    XCTAssertEqual(StellarLaunchDetailView.units(StellarFormat.plain(units: now)), now)
+                }
+            }
+            XCTAssertEqual(left, 0, "the whole balance sold")
+        }
+
+        // Each trade in the account's Activity.
+        var listed: Set<String> = []
+        for _ in 0..<10 {
+            let read = await buyerStore.readActivity(section: "launch")
+            listed = Set(read.items.compactMap(\.hash))
+            if Set(hashes).isSubset(of: listed) { break }
+            try await Task.sleep(for: .seconds(3))
+        }
+        XCTAssertTrue(Set(hashes).isSubset(of: listed), "Activity lists \(listed.intersection(hashes).count) of \(hashes.count) trades")
+    }
+
+    /// A fresh account on the Lite server at `base`, set up as the app sets one up: a silent sign-in, the account (Friendbot
+    /// on testnet) and Enable USDC, then its figures read. Removed from this iPhone when the test ends.
+    private func liveAccount(base: URL) async throws -> (LiteSession, LiteStore, String) {
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let address = try StellarSigner(seed: seed).address
+        let activated = LiteSession.activatedKey(address)
+        let signedOut = LiteSession.signedOutKey(address)
+        addTeardownBlock {
+            StellarKeychain.erase(account: address)
+            UserDefaults.standard.removeObject(forKey: activated)
+            UserDefaults.standard.removeObject(forKey: signedOut)
+        }
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
+                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+                                  keys: keys)
+        await session.run()
+        XCTAssertEqual(session.state, .waiting(.setUp))
+        await session.setUp(invite: nil)
+        XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
+        let store = try XCTUnwrap(session.store)
+        async let account: Void = store.refreshAccount()
+        async let fees: Void = store.refreshFees()
+        _ = await (account, fees)
+        return (session, store, address)
     }
 }
 
@@ -404,4 +613,22 @@ final class StellarLaunchTests: XCTestCase {
 @MainActor
 private final class Reads {
     var count = 0
+}
+
+/// A read that hangs until opened.
+@MainActor
+private final class Gate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
 }

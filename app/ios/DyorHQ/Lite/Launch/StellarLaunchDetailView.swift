@@ -21,7 +21,10 @@ import SwiftUI
 ///
 /// Each part's read keeps its last good figures when a later one fails, and says so with Retry (`reloads`). While the
 /// page is on screen and the app is active it reads them again every `refresh`, so anyone's trade moves its price, its
-/// chart and its recent trades without a pull, and the user's own the moment it settles.
+/// chart and its recent trades without a pull, and the user's own the moment it settles. The parts are read side by side
+/// and each lands on its own: the ticket needs only launchpad v2's state (the coin's ticker, its phase, its quote asset
+/// and the coins the viewer holds) and its quote, so a slow or failed read of the coin's page (its figures, chart and
+/// trades) never holds a trade, and says so with Retry after `pageDeadline`.
 struct StellarLaunchDetailView: View {
     let token: String
     @Environment(\.stellarSession) private var session
@@ -91,11 +94,15 @@ struct StellarLaunchDetailView: View {
 
     private var store: LiteStore? { session?.store }
     private var coin: StellarLaunch? { detail?.launch ?? row }
-    private var symbol: String { coin?.symbol ?? "" }
+    private var symbol: String { Self.ticker(row: coin?.symbol, state: state?.symbol) }
     private var canAct: Bool { Self.canAct(canSign: session?.canSign ?? false, symbol: symbol) }
 
-    /// Every action needs a session that can sign and the coin's row read: its ticker names the review, the activity and
-    /// the notification, so nothing opens while the page has none.
+    /// The coin's ticker: its row's, or while the row is unread (a slow page read, a link to a new coin), launchpad v2's,
+    /// as the launchpad holds it. Empty while neither is read.
+    static func ticker(row: String?, state: String?) -> String { row ?? state ?? "" }
+
+    /// Every action needs a session that can sign and the coin's ticker read (`ticker`): it names the review, the
+    /// activity and the notification, so nothing opens while the page has none.
     static func canAct(canSign: Bool, symbol: String) -> Bool { canSign && !symbol.isEmpty }
 
     /// On the retired v1 launchpad: the row's generation says, else launchpad v2 not knowing the launch once its state
@@ -193,11 +200,25 @@ struct StellarLaunchDetailView: View {
     }
 
     /// The viewer's coins and quote balance, in base units.
-    private var tokenBalance: Int64 { detail?.you.flatMap { Int64($0.balance) } ?? store?.maxAmount(asset: token, stepKind: "launch_sell") ?? 0 }
+    private var tokenBalance: Int64 {
+        Self.heldCoins(state: state?.you?.balance, page: detail?.you?.balance) ?? store?.maxAmount(asset: token, stepKind: "launch_sell") ?? 0
+    }
     private var quoteBalance: Int64 { store?.account?.balance(quoteID) ?? 0 }
 
+    /// The coins the viewer holds: launchpad v2's state reads them live, so a trade that just settled counts, and the
+    /// ticket needs no other read; else the page's (the public view's is the indexer's). Nil while neither says.
+    static func heldCoins(state: String?, page: String?) -> Int64? {
+        state.flatMap { Int64($0) } ?? page.flatMap { Int64($0) }
+    }
+
     /// The amount typed, in base units.
-    private var amountUnits: Int64 { StellarAmount.parse(amountText) ?? 0 }
+    private var amountUnits: Int64 { Self.units(amountText) }
+
+    /// What the field holds in base units, read as Monad's fields read amounts: the decimal pad's comma is a decimal
+    /// point ("0,5" is a half, never 5, in French or Spanish). 0 for anything else.
+    static func units(_ text: String) -> Int64 {
+        Amount.parse(text, decimals: StellarFormat.decimals).flatMap { Int64(exactly: $0) } ?? 0
+    }
 
     /// What the ticket trades: a buy or a sale on the curve, or a refund at the fixed rate.
     private var tradeSide: StellarTradeQuoteV2.Side {
@@ -264,7 +285,7 @@ struct StellarLaunchDetailView: View {
                     StellarLogoDisc(size: 48) { StellarArtwork(symbol: symbol, image: coin?.image, pointSize: 48) }
                     VStack(alignment: .leading, spacing: 2) {
                         // The token's address while its row is unread, never a blank title.
-                        Text(verbatim: coin?.name ?? StellarAccountID(token)?.short ?? token).font(.title3.weight(.semibold))
+                        Text(verbatim: coin?.name ?? state?.name ?? StellarAccountID(token)?.short ?? token).font(.title3.weight(.semibold))
                         Text(verbatim: statusLine).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -456,6 +477,20 @@ struct StellarLaunchDetailView: View {
                 amountText = StellarFormat.plain(units: maxUnits)
             }
             quoteRows
+            if canAct, Self.offersQuoteSwap(buying: side == .buy && buysOpen, quoteIsXLM: quoteIsXLM, amount: amountUnits, balance: quoteBalance) {
+                // Monad's way to what's missing: Swap, set to buy the launch's quote asset (and to enable it first, with
+                // no trustline yet).
+                Button {
+                    Haptics.tap()
+                    router.openStellarSwap(sell: "XLM", buy: quoteID)
+                } label: {
+                    Label {
+                        Text("Get \(quoteCode)", tableName: "StellarLaunch", comment: "Button under a Stellar coin's curve ticket when the account holds less of the coin's quote asset than the buy: opens Swap to buy it. The value is the asset's code (USDC), never translated")
+                    } icon: {
+                        Image(systemName: "arrow.left.arrow.right")
+                    }
+                }
+            }
             PrimaryButton(title: tradeTitle, isDisabled: amountUnits == 0 || !canAct || !tradeReady || shortfall != nil) {
                 review = .trade
             }
@@ -515,6 +550,12 @@ struct StellarLaunchDetailView: View {
             }
         }
         if let quoteError, amountUnits > 0 { InlineError(message: quoteError) }
+    }
+
+    /// Whether the ticket offers Swap to get the quote asset: a buy with another asset than XLM (USDC) of more than the
+    /// account holds. XLM comes from Friendbot and Receive, never from a swap.
+    static func offersQuoteSwap(buying: Bool, quoteIsXLM: Bool, amount: Int64, balance: Int64) -> Bool {
+        buying && !quoteIsXLM && amount > balance
     }
 
     /// Why the trade can't go ahead on this balance: more XLM than the account can spend and stay open, more of another
@@ -1042,17 +1083,49 @@ struct StellarLaunchDetailView: View {
 
     // MARK: Reading
 
+    /// Reads the coin's page, launchpad v2's state and the account side by side, each landing as it answers
+    /// (`readSideBySide`): the ticket waits only for the state, never for the page's figures, chart and trades.
     private func load() async {
         guard let store else { return }
         let launches = self.launches.flatMap { $0.store === store ? $0 : nil } ?? LaunchV2Store(store: store)
         self.launches = launches
-        async let account: Void = store.refreshAccount()
-        // The chart is drawn from the page's price points: no candles.
-        async let page = store.launchDetail(token, candles: nil)
-        async let live = launches.state(token)
-        let justLaunched = Self.justLaunched.contains(token)
+        await Self.readSideBySide([
+            { await store.refreshAccount() },
+            { await readState(launches) },
+            { await readPage(store) },
+        ])
+    }
+
+    /// Runs `reads` at once and returns when all have: none waits for another to answer.
+    static func readSideBySide(_ reads: [@MainActor @Sendable () async -> Void]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for read in reads { group.addTask { await read() } }
+        }
+    }
+
+    /// launchpad v2's live state: the ticket's phase, ticker, quote asset and the viewer's coins.
+    private func readState(_ launches: LaunchV2Store) async {
         do {
-            let read = try await page
+            state = try await launches.state(token)
+            stateRead = true
+            stateUnread = false
+        } catch {
+            if !Task.isCancelled { stateUnread = true }
+        }
+    }
+
+    /// The coin's page. Still unanswered after `pageDeadline`, it says so with Retry, and lands whenever it answers.
+    private func readPage(_ store: LiteStore) async {
+        let justLaunched = Self.justLaunched.contains(token)
+        let slow = Task { @MainActor in
+            try await Task.sleep(for: Self.pageDeadline)
+            detailUnread = true
+        }
+        defer { slow.cancel() }
+        do {
+            // The chart is drawn from the page's price points: no candles.
+            let read = try await store.launchDetail(token, candles: nil)
+            slow.cancel()
             detail = read
             row = read.launch
             detailUnread = false
@@ -1060,7 +1133,9 @@ struct StellarLaunchDetailView: View {
             Self.justLaunched.remove(token)
         } catch LiteAPIError.server(404, _, _, _) where Self.waitsForRow(justLaunched: justLaunched, hasRow: coin != nil, waits: rowWaits) {
             // Just launched: the indexer records the coin within seconds, and the page reads it again until it has.
+            slow.cancel()
             awaitingRow = true
+            detailUnread = false
         } catch {
             // A read cut short because the page went away isn't a failure.
             if !Task.isCancelled {
@@ -1068,15 +1143,10 @@ struct StellarLaunchDetailView: View {
                 detailUnread = true
             }
         }
-        do {
-            state = try await live
-            stateRead = true
-            stateUnread = false
-        } catch {
-            if !Task.isCancelled { stateUnread = true }
-        }
-        _ = await account
     }
+
+    /// How long the coin's page may take before it says it couldn't be read (with Retry); its read goes on.
+    static let pageDeadline: Duration = .seconds(10)
 
     /// How often the page reads its coin again while it is on screen and the app is active: as often as Monad's launch
     /// board reads its coins (`LaunchpadModel.poll`).
