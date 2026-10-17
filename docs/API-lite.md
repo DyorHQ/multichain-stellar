@@ -424,9 +424,13 @@ complete, points: [{t, usd}]}`, oldest first. Registry assets: reference candles
 creation, `source: "curve+pool"`.
 
 **`GET /v1/assets?q=`** (viewer, so `held` can be set, *added*) → `{results: [{id, kind, code, name, contract, classic,
-verified, held}]}`. `kind`: `registry | launch | classic | contract`. At most 30, matched on code and name, or exactly on
-a C… id or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`, `name()`, `decimals()`) and answered as
-`kind: contract, verified: false`.
+verified, held}]}`. `kind`: `registry | launch | moment | classic | contract`. At most 30, matched on code and name, or
+exactly on a C… id, an issuer's G… or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`, `name()`,
+`decimals()`) and answered as `kind: contract, verified: false`. Outside the account's own trustlines, a classic asset is
+answered only when its issuer put some in circulation (Horizon's supply on trustlines, in claimable balances, pools or
+contracts): a code only trustlines name is never listed. Optional fields: a launch's `phase`, `creator` and `generation`
+(1 for the retired launchpad, 2 for launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a contract's
+`decimals`; and `badges: ["testAsset"]` on a registry asset DyorHQ doesn't list.
 
 **`GET /v1/prices`** (public) → `{usd: {id: number}, reference, at}`, kept for older clients. Values come from the
 reference cache (BUSDC as USDC); an unknown price is left out, never 1.
