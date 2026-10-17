@@ -4,9 +4,11 @@
 import DyorKit
 import SwiftUI
 
-/// A Stellar coin's artwork: its uploaded image, or a monogram on a tinted ground when it has none. The image is whatever
-/// the launch's metadata names, so it is loaded only from DyorHQ's own media under the build's pinned base
-/// (`StellarImages`, `LiteMediaPolicy`), never a host the launcher chose, through the capped loader (RemoteImage).
+/// A Stellar coin's artwork: its uploaded image, or its monogram when it has none it can show, in the colour its logo
+/// wears without one (`StellarLogoMonogram`), so a coin with no picture looks the same on the board, its page, Home and
+/// the Portfolio. The image is whatever the launch's metadata names, so it is loaded only from DyorHQ's own media under
+/// the build's pinned base (`StellarImages`, `LiteMediaPolicy`), never a host the launcher chose, through the capped
+/// loader (RemoteImage).
 struct StellarArtwork: View {
     let symbol: String
     /// The launch's image, as its metadata names it; nil for none.
@@ -41,7 +43,7 @@ struct StellarArtwork: View {
 
     private var placeholder: some View {
         ZStack {
-            LinearGradient(colors: [Color.brand.opacity(0.30), Color.brand.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            StellarLogoMonogram.ground(symbol)
             // Sized to the frame: a fixed 40 pt shows only "…" in the 34–44 pt rows. Cards and headers keep 40. The letters
             // skip the isolate around right-to-left text (`ChainText.leading`).
             GeometryReader { frame in
@@ -49,7 +51,7 @@ struct StellarArtwork: View {
                     .font(.system(size: min(40, frame.size.width * 0.4), weight: .bold, design: .rounded))
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                    .foregroundStyle(Color.brand)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
