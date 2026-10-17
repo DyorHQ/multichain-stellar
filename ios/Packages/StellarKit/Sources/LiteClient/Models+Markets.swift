@@ -117,6 +117,9 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let name: String?
     public let contract: String
     public let classic: String?
+    /// A launch's image on DyorHQ's media storage, as its board row carries it; nil without one, for every other kind,
+    /// and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
+    public let image: String?
     public let verified: Bool
     /// The user holds it.
     public let held: Bool

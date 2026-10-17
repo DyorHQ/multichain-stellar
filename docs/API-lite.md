@@ -426,7 +426,8 @@ creation, `source: "curve+pool"`.
 **`GET /v1/assets?q=`** (viewer, so `held` can be set, *added*) → `{results: [{id, kind, code, name, contract, classic,
 verified, held}]}`. `kind`: `registry | launch | classic | contract`. At most 30, matched on code and name, or exactly on
 a C… id or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`, `name()`, `decimals()`) and answered as
-`kind: contract, verified: false`.
+`kind: contract, verified: false`. A launch also carries its `image`, as its board row does: its creator's upload on
+DyorHQ's media storage, or null.
 
 **`GET /v1/prices`** (public) → `{usd: {id: number}, reference, at}`, kept for older clients. Values come from the
 reference cache (BUSDC as USDC); an unknown price is left out, never 1.

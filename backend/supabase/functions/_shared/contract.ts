@@ -660,6 +660,9 @@ export interface AssetResult {
   name: string | null;
   contract: ContractAddress;
   classic: string | null;
+  /** Added. A launch's image on DyorHQ's media storage, as its board and market rows carry it: null when it has none,
+   *  and absent for every other kind. */
+  image?: string | null;
   verified: boolean;
   held: boolean;
 }

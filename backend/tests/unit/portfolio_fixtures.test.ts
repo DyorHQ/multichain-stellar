@@ -297,9 +297,11 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b")) return world.activityBridges;
   if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c")) return world.cash;
   if (q.startsWith("select * from lite.launches where token = any(")) return (ps[0] as string[]).includes(ECAT) ? [ECAT_ROW] : [];
-  // The asset search: the listed launches it finds, ECAT held.
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike from lite.launches l where l.listed")) {
-    return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat")) ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false }] : [];
+  // The asset search: the listed launches it finds, ECAT held, with its image.
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.image_url from lite.launches l where l.listed")) {
+    return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat"))
+      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, image_url: ECAT_ROW.image_url }]
+      : [];
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT }];
   if (q === "select token, symbol, name from lite.launches where token = ?") return [];
