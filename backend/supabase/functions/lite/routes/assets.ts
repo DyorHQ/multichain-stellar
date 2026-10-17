@@ -169,7 +169,10 @@ export async function searchAssets(raw: string, account: string | null): Promise
     // A launch is found above when it is listed; resolveAsset names any other contract as it names itself.
     const asset = await resolveAsset(q).catch(() => null);
     if (asset && asset.kind === "sac") {
-      add({ id: asset.id, kind: "contract", code: asset.code, name: asset.name, contract: asset.contract, classic: null, verified: false, held: account ? await holdsToken(q, account) : false });
+      add({
+        id: asset.id, kind: "contract", code: asset.code, name: asset.name, contract: asset.contract, classic: null, verified: false,
+        held: account ? await holdsToken(q, account) : false, decimals: asset.decimals,
+      });
     } else if (asset && asset.kind !== "launch") {
       const registry = net.assets.find((a) => a.contract === asset.contract);
       if (registry) add(registryResult(registry, balance(registry.classic) > 0n));

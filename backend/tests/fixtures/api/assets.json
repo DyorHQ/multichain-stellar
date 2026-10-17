@@ -50,7 +50,8 @@
       "contract": "CAG7HXJ65BFFSKCG4OE64UCFY7DZXSANMPNYNXO4OOGWCDP6XM7OSGWG",
       "classic": null,
       "verified": false,
-      "held": false
+      "held": false,
+      "decimals": 7
     }
   ],
   "view": "owner"

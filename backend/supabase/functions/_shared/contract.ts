@@ -664,6 +664,8 @@ export interface AssetResult {
   phase?: LaunchPhase;
   /** Added. A Moment coin's Moment, by its NFT's address. */
   nft?: ContractAddress;
+  /** Added. A token found by its contract (kind "contract"): its own decimals(), read live. */
+  decimals?: number;
 }
 
 export interface AssetSearch {

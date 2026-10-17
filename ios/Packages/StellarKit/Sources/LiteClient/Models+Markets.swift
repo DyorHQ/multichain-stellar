@@ -125,6 +125,9 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let phase: String?
     /// A Moment coin's Moment, by its NFT's address; nil for anything else.
     public let nft: String?
+    /// A token found by its contract ("contract"): its own decimals, read live; nil for anything else, and from a server
+    /// that doesn't say.
+    public let decimals: Int?
 }
 
 /// One venue's answer to a swap quote.

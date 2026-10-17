@@ -101,7 +101,7 @@ struct StellarTokenDetailView: View {
         row?.code ?? found?.code ?? holding?.code ?? classic.flatMap(Self.classicCode) ?? StellarAccountID(asset)?.short ?? asset
     }
     private var name: String? { row?.name ?? found?.name ?? holding?.name }
-    private var decimals: Int? { detail?.about.decimals ?? row?.decimals ?? holding?.decimals ?? (classic == nil ? nil : StellarFormat.decimals) }
+    private var decimals: Int? { Self.decimals(about: detail?.about, row: row, holding: holding, found: found, classic: classic) }
     private var isXLM: Bool { id == "XLM" || classic == "native" }
 
     /// The issuer of a classic asset other than XLM: the market's About, else the account in its "CODE:G…".
@@ -367,6 +367,14 @@ struct StellarTokenDetailView: View {
     }
 
     // MARK: About
+
+    /// The asset's decimals for About: its market's, else its row's or the account's holding's, else what the asset
+    /// search read of a token found by its contract, else a classic asset's 7; nil when nothing says (no row rather than
+    /// a guess).
+    static func decimals(about: StellarMarketDetail.About?, row: StellarMarketRow?, holding: StellarHoldings.SpotHolding?,
+                         found: StellarAssetResult?, classic: String?) -> Int? {
+        about?.decimals ?? row?.decimals ?? holding?.decimals ?? found?.decimals ?? (classic == nil ? nil : StellarFormat.decimals)
+    }
 
     private var aboutSection: some View {
         Section("About") {

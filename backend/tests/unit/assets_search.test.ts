@@ -124,7 +124,7 @@ const answer = (v: xdr.ScVal) => ({
   events: [],
 });
 
-/** WAVE's symbol(), name() and decimals(); nothing else answers. */
+/** WAVE's symbol(), name() and decimals() (6, not a classic asset's 7); nothing else answers. */
 function simulate(params: { transaction: string }) {
   const tx = TransactionBuilder.fromXDR(params.transaction, PASS) as Transaction;
   const call = (tx.operations[0] as any).func.invokeContract();
@@ -132,7 +132,7 @@ function simulate(params: { transaction: string }) {
   const fn = call.functionName().toString();
   if (contract === WAVE && fn === "symbol") return answer(nativeToScVal("WAVE", { type: "string" }));
   if (contract === WAVE && fn === "name") return answer(nativeToScVal("Wave", { type: "string" }));
-  if (contract === WAVE && fn === "decimals") return answer(nativeToScVal(7, { type: "u32" }));
+  if (contract === WAVE && fn === "decimals") return answer(nativeToScVal(6, { type: "u32" }));
   if (contract === WAVE && fn === "balance") return answer(nativeToScVal(0n, { type: "i128" }));
   return { latestLedger: 1, error: "HostError: Error(Contract, #1)" };
 }
@@ -164,7 +164,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return new Response("offline", { status: 503 });
 }) as typeof fetch;
 
-type Result = { id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; verified: boolean; held: boolean; phase?: string; nft?: string };
+type Result = { id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; verified: boolean; held: boolean; phase?: string; nft?: string; decimals?: number };
 
 async function search(q: string): Promise<Result[]> {
   const res = await handle(new Request(`http://127.0.0.1/functions/v1/lite/v1/assets?q=${encodeURIComponent(q)}&address=${ME}`));
@@ -187,12 +187,12 @@ Deno.test("searchText: an address in capitals, whatever case it was pasted in; a
   assertEquals(searchText(CAT.slice(0, -1) + "A"), CAT.slice(0, -1) + "A", "a checksum that fails is no address");
 });
 
-Deno.test("a pasted contract in any case: a launch with its phase and the account's balance, any other token by its own name", async () => {
+Deno.test("a pasted contract in any case: a launch with its phase and the account's balance, any other token by its own name and decimals", async () => {
   assertEquals(await search(CAT.toLowerCase()), [
     { id: CAT, kind: "launch", code: "CAT", name: "Curve Cat", contract: CAT, classic: null, verified: true, phase: "curve", held: true },
   ]);
   assertEquals(await search(WAVE.toLowerCase()), [
-    { id: WAVE, kind: "contract", code: "WAVE", name: "Wave", contract: WAVE, classic: null, verified: false, held: false },
+    { id: WAVE, kind: "contract", code: "WAVE", name: "Wave", contract: WAVE, classic: null, verified: false, held: false, decimals: 6 },
   ]);
 });
 

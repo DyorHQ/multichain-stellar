@@ -110,16 +110,20 @@ final class StellarTokenTests: XCTestCase {
     }
 
     private func result(_ id: String, kind: String, code: String, contract: String, classic: String? = nil, verified: Bool,
-                        phase: String? = nil, nft: String? = nil) throws -> StellarAssetResult {
+                        phase: String? = nil, nft: String? = nil, decimals: Int? = nil) throws -> StellarAssetResult {
         try decode(StellarAssetResult.self, """
             {"id": "\(id)", "kind": "\(kind)", "code": "\(code)", "name": "\(code) name", "contract": "\(contract)", "classic": \(text(classic)),
-             "verified": \(verified), "held": false, "phase": \(text(phase)), "nft": \(text(nft))}
+             "verified": \(verified), "held": false, "phase": \(text(phase)), "nft": \(text(nft)), "decimals": \(decimals.map(String.init) ?? "null")}
             """)
     }
 
     // MARK: - The token page
 
     func testTheSourceLineSaysWhereEachPriceComesFrom() throws {
+        // The English copy, whatever language the app on this simulator was left in.
+        let saved = L10n.locale
+        L10n.locale = Locale(identifier: "en")
+        defer { L10n.locale = saved }
         let xlm = try market("XLM", code: "XLM", classic: "native")
         XCTAssertEqual(Page.sourceLine(xlm, isTestnet: true), "Mainnet market price (Kraken XLM/USD). Testnet XLM has no value.")
         XCTAssertEqual(Page.sourceLine(xlm, isTestnet: false), "Market price (Kraken XLM/USD).")
@@ -172,6 +176,16 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(warning(nil, unlisted: true), .unverified(classic: false), "no market and nothing found: unverified")
         let lookAlike = try result(pasted, kind: "launch", code: "XLM", contract: pasted, verified: false)
         XCTAssertEqual(warning(nil, found: lookAlike, unlisted: true), .imitation("XLM"), "the search marks a look-alike launch unverified")
+    }
+
+    func testAboutSaysTheDecimalsOfATokenFoundByItsContract() throws {
+        let token = try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false, decimals: 6)
+        XCTAssertEqual(Page.decimals(about: nil, row: nil, holding: nil, found: token, classic: nil), 6, "the token's own, as the search read them")
+        XCTAssertNil(Page.decimals(about: nil, row: nil, holding: nil, found: try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false),
+                                   classic: nil), "a server that doesn't say: no row rather than a guess")
+        XCTAssertEqual(Page.decimals(about: nil, row: nil, holding: nil, found: nil, classic: "FOO:\(issuer)"), 7, "every classic asset has 7")
+        let held = try XCTUnwrap(try holdings().spot.first { $0.code == "FOO" })
+        XCTAssertEqual(Page.decimals(about: nil, row: try market("XLM", code: "XLM"), holding: held, found: token, classic: nil), 7, "a market's row first")
     }
 
     func testXLMSaysWhatTheMinimumBalanceKeepsAndWhatIsAvailable() throws {
