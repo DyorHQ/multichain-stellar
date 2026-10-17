@@ -172,6 +172,26 @@ public final class LiteStore {
         }
     }
 
+    /// The account's activity for one screen's own list (Swap History's swaps over a range), read as `refreshActivity`
+    /// reads it but kept out of `activity` and its status, so what another screen lists stays that screen's read.
+    /// `.needsSignIn`: a passkey account with no session, and nothing asks; `.failed`: `lastError` says why.
+    public func readActivity(section: String? = nil, kind: String? = nil, period: VolumePeriodKey? = nil) async
+        -> (items: [StellarActivityItem], status: LiteReadStatus) {
+        do {
+            return (try await history(nil) { try await self.api.activity(section: section, kind: kind, period: period) }, .read)
+        } catch LiteAPIError.notSignedIn where session?.needsSignIn == true {
+            return ([], .needsSignIn)
+        } catch {
+            return ([], .failed)
+        }
+    }
+
+    /// One Earn market's deposits and withdrawals (DyorHQ's history), for Earn's History tab: read on their own, so the
+    /// account's activity (`activity`, which every other screen words its rows from) stays as it was.
+    public func earnActivity(pool: String, asset: String) async throws -> [StellarActivityItem] {
+        try await history(nil) { try await self.api.activity(section: "earn", market: "\(pool):\(asset)") }
+    }
+
     /// Portfolio over `period` (DyorHQ's history).
     public func refreshPortfolio(_ period: VolumePeriodKey) async {
         guard let portfolio = try? await history(.portfolio, { try await self.api.portfolio(period: period) }) else { return }
@@ -276,24 +296,28 @@ public final class LiteStore {
     }
 
     /// A read of DyorHQ's history (a session route). With no session a seed account signs in silently first; a passkey
-    /// account that can't renew by itself reports `.needsSignIn` for `part`, and nothing asks.
-    private func history<T>(_ part: LitePart, _ read: () async throws -> T) async throws -> T {
+    /// account that can't renew by itself reports `.needsSignIn` for `part`, and nothing asks. A read for one screen's own
+    /// list names no part: `parts` stays as the shared reads left it.
+    private func history<T>(_ part: LitePart?, _ read: () async throws -> T) async throws -> T {
+        func mark(_ status: LiteReadStatus) {
+            if let part { parts[part] = status }
+        }
         if let session, session.access == .publicView {
             if session.needsSignIn {
-                parts[part] = .needsSignIn
+                mark(.needsSignIn)
                 throw LiteAPIError.notSignedIn
             }
             try? await session.renew()
         }
         do {
             let value = try await read()
-            parts[part] = .read
+            mark(.read)
             return value
         } catch LiteAPIError.notSignedIn where session?.needsSignIn == true {
-            parts[part] = .needsSignIn
+            mark(.needsSignIn)
             throw LiteAPIError.notSignedIn
         } catch {
-            parts[part] = .failed
+            mark(.failed)
             report(error)
             throw error
         }
@@ -402,10 +426,11 @@ public final class LiteStore {
         return try prepare(plan, limits: [:], title: tr("Enable \(code)"), section: .account, reference: "stellar:home", summary: .enable(code: code))
     }
 
-    /// A deposit to an Earn market, or a withdrawal from it.
-    public func earnPlan(deposit: Bool, market: EarnMarket, amount: Int64) async throws -> PreparedAction {
+    /// A deposit to an Earn market, or a withdrawal from it; with `all`, a withdrawal of the whole position, with what it
+    /// earns until it goes through (`amount`, what the screen showed, is then the least it receives).
+    public func earnPlan(deposit: Bool, market: EarnMarket, amount: Int64, all: Bool = false) async throws -> PreparedAction {
         try await ensureSession()
-        let plan = try await api.buildEarn(deposit: deposit, pool: market.pool, asset: market.asset, amount: amount)
+        let plan = try await api.buildEarn(deposit: deposit, pool: market.pool, asset: market.asset, amount: amount, all: !deposit && all)
         let main = LiteTitles.intent(kind: deposit ? "earn_deposit" : "earn_withdraw", display: ["amount": .string(String(amount)), "asset": .string(market.code)])
         // A withdrawal receives what the user asked for, at least.
         return try prepare(plan, limits: deposit ? [market.asset: amount] : [:],
@@ -677,7 +702,7 @@ public final class LiteStore {
     }
 
     /// A classic asset's contract ("native", or CODE:ISSUER), as Stellar derives it; nil for anything else.
-    nonisolated static func assetContract(_ classic: String, network: StellarNetwork) -> String? {
+    public nonisolated static func assetContract(_ classic: String, network: StellarNetwork) -> String? {
         if classic == "native" { return AssetContract.id(.native, network: network) }
         let parts = classic.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2, (1...12).contains(parts[0].count), StrKey.isValid(.accountID, parts[1]) else { return nil }
@@ -753,7 +778,9 @@ public final class LiteStore {
     }
 
     func limit(_ asset: String, _ amount: String) -> [String: Int64] {
-        let contract = config?.asset(asset)?.contract ?? asset
+        // A classic asset outside the registry (CODE:ISSUER, or native) is capped by its asset contract: the verifier
+        // counts a step's outflow by that contract, so a cap keyed by CODE:ISSUER would match nothing and refuse the run.
+        let contract = config?.asset(asset)?.contract ?? Self.assetContract(asset, network: env.pinned.network) ?? asset
         return [contract: Int64(amount) ?? 0]
     }
 
