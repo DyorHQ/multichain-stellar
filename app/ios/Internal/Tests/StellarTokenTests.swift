@@ -3,8 +3,8 @@
 // warnings, XLM's locked and available parts, Swap's pair and the Earn tab it lands on, StellarExpert's pages, the
 // search's lists (held first, unverified only when searched, a pasted contract as unverified, Blend's test USDC with its
 // badge, a coin on its curve never offered to Swap), every form a search takes (a name or code, a contract, an issuer or
-// CODE:G…, in any case; a Moment's coin), a failed search said as one with Retry, never as no match, a page the search
-// opened knowing its asset at once, and the source rules both files keep.
+// CODE:G…, in any case; a Moment's coin), a failed search said as one with Retry and one not answered yet as searching,
+// never as no match, a page the search opened knowing its asset at once, and the source rules both files keep.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -621,6 +621,15 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(StellarSearchList.footer(noMatch: false, lookingUp: false, failure: "No connection."), .failed("No connection."),
                        "also beside what the phone's lists match: what the server would have found is missing")
         let source = (try? Self.source("StellarSearchSheet.swift")) ?? ""
+        // A name the server hasn't answered for yet (the hosted search takes a second or more) is being searched, never
+        // “No token matches”: only the server finds DyorHQ's launches and Moment coins by name.
+        XCTAssertTrue(StellarSearchList.isPending("Roadster", searched: "Roadste"), "typed on, not answered yet")
+        XCTAssertTrue(StellarSearchList.isPending("Roadster", searched: ""), "nothing answered yet")
+        XCTAssertFalse(StellarSearchList.isPending("Roadster", searched: "Roadster"), "answered")
+        XCTAssertFalse(StellarSearchList.isPending("R", searched: ""), "too short to ask: the phone's lists alone")
+        XCTAssertEqual(StellarSearchList.footer(noMatch: true, lookingUp: true, failure: nil, address: false), .searching)
+        XCTAssertEqual(StellarSearchList.footer(noMatch: false, lookingUp: true, failure: nil, address: false), .none, "the phone's lists match")
+        XCTAssertTrue(source.contains("lookingUp: lookingUp || StellarSearchList.isPending(text, searched: searched)"), "the sheet says so")
         XCTAssertTrue(source.contains(".task(id: Asking(text: text, retries: retries, session: session.map(ObjectIdentifier.init)))"),
                       "asked again on Retry, and once the session is there")
         XCTAssertTrue(source.contains("Button(\"Retry\") { retries += 1 }"))

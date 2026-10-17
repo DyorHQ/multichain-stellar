@@ -102,20 +102,31 @@ enum StellarSearchList {
         try await session.publicReads.searchAssets(text)
     }
 
-    /// What the main list's footer says: nothing while something is listed, the look-up of a pasted address under way,
-    /// that nothing matches, or that the server's search failed (with Retry), whatever else is listed, since what it
-    /// would have found is missing.
+    /// What the main list's footer says: nothing while something is listed, the look-up of a pasted address or the
+    /// server's search under way, that nothing matches, or that the server's search failed (with Retry), whatever else is
+    /// listed, since what it would have found is missing.
     enum Footer: Equatable {
         case none
         case lookingUp
+        case searching
         case noMatch
         case failed(String)
     }
 
-    static func footer(noMatch: Bool, lookingUp: Bool, failure: String?) -> Footer {
+    /// `lookingUp`: the server's answer for what is typed is still to come (`isPending`, or Retry asking again), so
+    /// nothing reads as no match before it came; `address`: what is typed is an address, looked up as one.
+    static func footer(noMatch: Bool, lookingUp: Bool, failure: String?, address: Bool = true) -> Footer {
         if let failure { return .failed(failure) }
         guard noMatch else { return .none }
-        return lookingUp ? .lookingUp : .noMatch
+        guard lookingUp else { return .noMatch }
+        return address ? .lookingUp : .searching
+    }
+
+    /// Whether the server is to answer for `text` (`searchText`) and hasn't yet: its last answer, if any, is for
+    /// `searched`, an earlier text. The server alone finds DyorHQ's launches and Moment coins by name, so until it
+    /// answered the search hasn't found nothing.
+    static func isPending(_ text: String, searched: String) -> Bool {
+        asksServer(text) && searched != text
     }
 
     /// The account that issues a classic asset ("CODE:G…"); nil for XLM and anything else.
@@ -346,11 +357,14 @@ struct StellarSearchSheet: View {
                 Section {
                     ForEach(main) { row($0) }
                 } footer: {
-                    switch StellarSearchList.footer(noMatch: noMatch, lookingUp: lookingUp, failure: currentFailure) {
+                    switch StellarSearchList.footer(noMatch: noMatch, lookingUp: lookingUp || StellarSearchList.isPending(text, searched: searched),
+                                                    failure: currentFailure, address: StellarSearchList.isAddress(text)) {
                     case .none:
                         EmptyView()
                     case .lookingUp:
                         Text("Looking up this token…")
+                    case .searching:
+                        Text("Searching…", tableName: "StellarToken", comment: "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches and Moment coins by name or ticker): nothing is found yet, which isn't the same as no match")
                     case .noMatch:
                         Paragraph(LocalizedStringResource("No token matches. Paste a contract address to add any Stellar token.", table: "StellarToken", comment: "The Stellar token search, when nothing matches what was typed: any Stellar token can be found by pasting its contract address. Stellar is never translated"))
                     case .failed(let message):

@@ -558,6 +558,35 @@
         }
       }
     },
+    "Searching…" : {
+      "comment" : "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches and Moment coins by name or ticker): nothing is found yet, which isn't the same as no match",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索…"
+          }
+        }
+      }
+    },
     "Stellar keeps %@ XLM of your balance as your account's minimum balance and for open offers. It's returned when you remove an asset or close an offer." : {
       "comment" : "Under the XLM balance on its page: the part of it the Stellar network keeps (its minimum balance, and XLM held by open offers). The value is an amount (1.5). Stellar and XLM are never translated",
       "localizations" : {
