@@ -2,9 +2,8 @@
 // graduated, its Soroswap pool), read live, so a trade the indexer hasn't read yet already moves them, the viewer's own
 // trade the moment it settles; the index's figures stand where the chain holds what it recorded. The public view keeps
 // a live read 5 s, and only beside the index's record it was read with, so it never goes back past a trade the indexer
-// has recorded. And the page's reads never hang behind the hosted transaction pooler: no read of the page runs beside a
-// query without parameters, which is what postgres.js pipelines another query behind when every connection of its pool
-// is busy.
+// has recorded. And no read of the page runs beside a query without parameters (db_pipelining.test.ts has the pool's
+// own guarantee).
 import { Address, nativeToScVal, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import type postgres from "postgres";
 import { assert, assertEquals } from "jsr:@std/assert@1";

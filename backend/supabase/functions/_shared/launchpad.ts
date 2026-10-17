@@ -688,10 +688,9 @@ async function youOf(r: Row, viewer: LaunchViewer, price: Promise<string>): Prom
 /** GET /v1/launches/:token (§6.9), for a launch of either generation: its curve is read from its own launchpad, and
  *  the price, market cap and progress are what the curve (once graduated, the pool) holds now (withLiveReserves).
  *
- *  The quotes' reference prices are read first, on their own: theirs is a query without parameters, and when every
- *  connection of the pool is busy, postgres.js writes the next query on the connection running one of those, behind it
- *  (pipelining). The hosted transaction pooler never answers a query written that way, so the page's read hung until
- *  the gateway's 150 s limit whenever four of its reads ran together (with a candle interval or a viewer). */
+ *  The quotes' reference prices are read first, once, for the prices and the position alike. (The page's reads used to
+ *  hang beside theirs, a query without parameters, behind the hosted transaction pooler: db.ts's pool no longer
+ *  pipelines, for any route.) */
 export async function launchDetail(token: string, viewer: LaunchViewer, candles?: string, now: number = Date.now()): Promise<LaunchDetail> {
   if (!isContractId(token)) throw notFound("Launch");
   const net = env.network;

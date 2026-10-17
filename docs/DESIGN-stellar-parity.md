@@ -1337,6 +1337,9 @@ and a send to an account without the asset's trustline (`recipient_missing`, `re
   goes back past a trade the indexer has recorded. Where those reserves moved since the indexer recorded them,
   `launch` and `stats` are priced from them, with the market cap and progress: a trade the indexer hasn't read yet
   already moves the page, and the user's own the moment it settles.
+- **No pipelining:** the API's pool (`_shared/db.ts`) gives each query a connection of its own. postgres.js would
+  write a query behind one without parameters on a busy connection, and the hosted transaction pooler never answers
+  a query written so: any route's read could hang until the gateway's 150 s limit.
 - **Viewer routes** (§6.0): the board and the detail answer without a session. In the public view, `you` is
   `{balance, isCreator, costBasisQuote: null, pnlQuote: null}` for `?address=` (indexed balance), or `null` without
   it. `GET /v1/economics` is public.
