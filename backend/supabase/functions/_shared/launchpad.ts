@@ -1,7 +1,9 @@
 // Launchpad (docs/DESIGN-stellar-parity.md §6.6, §6.9, §6.13): the board, a launch's page, trade quotes, the create,
 // buy, sell, graduate and claim plans, My Launchpad, and launch tokens' rows in the markets and the asset search.
 // - Lists come from the indexer's tables (lite-indexer/handlers/launchpad.ts, jobs/watch.ts): no RPC call per row. A
-//   launch's page adds its curve and creator fees read live (the curve kept 30 s), and the owner's live balance.
+//   launch's page adds its curve (once graduated, its pool too) and creator fees read live (kept 30 s in the public
+//   view), and the owner's live balance: its price is the curve's or the pool's now, a trade the indexer hasn't read
+//   yet included.
 // - A price in the quote asset is an exact decimal string: on the curve, its last trade's quote reserve / token reserve
 //   (the opening reserves before any trade); after graduation the pool's, from its latest sync. USD figures are those
 //   times the quote's reference price (refprices.ts): a price to 6 significant digits, an amount to the cent.
@@ -476,9 +478,52 @@ async function liveCurve(token: string, now: number = Date.now(), maxAgeMs: numb
   }
 }
 
-/** Drops the isolate's curves and launch market rows (tests). */
+const pools = new Map<string, { at: number; reserves: PoolReserves }>();
+
+/** A Soroswap pool's reserves: the launch token's and the quote's, in base units. */
+export interface PoolReserves {
+  token: bigint;
+  quote: bigint;
+}
+
+/** A graduated launch's Soroswap pair's get_reserves, read live (`token0IsLaunch`: the pair's token_0 is the launch
+ *  token) and kept as liveCurve keeps a curve; null when they can't be read. */
+async function livePool(pair: string, token0IsLaunch: boolean, now: number, maxAgeMs: number): Promise<PoolReserves | null> {
+  const hit = pools.get(pair);
+  if (hit && now - hit.at < maxAgeMs && now >= hit.at) return hit.reserves;
+  try {
+    const [r0, r1] = (await view(pair, "get_reserves")) as unknown[];
+    const reserves = token0IsLaunch ? { token: big(r0), quote: big(r1) } : { token: big(r1), quote: big(r0) };
+    if (pools.size > 1_000) pools.clear();
+    pools.set(pair, { at: now, reserves });
+    return reserves;
+  } catch {
+    return null;
+  }
+}
+
+/** A launch's row with what its curve or its pool holds now, read live, where that moved since the indexer recorded it
+ *  (a trade it hasn't read yet): the price after that trade, and the market cap and progress with it, as the indexer
+ *  will record them. On the curve, and while it waits to graduate, the curve's reserves; once graduated, its Soroswap
+ *  pool's. A rescued launch, a read that failed and reserves the index already holds leave the row as it is. */
+export function withLiveReserves(r: Row, curve: Row | null, pool: PoolReserves | null): Row {
+  if (r.graduated === true) {
+    if (!pool || pool.token <= 0n || (pool.token === big(r.pool_token) && pool.quote === big(r.pool_quote))) return r;
+    const price = ratio(pool.quote, pool.token);
+    return { ...r, pool_token: pool.token.toString(), pool_quote: pool.quote.toString(), last_price: price };
+  }
+  // A curve that graduated or was rescued since: its new phase is the indexer's to record (the state route says it).
+  if (!curve || curve.graduated === true || phaseOf(r) === "rescued" || Number(curve.phase ?? 0) === 3) return r;
+  const [quote, tokens] = [big(curve.quote_reserve), big(curve.token_reserve)];
+  if (tokens <= 0n || (quote === big(r.quote_reserve) && tokens === big(r.token_reserve))) return r;
+  const realQuote = big(curve.real_quote).toString();
+  return { ...r, quote_reserve: quote.toString(), token_reserve: tokens.toString(), real_quote: realQuote, last_price: ratio(quote, tokens) };
+}
+
+/** Drops the isolate's curves, pools and launch market rows (tests). */
 export function forgetLaunchReads(): void {
   curves.clear();
+  pools.clear();
   marketCache = null;
 }
 
@@ -609,20 +654,27 @@ export interface LaunchViewer {
   scope: View;
 }
 
-/** `you` (§6.9): the owner's live balance, cost basis and P&L; in the public view the indexed balance alone. */
-async function youOf(r: Row, viewer: LaunchViewer): Promise<LaunchDetail["you"]> {
+/** `you` (§6.9): the owner's live balance, cost basis and P&L at `price` (the page's), in the public view the indexed
+ *  balance alone. */
+async function youOf(r: Row, viewer: LaunchViewer, price: Promise<string>): Promise<LaunchDetail["you"]> {
   if (viewer.address === null) return null;
   const token = String(r.token);
   const isCreator = r.creator === viewer.address;
   if (viewer.scope === "public") {
     return { balance: (await indexedBalance(token, viewer.address)).toString(), costBasisQuote: null, pnlQuote: null, isCreator };
   }
-  const [balance, fills] = await Promise.all([liveBalance(token, viewer.address), fillsOf(viewer.address, [token])]);
-  const position = positionOf(fills.get(token) ?? [], balance, scaled(priceOf(r)));
+  const [balance, fills, priceNow] = await Promise.all([liveBalance(token, viewer.address), fillsOf(viewer.address, [token]), price]);
+  const position = positionOf(fills.get(token) ?? [], balance, scaled(priceNow));
   return { balance: balance.toString(), costBasisQuote: position?.costBasis.toString() ?? null, pnlQuote: position?.pnl.toString() ?? null, isCreator };
 }
 
-/** GET /v1/launches/:token (§6.9), for a launch of either generation: its curve is read from its own launchpad. */
+/** GET /v1/launches/:token (§6.9), for a launch of either generation: its curve is read from its own launchpad, and
+ *  the price, market cap and progress are what the curve (once graduated, the pool) holds now (withLiveReserves).
+ *
+ *  The quotes' reference prices are read first, on their own: theirs is a query without parameters, and when every
+ *  connection of the pool is busy, postgres.js writes the next query on the connection running one of those, behind it
+ *  (pipelining). The hosted transaction pooler never answers a query written that way, so the page's read hung until
+ *  the gateway's 150 s limit whenever four of its reads ran together (with a candle interval or a viewer). */
 export async function launchDetail(token: string, viewer: LaunchViewer, candles?: string, now: number = Date.now()): Promise<LaunchDetail> {
   if (!isContractId(token)) throw notFound("Launch");
   const net = env.network;
@@ -630,15 +682,24 @@ export async function launchDetail(token: string, viewer: LaunchViewer, candles?
   if (rows.length === 0) throw notFound("Launch");
   const r = rows[0];
   const interval = candles ? CANDLES[candles] : undefined;
-  const [p, curve, trades, candleRows, points, you] = await Promise.all([
-    priceContext(rows, net, now),
-    liveCurve(token, now, viewer.scope === "owner" ? 0 : CURVE_TTL_MS, generationOf(r)),
+  const refs = await referencePrices(now, net);
+  // The owner may have just traded: their page reads the curve and the pool fresh.
+  const maxAge = viewer.scope === "owner" ? 0 : CURVE_TTL_MS;
+  const curveRead = liveCurve(token, now, maxAge, generationOf(r));
+  const poolRead = r.graduated === true && known(r.pair) && known(r.pair_token0_is_launch)
+    ? livePool(String(r.pair), r.pair_token0_is_launch === true, now, maxAge)
+    : Promise.resolve(null);
+  const liveRow = Promise.all([curveRead, poolRead]).then(([c, pool]) => withLiveReserves(r, c, pool));
+  const [p, curve, live, trades, candleRows, points, you] = await Promise.all([
+    priceContext(rows, net, now, refs),
+    curveRead,
+    liveRow,
     recentTrades(token),
     interval ? sql()`select bucket, open, high, low, close, volume from lite.token_candles(${token}, ${interval}::interval, 300)` : Promise.resolve([] as Row[]),
     pricePoints(r, now),
-    youOf(r, viewer),
+    youOf(r, viewer, liveRow.then(priceOf)),
   ]);
-  const launch = launchRowOf(r, p);
+  const launch = launchRowOf(live, p);
   const quote = assetById(net, launch.quote);
   const usd = quoteUsd(quote, p);
   return {
