@@ -1,9 +1,11 @@
 // The Stellar wallet sheets (docs/DESIGN-stellar-parity.md §8.8; decisions 6 and 7): Deposit offers Friendbot's one claim
-// on testnet only and Enable USDC, never cash; Send takes a G… or C… address (never an M… or a secret key, pasted without
-// hidden characters), checks the recipient (a missing account takes XLM only, 1 XLM at least; an account without the
-// trustline is blocked; a contract needs its acknowledgement and must exist), the memo and the amount, and ranks the
-// assets as Monad's list does; Transfer's frozen, over-supplied and not-free problems and its shortfall; and the sources
-// hold no seam, no legacy screen, no lock and no cash.
+// on testnet only, to an account that exists (as Home's add-funds card does), and Enable USDC, never cash or a bridge; Send
+// takes a G… or C… address (never an M… or a secret key, pasted without hidden characters), checks the recipient (a
+// missing account takes XLM only, 1 XLM at least; an account without the trustline is blocked; a contract needs its
+// acknowledgement and must exist), the memo and the amount (VoiceOver hears Available first), and ranks the assets as
+// Monad's list does; Transfer's frozen, over-supplied and not-free problems, its shortfall and Blend's test USDC; each
+// send, transfer and claim goes through the route that logs it once; and the sources hold no seam, no legacy screen, no
+// lock, no cash and no bridge.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -22,6 +24,8 @@ final class StellarWalletTests: XCTestCase {
     private let other = StrKey.encode(.accountID, Array(repeating: 5, count: 32))
     private let lookAlike = StrKey.encode(.contract, Array(repeating: 6, count: 32))
     private let unpriced = StrKey.encode(.contract, Array(repeating: 8, count: 32))
+    /// Blend's test USDC (BUSDC), which its testnet pool lends.
+    private let blendUSDC = StrKey.encode(.contract, Array(repeating: 4, count: 32))
 
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -96,10 +100,23 @@ final class StellarWalletTests: XCTestCase {
             """)
     }
 
-    private func market(status: String = "active", supplied: Double = 1_000, utilization: Double = 0.6) throws -> EarnMarket {
+    private func market(status: String = "active", supplied: Double = 1_000, utilization: Double = 0.6, asset: String? = nil,
+                        code: String = "USDC") throws -> EarnMarket {
         try decode(EarnMarket.self, """
-            {"pool": "\(pool)", "poolName": "TestnetV2", "asset": "\(usdcContract)", "code": "USDC", "decimals": 7, "supplyApy": 0.031,
+            {"pool": "\(pool)", "poolName": "TestnetV2", "asset": "\(asset ?? usdcContract)", "code": "\(code)", "decimals": 7, "supplyApy": 0.031,
              "borrowApy": 0.05, "utilization": \(utilization), "totalSupplied": \(supplied), "note": null, "poolStatus": "\(status)"}
+            """)
+    }
+
+    /// Testnet's registry: XLM, Circle's USDC and Blend's test USDC, which DyorHQ doesn't list; `saysListed` false: a
+    /// registry that doesn't say which it lists.
+    private func registry(saysListed: Bool = true) throws -> [AssetInfo] {
+        func listed(_ value: Bool) -> String { saysListed ? #", "listed": \#(value)"# : "" }
+        return try decode([AssetInfo].self, """
+            [{"id": "XLM", "code": "XLM", "name": "Stellar Lumens", "decimals": 7, "contract": "\(xlmContract)", "classic": "native", "note": null\(listed(true))},
+             {"id": "USDC", "code": "USDC", "name": "USD Coin", "decimals": 7, "contract": "\(usdcContract)", "classic": "USDC:\(issuer)", "note": null\(listed(true))},
+             {"id": "BUSDC", "code": "USDC", "name": "Blend test USDC", "decimals": 7, "contract": "\(blendUSDC)", "classic": "USDC:\(other)",
+              "note": null\(listed(false))}]
             """)
     }
 
@@ -119,12 +136,29 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertNil(StellarDeposit.friendbot(isTestnet: false, account: try account(), config: config), "testnet only")
         XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: try account(faucet: nil), config: config), "a network with no faucet")
         XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: nil, config: config), "nothing before the account is read")
+        XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: try account(exists: false), config: config),
+                     "an account that isn't open yet: the setup's account step is its claim, and the faucet refuses it")
         // Only while the server says the claim is open, as Home's add-funds card: the public view can't say.
         let unknown = #"{"amount": "10000", "claimed": null}"#
         XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: try account(faucet: unknown, view: "public"), config: config))
         XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: try account(faucet: unknown, view: "owner"), config: config))
         XCTAssertEqual(StellarDeposit.friendbot(isTestnet: true, account: try account(faucet: #"{"amount": "", "claimed": false}"#), config: config),
                        "10000", "the config's amount when the account's is missing")
+    }
+
+    /// An address whose account isn't open yet reads `faucet.claimed` false (nothing claimed), but its claim is the setup's
+    /// account step (decision 7) and POST /v1/account/faucet refuses it (409 account_inactive): neither Deposit nor Home's
+    /// add-funds card offers Friendbot to it.
+    func testAnAccountNotOpenYetIsOfferedFriendbotNeitherInDepositNorOnHome() throws {
+        let missing = try account(exists: false)
+        XCTAssertEqual(missing.firstFunding?.faucet?.claimed, false, "what the server answers an address with no account")
+        XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: missing, config: try config()))
+        func card(_ account: AccountView) throws -> String? {
+            try XCTUnwrap(StellarFunding.reading(account, prices: [:], isTestnet: true, traded: nil)).friendbot
+        }
+        XCTAssertNil(try card(missing), "Home's add-funds card")
+        XCTAssertEqual(try card(try account()), "10000", "an account that exists and never claimed")
+        XCTAssertNil(StellarFunding.offer(try XCTUnwrap(StellarFunding.reading(missing, prices: [:], isTestnet: true, traded: nil))).friendbot)
     }
 
     func testEnableUSDCShowsUntilTheAccountEnablesIt() throws {
@@ -219,6 +253,30 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertEqual(form.stepKind, "payment")
     }
 
+    /// The XLM footer shows "Available: %@ XLM · %@ locked", and the amount check holds the amount to Available: VoiceOver
+    /// hears that figure first too, in every language, then the part the minimum balance locks.
+    func testVoiceOverHearsTheAvailableXLMFirstThenWhatIsLocked() throws {
+        let send = try XCTUnwrap(try walletSources().first { $0.name == "StellarSendSheet.swift" }).text
+        XCTAssertTrue(send.contains(#".accessibilityLabel(Text("Available: \(spendable) XLM. \(locked) XLM is locked as Stellar's minimum balance.""#))
+        let strings = try walletTable()
+        XCTAssertNil(strings["Balance %@ XLM, of which %@ XLM is locked as Stellar's minimum balance"], "the label that left Available out")
+        let shown = try XCTUnwrap(strings["Available: %@ XLM · %@ locked"] as? [String: Any])
+        let spoken = try XCTUnwrap(strings["Available: %@ XLM. %@ XLM is locked as Stellar's minimum balance."] as? [String: Any])
+        func values(_ entry: [String: Any]) throws -> [String: String] {
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: [String: [String: String]]])
+            return localizations.compactMapValues { $0["stringUnit"]?["value"] }
+        }
+        let visible = try values(shown)
+        let heard = try values(spoken)
+        XCTAssertEqual(Set(heard.keys), ["en", "es", "fr", "ko", "zh-Hans"])
+        for (language, label) in heard {
+            let footer = try XCTUnwrap(visible[language], language)
+            let available = try XCTUnwrap(footer.range(of: "%1$@ XLM"), language)
+            XCTAssertTrue(label.hasPrefix(footer[..<available.upperBound]), "\(language): \(label) starts as \(footer) does")
+            XCTAssertTrue(label.contains("%2$@ XLM"), "\(language): then what is locked")
+        }
+    }
+
     // MARK: - Send: the memo
 
     func testAMemoIsTypedAsItIsBound() throws {
@@ -301,6 +359,25 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertNil(StellarTransferCheck.problem(.toEarn, amount: 100_000_000, market: market, wallet: 100_000_000, supplied: 0))
     }
 
+    func testBlendsTestUSDCIsNamedAndSwappedForOnlyWhereARouteWasFound() throws {
+        let assets = try registry()
+        let test = try market(asset: blendUSDC)
+        XCTAssertEqual(StellarTransferCheck.twin(of: test, in: assets)?.id, "USDC", "the USDC in the wallet, which it isn't")
+        XCTAssertNil(StellarTransferCheck.twin(of: try market(), in: assets), "Circle's USDC is listed")
+        XCTAssertNil(StellarTransferCheck.twin(of: try market(asset: xlmContract, code: "XLM"), in: assets))
+        XCTAssertNil(StellarTransferCheck.twin(of: test, in: try registry(saysListed: false)), "a registry that doesn't say")
+        XCTAssertNil(StellarTransferCheck.twin(of: try market(asset: unpriced), in: assets), "an asset the registry doesn't name")
+        XCTAssertEqual(StellarTransferCheck.problem(.toEarn, amount: 150_000_000, market: test, wallet: 100_000_000, supplied: 0,
+                                                    name: "Blend test USDC"),
+                       .moreThanWallet(units: 100_000_000, code: "Blend test USDC", decimals: 7), "said by its name, not as the wallet's USDC")
+
+        let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
+        XCTAssertTrue(transfer.contains("store.swapQuote(sell: usdc.id, buy: swapID(of: market),"), "the route is asked from the wallet's USDC")
+        XCTAssertTrue(transfer.contains("usdc == nil || routes[market.id] == true"), "the swap for a test asset waits for a route")
+        XCTAssertTrue(transfer.contains("actions.openSwap(sell: usdc?.id, buy: buy)"))
+        XCTAssertTrue(transfer.contains("StellarTokenBadge(.testAsset)"))
+    }
+
     // MARK: - Sources
 
     /// The wallet sheets' sources (ios/DyorHQ/Lite/Wallet), read from this checkout.
@@ -330,6 +407,38 @@ final class StellarWalletTests: XCTestCase {
         }
     }
 
+    /// Stellar has no Bridge for now (owner, 2026-10-16; WP-48): no wallet sheet opens one or names it, Deposit included,
+    /// and the wallet table keeps no bridge words.
+    func testNoWalletSheetOpensABridge() throws {
+        for (name, text) in try walletSources() {
+            for gone in ["StellarBridgeView", "showBridge", "Bridge from Monad", "point.3.connected.trianglepath.dotted", "bridgeTo", ".bridge"] {
+                XCTAssertFalse(text.contains(gone), "\(name): \(gone)")
+            }
+        }
+        for key in try walletTable().keys {
+            XCTAssertNil(key.range(of: "bridge", options: .caseInsensitive), key)
+            XCTAssertNil(key.range(of: "from your Monad account"), key)
+        }
+    }
+
+    /// What the server logs as the account's activity, one row with its transaction's hash each (`lite.tx_log`, served by
+    /// /v1/activity): a send and a transfer are plans the review sheet runs once (`LiteStore.run`, one submitted step each),
+    /// and Friendbot's claim is the one POST /v1/account/faucet, made only from its row, which waits while it runs.
+    func testSendsTransfersAndTheFriendbotClaimGoThroughTheRoutesThatLogThem() throws {
+        let sources = Dictionary(uniqueKeysWithValues: try walletSources().map { ($0.name, $0.text) })
+        let send = try XCTUnwrap(sources["StellarSendSheet.swift"])
+        let transfer = try XCTUnwrap(sources["StellarTransferSheet.swift"])
+        let deposit = try XCTUnwrap(sources["StellarReceiveSheet.swift"])
+        func count(_ text: String, _ needle: String) -> Int { text.components(separatedBy: needle).count - 1 }
+        XCTAssertEqual(count(send, "store.sendPlan("), 1)
+        XCTAssertEqual(count(send, "StellarConfirmationSheet("), 1)
+        XCTAssertEqual(count(transfer, "store.earnPlan(deposit: deposit, market: market, amount: amount)"), 1)
+        XCTAssertEqual(count(transfer, "StellarConfirmationSheet("), 1)
+        for text in [send, transfer, deposit] { XCTAssertFalse(text.contains("store.run("), "the review sheet runs the plan, once") }
+        XCTAssertEqual(count(deposit, "store.faucet()"), 1)
+        XCTAssertTrue(deposit.contains(".disabled(claiming)"), "one claim at a time")
+    }
+
     func testTheSendReviewBindsTheAddressAndMemoTyped() throws {
         let send = try XCTUnwrap(try walletSources().first { $0.name == "StellarSendSheet.swift" }).text
         XCTAssertTrue(send.contains("store.sendPlan(asset: review.asset.sendID, to: review.to.checksummed, amount: review.amount,"))
@@ -337,13 +446,18 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertTrue(send.contains("StellarConfirmationSheet("), "the review is Stellar's review sheet, which shows the whole address bound")
     }
 
-    func testTheWalletTableNeverSaysLiteOrPro() throws {
+    /// The wallet sheets' string table (ios/Internal/Resources/StellarWallet.xcstrings), by key.
+    private func walletTable() throws -> [String: Any] {
         var url = URL(fileURLWithPath: #filePath)
         url.deleteLastPathComponent()
         url.deleteLastPathComponent()
         url.appendPathComponent("Resources/StellarWallet.xcstrings")
         let catalog = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        return try XCTUnwrap(catalog["strings"] as? [String: Any])
+    }
+
+    func testTheWalletTableNeverSaysLiteOrPro() throws {
+        let strings = try walletTable()
         XCTAssertFalse(strings.isEmpty)
         let words = try NSRegularExpression(pattern: #"\b(Lite|Pro)\b"#)
         for key in strings.keys {

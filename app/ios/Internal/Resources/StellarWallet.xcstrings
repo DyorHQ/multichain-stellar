@@ -60,7 +60,7 @@
       }
     },
     "%@ · %@ APY" : {
-      "comment" : "[tight] Transfer on Stellar, the list of Earn's markets: an asset's code (XLM), then the yearly rate supplying it earns (3.10%). APY: annual percentage yield",
+      "comment" : "[tight] Transfer on Stellar, the list of Earn's markets: an asset's code (XLM) or Blend's test USDC by name, then the yearly rate supplying it earns (3.10%). APY: annual percentage yield",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -216,66 +216,66 @@
         }
       }
     },
-    "Balance %@ XLM, of which %@ XLM is locked as Stellar's minimum balance" : {
-      "comment" : "VoiceOver, Send on Stellar, under the amount of XLM: the balance, and the part Stellar's minimum balance keeps. The values are amounts of XLM; XLM and Stellar are never translated",
+    "Available: %@ XLM. %@ XLM is locked as Stellar's minimum balance." : {
+      "comment" : "VoiceOver, Send on Stellar, under the amount of XLM: what the account can send, then the part of its balance Stellar's minimum balance keeps. The values are amounts of XLM; XLM and Stellar are never translated",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Balance %1$@ XLM, of which %2$@ XLM is locked as Stellar's minimum balance"
+            "value" : "Available: %1$@ XLM. %2$@ XLM is locked as Stellar's minimum balance."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saldo %1$@ XLM, de los que %2$@ XLM están bloqueados como saldo mínimo de Stellar"
+            "value" : "Disponible: %1$@ XLM. %2$@ XLM están bloqueados como saldo mínimo de Stellar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solde %1$@ XLM, dont %2$@ XLM bloqués comme solde minimum de Stellar"
+            "value" : "Disponible : %1$@ XLM. %2$@ XLM sont bloqués comme solde minimum de Stellar."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "잔액 %1$@ XLM, 이 중 %2$@ XLM은 Stellar 최소 잔액으로 잠겨 있어요"
+            "value" : "사용 가능: %1$@ XLM. %2$@ XLM은 Stellar 최소 잔액으로 잠겨 있어요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "余额 %1$@ XLM，其中 %2$@ XLM 作为 Stellar 最低余额被锁定"
+            "value" : "可用：%1$@ XLM。%2$@ XLM 作为 Stellar 最低余额被锁定。"
           }
         }
       }
     },
-    "Bridge from Monad" : {
-      "comment" : "Deposit on Stellar: a row that opens the bridge, to move USDC from the user's Monad account to this Stellar account. Monad is never translated",
+    "Blend test %@" : {
+      "comment" : "Transfer on Stellar: Blend's own test token, which only its testnet lending pool uses and which shares the code of Circle's USDC. %@ is that code (USDC). Blend and USDC are never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puente desde Monad"
+            "value" : "%@ de prueba de Blend"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridge depuis Monad"
+            "value" : "%@ de test Blend"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monad에서 브리지하기"
+            "value" : "Blend 테스트 %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从 Monad 跨链转入"
+            "value" : "Blend 测试 %@"
           }
         }
       }
@@ -600,7 +600,7 @@
       }
     },
     "In wallet: %@ %@" : {
-      "comment" : "Transfer on Stellar, Spot → Earn: what the wallet can move of the asset. The values are an amount, then the asset's code (XLM), never translated",
+      "comment" : "Transfer on Stellar, Spot → Earn: what the wallet can move of the asset. The values are an amount, then the asset's code (XLM, never translated) or Blend's test USDC by name",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -721,35 +721,6 @@
         }
       }
     },
-    "Move USDC from your Monad account" : {
-      "comment" : "Deposit on Stellar, under Bridge from Monad: what the bridge does. USDC and Monad are never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mueve USDC desde tu cuenta de Monad"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transférez des USDC depuis votre compte Monad"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Monad 계정에서 USDC 옮기기"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从你的 Monad 账户转入 USDC"
-          }
-        }
-      }
-    },
     "No contract exists at this address, so nothing sent there could come back." : {
       "comment" : "Send on Stellar, under the To field: the C… address the user entered has no contract deployed",
       "localizations" : {
@@ -775,6 +746,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此地址上没有合约，发送到这里的任何资产都无法取回。"
+          }
+        }
+      }
+    },
+    "On testnet, Blend's pool uses its own test %@, not the %@ in your wallet." : {
+      "comment" : "Transfer on Stellar's test network, under Blend's test USDC market: Blend's testnet pool lends a test token of its own that shares the code of the USDC the wallet holds (Circle's). Both values are that code (USDC). Blend and USDC are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "On testnet, Blend's pool uses its own test %1$@, not the %2$@ in your wallet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En la testnet, el pool de Blend usa su propio %1$@ de prueba, no el %2$@ de tu billetera."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur le testnet, le pool de Blend utilise ses propres %1$@ de test, pas les %2$@ de votre portefeuille."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트넷에서 Blend 풀은 지갑의 %2$@ 대신 자체 테스트 %1$@ 토큰을 사용해요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在测试网上，Blend 的资金池使用它自己的测试 %1$@，而不是你钱包中的 %2$@。"
           }
         }
       }
@@ -1041,7 +1047,7 @@
       }
     },
     "Supplied: %@ %@" : {
-      "comment" : "Transfer on Stellar, Earn → Spot: what the user supplied to the market. The values are an amount, then the asset's code (XLM), never translated",
+      "comment" : "Transfer on Stellar, Earn → Spot: what the user supplied to the market. The values are an amount, then the asset's code (XLM, never translated) or Blend's test USDC by name",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1134,7 +1140,7 @@
       }
     },
     "Swap for %@" : {
-      "comment" : "Transfer on Stellar, Spot → Earn, when the wallet holds less of the asset than the amount: opens Swap to buy it. %@ is the asset's code (USDC), never translated",
+      "comment" : "Transfer on Stellar, Spot → Earn, when the wallet holds less of the asset than the amount: opens Swap to buy it. %@ is the asset's code (USDC, never translated) or Blend's test USDC by name",
       "localizations" : {
         "es" : {
           "stringUnit" : {

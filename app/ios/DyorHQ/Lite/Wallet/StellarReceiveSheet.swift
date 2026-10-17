@@ -10,11 +10,12 @@ import SwiftUI
 /// (decision 6), and nothing offers cash (decision 7).
 enum StellarDeposit {
     /// Friendbot's grant in XLM ("10000") while Deposit offers "Fund with Friendbot": on testnet only, once per address,
-    /// ever, while the server says the claim is open (`firstFunding.faucet.claimed` false), as Home's add-funds card
-    /// offers it. Nil once claimed, while the server can't say (`claimed` nil: the public view), off testnet, and before
-    /// the account is read.
+    /// ever, for an account that exists, while the server says the claim is open (`firstFunding.faucet.claimed` false).
+    /// Nil once claimed, while the server can't say (`claimed` nil: the public view), off testnet, before the account is
+    /// read, and while the account isn't open yet: the setup's account step is a new account's claim (decision 7), and
+    /// the faucet refuses an account that doesn't exist.
     static func friendbot(isTestnet: Bool, account: AccountView?, config: LiteConfig?) -> String? {
-        guard isTestnet, let faucet = account?.firstFunding?.faucet, faucet.claimed == false else { return nil }
+        guard isTestnet, let account, account.exists, let faucet = account.firstFunding?.faucet, faucet.claimed == false else { return nil }
         let amount = faucet.amount.isEmpty ? config?.faucet?.amount : faucet.amount
         return amount.flatMap { $0.isEmpty ? nil : $0 }
     }
@@ -38,15 +39,14 @@ enum StellarDeposit {
 }
 
 /// Deposit, as Monad's Receive: the account's Stellar address as a QR code on a white plate and in full, Copy and Share,
-/// then Bridge from Monad, "Fund with Friendbot" on testnet while the address may still claim it, and "Enable USDC to
-/// receive it" while USDC isn't enabled. Every row is always enabled (decision 6): the faucet needs a session, which a
-/// seed account always has (silent renewal) and a passkey account gets with one passkey sign-in when it taps the row
-/// (`LiteStore.faucet`). No row offers cash (decision 7).
+/// then "Fund with Friendbot" on testnet while the address may still claim it, and "Enable USDC to receive it" while USDC
+/// isn't enabled. Every row is always enabled (decision 6): the faucet needs a session, which a seed account always has
+/// (silent renewal) and a passkey account gets with one passkey sign-in when it taps the row (`LiteStore.faucet`). No row
+/// offers cash (decision 7), and none a bridge: Stellar has none for now.
 struct StellarReceiveSheet: View {
     @Environment(\.stellarSession) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
-    @State private var showBridge = false
     /// The asset whose Enable review is open.
     @State private var enabling: BalanceRow?
     @State private var claiming = false
@@ -79,7 +79,6 @@ struct StellarReceiveSheet: View {
             .sensoryFeedback(.success, trigger: copied)
             // The rows follow the account as the server holds it now: Friendbot's claim, USDC enabled.
             .task { await store?.refreshAccount() }
-            .sheet(isPresented: $showBridge) { StellarBridgeView(direction: .toStellar) }
             .sheet(item: $enabling) { asset in enableReview(asset) }
         }
         .presentationDetents([.large])
@@ -124,22 +123,26 @@ struct StellarReceiveSheet: View {
 
     // MARK: The rows
 
-    /// Bridge from Monad, Friendbot's one claim (testnet) and Enable USDC, on one card. None is ever disabled.
+    /// Friendbot's one claim (testnet) and Enable USDC, on one card while either applies (Monad's Receive has no card).
+    /// Neither is ever disabled.
     @ViewBuilder private func rows(_ store: LiteStore) -> some View {
         let friendbot = StellarDeposit.friendbot(isTestnet: session?.isTestnet ?? false, account: store.account, config: store.config)
         let enable = StellarDeposit.toEnable(store.account)
+        let funding = friendbot != nil || claimed != nil
+        if funding || enable != nil {
+            card(store, friendbot: friendbot, enable: enable, funding: funding)
+        }
+        if let failure {
+            InlineError(message: failure)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+        }
+    }
+
+    /// The card's rows: Friendbot's claim (or what it added), then Enable USDC, a divider between them.
+    private func card(_ store: LiteStore, friendbot: String?, enable: BalanceRow?, funding: Bool) -> some View {
         VStack(spacing: 0) {
-            Button {
-                Haptics.tap()
-                showBridge = true
-            } label: {
-                StellarDepositRow(symbol: "point.3.connected.trianglepath.dotted",
-                                  title: Text("Bridge from Monad", tableName: "StellarWallet", comment: "Deposit on Stellar: a row that opens the bridge, to move USDC from the user's Monad account to this Stellar account. Monad is never translated"),
-                                  detail: Text("Move USDC from your Monad account", tableName: "StellarWallet", comment: "Deposit on Stellar, under Bridge from Monad: what the bridge does. USDC and Monad are never translated"))
-            }
-            .buttonStyle(.plain)
             if let amount = friendbot {
-                Divider().padding(.leading, 56)
                 Button {
                     Haptics.tap()
                     Task { await claim(store, amount: amount) }
@@ -152,14 +155,13 @@ struct StellarReceiveSheet: View {
                 .buttonStyle(.plain)
                 .disabled(claiming)
             } else if let claimed {
-                Divider().padding(.leading, 56)
                 StellarDepositRow(symbol: "checkmark.circle.fill",
                                   title: Text("\(StellarFunding.grant(claimed)) test XLM added", tableName: "StellarWallet", comment: "Deposit on Stellar's test network, once Friendbot's free test XLM reached the account. %@ is an amount of XLM. XLM is never translated"),
                                   tint: .positive, showsChevron: false)
                     .accessibilityElement(children: .combine)
             }
             if let enable {
-                Divider().padding(.leading, 56)
+                if funding { Divider().padding(.leading, 56) }
                 Button {
                     Haptics.tap()
                     enabling = enable
@@ -173,11 +175,6 @@ struct StellarReceiveSheet: View {
         }
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal)
-        if let failure {
-            InlineError(message: failure)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
-        }
     }
 
     /// Friendbot's one claim. A seed account signs in silently if it must; a passkey account without a session gets its

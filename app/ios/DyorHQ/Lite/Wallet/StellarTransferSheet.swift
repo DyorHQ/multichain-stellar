@@ -24,7 +24,8 @@ enum StellarTransferDirection {
 enum StellarTransferProblem: Equatable {
     /// The pool is frozen: Blend takes no deposits in it.
     case frozen
-    /// More than the wallet can move: its balance, or for XLM what its minimum balance leaves.
+    /// More than the wallet can move: its balance, or for XLM what its minimum balance leaves. `code`: the asset as the
+    /// sheet names it (its code, or Blend's test USDC by name).
     case moreThanWallet(units: Int64, code: String, decimals: Int)
     case moreThanSupplied
     /// More than the pool has free (supplied less borrowed) right now.
@@ -58,14 +59,15 @@ enum StellarTransferCheck {
     }
 
     /// The problem with moving `amount` (base units) of `market`'s asset `direction`, from `wallet` (what Spot can move) or
-    /// `supplied` (what the user supplied); nil when it can go. A frozen pool says so before any amount is typed.
+    /// `supplied` (what the user supplied); nil when it can go. A frozen pool says so before any amount is typed. `name`:
+    /// the asset as the sheet names it, the market's code when nil.
     static func problem(_ direction: StellarTransferDirection, amount: Int64, market: EarnMarket, wallet: Int64,
-                        supplied: Int64) -> StellarTransferProblem? {
+                        supplied: Int64, name: String? = nil) -> StellarTransferProblem? {
         switch direction {
         case .toEarn:
             if isFrozen(market) { return .frozen }
             guard amount > 0 else { return nil }
-            return amount > wallet ? .moreThanWallet(units: wallet, code: market.code, decimals: market.decimals) : nil
+            return amount > wallet ? .moreThanWallet(units: wallet, code: name ?? market.code, decimals: market.decimals) : nil
         case .toSpot:
             guard amount > 0 else { return nil }
             if amount > supplied { return .moreThanSupplied }
@@ -84,12 +86,22 @@ enum StellarTransferCheck {
     static func maximum(_ direction: StellarTransferDirection, market: EarnMarket, wallet: Int64, supplied: Int64) -> Int64 {
         direction == .toEarn ? wallet : min(supplied, free(market))
     }
+
+    /// The asset DyorHQ lists under the code of a market's own test asset: Circle's USDC beside the USDC Blend's testnet
+    /// pool lends (BUSDC, which DyorHQ doesn't list, the server's "testAsset"). Nil for a market whose asset DyorHQ lists,
+    /// or one the registry (`assets`) doesn't name.
+    static func twin(of market: EarnMarket, in assets: [AssetInfo]) -> AssetInfo? {
+        guard let own = assets.first(where: { $0.contract == market.asset }), own.listed != true else { return nil }
+        return assets.first { $0.listed == true && $0.code == own.code && $0.id != own.id }
+    }
 }
 
 /// Moves an asset between Spot (the wallet) and Earn (Blend's lending markets), as Monad's Transfer moves AUSD between Spot
 /// and Perps: Spot → Earn supplies it to the market, Earn → Spot withdraws it back. The market is picked from Earn's
 /// (its logo, code and supply APY). A frozen pool takes no deposits; a withdrawal is held to what was supplied and to what
-/// the pool has free. A deposit short of the asset offers "Swap for %@" (Swap, on the Earn tab).
+/// the pool has free. A deposit short of the asset offers "Swap for %@" (Swap, on the Earn tab). Blend's testnet pool
+/// lends its own test USDC: its market is "Blend test USDC", says it isn't the USDC in the wallet, and offers the swap
+/// for it only once a quote from the wallet's USDC found a route (§8.6.3).
 struct StellarTransferSheet: View {
     @Environment(\.stellarSession) private var session
     @Environment(\.stellarActions) private var actions
@@ -102,6 +114,8 @@ struct StellarTransferSheet: View {
     /// A read that failed: nothing is planned on figures that couldn't be read.
     @State private var loadError: String?
     @State private var showConfirm = false
+    /// Whether a swap from the wallet's USDC reaches a test asset's market, by the market's id, once a quote said so.
+    @State private var routes: [String: Bool] = [:]
 
     init(direction: StellarTransferDirection, market: String?) {
         _direction = State(initialValue: direction)
@@ -134,6 +148,19 @@ struct StellarTransferSheet: View {
             ?? market.asset
     }
 
+    /// The listed asset the market's test asset shares its code with (Circle's USDC, for Blend's test USDC); nil for a
+    /// market whose asset DyorHQ lists.
+    private func twin(of market: EarnMarket) -> AssetInfo? {
+        StellarTransferCheck.twin(of: market, in: store?.config?.assets ?? [])
+    }
+
+    /// The market's asset as the sheet names it: its code, or "Blend test USDC" for Blend's own test USDC, which shares
+    /// the code of the USDC in the wallet.
+    private func name(of market: EarnMarket) -> String {
+        guard twin(of: market) != nil else { return market.code }
+        return liteTr(LocalizedStringResource("Blend test \(market.code)", table: "StellarWallet", comment: "Transfer on Stellar: Blend's own test token, which only its testnet lending pool uses and which shares the code of Circle's USDC. %@ is that code (USDC). Blend and USDC are never translated"))
+    }
+
     /// What Spot can move of the market's asset: for XLM what its minimum balance leaves, else the balance.
     private var wallet: Int64 {
         guard let market, let store else { return 0 }
@@ -153,7 +180,15 @@ struct StellarTransferSheet: View {
 
     private var problem: StellarTransferProblem? {
         guard loaded, let market else { return nil }
-        return StellarTransferCheck.problem(direction, amount: raw, market: market, wallet: wallet, supplied: supplied)
+        return StellarTransferCheck.problem(direction, amount: raw, market: market, wallet: wallet, supplied: supplied,
+                                            name: name(of: market))
+    }
+
+    /// The test asset's market to ask a route for, while the sheet supplies to it and holds a session: a quote needs one,
+    /// and opening Transfer never asks for the passkey. Nil for any other market, which needs no route check.
+    private var routeCheck: String? {
+        guard direction == .toEarn, session?.access == .session, let market, twin(of: market) != nil else { return nil }
+        return market.id
     }
 
     private var shortfall: Int64 { loaded ? StellarTransferCheck.shortfall(direction, amount: raw, wallet: wallet) : 0 }
@@ -208,6 +243,7 @@ struct StellarTransferSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Review") { showConfirm = true }.disabled(!ready) }
             }
             .task { await load() }
+            .task(id: routeCheck) { await checkRoute() }
             .sheet(isPresented: $showConfirm) {
                 if let market { review(market) }
             }
@@ -239,7 +275,10 @@ struct StellarTransferSheet: View {
                     StellarTokenLogo.init(symbol: market.code, classic: classic(of: market), size: 32)
                     VStack(alignment: .leading, spacing: 1) {
                         // Concrete colours: a menu's label draws its hierarchical styles in the tint.
-                        Text(verbatim: market.code).font(.headline).foregroundStyle(Color.primary)
+                        HStack(spacing: 6) {
+                            Text(verbatim: market.code).font(.headline).foregroundStyle(Color.primary)
+                            if twin(of: market) != nil { StellarTokenBadge(.testAsset) }
+                        }
                         Text(verbatim: "Blend · \(market.poolName)").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
@@ -264,29 +303,36 @@ struct StellarTransferSheet: View {
     }
 
     private func apyText(_ market: EarnMarket) -> Text {
-        Text("\(market.code) · \(NumberStyle.percent(market.supplyApyPercent, signed: false)) APY", tableName: "StellarWallet", comment: "[tight] Transfer on Stellar, the list of Earn's markets: an asset's code (XLM), then the yearly rate supplying it earns (3.10%). APY: annual percentage yield")
+        Text("\(name(of: market)) · \(NumberStyle.percent(market.supplyApyPercent, signed: false)) APY", tableName: "StellarWallet", comment: "[tight] Transfer on Stellar, the list of Earn's markets: an asset's code (XLM) or Blend's test USDC by name, then the yearly rate supplying it earns (3.10%). APY: annual percentage yield")
     }
 
-    /// What Spot holds or Earn has supplied, then any problem, and for a deposit short of the asset, the swap for it.
+    /// What Spot holds or Earn has supplied, then any problem; for Blend's test USDC, that it isn't the wallet's USDC; and
+    /// for a deposit short of the asset, the swap for it (for a test asset, only once a route was found).
     @ViewBuilder private var footer: some View {
         if loadError == nil, loaded, let market {
+            let usdc = twin(of: market)
+            let label = name(of: market)
             VStack(alignment: .leading, spacing: 8) {
                 if direction == .toEarn {
-                    Text("In wallet: \(StellarFormat.units(wallet, decimals: market.decimals)) \(market.code)", tableName: "StellarWallet", comment: "Transfer on Stellar, Spot → Earn: what the wallet can move of the asset. The values are an amount, then the asset's code (XLM), never translated")
+                    Text("In wallet: \(StellarFormat.units(wallet, decimals: market.decimals)) \(label)", tableName: "StellarWallet", comment: "Transfer on Stellar, Spot → Earn: what the wallet can move of the asset. The values are an amount, then the asset's code (XLM, never translated) or Blend's test USDC by name")
                 } else {
-                    Text("Supplied: \(StellarFormat.units(supplied, decimals: market.decimals)) \(market.code)", tableName: "StellarWallet", comment: "Transfer on Stellar, Earn → Spot: what the user supplied to the market. The values are an amount, then the asset's code (XLM), never translated")
+                    Text("Supplied: \(StellarFormat.units(supplied, decimals: market.decimals)) \(label)", tableName: "StellarWallet", comment: "Transfer on Stellar, Earn → Spot: what the user supplied to the market. The values are an amount, then the asset's code (XLM, never translated) or Blend's test USDC by name")
                 }
                 if let problem {
                     Paragraph(verbatim: problem.text).foregroundStyle(Color.attention)
                 }
-                if shortfall > 0, problem != .frozen {
+                if let usdc {
+                    Paragraph(LocalizedStringResource("On testnet, Blend's pool uses its own test \(market.code), not the \(usdc.code) in your wallet.", table: "StellarWallet", comment: "Transfer on Stellar's test network, under Blend's test USDC market: Blend's testnet pool lends a test token of its own that shares the code of the USDC the wallet holds (Circle's). Both values are that code (USDC). Blend and USDC are never translated"))
+                        .foregroundStyle(.secondary)
+                }
+                if shortfall > 0, problem != .frozen, usdc == nil || routes[market.id] == true {
                     Button {
                         Haptics.tap()
                         let buy = swapID(of: market)
                         dismiss()
-                        actions.openSwap(buy: buy)
+                        actions.openSwap(sell: usdc?.id, buy: buy)
                     } label: {
-                        Text("Swap for \(market.code)", tableName: "StellarWallet", comment: "Transfer on Stellar, Spot → Earn, when the wallet holds less of the asset than the amount: opens Swap to buy it. %@ is the asset's code (USDC), never translated")
+                        Text("Swap for \(label)", tableName: "StellarWallet", comment: "Transfer on Stellar, Spot → Earn, when the wallet holds less of the asset than the amount: opens Swap to buy it. %@ is the asset's code (USDC, never translated) or Blend's test USDC by name")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -314,7 +360,7 @@ struct StellarTransferSheet: View {
             },
             onDone: { dismiss() }
         ) {
-            DetailRow("Amount", verbatim: StellarFormat.amount(amount, code: market.code, decimals: market.decimals))
+            DetailRow("Amount", verbatim: StellarFormat.amount(amount, code: name(of: market), decimals: market.decimals))
             DetailRow(deposit ? "To" : "From", verbatim: "Blend · \(market.poolName)") // not localized: Blend's pool, by its own name
             DetailRow(Text("Supply APY", tableName: "StellarWallet", comment: "The Stellar review of a transfer to or from Earn: the yearly rate supplying the Blend market earns. APY: annual percentage yield"),
                       Text(verbatim: NumberStyle.percent(market.supplyApyPercent, signed: false)))
@@ -336,6 +382,20 @@ struct StellarTransferSheet: View {
             loadError = liteTr(LocalizedStringResource("Couldn't read Earn's markets or your balances, so nothing can be planned yet. Check your connection and try again.", table: "StellarWallet", comment: "Transfer on Stellar: the markets, the wallet's balances or what the user supplied couldn't be read"))
         }
         loaded = true
+    }
+
+    /// Whether Swap can buy the test asset with the wallet's USDC: a quote of one whole USDC for it (`swapQuote`, which
+    /// answers no_route when no venue can fill it). Until a quote finds a route, or when it can't be had, only the
+    /// footer shows: the swap is offered only where it can fill.
+    private func checkRoute() async {
+        guard let id = routeCheck, routes[id] == nil, let store, let market, let usdc = twin(of: market) else { return }
+        let one = Int64(pow(10, Double(min(max(usdc.decimals, 0), 18))))
+        do {
+            _ = try await store.swapQuote(sell: usdc.id, buy: swapID(of: market), amount: one, slippageBps: 100)
+            routes[id] = true
+        } catch {
+            if !Task.isCancelled { routes[id] = false }
+        }
     }
 }
 #endif

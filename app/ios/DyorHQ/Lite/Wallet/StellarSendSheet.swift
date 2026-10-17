@@ -502,7 +502,7 @@ struct StellarSendSheet: View {
                 let spendable = StellarFormat.units(available)
                 let locked = StellarFormat.units(max(0, position.balance - position.spendable))
                 Text("Available: \(spendable) XLM · \(locked) locked", tableName: "StellarWallet", comment: "Send on Stellar, under the amount of XLM: what the account can send, then what Stellar's minimum balance keeps in it. The values are amounts of XLM; XLM is never translated")
-                    .accessibilityLabel(Text("Balance \(StellarFormat.units(position.balance)) XLM, of which \(locked) XLM is locked as Stellar's minimum balance", tableName: "StellarWallet", comment: "VoiceOver, Send on Stellar, under the amount of XLM: the balance, and the part Stellar's minimum balance keeps. The values are amounts of XLM; XLM and Stellar are never translated"))
+                    .accessibilityLabel(Text("Available: \(spendable) XLM. \(locked) XLM is locked as Stellar's minimum balance.", tableName: "StellarWallet", comment: "VoiceOver, Send on Stellar, under the amount of XLM: what the account can send, then the part of its balance Stellar's minimum balance keeps. The values are amounts of XLM; XLM and Stellar are never translated"))
             } else {
                 Text("Available: \(StellarFormat.units(available, decimals: choice.decimals)) \(choice.code)")
             }
