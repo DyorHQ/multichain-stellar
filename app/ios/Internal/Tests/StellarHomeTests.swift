@@ -1,7 +1,8 @@
 // Stellar Home (docs/DESIGN-stellar-parity.md §8.2; decisions 6 and 7): the total waits for every part and the split is
 // the server's totals, a part that fails keeps its last figures, saved figures show before the first read and go at
-// sign-out, Top Tokens rank as Monad's and never list a test asset or a look-alike, My Holdings' rows, the add-funds
-// card's phases (Friendbot once, no cash), and the source rules Home keeps.
+// sign-out, Top Tokens rank as Monad's and never list a test asset, a look-alike or a retired launch, their change
+// capsule is compact, My Holdings' rows, the add-funds card's phases (Friendbot once, no cash), and the source rules Home
+// keeps.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -69,11 +70,13 @@ final class StellarHomeTests: XCTestCase {
             """)
     }
 
-    private func portfolio(volume: Double, period: String = "all") throws -> StellarPortfolio {
+    /// `/v1/portfolio` over `period`, read two minutes ago: a saved Total Volume shows for a day after its read.
+    private func portfolio(volume: Double, period: String = "all",
+                           asOf: String = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))) throws -> StellarPortfolio {
         let stats = #"{"volume": \#(volume), "fees": 0, "pnl": 0, "claimedFees": 0, "trades": 1, "pnlComplete": true, "networkFeesXlm": "0", "networkFeesUsd": 0}"#
         let zero = #"{"volume": 0, "fees": 0, "pnl": 0, "claimedFees": 0, "trades": 0, "pnlComplete": true, "networkFeesXlm": "0", "networkFeesUsd": 0}"#
         return try decode(StellarPortfolio.self, """
-            {"period": "\(period)", "since": null, "asOf": "2026-10-15T09:41:00.000Z",
+            {"period": "\(period)", "since": null, "asOf": "\(asOf)",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null},
              "totals": \(stats), "sections": {"spot": \(stats), "earn": \(zero), "launch": \(zero), "moments": \(zero), "bridge": \(zero)},
              "activity": [], "coverage": {"from": null, "note": null}}
@@ -186,11 +189,34 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertTrue(afterSignOut.savedVolumes.isEmpty)
     }
 
+    /// Stellar has no Bridge for now: Total Volume is Portfolio's cumulative volume, its four sections added up, never the
+    /// server's total, which counts a past bridge too.
+    func testTotalVolumeLeavesOutAPastBridgeAsPortfolioDoes() async throws {
+        func stats(_ volume: Double) -> String {
+            #"{"volume": \#(volume), "fees": 0, "pnl": 0, "claimedFees": 0, "trades": 1, "pnlComplete": true, "networkFeesXlm": "0", "networkFeesUsd": 0}"#
+        }
+        let asOf = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))
+        let read = try decode(StellarPortfolio.self, """
+            {"period": "all", "since": null, "asOf": "\(asOf)",
+             "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null},
+             "totals": \(stats(54.5)), "sections": {"spot": \(stats(30)), "earn": \(stats(10)), "launch": \(stats(2)), "moments": \(stats(0)), "bridge": \(stats(12.5))},
+             "activity": [], "coverage": {"from": null, "note": null}}
+            """)
+        let saved = temporarySaved()
+        let first = model(saved)
+        first.take(try holdings(asOf: asOf), statuses: Self.allRead)
+        first.takeVolumes([.all: read])
+        try await waitForSave(saved, volume: true)
+        XCTAssertEqual(model(saved).savedVolumes[.all]?.usd, 42, "Spot, Earn, Launch and Moments: the past bridge's 12.5 isn't counted")
+        XCTAssertEqual(StellarPortfolioModel.totals(read).volume, 42, "the figure Portfolio's Cumulative Volume shows")
+    }
+
     // MARK: - Top Tokens
 
-    private func market(_ id: String, code: String, price: Double?, change: Double?, badges: [String] = [], isNew: Bool = false) -> String {
+    private func market(_ id: String, code: String, price: Double?, change: Double?, badges: [String] = [], isNew: Bool = false,
+                        kind: String = "registry") -> String {
         """
-        {"id": "\(id)", "kind": "registry", "contract": "\(xlmContract)", "classic": null, "code": "\(code)", "name": "\(code) name", "decimals": 7,
+        {"id": "\(id)", "kind": "\(kind)", "contract": "\(xlmContract)", "classic": null, "code": "\(code)", "name": "\(code) name", "decimals": 7,
          "logo": null, "image": null, "verified": true, "badges": [\(badges.map { "\"\($0)\"" }.joined(separator: ", "))], "note": null,
          "priceUsd": \(number(price)), "change24h": \(number(change)), "isNew": \(isNew), "volume24hUsd": null, "marketCapUsd": null,
          "priceSource": {"kind": "reference", "market": "Kraken", "at": null}, "stale": false, "launch": null}
@@ -215,6 +241,54 @@ final class StellarHomeTests: XCTestCase {
             XCTAssertFalse(StellarHomeModel.topTokens(rows, tab: tab).contains { ["BUSDC", "FAKE", "CHECK"].contains($0.id) }, tab.rawValue)
         }
         XCTAssertEqual(rows.first?.change24hPercent, -1.23, "ChangeBadge takes the percent")
+    }
+
+    /// Monad's Top Tokens hide retired launches: a coin of the retired v1 launchpad never shows in any tab, and a launch
+    /// shows only once the launch board says it is launchpad v2's. Registry rows don't wait for it.
+    func testTopTokensNeverListARetiredLaunch() throws {
+        let rows = try decode([StellarMarketRow].self, "[" + [
+            market("XLM", code: "XLM", price: 0.19, change: -0.0123),
+            market("OLD", code: "ECAT", price: 0.00003, change: 0.4, badges: ["launch"], kind: "launch"),
+            market("LIVE", code: "QALNCH", price: 0.00002, change: 0.25, badges: ["launch"], kind: "launch"),
+            market("UNREAD", code: "NEWC", price: 0.00001, change: -0.1, badges: ["launch"], kind: "launch"),
+        ].joined(separator: ",") + "]")
+        let generations = ["OLD": 1, "LIVE": 2]
+        for tab in HomeTokenTab.allCases {
+            let ids = StellarHomeModel.topTokens(rows, tab: tab, generations: generations).map(\.id)
+            XCTAssertFalse(ids.contains("OLD"), "a v1 launch never shows: \(tab.rawValue)")
+            XCTAssertFalse(ids.contains("UNREAD"), "nor one whose launchpad isn't known yet: \(tab.rawValue)")
+        }
+        XCTAssertEqual(StellarHomeModel.topTokens(rows, tab: .popular, generations: generations).map(\.id), ["XLM", "LIVE"])
+        XCTAssertEqual(StellarHomeModel.topTokens(rows, tab: .popular, generations: [:]).map(\.id), ["XLM"], "registry rows never wait")
+        XCTAssertEqual(StellarLaunchGenerations.unknown(rows, known: generations), ["UNREAD"])
+
+        // The board's rows say which launchpad: one that doesn't say is the retired one's, as the board reads it.
+        let launches = try decode([StellarLaunch].self, "[" + [launchRow("OLD", generation: "1"), launchRow("LIVE", generation: "2"),
+                                                                launchRow("UNREAD", generation: "null")].joined(separator: ",") + "]")
+        let learned = StellarLaunchGenerations()
+        learned.record(launches)
+        XCTAssertEqual(learned.known, ["OLD": 1, "LIVE": 2, "UNREAD": 1])
+        XCTAssertEqual(StellarHomeModel.topTokens(rows, tab: .popular, generations: learned.known).map(\.id), ["XLM", "LIVE"])
+    }
+
+    /// A board row (`GET /v1/launches`) for the launch `token`, of launchpad `generation` ("null" for an older server's).
+    private func launchRow(_ token: String, generation: String) -> String {
+        """
+        {"token": "\(token)", "creator": "\(stellar)", "quote": "\(xlmContract)", "name": "E2E Cat", "symbol": "ECAT", "uri": "",
+         "supply": "10000000000000000", "quoteReserve": "0", "tokenReserve": "0", "realQuote": "0", "threshold": "43245553200",
+         "progress": 0, "completed": false, "graduated": false, "volume": "0", "trades": 0, "createdAt": "2026-10-15T09:41:00Z",
+         "generation": \(generation)}
+        """
+    }
+
+    /// The change capsule never needs a second line: whole percents from 100%, thousands from 10,000%.
+    func testTheChangeBadgeIsCompact() {
+        XCTAssertEqual(StellarChangeBadge.text(2.0123), NumberStyle.percent(2.0123))
+        XCTAssertEqual(StellarChangeBadge.text(-0.3), NumberStyle.percent(-0.3))
+        XCTAssertEqual(StellarChangeBadge.text(775.12), "+775%")
+        XCTAssertEqual(StellarChangeBadge.text(-99.5), NumberStyle.percent(-99.5))
+        XCTAssertEqual(StellarChangeBadge.text(12_345), "+\(NumberStyle.number(12_345, compact: true))%")
+        XCTAssertEqual(StellarChangeBadge.text(.infinity), "—")
     }
 
     // MARK: - My Holdings
@@ -374,6 +448,33 @@ final class StellarHomeTests: XCTestCase {
                 XCTAssertFalse(text.contains(gone), "\(name): \(gone)")
             }
         }
+    }
+
+    /// Stellar has no Bridge for now (owner, 2026-10-16): Home's actions are Monad's but the Bridge, Deposit, Withdraw and
+    /// Transfer, in Monad's row (equal widths, its spacing), and nothing on Home, the add-funds card included, opens a
+    /// bridge. Monad's Home keeps its Bridge.
+    func testHomesActionsAreDepositWithdrawAndTransferAndNothingOpensABridge() throws {
+        let sources = Dictionary(uniqueKeysWithValues: try homeSources().map { ($0.name, $0.text) })
+        let view = try XCTUnwrap(sources["StellarHomeView.swift"])
+        let start = try XCTUnwrap(view.range(of: "private var quickActions: some View {"))
+        let end = try XCTUnwrap(view.range(of: "// MARK: Allocation", range: start.upperBound..<view.endIndex))
+        let row = String(view[start.upperBound..<end.lowerBound])
+        XCTAssertTrue(row.contains("HStack(spacing: 10) {"), "Monad's row and spacing")
+        let tile = try NSRegularExpression(pattern: #"StellarHomeAction\(title: "([^"]+)""#)
+        let titles = tile.matches(in: view, range: NSRange(view.startIndex..., in: view)).map { String(view[Range($0.range(at: 1), in: view)!]) }
+        XCTAssertEqual(titles, ["Deposit", "Withdraw", "Transfer"], "the row's tiles, and no other on Home")
+        XCTAssertEqual(tile.numberOfMatches(in: row, range: NSRange(row.startIndex..., in: row)), 3, "all three in the row")
+        XCTAssertTrue(try XCTUnwrap(sources["StellarHomeRows.swift"]).contains(".frame(maxWidth: .infinity)"), "each tile takes an equal share of the row")
+        for (name, text) in sources {
+            for gone in ["StellarBridgeView", "showBridge", "onBridge", "Bridge from Monad", "point.3.connected.trianglepath.dotted", ".bridge"] {
+                XCTAssertFalse(text.contains(gone), "\(name): \(gone)")
+            }
+        }
+        var monad = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { monad.deleteLastPathComponent() } // StellarHomeTests.swift → Tests → Internal → ios
+        let monadHome = try String(contentsOf: monad.appending(path: "DyorHQ/Home/HomeView.swift"), encoding: .utf8)
+        XCTAssertTrue(monadHome.contains(#"HomeAction(title: "Bridge", symbol: "point.3.connected.trianglepath.dotted") { showBridge = true }"#),
+                      "Monad's Home keeps its Bridge")
     }
 
     func testPasteboardDefaultsAndCoinValueRules() throws {
