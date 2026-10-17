@@ -9,7 +9,10 @@
 // - launch: the owner's balances read live, at most 50 at once, the indexed one (stale) when a read fails, a token
 //   whose live balance is 0 left out; the public view reads the indexed ones only, with no balance() call, and is kept
 //   15 s. Its one read over RPC is Earn's: what the account supplies to each Blend pool, an on-chain fact §6.5 keeps;
-// - exists: Horizon's answer, or RPC's when Horizon can't read the account, and a 502 when neither can tell.
+// - exists: Horizon's answer, or RPC's when Horizon can't read the account, and a 502 when neither can tell;
+// - moments v2: every Moment the account has a stake in (editions, the coin in the account, coins owed as a collector
+//   and as the creator), its editions beside v1's, and its coins worth their pool's price once graduated: the owner's
+//   balance read live, the public view's indexed, each pool read once in 30 s for every caller.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, OTHER, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -19,7 +22,8 @@ const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
 const { replacePools } = await import("../../supabase/functions/_shared/earn.ts");
 const { forgetReferencePrices } = await import("../../supabase/functions/_shared/refprices.ts");
-const { forgetPublicHoldings, holdings, LIVE_READS, publicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
+const { forgetPoolPrices, forgetPublicHoldings, holdings, LIVE_READS, owedCoins, pairPrice, POOL_PRICE_TTL_MS, publicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
+const { env } = await import("../../supabase/functions/_shared/env.ts");
 
 const PASS = TESTNET.passphrase;
 const XLM = TESTNET.assets.find((a) => a.id === "XLM")!;
@@ -33,11 +37,22 @@ const NOW = Date.UTC(2026, 9, 14, 9, 41);
 const DAY = 86_400_000;
 /** The nth launch token's contract id. */
 function token(n: number): string {
+  return contract(200, n);
+}
+
+/** A contract id of its own for each (kind, n). */
+function contract(kind: number, n: number): string {
   const id = new Uint8Array(32);
-  id[0] = 200;
+  id[0] = kind;
   id[1] = n;
   return StrKey.encodeContract(id as any);
 }
+
+/** The v2 Moments: the nth Moment's NFT, coin and pool. */
+const nft = (n: number) => contract(210, n);
+const coin = (n: number) => contract(211, n);
+const pool = (n: number) => contract(212, n);
+const MOMENTS_V2 = env.network.contracts.momentsV2!;
 
 // ------------------------------------------------------------------------------------------------ the world
 
@@ -59,12 +74,20 @@ const world = {
   /** Blend's pools read for what the account supplies (each an RPC read in Blend's SDK, which the stand-in replaces). */
   poolReads: 0,
   queries: 0,
+  /** The account's v2 Moments (`momentsV2World`), or none. */
+  momentsV2: false,
+  /** The coin's live balance() read fails. */
+  coinReadFails: false,
+  /** The Moment pools' reads: get_reserves and token_0, and whether they fail. */
+  pairReads: 0,
+  pairDown: false,
 };
 
 function reset(): void {
-  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0 });
+  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0, momentsV2: false, coinReadFails: false, pairReads: 0, pairDown: false });
   forgetReferencePrices();
   forgetPublicHoldings();
+  forgetPoolPrices();
 }
 
 const trustline = (asset: string, balance: string) => {
@@ -80,10 +103,23 @@ const answer = (v: xdr.ScVal) => ({
   events: [],
 });
 
-/** A launch token's live balance: 1,000 (or, among many, every tenth read failing and the second token at 0). */
+/** A launch token's live balance: 1,000 (or, among many, every tenth read failing and the second token at 0); a Moment
+ *  coin's (30M of the first Moment's), and its pool's reserves and first token. */
 function balanceRead(params: { transaction: string }) {
   const tx = TransactionBuilder.fromXDR(params.transaction, PASS) as Transaction;
-  const contract = Address.fromScAddress((tx.operations[0] as any).func.invokeContract().contractAddress()).toString();
+  const call = (tx.operations[0] as any).func.invokeContract();
+  const contract = Address.fromScAddress(call.contractAddress()).toString();
+  const fn = call.functionName().toString();
+  if (contract === coin(1) && fn === "balance") {
+    return world.coinReadFails ? { latestLedger: 1, error: "HostError: Error(Storage, MissingValue)" } : answer(nativeToScVal(300_000_000_000_000n, { type: "i128" }));
+  }
+  if (contract === pool(1) && (fn === "get_reserves" || fn === "token_0")) {
+    world.pairReads++;
+    if (world.pairDown) return { latestLedger: 1, error: "HostError: Error(Storage, MissingValue)" };
+    // 10 USDC against 10M coins, USDC first: 0.000001 USDC a coin.
+    if (fn === "token_0") return answer(new Address(USDC.contract).toScVal());
+    return answer(xdr.ScVal.scvVec([nativeToScVal(100_000_000n, { type: "i128" }), nativeToScVal(100_000_000_000_000n, { type: "i128" })]));
+  }
   const n = Array.from({ length: world.launches }, (_, i) => i).find((i) => token(i) === contract);
   if (n === undefined || (world.manyReads && n % 10 === 9)) return { latestLedger: 1, error: "HostError: Error(Storage, MissingValue)" };
   return answer(nativeToScVal(world.manyReads && n === 1 ? 0n : 10_000_000_000n, { type: "i128" }));
@@ -193,8 +229,48 @@ function launchRow(n: number): Row {
   };
 }
 
+/** A v2 Moment as lite.moments has it (generation 2 of the main stack), published by OTHER unless `creator` says. */
+function momentV2Row(n: number, state: string, more: Row = {}): Row {
+  const graduated = state === "graduated";
+  return {
+    generation: 2, contract: MOMENTS_V2, nft: nft(n), number: n + 3, creator: OTHER.publicKey(), uri: "", name: `Moment ${n}`, symbol: `MO${n}`,
+    title: `Moment ${n} title`, description: null, place: null, taken_at: null, taken_on: null, media_url: `https://example.org/${n}.jpg`,
+    media_type: "image", poster_url: null, price: "100000000", quote: USDC.contract, threshold: "100000000", total_gross: "100000000",
+    reserve: "0", minted: 2, collects: 2, collectors: 1, creator_alloc_bps: 1000, platform_bps: 500, royalty_bps: 500,
+    deadline: new Date(NOW + 30 * DAY), state, completed_at: graduated ? new Date(NOW - DAY) : null, coin: coin(n),
+    pool: graduated ? pool(n) : null, durations: null, created_at: new Date(NOW - 2 * DAY - n), graduated_at: graduated ? new Date(NOW - DAY) : null,
+    expired_at: state === "expired" ? new Date(NOW - DAY) : null, expiry_creator_share: null, expiry_treasury_share: null, ...more,
+  };
+}
+
+/** The account's v2 Moments, newest first:
+ *  1. graduated, OTHER's: it holds editions 1 and 2 and 25M coins (indexed; 30M live), was promised 50M as a collector
+ *     and claimed 30M;
+ *  2. collecting, its own: no edition, its 10M coins as the creator (10% of the supply) owed, not trading yet;
+ *  3. expired, OTHER's: it holds edition 7, and is owed nothing (the coin never existed);
+ *  4. expired, its own, with nothing left: not listed. */
+function momentsV2World(q: string): Row[] | null {
+  if (q.startsWith("select m.* from lite.moments m where m.generation = 2 and m.contract = ? and (m.creator = ?")) {
+    return world.momentsV2
+      ? [momentV2Row(1, "graduated"), momentV2Row(2, "collecting", { creator: ME, pool: null }), momentV2Row(3, "expired"), momentV2Row(4, "expired", { creator: ME })]
+      : [];
+  }
+  if (q.startsWith("select e.contract as nft, e.token_id from lite.moment_editions e where e.owner = ?")) {
+    return world.momentsV2 ? [{ nft: nft(1), token_id: 1 }, { nft: nft(1), token_id: 2 }, { nft: nft(3), token_id: 7 }] : [];
+  }
+  if (q.startsWith("select p.nft, p.entitlement, p.collector_claimed, p.creator_claimed from lite.moment_positions p where p.account = ?")) {
+    return world.momentsV2 ? [{ nft: nft(1), entitlement: "500000000000000", collector_claimed: "300000000000000", creator_claimed: "0" }] : [];
+  }
+  if (q.startsWith("select b.coin, b.balance from lite.moment_coin_balances b where b.address = ?")) {
+    return world.momentsV2 ? [{ coin: coin(1), balance: "250000000000000" }] : [];
+  }
+  return null;
+}
+
 replaceSql(fakeSql((q) => {
   world.queries++;
+  const v2 = momentsV2World(q);
+  if (v2) return v2;
   if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") {
     return [
       { ref: "XLM", usd: "0.2", source: "kraken", market: "Kraken XLM/USD", change_24h: "0.05", volume_24h_usd: "1", quoted_at: new Date(NOW) },
@@ -330,4 +406,90 @@ Deno.test("the public view reads indexed balances only, with no balance() call, 
   // After: read again.
   await publicHoldings(ME, NOW + 15_000);
   assert(world.queries > queries);
+});
+
+// ------------------------------------------------------------------------------------------------ moments v2
+
+Deno.test("moments: every v2 Moment with a stake, its editions beside v1's, and its coins valued at its pool's price", async () => {
+  reset();
+  world.momentsV2 = true;
+  const h = await holdings(ME, "owner", NOW);
+  // The graduated Moment: 30M coins in the account (read live) and 20M owed (50M promised, 30M claimed), at 0.000001
+  // USDC a coin ($1): $50. The collecting one: its creator's 10M owed, no price yet. The expired one: its edition only.
+  assertEquals(h.moments.holdings!.map((m) => [m.nft, m.title, m.symbol, m.state, m.editions, m.coin, m.pool, m.balance, m.owed, m.priceUsd, m.valueUsd, m.stale]), [
+    [nft(1), "Moment 1 title", "MO1", "graduated", [1, 2], coin(1), pool(1), "300000000000000", "200000000000000", 0.000001, 50, false],
+    [nft(2), "Moment 2 title", "MO2", "collecting", [], null, null, "0", "100000000000000", null, null, false],
+    [nft(3), "Moment 3 title", "MO3", "expired", [7], null, null, "0", "0", null, null, false],
+  ]);
+  assertEquals([h.moments.holdings![0].number, h.moments.holdings![0].image, h.moments.holdings![0].progress], [4, "https://example.org/1.jpg", 1]);
+  // Its editions are listed with the retired v1 Moment's, by their NFT and display number.
+  assertEquals(h.moments.editions.map((e) => [e.contract, e.momentId, e.tokenId, e.title]), [
+    [nft(1), 4, 1, "Moment 1 title"],
+    [nft(1), 4, 2, "Moment 1 title"],
+    [nft(3), 6, 7, "Moment 3 title"],
+    ["CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR", 2, 4, "Dusk"],
+  ]);
+  assertEquals(h.moments.count, 4);
+  // Moments count their coins' value toward the total; a coin has no 24-hour change, so it moves nothing.
+  assertEquals(h.totals, { spot: 23, earn: 10, launch: 5, moments: 50, total: 88, complete: true });
+  const moved = (20 * 0.05) / 1.05 + (10 * 0.05) / 1.05 + (5 * 0.25) / 1.25;
+  assertEquals(h.change24h, { usd: 2.43, pct: Math.round((moved / (38 - moved)) * 1e4) / 1e4, complete: false });
+  // One live balance() for the graduated coin, one read of its pool (get_reserves and token_0), besides the launch's.
+  assertEquals([world.pairReads, world.rpcCalls], [2, 4]);
+});
+
+Deno.test("moments: a coin whose live read fails keeps its indexed balance, stale; a pool that can't be read leaves it unpriced", async () => {
+  reset();
+  world.momentsV2 = true;
+  world.coinReadFails = true;
+  const stale = await holdings(ME, "owner", NOW);
+  assertEquals([stale.moments.holdings![0].balance, stale.moments.holdings![0].stale, stale.moments.holdings![0].valueUsd], ["250000000000000", true, 45]);
+  reset();
+  world.momentsV2 = true;
+  world.pairDown = true;
+  const unpriced = await quietly(() => holdings(ME, "owner", NOW));
+  assertEquals([unpriced.moments.holdings![0].priceUsd, unpriced.moments.holdings![0].valueUsd, unpriced.totals.moments, unpriced.parts.moments], [null, null, 0, "ok"]);
+  // Not kept: the next answer reads the pool again, and prices it.
+  world.pairDown = false;
+  assertEquals((await holdings(ME, "owner", NOW + 1)).moments.holdings![0].valueUsd, 50);
+});
+
+Deno.test("moments: the public view reads indexed coin balances, no balance() call; each pool is read once in 30 s for every caller", async () => {
+  reset();
+  world.momentsV2 = true;
+  const h = await publicHoldings(ME, NOW);
+  // 25M indexed and 20M owed at $0.000001: $45. No balance() call: RPC's only reads are the pool's two.
+  assertEquals([h.moments.holdings![0].balance, h.moments.holdings![0].stale, h.moments.holdings![0].valueUsd, h.totals.moments], ["250000000000000", false, 45, 45]);
+  assertEquals([world.rpcCalls, world.pairReads], [2, 2]);
+  // Another answer within 30 s (the owner's, or another account's public view) reads the pool's price kept.
+  await holdings(ME, "owner", NOW + POOL_PRICE_TTL_MS - 1);
+  assertEquals(world.pairReads, 2);
+  await holdings(ME, "owner", NOW + POOL_PRICE_TTL_MS);
+  assertEquals(world.pairReads, 4);
+});
+
+Deno.test("moments: a network with no v2 deployment lists v1's editions only", async () => {
+  reset();
+  world.momentsV2 = true;
+  const net = { ...env.network, deploymentV2: null, contracts: { ...env.network.contracts, momentsV2: null } } as typeof env.network;
+  const h = await holdings(ME, "owner", NOW, net);
+  assertEquals([h.moments.holdings, h.moments.editions.map((e) => e.tokenId), h.totals.moments], [[], [4], 0]);
+});
+
+Deno.test("pairPrice: USDC a coin from either side's order, null for another pair or an empty side", () => {
+  const usdc = USDC.contract;
+  assertEquals(pairPrice([100_000_000n, 100_000_000_000_000n], usdc, coin(1), usdc), 0.000001);
+  assertEquals(pairPrice([100_000_000_000_000n, 100_000_000n], coin(1), coin(1), usdc), 0.000001);
+  assertEquals(pairPrice([1n, 1n], XLM.contract, coin(1), usdc), null);
+  assertEquals(pairPrice([0n, 100_000_000n], coin(1), coin(1), usdc), null);
+});
+
+Deno.test("owedCoins: a collector's unclaimed entitlement plus, for its creator, its unclaimed allocation; nothing once expired", () => {
+  const m = { state: "graduated" as const, creator: ME, creatorAllocBps: 1000 };
+  const p = { entitlement: "514285716857142", collector_claimed: "308571430114285", creator_claimed: "20000000000000" };
+  // 51,428,571.69 − 30,857,143.01 as a collector, and 10M − 2M of its allocation as the creator.
+  assertEquals(owedCoins(m, ME, p), 205_714_286_742_857n + 80_000_000_000_000n);
+  assertEquals(owedCoins(m, EURC_ISSUER, p), 205_714_286_742_857n);
+  assertEquals(owedCoins(m, ME, undefined), 100_000_000_000_000n);
+  assertEquals(owedCoins({ ...m, state: "expired" }, ME, p), 0n);
 });

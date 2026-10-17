@@ -1,10 +1,11 @@
 // WP-18's payloads equal the API contract's fixtures (backend/tests/fixtures/api/; docs/DESIGN-stellar-parity.md §6.0,
 // §6.5, §6.6, §6.7, §6.10, §12.5), answered by the API itself (lite/index.ts) from seeded Horizon, RPC, Blend and
 // database data that carry the fixtures' figures:
-// - GET /v1/holdings as its owner (holdings.json, its launch balance read live), with the launch part unread
-//   (holdings.partial.json), and the public view for ?address= with no token (holdings.public.json): cached 15 s, the
-//   same for a member and anyone else, with no balance() call (a counting stand-in for RPC) and, over RPC, only Earn's
-//   read of what the account supplies to each Blend pool (an on-chain fact §6.5 keeps; counted at Blend's stand-in);
+// - GET /v1/holdings as its owner (holdings.json, its launch and Moment coin balances read live), with the launch part
+//   unread (holdings.partial.json), and the public view for ?address= with no token (holdings.public.json): cached 15 s,
+//   the same for a member and anyone else, with no balance() call (a counting stand-in for RPC) and, over RPC, only the
+//   Moment pool's price (read once in 30 s for every caller) and Earn's read of what the account supplies to each Blend
+//   pool (an on-chain fact §6.5 keeps; counted at Blend's stand-in);
 // - GET /v1/portfolio?period=week (portfolio.json): each section's figures come from rows worked back from the
 //   fixture's, and its activity from the period's items the fixture lists (the launch buy and the bridge transfer);
 // - GET /v1/activity (activity.json), which never names a token by a stand-in, nor do the rows an API before WP-10
@@ -24,7 +25,8 @@ const { signJwt } = await import("../../supabase/functions/_shared/auth.ts");
 const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
 const { replacePools } = await import("../../supabase/functions/_shared/earn.ts");
 const { forgetReferencePrices } = await import("../../supabase/functions/_shared/refprices.ts");
-const { forgetPublicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
+const { forgetPoolPrices, forgetPublicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
+const { env } = await import("../../supabase/functions/_shared/env.ts");
 const { portfolio } = await import("../../supabase/functions/_shared/portfolio.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");
 
@@ -36,6 +38,8 @@ const POOL = TESTNET.contracts.blendPools[0].id;
 const HOLDINGS = fixture("holdings");
 const ME: string = HOLDINGS.address;
 const ECAT: string = HOLDINGS.launch[0].token;
+/** The v2 Moment holdings.json holds: its NFT, coin and pool. */
+const MOMENT = HOLDINGS.moments.holdings[0];
 const AQUA_ISSUER = "GAX2PVUCCLITL6T6ESGOJFHA234KIOUSINBZ2BNLPK47PYFS5MCZL2LO";
 const AQUA = `AQUA:${AQUA_ISSUER}`;
 const AQUA_SAC = new Asset("AQUA", AQUA_ISSUER).contractId(PASS);
@@ -119,6 +123,12 @@ function simulate(params: { transaction: string }) {
   const contract = Address.fromScAddress(call.contractAddress()).toString();
   const fn = call.functionName().toString();
   if (contract === ECAT && fn === "balance") return answer(nativeToScVal(12_000_000_000_000n, { type: "i128" }));
+  // The Moment's coin (holdings.json's 30,857,143.0114285) and its pool: 25 USDC against 43.75M coins, USDC first.
+  if (contract === MOMENT.coin && fn === "balance") return answer(nativeToScVal(308_571_430_114_285n, { type: "i128" }));
+  if (contract === MOMENT.pool && fn === "token_0") return answer(new Address(USDC.contract).toScVal());
+  if (contract === MOMENT.pool && fn === "get_reserves") {
+    return answer(xdr.ScVal.scvVec([nativeToScVal(250_000_000n, { type: "i128" }), nativeToScVal(437_500_000_000_000n, { type: "i128" })]));
+  }
   if (contract === WAVE && fn === "symbol") return answer(nativeToScVal("WAVE", { type: "string" }));
   if (contract === WAVE && fn === "name") return answer(nativeToScVal("Wave", { type: "string" }));
   if (contract === WAVE && fn === "decimals") return answer(nativeToScVal(7, { type: "u32" }));
@@ -179,7 +189,8 @@ const ECAT_ROW = {
   created_at: at("2026-10-13T07:00:00.000Z"),
 };
 
-const EDITIONS = HOLDINGS.moments.editions.map((e: Record<string, unknown>) => ({
+/** The retired v1 Moment's editions holdings.json lists after the v2 Moment's, as moments.ts reads them. */
+const EDITIONS = HOLDINGS.moments.editions.filter((e: Record<string, unknown>) => e.contract !== MOMENT.nft).map((e: Record<string, unknown>) => ({
   token_id: e.tokenId,
   moment_id: e.momentId,
   contract: e.contract,
@@ -188,6 +199,18 @@ const EDITIONS = HOLDINGS.moments.editions.map((e: Record<string, unknown>) => (
   poster_url: e.posterUrl,
   media_type: e.mediaType,
 }));
+
+/** holdings.json's v2 Moment, graduated, as lite.moments has it: its editions 1 and 2 held, 51,428,571.69 coins promised
+ *  as a collector and 30,857,143.01 claimed, which the account holds. */
+const MOMENT_ROW = {
+  generation: 2, contract: env.network.contracts.momentsV2, nft: MOMENT.nft, number: 5, creator: "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN",
+  uri: "", name: "Harbour lights", symbol: "HRBR", title: "Harbour lights", description: null, place: null, taken_at: null, taken_on: null,
+  media_url: MOMENT.image, media_type: "image", poster_url: null, price: "100000000", quote: USDC.contract, threshold: "100000000",
+  total_gross: "133333334", reserve: "0", minted: 2, collects: 2, collectors: 1, creator_alloc_bps: 1000, platform_bps: 500, royalty_bps: 500,
+  deadline: at("2026-11-12T08:00:00.000Z"), state: "graduated", completed_at: at("2026-10-13T08:02:00.000Z"), coin: MOMENT.coin, pool: MOMENT.pool,
+  durations: null, created_at: at("2026-10-13T08:00:00.000Z"), graduated_at: at("2026-10-13T08:03:00.000Z"), expired_at: null,
+  expiry_creator_share: null, expiry_treasury_share: null,
+};
 
 /** XLM in base units for `usd` at XLM's reference price (Portfolio's rows, worked back from its figures). */
 const xlmFor = (usd: number) => Math.round((usd / 0.1901) * 1e7);
@@ -268,6 +291,15 @@ replaceSql(fakeSql((q, ps) => {
     return [{ token: ECAT, side: "buy", quote_amount: "500000000", token_amount: "12000000000000" }];
   }
   if (q.includes("from lite.moment_editions e join lite.moments m")) return EDITIONS;
+  // Its v2 Moment: the Moment, its editions, its position and its coin.
+  if (q.startsWith("select m.* from lite.moments m where m.generation = 2 and m.contract = ? and (m.creator = ?")) return [MOMENT_ROW];
+  if (q.startsWith("select e.contract as nft, e.token_id from lite.moment_editions e where e.owner = ?")) {
+    return MOMENT.editions.map((id: number) => ({ nft: MOMENT.nft, token_id: id }));
+  }
+  if (q.startsWith("select p.nft, p.entitlement, p.collector_claimed, p.creator_claimed from lite.moment_positions p")) {
+    return [{ nft: MOMENT.nft, entitlement: "514285716857142", collector_claimed: "308571430114285", creator_claimed: "0" }];
+  }
+  if (q.startsWith("select b.coin, b.balance from lite.moment_coin_balances b")) return [{ coin: MOMENT.coin, balance: "308571430114285" }];
   // Earn's record: one deposit of 100 XLM, in the week.
   if (q.startsWith("select kind, intent") && q.includes("kind in ('earn_deposit', 'earn_withdraw') and status = 'success'")) {
     const intent = { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "1000000000" }, calls: [{ contract: POOL, fn: "submit" }] };
@@ -286,7 +318,9 @@ replaceSql(fakeSql((q, ps) => {
   }
   if (q.startsWith("select l.quote, c.amount from lite.creator_claims")) return [];
   if (q.startsWith("select m.quote, c.paid, m.platform_bps from lite.moment_collects")) return [{ quote: XLM.contract, paid: String(xlmFor(0.38)), platform_bps: 500 }];
-  if (q.startsWith("select m.quote, sum(lite.moment_creator_share(c.paid, m.platform_bps)) as amount")) return [{ quote: XLM.contract, amount: String(xlmFor(0.36)) }];
+  if (q.startsWith("select quote, sum(amount) as amount from ( select m.quote, lite.moment_creator_share(c.paid, m.platform_bps) as amount")) {
+    return [{ quote: XLM.contract, amount: String(xlmFor(0.36)) }];
+  }
   if (q.startsWith("select direction, amount, message from lite.bridge_transfers b")) return [BRIDGE_IN("12501250")];
   if (q === "select min(created_at) as first from lite.tx_log where address = ?") return [{ first: at("2026-10-05T09:41:00.000Z") }];
   // GET /v1/activity's rows (Portfolio's: the period's settled ones).
@@ -327,6 +361,7 @@ function reset(): void {
   Object.assign(world, { xlmUsd: "0.1901", usdcUsd: "0.9999", aqua: "25.0000000", aquaName: null, horizonDown: false, supplied: 1_000_012_340n, launchesFail: false, member: true, rpcCalls: 0, poolReads: 0 });
   forgetReferencePrices();
   forgetPublicHoldings();
+  forgetPoolPrices();
 }
 
 // ------------------------------------------------------------------------------------------------ holdings
@@ -336,7 +371,10 @@ Deno.test("GET /v1/holdings as its owner is holdings.json, ECAT's balance confir
   const h = await ask("/holdings");
   assertEquals([h.status, h.cache], [200, "no-store"]);
   assertEquals(h.body, asAnswered(HOLDINGS, h.body.asOf));
-  assert(world.rpcCalls >= 1, "the owner's launch balance is read live");
+  // The owner's launch and Moment coin balances read live, and the Moment's pool (its reserves and first token).
+  assertEquals(world.rpcCalls, 4);
+  // The Moment, by hand: (30,857,143.0114285 held + 20,571,428.6742857 owed) × 25/43,750,000 USDC × $0.9999 = $29.38.
+  assertEquals(Math.round(51_428_571.6857142 * (25 / 43_750_000) * 0.9999 * 100) / 100, HOLDINGS.moments.holdings[0].valueUsd);
   // The 24-hour change, by hand: XLM 1901 × −0.0123/0.9877, USDC 5.2295 × 0.0001/1.0001, ECAT 9.48 × 0.12/1.12 and the
   // XLM in Blend 19.01 × −0.0123/0.9877; over the value a day ago, 1934.7195 + 22.894.
   const moved = (1901 * -0.0123) / 0.9877 + (5.2295 * 0.0001) / 1.0001 + (9.48 * 0.12) / 1.12 + (19.01 * -0.0123) / 0.9877;
@@ -361,18 +399,19 @@ Deno.test("GET /v1/holdings?address= with no token is holdings.public.json, cach
   const pub = await ask(`/holdings?address=${ME}`, null);
   assertEquals([pub.status, pub.cache], [200, "public, max-age=15"]);
   assertEquals(pub.body, asAnswered(fixture("holdings.public"), pub.body.asOf));
-  // No RPC call of its own; Earn's read of each pool is the one §6.5 keeps.
+  // No balance() call: over RPC, only the Moment pool's price (its two views) and Earn's read of each Blend pool, the
+  // one §6.5 keeps.
   const pools = TESTNET.contracts.blendPools.length;
-  assertEquals([world.rpcCalls, world.poolReads], [0, pools]);
+  assertEquals([world.rpcCalls, world.poolReads], [2, pools]);
   // Kept 15 s: the same answer, byte for byte, read from nothing.
   assertEquals((await ask(`/holdings?address=${ME}`, null)).text, pub.text);
-  assertEquals([world.rpcCalls, world.poolReads], [0, pools]);
-  // The same for an account that isn't a tester: the public view never asks.
+  assertEquals([world.rpcCalls, world.poolReads], [2, pools]);
+  // The same for an account that isn't a tester: the public view never asks, and the pool's price is still kept.
   forgetPublicHoldings();
   world.member = false;
   const anyone = await ask(`/holdings?address=${ME}`, null);
   assertEquals({ ...anyone.body, asOf: pub.body.asOf }, pub.body);
-  assertEquals([world.rpcCalls, world.poolReads], [0, 2 * pools]);
+  assertEquals([world.rpcCalls, world.poolReads], [2, 2 * pools]);
 });
 
 // ------------------------------------------------------------------------------------------------ portfolio
@@ -384,10 +423,12 @@ Deno.test("GET /v1/portfolio?period=week is portfolio.json", async () => {
   world.activityBridges = [BRIDGE_IN("12501250")];
   world.cash = [];
   assertEquals(await portfolio(ME, "week", NOW), fixture("portfolio"));
+  // The route answers the week up to its own now: what portfolio() answers at that time, whatever the day the test runs
+  // (the fixture's Earn deposit of 10-10 leaves the week from 10-17 on).
   const p = await ask("/portfolio?period=week");
   assertEquals([p.status, p.cache], [200, "no-store"]);
   assertEquals(Date.parse(p.body.asOf) - Date.parse(p.body.since), 7 * 86_400_000);
-  assertEquals({ ...p.body, asOf: NOW, since: NOW }, { ...fixture("portfolio"), asOf: NOW, since: NOW });
+  assertEquals(p.body, JSON.parse(JSON.stringify(await portfolio(ME, "week", Date.parse(p.body.asOf)))));
   // DyorHQ's history: a session route.
   assertEquals((await ask("/portfolio?period=week", null)).status, 401);
 });

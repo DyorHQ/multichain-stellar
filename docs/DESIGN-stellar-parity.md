@@ -1159,7 +1159,10 @@ Feeds Home's balance card, My Holdings, the allocation ring and Portfolio's asse
 
 **Totals.**
 - `total` is null and `complete` is false when any part failed. The phone also gates on `parts` through `HomeReadState`.
-- Moments are worth 0: editions have no market (Monad counts "no market yet" as zero).
+- Moments are worth their coins (contracts v2, WP-52): each v2 Moment in `moments.holdings` (editions held, coins in the
+  account and owed as a collector or as the creator) at its coin's pool price once graduated, as Monad counts a
+  Moment's coins; a Moment not graduated yet counts 0 (Monad counts "no market yet" as zero). `moments.editions` lists
+  v2's editions beside the retired v1 Moments'.
 - `change24h.usd = Σ value × c / (1 + c)` over priced holdings.
 
 **Launch balances** come from `lite.token_balances`, confirmed by a live `balance()` view (at most 50 in parallel).

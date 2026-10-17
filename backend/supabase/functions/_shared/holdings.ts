@@ -8,7 +8,12 @@
 //   (lite.token_balances, and every launch it traded) is confirmed by a live balance(), at most 50 at once; when that
 //   read fails, the indexed one stands, marked stale. The public view reads the indexed balances only: no RPC call for
 //   an unauthenticated caller. Each is valued at its launch's price (launchpad.ts).
-// - moments: the editions it holds (moments.ts), worth 0: an edition has no market (as Monad counts "no market yet").
+// - moments: the v2 Moments it has a stake in (editions, the coin in the account, coins owed as a collector or as the
+//   creator), each worth its coins (held and owed) at its pool's price once graduated, as Monad counts a Moment's coins;
+//   nothing before (no market yet). The coin is read live for the owner as launch tokens are (the indexed
+//   lite.moment_coin_balances in the public view); each pool's price is read live and kept 30 s for every caller, the
+//   public view's too: one read per graduated Moment, however many accounts hold its coin. Then the retired v1 Moments'
+//   editions (moments.ts), which have no coin.
 // Each part is read on its own: one that fails is "failed" in `parts`, its total null, and so is the account's total.
 // Whether the account exists is never a guess: Horizon's answer (the spot part's) or, when Horizon couldn't read it,
 // RPC's; when neither answers, the request fails (502) rather than say it doesn't.
@@ -17,7 +22,7 @@
 // The public view leaves DyorHQ's history null (Earn's record, a launch's cost basis and P&L), answers every account
 // alike, member or not, and is kept 15 s per address.
 import type postgres from "postgres";
-import type { EarnPosition, Holdings, LaunchHolding, SpotHolding, Usd, View } from "./contract.ts";
+import type { EarnPosition, Edition, Holdings, LaunchHolding, MomentHolding, MomentRowV2, SpotHolding, Usd, View } from "./contract.ts";
 import { classicAssetInfo } from "./assets.ts";
 import { num, sql } from "./db.ts";
 import { directory } from "./directory.ts";
@@ -27,8 +32,10 @@ import { baseReserve, positionOf as xlmPositionOf } from "./fees.ts";
 import { ApiError } from "./http.ts";
 import { Fill, launchRowOf, positionOf, PriceContext, scaled, unitsText } from "./launchpad.ts";
 import { owned } from "./moments.ts";
+import { momentsV2Id, SUPPLY } from "./moments_v2.ts";
+import { momentRowV2Of } from "./moments_v2_feed.ts";
 import { AssetInfo, assetById, NetworkConfig, PriceRef } from "./networks.ts";
-import { pricingOf, referencePrices, RefPrice, REFS } from "./refprices.ts";
+import { pricingOf, referencePrices, RefPrice, REFS, usdOf } from "./refprices.ts";
 import { usd4 } from "./stats.ts";
 import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, xdr } from "./stellar.ts";
 
@@ -217,6 +224,138 @@ async function launchRows(address: string, owner: boolean, refs: Record<PriceRef
   return out;
 }
 
+// ------------------------------------------------------------------------------------------------ moments
+
+/** How long a Moment pool's price is kept, for every caller: one pool serves every holder of its coin. */
+export const POOL_PRICE_TTL_MS = 30_000;
+const poolPrices = new Map<string, { at: number; usdcPerCoin: number | null }>();
+
+/** Drops the pool prices kept (tests). */
+export function forgetPoolPrices(): void {
+  poolPrices.clear();
+}
+
+/** USDC per whole coin in a Soroswap pair of a Moment's coin and USDC, from its reserves (token_0's first): both have 7
+ *  decimals, so it is the ratio of the base units. Null for a pair of anything else, or with an empty side. */
+export function pairPrice(reserves: readonly [bigint, bigint], token0: string, coin: string, usdc: string): number | null {
+  const [coins, quote] = token0 === coin ? reserves : token0 === usdc ? [reserves[1], reserves[0]] : [0n, 0n];
+  return coins > 0n && quote > 0n ? Number(quote) / Number(coins) : null;
+}
+
+/** A graduated Moment's coin price in USDC, from its pool read live (get_reserves and token_0), kept 30 s per pool;
+ *  null when the pool couldn't be read (not kept: the next answer tries again). */
+async function poolPrice(pool: string, coin: string, usdc: string, now: number): Promise<number | null> {
+  const hit = poolPrices.get(pool);
+  if (hit && now - hit.at < POOL_PRICE_TTL_MS && now >= hit.at) return hit.usdcPerCoin;
+  try {
+    const [reserves, token0] = await Promise.all([view(pool, "get_reserves"), view(pool, "token_0")]);
+    const usdcPerCoin = pairPrice([big(reserves[0]), big(reserves[1])], String(token0), coin, usdc);
+    if (poolPrices.size >= 1_000) poolPrices.clear();
+    poolPrices.set(pool, { at: now, usdcPerCoin });
+    return usdcPerCoin;
+  } catch (err) {
+    console.warn("holdings: a Moment pool couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    return null;
+  }
+}
+
+/** A v2 Moment's edition as `moments.editions` lists it beside v1's: its display number for v1's Moment number, and its
+ *  NFT for the contract that minted it. */
+function editionV2(m: MomentRowV2, tokenId: number): Edition {
+  return { tokenId, momentId: m.number ?? 0, title: m.title ?? m.name, mediaUrl: m.mediaUrl, posterUrl: m.posterUrl, mediaType: m.mediaType, contract: m.nft };
+}
+
+/** The coins `address` is owed in a Moment and hasn't claimed: as a collector, and as the creator of its own Moment (its
+ *  allocation, a share of the coin's supply). None once it expired: its coin never exists. */
+export function owedCoins(m: Pick<MomentRowV2, "state" | "creator" | "creatorAllocBps">, address: string, p: Row | undefined): bigint {
+  if (m.state === "expired") return 0n;
+  const collector = big(p?.entitlement ?? 0) - big(p?.collector_claimed ?? 0);
+  const allocation = m.creator === address ? (SUPPLY * BigInt(m.creatorAllocBps)) / 10_000n : 0n;
+  const creator = allocation - big(p?.creator_claimed ?? 0);
+  return (collector > 0n ? collector : 0n) + (creator > 0n ? creator : 0n);
+}
+
+/** The v2 Moments `address` has a stake in, newest first (§6.5): those it holds editions of, holds the coin of (indexed),
+ *  was promised coins in, or published. Each with its editions, the coins in the account (the owner's read live, at most
+ *  50 at once, the indexed balance, stale, when a read fails; the public view's indexed only) and owed, valued at its
+ *  pool's price once graduated. A Moment with none of these left (an expired one of its own, say) isn't listed. */
+async function momentHoldingsV2(address: string, owner: boolean, refs: Record<PriceRef, RefPrice>, net: NetworkConfig, now: number): Promise<{ editions: Edition[]; holdings: MomentHolding[] }> {
+  const contract = momentsV2Id(net);
+  const stack = sql()`m.generation = 2 and m.contract = ${contract}`;
+  const [rows, held, positions, coins] = await Promise.all([
+    sql()`
+      select m.* from lite.moments m
+       where ${stack} and (m.creator = ${address}
+          or m.nft in (select e.contract from lite.moment_editions e where e.owner = ${address})
+          or m.nft in (select p.nft from lite.moment_positions p where p.account = ${address})
+          or m.coin in (select b.coin from lite.moment_coin_balances b where b.address = ${address} and b.balance > 0))
+       order by m.created_at desc, m.nft desc
+       limit 200`,
+    sql()`select e.contract as nft, e.token_id from lite.moment_editions e where e.owner = ${address} order by e.token_id limit 2000`,
+    sql()`select p.nft, p.entitlement, p.collector_claimed, p.creator_claimed from lite.moment_positions p where p.account = ${address}`,
+    sql()`select b.coin, b.balance from lite.moment_coin_balances b where b.address = ${address} and b.balance > 0`,
+  ]);
+  const editionsOf = new Map<string, number[]>();
+  for (const e of held) editionsOf.set(String(e.nft), [...(editionsOf.get(String(e.nft)) ?? []), Number(e.token_id)]);
+  const positionOf = new Map(positions.map((p) => [String(p.nft), p]));
+  const indexed = new Map(coins.map((c) => [String(c.coin), big(c.balance)]));
+  const moments = rows.map((r) => momentRowV2Of(r, refs, now, net));
+  const usdc = assetById(net, "USDC");
+  const usdcUsd = usdOf(usdc, refs);
+  const [balances, prices] = await Promise.all([
+    mapLimited(moments, LIVE_READS, async (m) => {
+      const fallback = { balance: m.coin ? indexed.get(m.coin) ?? 0n : 0n, stale: false };
+      if (!owner || !m.coin) return fallback;
+      try {
+        return { balance: BigInt(await view(m.coin, "balance", [sv.addr(address)])), stale: false };
+      } catch {
+        return { ...fallback, stale: true };
+      }
+    }),
+    Promise.all(moments.map((m) => (m.coin && m.pool && usdc ? poolPrice(m.pool, m.coin, usdc.contract, now) : Promise.resolve(null)))),
+  ]);
+  const editions: Edition[] = [];
+  const holdings: MomentHolding[] = [];
+  moments.forEach((m, i) => {
+    const ids = editionsOf.get(m.nft) ?? [];
+    const { balance, stale } = balances[i];
+    const owed = owedCoins(m, address, positionOf.get(m.nft));
+    if (ids.length === 0 && balance <= 0n && owed <= 0n) return;
+    for (const id of ids) editions.push(editionV2(m, id));
+    const usd = prices[i] === null || usdcUsd === null ? null : prices[i]! * usdcUsd;
+    holdings.push({
+      nft: m.nft,
+      number: m.number,
+      title: m.title ?? m.name,
+      symbol: m.symbol,
+      image: m.posterUrl ?? (m.mediaType === "video" ? null : m.mediaUrl),
+      mediaType: m.mediaType,
+      state: m.state,
+      progress: m.progress,
+      editions: ids,
+      coin: m.coin,
+      pool: m.pool,
+      balance: balance.toString(),
+      owed: owed.toString(),
+      // To 6 significant digits, as a launch's price is.
+      priceUsd: usd === null ? null : Number(usd.toPrecision(6)),
+      valueUsd: usd === null ? null : usdAmount(Number(unitsText(balance + owed)) * usd),
+      stale,
+    });
+  });
+  return { editions, holdings };
+}
+
+/** The moments part: v2's Moments with their coins and editions where v2 is deployed, then the retired v1 Moments'
+ *  editions (moments.ts), which have no coin. */
+async function momentsPart(address: string, owner: boolean, refs: Record<PriceRef, RefPrice>, net: NetworkConfig, now: number): Promise<{ editions: Edition[]; holdings: MomentHolding[] }> {
+  const [v2, v1] = await Promise.all([
+    net.deploymentV2 && net.contracts.momentsV2 ? momentHoldingsV2(address, owner, refs, net, now) : Promise.resolve({ editions: [], holdings: [] }),
+    owned(address),
+  ]);
+  return { editions: [...v2.editions, ...v1], holdings: v2.holdings };
+}
+
 // ------------------------------------------------------------------------------------------------ the answer
 
 /** A part read on its own: its value, or `empty` and false when the read failed (logged). */
@@ -258,7 +397,7 @@ export async function holdings(address: string, scope: View, now: number = Date.
     }, { acct: null as ClassicAccount | null, rows: [] as SpotHolding[] }),
     part("earn", () => positions(address, scope, net, now), [] as EarnPosition[]),
     part("launch", () => launchRows(address, owner, refs, net, now), [] as LaunchHolding[]),
-    part("moments", () => owned(address), []),
+    part("moments", () => momentsPart(address, owner, refs, net, now), { editions: [] as Edition[], holdings: [] as MomentHolding[] }),
   ]);
   const exists = spot.ok ? spot.value.acct !== null : await existsOnRpc(address);
   const complete = spot.ok && earn.ok && launch.ok && moments.ok;
@@ -267,7 +406,7 @@ export async function holdings(address: string, scope: View, now: number = Date.
     spot: sum(spot.ok, spot.value.rows.map((r) => r.valueUsd)),
     earn: sum(earn.ok, earn.value.map((p) => p.valueUsd ?? null)),
     launch: sum(launch.ok, launch.value.map((l) => l.valueUsd)),
-    moments: moments.ok ? 0 : null,
+    moments: sum(moments.ok, moments.value.holdings.map((m) => m.valueUsd)),
   };
 
   // What moved in 24 hours: every holding with a balance, its value and its change.
@@ -275,6 +414,8 @@ export async function holdings(address: string, scope: View, now: number = Date.
     ...spot.value.rows.filter((r) => BigInt(r.balance) > 0n).map((r) => ({ value: r.valueUsd, change: r.change24h })),
     ...earn.value.map((p) => ({ value: p.valueUsd ?? null, change: earnChange(p, refs, net) })),
     ...launch.value.map((l) => ({ value: l.valueUsd, change: l.change24h })),
+    // A Moment's coin has no price a day ago: it moves nothing, and the change isn't complete.
+    ...moments.value.holdings.filter((m) => m.valueUsd !== null).map((m) => ({ value: m.valueUsd, change: null })),
   ];
   let moved = 0;
   let value = 0;
@@ -294,7 +435,7 @@ export async function holdings(address: string, scope: View, now: number = Date.
     spot: spot.value.rows,
     earn: earn.value,
     launch: launch.value,
-    moments: { count: moments.value.length, editions: moments.value },
+    moments: { count: moments.value.editions.length, editions: moments.value.editions, holdings: moments.value.holdings },
     totals: {
       ...totals,
       total: complete ? usd4(totals.spot! + totals.earn! + totals.launch! + totals.moments!) : null,
