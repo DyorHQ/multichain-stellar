@@ -350,18 +350,18 @@ Deno.test("GET /v1/launches/:token equals launch.json (owner) and launch.public.
   assertEquals((await lp.launchDetail(ECAT, { address: null, scope: "public" }, "1m", NOW)).you, null);
 });
 
-Deno.test("a launch's curve: the public view keeps a read 30 s, the owner's page and a sell quote read it fresh", async () => {
+Deno.test("a launch's curve: the public view keeps a read 5 s, the owner's page and a sell quote read it fresh", async () => {
   database();
   curveReads = 0;
   const anyone = { address: null, scope: "public" } as const;
   await lp.launchDetail(ECAT, anyone, undefined, NOW);
-  await lp.launchDetail(ECAT, anyone, undefined, NOW + 29_000);
-  assertEquals(curveReads, 1, "the public view, read once in 30 s");
-  await lp.launchDetail(ECAT, anyone, undefined, NOW + 30_000);
+  await lp.launchDetail(ECAT, anyone, undefined, NOW + 4_999);
+  assertEquals(curveReads, 1, "the public view, read once in 5 s");
+  await lp.launchDetail(ECAT, anyone, undefined, NOW + 5_000);
   assertEquals(curveReads, 2, "and again after them");
   // The owner may have just traded: a page kept from before the trade would show the curve as it was.
-  await lp.launchDetail(ECAT, { address: ME, scope: "owner" }, undefined, NOW + 31_000);
-  await lp.launchDetail(ECAT, { address: ME, scope: "owner" }, undefined, NOW + 32_000);
+  await lp.launchDetail(ECAT, { address: ME, scope: "owner" }, undefined, NOW + 6_000);
+  await lp.launchDetail(ECAT, { address: ME, scope: "owner" }, undefined, NOW + 7_000);
   assertEquals(curveReads, 4, "the owner's page, every time");
   // A sell checks that the curve still trades, so it reads it even with a read just kept (quotes run on the clock).
   await lp.launchDetail(ECAT, anyone, undefined, Date.now());
