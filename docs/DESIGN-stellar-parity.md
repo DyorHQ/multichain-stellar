@@ -1331,6 +1331,10 @@ and a send to an account without the asset's trustline (`recipient_missing`, `re
 
 - `trades` merges curve and pool trades, each with `venue: "curve"|"soroswap"`, newest 50.
 - `pricePoints` hold at most 300 points.
+- **Live price (WP-46):** the page reads its curve live, and once graduated its Soroswap pool (`get_reserves`), fresh
+  in the owner's view and kept 30 s in the public view. Where those reserves moved since the indexer recorded them,
+  `launch` and `stats` are priced from them, with the market cap and progress: a trade the indexer hasn't read yet
+  already moves the page, and the user's own the moment it settles.
 - **Viewer routes** (§6.0): the board and the detail answer without a session. In the public view, `you` is
   `{balance, isCreator, costBasisQuote: null, pnlQuote: null}` for `?address=` (indexed balance), or `null` without
   it. `GET /v1/economics` is public.
