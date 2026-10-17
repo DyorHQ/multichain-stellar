@@ -458,6 +458,10 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(StellarTokenBadge.kind(badges: StellarSearchList.badges(of: moment), verified: true, code: "QAHOST"), .moment)
         XCTAssertNil(Page.warning(row: nil, found: moment, holding: nil, unlisted: true, classic: false), "made on DyorHQ, not Unverified")
         XCTAssertEqual(StellarSearchList.byAddress(graduated.lowercased(), results: [moment], shown: []).map(\.kind), [.moment], "pasted")
+        // Found by its Moment's address (the NFT, its page's Collection): listed with the DyorHQ Moments, as the server
+        // matched it, never as that address's own token.
+        XCTAssertEqual(StellarSearchList.byAddress(pasted, results: [moment], shown: []), [], "the NFT isn't the coin's own address")
+        XCTAssertEqual(StellarSearchList.moments([moment], shown: []).map(\.id), [graduated], "its coin, under DyorHQ Moments")
         XCTAssertEqual(StellarSearchList.launches([moment, launch], query: "", shown: []).map(\.id), [coin], "never among the launches")
     }
 
