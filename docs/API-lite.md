@@ -430,7 +430,8 @@ exactly on a C… id, an issuer's G… or `CODE:G…`. A pasted C… that isn't 
 answered only when its issuer put some in circulation (Horizon's supply on trustlines, in claimable balances, pools or
 contracts): a code only trustlines name is never listed. An issuer's G… reads Horizon's list of its assets, at most 600
 by code; past a list that long, also the assets the issuer names itself (its stellar.toml's `[[CURRENCIES]]`, and those
-its first 200 payments moved), which codes nobody issued never hide. Optional fields: a launch's `phase`, `creator`
+its first 200 and latest 200 operations name: payments, offers, claimable balances, SAC mints), which codes nobody
+issued never hide. A graduated Moment's coin is also found by its Moment's NFT address. Optional fields: a launch's `phase`, `creator`
 and `generation` (1 for the retired launchpad, 2 for launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a
 contract's `decimals`; and `badges: ["testAsset"]` on a registry asset DyorHQ doesn't list.
 

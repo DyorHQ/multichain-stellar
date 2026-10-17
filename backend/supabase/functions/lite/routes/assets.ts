@@ -6,14 +6,14 @@
 //   one DyorHQ doesn't list (Blend's test USDC) says so (`badges`, as its market row does);
 // - listed DyorHQ launches (launchpad.ts launchSearch): the token id exactly, or the ticker or name containing q, each
 //   with its phase, its creator and its launchpad's generation;
-// - graduated Moments' coins (`momentCoins`): the coin exactly, or its ticker or the Moment's name or title containing
-//   q, each with its Moment;
+// - graduated Moments' coins (`momentCoins`): the coin or its Moment (the NFT's address) exactly, or its ticker or the
+//   Moment's name or title containing q, each with its Moment;
 // - the account's other trustlines whose code, or name as their issuer publishes it (directory.ts), contains q, or
 //   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues (`issuedBy`): unverified, named as
 //   their issuers publish them or not at all. Outside the account's own trustlines, a classic asset is found only once
 //   its issuer put some in circulation (`issuedSupply`): any account can open a trustline to any code under any issuer,
 //   so a code nobody issued, a real issuer's name on it, is never shown, and an asset the issuer names itself (its
-//   stellar.toml, its first payments) is found however many such codes Horizon lists before it;
+//   stellar.toml, its first and latest operations) is found however many such codes Horizon lists before it;
 // - an exact C… that is none of those: the token's own symbol(), name() and decimals(), read live, unverified (a
 //   classic asset's SAC as that asset, by the same rule). A launch the launchpad lists no more (a deployment's smoke
 //   launch) is never found (§9).
@@ -139,26 +139,42 @@ async function listedBy(issuer: string): Promise<{ records: Horizon.ServerApi.As
 const NAMED_MAX = 10;
 
 /** The classic assets ("CODE:G…") `issuer` names as its own where nobody else can add a code, in that order: those
- *  its stellar.toml publishes (directory.ts `publishedBy`), then those of its own that moved in its first ISSUED_PAGE
- *  payments, to or from it (only an issued asset can move, and an account's first payments stay its first, however many
- *  come after). Whether each is in circulation is read after; none from a read that failed (logged). */
+ *  its stellar.toml publishes (directory.ts `publishedBy`), then those of its own that its first ISSUED_PAGE operations
+ *  and its latest ISSUED_PAGE name (`ownAssets`: an account's first operations stay its first, however many come after).
+ *  Another account can make an operation the issuer takes part in (a payment to it), but never one that names a code
+ *  of the issuer's that nobody issued: only an issued asset moves, and only the issuer offers, claws back or puts its
+ *  own asset in a claimable balance. Whether each is in circulation is read after; none from a read that failed
+ *  (logged). */
 async function namedBy(issuer: string): Promise<string[]> {
-  const moved = async (): Promise<string[]> => {
+  const operations = async (order: "asc" | "desc"): Promise<string[]> => {
     try {
-      const page = await horizon().payments().forAccount(issuer).order("asc").limit(ISSUED_PAGE).call();
-      return page.records.flatMap((record) => {
-        const r = record as unknown as Record<string, unknown>;
-        return [[r.asset_code, r.asset_issuer], [r.source_asset_code, r.source_asset_issuer]]
-          .filter(([code, by]) => typeof code === "string" && by === issuer)
-          .map(([code]) => `${code}:${issuer}`);
-      });
+      const page = await horizon().operations().forAccount(issuer).order(order).limit(ISSUED_PAGE).call();
+      return page.records.flatMap((record) => ownAssets(record as unknown as Record<string, unknown>, issuer));
     } catch (err) {
-      console.warn("assets: the issuer's payments couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+      console.warn("assets: the issuer's operations couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
       return [];
     }
   };
-  const [published, payments] = await Promise.all([publishedBy(issuer), moved()]);
-  return [...new Set([...published, ...payments])].filter((asset) => classicSpec(asset) !== null);
+  const [published, first, latest] = await Promise.all([publishedBy(issuer), operations("asc"), operations("desc")]);
+  return [...new Set([...published, ...first, ...latest])].filter((asset) => classicSpec(asset) !== null);
+}
+
+/** The assets of `issuer` ("CODE:G…") one of Horizon's operation records names: a payment's, both of a path payment's,
+ *  both of an offer's, a claimable balance's ("CODE:G…" as Horizon writes it), a clawback's, a trustline
+ *  authorization's, and what a contract call minted, clawed back or sent from the issuer (its asset balance changes;
+ *  never what another account sent through a SAC, which may move nothing). */
+export function ownAssets(record: Record<string, unknown>, issuer: string): string[] {
+  const changes = (Array.isArray(record.asset_balance_changes) ? record.asset_balance_changes as Record<string, unknown>[] : [])
+    .filter((change) => change?.type === "mint" || change?.type === "clawback" || change?.from === issuer);
+  const pairs: unknown[][] = [
+    [record.asset_code, record.asset_issuer],
+    [record.source_asset_code, record.source_asset_issuer],
+    [record.selling_asset_code, record.selling_asset_issuer],
+    [record.buying_asset_code, record.buying_asset_issuer],
+    ...(typeof record.asset === "string" ? [record.asset.split(":")] : []),
+    ...changes.map((change) => [change.asset_code, change.asset_issuer]),
+  ];
+  return pairs.filter(([code, by]) => typeof code === "string" && by === issuer).map(([code]) => `${code}:${issuer}`);
 }
 
 /** What is in circulation of the classic asset `asset` ("CODE:G…") (`issuedSupply`), as Horizon's record of it says: 0
@@ -185,10 +201,11 @@ export async function isIssued(asset: string): Promise<boolean> {
 /** Every Moment's coin's decimals (moment-coin DECIMALS). */
 const MOMENT_COIN_DECIMALS = 7;
 
-/** The coins of graduated Moments (the main Moments v2 stack's, with DyorHQ's metadata: the feed's) whose coin is q, or
- *  whose ticker or Moment's name or title contains it: at most 30, an exact ticker first, then the newest graduation,
- *  each with its Moment, its decimals and its creator. A Moment's coin exists on chain only once it graduated. None
- *  before Moments v2 is deployed; a read that fails finds none, logged. */
+/** The coins of graduated Moments (the main Moments v2 stack's, with DyorHQ's metadata: the feed's) whose coin or
+ *  Moment (its NFT's address, the Moment page's Collection) is q, or whose ticker or Moment's name or title contains it:
+ *  at most 30, an exact ticker first, then the newest graduation, each with its Moment, its decimals and its creator. A
+ *  Moment's coin exists on chain only once it graduated. None before Moments v2 is deployed; a read that fails finds
+ *  none, logged. */
 export async function momentCoins(q: string): Promise<AssetResult[]> {
   const contract = env.network.contracts.momentsV2;
   if (!q || !contract || !env.network.deploymentV2) return [];
@@ -198,7 +215,7 @@ export async function momentCoins(q: string): Promise<AssetResult[]> {
       select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m
        where m.generation = 2 and m.contract = ${contract} and m.listed and m.title is not null
          and m.state = 'graduated' and m.coin is not null
-         and (m.coin = ${q} or m.symbol ilike ${pattern} or m.name ilike ${pattern} or m.title ilike ${pattern})
+         and (m.coin = ${q} or m.nft = ${q} or m.symbol ilike ${pattern} or m.name ilike ${pattern} or m.title ilike ${pattern})
        order by upper(m.symbol) = upper(${q}) desc, m.graduated_at desc nulls last limit 30`;
     return rows.map((r) => ({
       id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
@@ -262,8 +279,9 @@ export async function searchAssets(raw: string, account: string | null): Promise
     for (const asset of new Set([...found, ...exact, ...others])) add(classicResult(asset, name(asset), balance(asset) > 0n));
   }
 
-  if (isContractId(q) && !out.some((r) => r.contract === q)) {
-    // A launch is found above when it is listed; resolveAsset names any other contract as it names itself.
+  if (isContractId(q) && !out.some((r) => r.contract === q || r.nft === q)) {
+    // A launch is found above when it is listed, a Moment's coin by its Moment too; resolveAsset names any other contract
+    // as it names itself.
     const asset = await resolveAsset(q).catch(() => null);
     if (asset && asset.kind === "sac") {
       add({

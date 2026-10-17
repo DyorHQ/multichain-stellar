@@ -5,14 +5,15 @@
 // - an issuer (G…): the registry's asset it issues, the account's trustlines from it, then what it issues with some in
 //   circulation, the largest supply first, unverified, never a code only trustlines name (anyone can open one to any
 //   code under any issuer): what Horizon lists it as issuing, read page by page, and what it names itself, its
-//   stellar.toml's assets and those its first payments moved, found however many codes nobody issued come first; the
-//   search still answers when Horizon can't list them; an exact CODE:G…, or a classic asset's SAC, by the same rule;
+//   stellar.toml's assets and those its first and latest operations name (a payment, a path payment, a claimable
+//   balance, a SAC's mint), found however many codes nobody issued come first; the search still answers when Horizon
+//   can't list them; an exact CODE:G…, or a classic asset's SAC, by the same rule;
 // - a registry asset DyorHQ doesn't list (Blend's test USDC) says so, as its market row does;
 // - a launch with its phase, its creator and its launchpad (a coin on its curve trades on its Launch page, never in
 //   Swap);
-// - a graduated Moment's coin, by its ticker, its Moment's name or title, or its address, with its Moment, its decimals,
-//   its creator and whether the account holds it; never a Moment still collecting (its coin doesn't exist yet), and
-//   only the main stack's.
+// - a graduated Moment's coin, by its ticker, its Moment's name or title, its address or its Moment's, with its Moment,
+//   its decimals, its creator and whether the account holds it; never a Moment still collecting (its coin doesn't exist
+//   yet), and only the main stack's.
 import { Address, Asset, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -20,7 +21,7 @@ import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.
 setTestEnv();
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { env } = await import("../../supabase/functions/_shared/env.ts");
-const { searchText, ISSUED_PAGE, ISSUED_PAGES } = await import("../../supabase/functions/lite/routes/assets.ts");
+const { ownAssets, searchText, ISSUED_PAGE, ISSUED_PAGES } = await import("../../supabase/functions/lite/routes/assets.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");
 
 const net = env.network;
@@ -33,15 +34,19 @@ const C = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n) as any
 const ISSUER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(21) as any).publicKey();
 /** An issuer whose one real asset, SRT, Horizon lists after a page and more of codes nobody issued. */
 const CROWDED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(22) as any).publicKey();
-/** Issuers whose real assets come after more codes nobody issued than the search reads: one whose first payments moved
- *  them (no stellar.toml), one whose stellar.toml publishes its asset, one whose home domain isn't a host name, one
- *  that names its asset nowhere the search reads, and one whose stellar.toml publishes more assets the search's pages
- *  read than the search reads on their own before the one they didn't. */
+/** Issuers whose real assets come after more codes nobody issued than the search reads: one whose first operations
+ *  paid them (no stellar.toml), one whose stellar.toml publishes its asset, one whose home domain isn't a host name, one
+ *  whose stellar.toml publishes more assets the search's pages read than the search reads on their own before the one
+ *  they didn't, one that issued its asset in a claimable balance, one that minted it through its SAC, one that issued
+ *  it after its first operations, among its latest, and one whose only word of it is buried between those. */
 const BURIED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(23) as any).publicKey();
 const PUBLISHED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(26) as any).publicKey();
 const ODD = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(27) as any).publicKey();
 const HIDDEN = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(28) as any).publicKey();
 const PROLIFIC = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(29) as any).publicKey();
+const CLAIMED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(30) as any).publicKey();
+const MINTED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(35) as any).publicKey();
+const LATE = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(36) as any).publicKey();
 /** Where PUBLISHED's and PROLIFIC's stellar.toml are served, as their accounts' home domains say. */
 const TOML_HOST = "issuer.example.com";
 const PROLIFIC_HOST = "prolific.example.com";
@@ -72,11 +77,11 @@ const ARTIST = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(24) as any).pu
 
 const world = {
   /** Horizon answers what the search reads of an issuer: its listing in /assets, one asset's record, its account and its
-   *  payments. */
+   *  operations. */
   issuerListing: true,
   /** The pages of /assets?asset_issuer= asked for, by issuer. */
   issuerPages: {} as Record<string, number>,
-  /** The issuers whose account or payments were asked for. */
+  /** The issuers whose account or operations were asked for. */
   issuersNamed: new Set<string>(),
   /** Requests the fake servers were asked that the search should never make. An assertion inside fetch would only throw
    *  into the search's own catch (read as "Horizon is down"), so search() checks this instead. */
@@ -114,10 +119,10 @@ replaceSql(fakeSql((q, ps) => {
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return ps[0] === ME ? [{ token: CAT }] : [];
   if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m")) {
     world.momentQuery = [q, ps];
-    const [contract, coin, symbol, name, title] = ps;
+    const [contract, coin, nft, symbol, name, title] = ps;
     return MOMENTS.filter((m) =>
       m.contract === contract && m.listed && m.title !== null && m.state === "graduated" && m.coin !== null &&
-      (m.coin === coin || ilike(m.symbol, symbol) || ilike(m.name, name) || ilike(m.title, title))
+      (m.coin === coin || m.nft === nft || ilike(m.symbol, symbol) || ilike(m.name, name) || ilike(m.title, title))
     );
   }
   if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return ps[0] === ME ? [{ coin: COIN }] : [];
@@ -182,7 +187,10 @@ const ISSUED: Record<string, Issued[]> = {
   [BURIED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "PTH", holders: 1, balance: "5.0000000" }, { code: "SRT", holders: 2, balance: "10.0000000" }],
   [PUBLISHED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "FAKE", holders: 4 }, { code: "SRT", holders: 2, claimable: "10.0000000" }],
   [ODD]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, claimable: "10.0000000" }],
-  [HIDDEN]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, claimable: "10.0000000" }],
+  [HIDDEN]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, balance: "10.0000000" }],
+  [CLAIMED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, claimable: "10.0000000" }],
+  [MINTED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, contracts: "10.0000000" }],
+  [LATE]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, balance: "10.0000000" }],
   [PROLIFIC]: [
     ...junk(ISSUED_PAGE * ISSUED_PAGES - PROLIFIC_LISTED.length),
     ...PROLIFIC_LISTED.map((code, i) => ({ code, holders: 1, balance: `${i + 1}.0000000` })),
@@ -200,9 +208,28 @@ const payment = (asset: string | null, from: string | null = null) => {
     : { type: "payment", asset_type: code ? "credit_alphanum4" : "native", asset_code: code ?? undefined, asset_issuer: issuer ?? undefined };
 };
 
-/** Each issuer's first payments, to or from it (none for the others). BURIED's moved its SRT, then its PTH as a path
- *  payment's source, beside XLM and Circle's USDC, which aren't its own. */
-const PAYMENTS: Record<string, object[]> = {
+/** One of Horizon's create_claimable_balance records: `asset` as Horizon writes it ("native" or "CODE:G…"). */
+const claimable = (asset: string) => ({ type: "create_claimable_balance", asset, amount: "10.0000000", claimants: [] });
+
+/** One of Horizon's invoke_host_function records whose contract call moved `asset` ("CODE:G…"): a SAC's mint. */
+const minted = (asset: string) => {
+  const [code, issuer] = asset.split(":");
+  return {
+    type: "invoke_host_function",
+    function: "HostFunctionTypeHostFunctionTypeInvokeContract",
+    asset_balance_changes: [{ asset_type: "credit_alphanum4", asset_code: code, asset_issuer: issuer, type: "mint", from: issuer, to: C(36), amount: "10.0000000" }],
+  };
+};
+
+/** `count` payments of XLM others made to an issuer. */
+const paidXlm = (count: number) => Array.from({ length: count }, () => payment(null));
+
+/** Each issuer's whole history of operations it takes part in, oldest first, as Horizon lists /accounts/:id/operations
+ *  (none for the others). BURIED paid out its SRT, then its PTH as a path payment's source, beside XLM and Circle's
+ *  USDC, which aren't its own. CLAIMED put its SRT in a claimable balance beside one of XLM someone made out to it;
+ *  MINTED minted its SRT through its SAC. LATE issued its SRT after more of others' payments than a page, and HIDDEN
+ *  between two pages' worth. */
+const OPERATIONS: Record<string, object[]> = {
   [BURIED]: [
     { type: "create_account", starting_balance: "10000.0000000" },
     payment(null),
@@ -210,6 +237,10 @@ const PAYMENTS: Record<string, object[]> = {
     payment(`USDC:${CIRCLE}`),
     payment(null, `PTH:${BURIED}`),
   ],
+  [CLAIMED]: [claimable("native"), claimable(`SRT:${CLAIMED}`)],
+  [MINTED]: [minted(`USDC:${CIRCLE}`), minted(`SRT:${MINTED}`)],
+  [LATE]: [...paidXlm(ISSUED_PAGE + 50), payment(`SRT:${LATE}`), ...paidXlm(10)],
+  [HIDDEN]: [...paidXlm(ISSUED_PAGE + 50), payment(`SRT:${HIDDEN}`), ...paidXlm(ISSUED_PAGE + 50)],
 };
 
 /** What Horizon has of each issuer's account: PUBLISHED and PROLIFIC name their home domains; ODD names one that would
@@ -264,6 +295,8 @@ function simulate(params: { transaction: string }) {
   if (contract === WAVE && fn === "name") return answer(nativeToScVal("Wave", { type: "string" }));
   if (contract === WAVE && fn === "decimals") return answer(nativeToScVal(6, { type: "u32" }));
   if (contract === WAVE && fn === "balance") return answer(nativeToScVal(0n, { type: "i128" }));
+  // A Moment found by its NFT's address is its coin: the NFT is never read as a token of its own.
+  if (contract === NFT) world.wrongRequests.push(`simulate ${contract} ${fn}`);
   return { latestLedger: 1, error: "HostError: Error(Contract, #1)" };
 }
 
@@ -271,14 +304,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const req = input instanceof Request ? input : new Request(String(input), init);
   const url = new URL(req.url);
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === `/accounts/${ME}`) return Response.json(ACCOUNT);
-  const issuerAccount = /^\/accounts\/(G[A-Z2-7]{55})(\/payments)?$/.exec(url.pathname);
+  const issuerAccount = /^\/accounts\/(G[A-Z2-7]{55})(\/[a-z_]+)?$/.exec(url.pathname);
   if (url.host === "horizon-testnet.stellar.org" && issuerAccount) {
     if (!world.issuerListing) return new Response("down", { status: 503 });
-    const [, id, payments] = issuerAccount;
+    const [, id, list] = issuerAccount;
     world.issuersNamed.add(id);
-    if (!payments) return ACCOUNTS[id] ? Response.json({ id, account_id: id, ...ACCOUNTS[id] }) : Response.json({ status: 404 }, { status: 404 });
-    if (url.searchParams.get("order") !== "asc" || url.searchParams.get("limit") !== String(ISSUED_PAGE)) world.wrongRequests.push(url.href);
-    return Response.json({ _embedded: { records: PAYMENTS[id] ?? [] }, _links: { self: { href: url.href }, next: { href: url.href }, prev: { href: url.href } } });
+    if (!list) return ACCOUNTS[id] ? Response.json({ id, account_id: id, ...ACCOUNTS[id] }) : Response.json({ status: 404 }, { status: 404 });
+    // One page of the issuer's operations, its first or its latest: never its payments alone (they leave out claimable
+    // balances), never more than a page.
+    const order = url.searchParams.get("order");
+    if (list !== "/operations" || (order !== "asc" && order !== "desc") || url.searchParams.get("limit") !== String(ISSUED_PAGE)) {
+      world.wrongRequests.push(url.href);
+    }
+    const all = OPERATIONS[id] ?? [];
+    const records = order === "desc" ? all.slice(-ISSUED_PAGE).reverse() : all.slice(0, ISSUED_PAGE);
+    return Response.json({ _embedded: { records }, _links: { self: { href: url.href }, next: { href: url.href }, prev: { href: url.href } } });
   }
   if (url.host in TOMLS) {
     if (url.pathname !== "/.well-known/stellar.toml" || url.search !== "") world.wrongRequests.push(url.href);
@@ -404,7 +444,7 @@ Deno.test("an issuer's real asset after a page of codes nobody issued is still f
   assertEquals(world.issuerPages[CROWDED], 2, "a full page asks for the next; a short one ends it");
 });
 
-Deno.test("codes nobody issued never push out an asset its issuer's first payments moved, however many come first", async () => {
+Deno.test("codes nobody issued never push out an asset its issuer's first operations paid out, however many come first", async () => {
   world.issuerPages = {};
   world.issuersNamed.clear();
   const found = await search(BURIED);
@@ -430,11 +470,48 @@ Deno.test("an issuer's own assets its pages already read leave room for the one 
   assertEquals(world.issuerPages[PROLIFIC], ISSUED_PAGES);
 });
 
-Deno.test("an issuer that names its asset nowhere the search reads (no stellar.toml, no payment): past the pages read, knowingly not", async () => {
+Deno.test("codes nobody issued never push out an asset its issuer put in a claimable balance or minted through its SAC", async () => {
+  world.issuerPages = {};
+  assertEquals(ids(await search(CLAIMED)), [`SRT:${CLAIMED}`], "a claimable balance's, never the XLM one made out to it");
+  assertEquals(ids(await search(MINTED)), [`SRT:${MINTED}`], "a SAC's mint, never Circle's USDC that moved beside it");
+  assertEquals([world.issuerPages[CLAIMED], world.issuerPages[MINTED]], [ISSUED_PAGES, ISSUED_PAGES]);
+});
+
+Deno.test("codes nobody issued never push out an asset its issuer issued after its first operations, among its latest", async () => {
+  world.issuerPages = {};
+  assertEquals(ids(await search(LATE)), [`SRT:${LATE}`], `after ${ISSUED_PAGE + 50} payments others made to it`);
+  assertEquals(world.issuerPages[LATE], ISSUED_PAGES);
+});
+
+Deno.test("an issuer whose only word of its asset lies between its first and latest operations, with no stellar.toml: past the pages read, knowingly not", async () => {
   world.issuerPages = {};
   assertEquals(ids(await search(HIDDEN)), [], `after ${ISSUED_PAGE * ISSUED_PAGES} codes nobody issued: not read`);
   assertEquals(world.issuerPages[HIDDEN], ISSUED_PAGES);
   assertEquals(ids(await search(`SRT:${HIDDEN}`)), [`SRT:${HIDDEN}`], "its CODE:G… finds it all the same");
+});
+
+Deno.test("the assets an operation names as the issuer's own: every way Horizon writes one, never another issuer's or XLM", () => {
+  const own = (code: string) => `${code}:${ISSUER}`;
+  const record = (fields: Record<string, unknown>) => ownAssets(fields, ISSUER);
+  assertEquals(record({ type: "payment", asset_type: "credit_alphanum4", asset_code: "AAA", asset_issuer: ISSUER }), [own("AAA")]);
+  assertEquals(record(payment(`USDC:${CIRCLE}`, own("PTH"))), [own("PTH")], "a path payment's source side");
+  assertEquals(record({ type: "manage_sell_offer", selling_asset_code: "SEL", selling_asset_issuer: ISSUER, buying_asset_type: "native" }), [own("SEL")]);
+  assertEquals(record({ type: "manage_buy_offer", selling_asset_type: "native", buying_asset_code: "BUY", buying_asset_issuer: ISSUER }), [own("BUY")]);
+  assertEquals(record(claimable(own("CLAIM"))), [own("CLAIM")]);
+  assertEquals(record(claimable("native")), []);
+  assertEquals(record({ type: "clawback", asset_code: "BACK", asset_issuer: ISSUER, from: ME }), [own("BACK")]);
+  assertEquals(record({ type: "set_trust_line_flags", asset_code: "FLAG", asset_issuer: ISSUER, trustor: ME }), [own("FLAG")]);
+  assertEquals(record(minted(own("SOR"))), [own("SOR")]);
+  const sent = (code: string, from: string, type = "transfer") => ({
+    type: "invoke_host_function",
+    asset_balance_changes: [{ asset_type: "credit_alphanum4", asset_code: code, asset_issuer: ISSUER, type, from, to: ISSUER, amount: "0.0000000" }],
+  });
+  assertEquals(record(sent("OUT", ISSUER)), [own("OUT")], "sent from the issuer through its SAC");
+  assertEquals(record(sent("BACK", ME, "clawback")), [own("BACK")], "clawed back through its SAC");
+  assertEquals(record(sent("AAA", ME)), [], "another account's transfer through a SAC anyone may deploy: it may move nothing");
+  assertEquals(record({ type: "invoke_host_function", asset_balance_changes: null }), [], "a contract call that moved nothing");
+  assertEquals(record(payment(`USDC:${CIRCLE}`)), [], "another issuer's asset");
+  assertEquals(record({ type: "create_account", starting_balance: "1.0000000" }), []);
 });
 
 Deno.test("an issuer Horizon can't list for now: the search still answers with what it knows", async () => {
@@ -474,10 +551,11 @@ Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, 
     id: COIN, kind: "moment", code: "QAHOST", name: "DyorHQ Hosted Moment", contract: COIN, classic: null, verified: true, held: true, nft: NFT,
     decimals: 7, creator: ARTIST,
   };
-  for (const q of ["qahost", "Hosted", "dusk", COIN, COIN.toLowerCase()]) assertEquals(await search(q), [coin], q);
+  for (const q of ["qahost", "Hosted", "dusk", COIN, COIN.toLowerCase(), NFT, NFT.toLowerCase()]) assertEquals(await search(q), [coin], q);
   // The query keeps to the main stack's listed, graduated Moments with DyorHQ's metadata.
   const [q, ps] = world.momentQuery!;
   assert(q.includes("m.generation = 2 and m.contract = ? and m.listed and m.title is not null and m.state = 'graduated' and m.coin is not null"), q);
+  assert(q.includes("m.coin = ? or m.nft = ?"), "its Moment's address finds it: search() checks no contract call reads the NFT as a token");
   assertEquals(ps[0], STACK);
 });
 
