@@ -224,6 +224,12 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertTrue(page.contains("router.openStellar(.launch(token: id))"), "Open the Launch Page and Buy on its Launch Page")
         XCTAssertTrue(page.contains("router.openStellar(.momentV2(nft: nft))"), "Open the Moment")
         XCTAssertFalse(page.contains("StellarLaunchDetailView("), "never a launch page in place of the token page")
+        // As Monad's token page: the launch page and the Moment open on their tabs and this page stays on Home's stack;
+        // only Swap leaves it (§8.3).
+        XCTAssertEqual(page.components(separatedBy: "dismiss()").count - 1, 1, "one dismiss()")
+        let swap = try XCTUnwrap(page.range(of: "Button(\"Swap \\(code)\""))
+        let dismissed = try XCTUnwrap(page.range(of: "dismiss()"))
+        XCTAssertTrue(swap.upperBound < dismissed.lowerBound && page.distance(from: swap.upperBound, to: dismissed.lowerBound) < 250, "Swap's")
     }
 
     func testWhatThePhoneReadNamesAnAssetSoItsPageShowsAtOnce() throws {
@@ -463,9 +469,12 @@ final class StellarTokenTests: XCTestCase {
                        "the server's phase; none said: Swap answers for itself")
         let phases = StellarSearchList.phases(markets: [try market(pasted, kind: "launch", code: "OLD", badges: ["launch"], phase: "completed")], launches: [])
         XCTAssertEqual(StellarSearchList.launches([unsaid], query: "", shown: [], phases: phases).map(\.onCurve), [true], "else Top Tokens' phase")
-        XCTAssertTrue(Page.isOnCurve(curve))
-        XCTAssertFalse(Page.isOnCurve(pool))
-        XCTAssertTrue(Page.isOnCurve(unsaid), "a launch whose phase isn't said opens its launch page, never Swap")
+        func page(_ found: StellarAssetResult) -> Page.Launched { Page.Launched(row: nil, read: nil, holding: nil, found: found, generations: [:]) }
+        XCTAssertTrue(page(curve).onCurve, "its page: Buy on its Launch Page")
+        XCTAssertFalse(page(pool).onCurve, "Swap GRAD")
+        XCTAssertTrue(page(unsaid).onCurve, "a launch whose phase isn't said opens its launch page, never Swap")
+        let source = try Self.source("StellarTokenDetailView.swift")
+        XCTAssertFalse(source.contains("static func isOnCurve("), "the page decides by Launched.onCurve alone")
     }
 
     func testAPageTheSearchOpenedKnowsItsAssetAtOnce() throws {
@@ -480,15 +489,16 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(Page.searched[coin], launch)
         XCTAssertFalse(Page.mayHaveMarket(eurc), "a classic asset outside the registry has no market to wait for")
         XCTAssertFalse(Page.mayHaveMarket(try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false)))
-        XCTAssertFalse(Page.mayHaveMarket(try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true)),
-                       "no market lists a Moment's coin")
+        XCTAssertTrue(Page.mayHaveMarket(try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true)),
+                      "a graduated Moment's coin, priced in its pool once the server lists it")
         XCTAssertTrue(Page.mayHaveMarket(launch))
         XCTAssertTrue(Page.mayHaveMarket(try result("XLM", kind: "registry", code: "XLM", contract: xlmContract, classic: "native", verified: true)))
         Page.remember((0..<Page.searchedLimit).map { _ in eurc })
         XCTAssertLessThanOrEqual(Page.searched.count, 3, "it starts again rather than grow")
         let source = try Self.source("StellarTokenDetailView.swift")
         XCTAssertTrue(source.contains("_found = State(initialValue: Self.searched[asset])"), "the page starts from what the search found")
-        XCTAssertTrue(source.contains("let market = await Self.readMarket(asset, found: found, session: session)"), "and reads through readMarket")
+        XCTAssertTrue(source.contains("let market = await Self.readMarket(asset, found: found, holding: holding, session: session)"),
+                      "and reads through readMarket, with the account's holding")
     }
 
     // MARK: - The page's read, against a Lite server
@@ -564,8 +574,7 @@ final class StellarTokenTests: XCTestCase {
         let session = publicSession(server)
         let eurc = try result("EURC:\(issuer)", kind: "classic", code: "EURC", contract: eurcContract, classic: "EURC:\(issuer)", verified: false)
         let token = try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false)
-        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: blendContract)
-        for found in [eurc, token, moment] {
+        for found in [eurc, token] {
             guard case .unlisted(let kept?) = await Page.readMarket(found.contract, found: found, session: session) else { return XCTFail(found.id) }
             XCTAssertEqual(kept, found)
         }
@@ -627,6 +636,55 @@ final class StellarTokenTests: XCTestCase {
         }
         let session = publicSession(server)
         guard case .failed = await Page.readMarket(token, found: nil, session: session) else { return XCTFail("a failed search reads as no answer") }
+    }
+
+    func testAHeldAssetNoMarketListsIsNamedByItsHoldingWhateverTheSearchSays() async throws {
+        URLProtocol.registerClass(TokenStub.self)
+        defer { URLProtocol.unregisterClass(TokenStub.self) }
+        let foo = "FOO:\(issuer)"
+        let server = TokenServer { path in
+            if path == "/v1/markets/\(foo)" { return (404, #"{"error": {"code": "not_found", "message": "Market not found."}}"#, 0) }
+            if path.hasPrefix("/v1/assets") { return (500, #"{"error": {"code": "internal", "message": "Try again."}}"#, 0) }
+            return nil
+        }
+        let session = publicSession(server)
+        let holding = try XCTUnwrap(try holdings().spot.first { $0.id == foo })
+        guard case .unlisted(nil) = await Page.readMarket(foo, found: nil, holding: holding, session: session) else {
+            return XCTFail("No market, named by the holding")
+        }
+        XCTAssertEqual(server.requests, ["/v1/markets/\(foo)"], "nothing to search for")
+        XCTAssertEqual(Page.warning(row: nil, found: nil, holding: holding, unlisted: true, classic: true), .unverified(classic: true),
+                       "its Unverified card, from the holding")
+        guard case .failed = await Page.readMarket(foo, found: nil, session: session) else { return XCTFail("unheld, the failed search says so") }
+    }
+
+    func testAMomentsCoinTheSearchFoundReadsItsMarketOnceAndNoSearch() async throws {
+        URLProtocol.registerClass(TokenStub.self)
+        defer { URLProtocol.unregisterClass(TokenStub.self) }
+        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted, creator: issuer)
+        let address = graduated
+        let unpriced = TokenServer { path in
+            path == "/v1/markets/\(address)" ? (404, #"{"error": {"code": "not_found", "message": "Market not found."}}"#, 0) : nil
+        }
+        guard case .unlisted = await Page.readMarket(graduated, found: moment, session: publicSession(unpriced)) else {
+            return XCTFail("no market yet: No market")
+        }
+        XCTAssertEqual(unpriced.requests, ["/v1/markets/\(graduated)"], "its market, and no search: the search named it")
+        // Once the server prices its pool, the page shows its price and chart.
+        let row = """
+            {"row": {"id": "\(graduated)", "kind": "moment", "contract": "\(graduated)", "classic": null, "code": "QAHOST", "name": "DyorHQ Hosted Moment",
+             "decimals": 7, "logo": null, "image": null, "verified": true, "badges": ["moment"], "note": null, "priceUsd": 0.0004, "change24h": 0.02,
+             "isNew": false, "volume24hUsd": null, "marketCapUsd": null,
+             "priceSource": {"kind": "pool", "market": null, "quote": "XLM", "quotePrice": "0.0021", "at": null}, "stale": false, "launch": null},
+             "about": {"contract": "\(graduated)", "classic": null, "issuer": null, "decimals": 7, "homeDomain": null}}
+            """
+        let priced = TokenServer { path in path == "/v1/markets/\(address)" ? (200, row, 0) : nil }
+        guard case .listed(let market) = await Page.readMarket(graduated, found: moment, session: publicSession(priced)) else {
+            return XCTFail("its pool's price")
+        }
+        XCTAssertEqual(market.row.priceUsd, 0.0004)
+        XCTAssertNil(Page.warning(row: market.row, found: moment, holding: nil, unlisted: false, classic: false), "made on DyorHQ, not Unverified")
+        XCTAssertFalse(Page.Launched(row: market.row, read: nil, holding: nil, found: moment, generations: [:]).isLaunch, "its Moment, not a launch")
     }
 
     func testTheSearchAsksThePublicSearchWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {

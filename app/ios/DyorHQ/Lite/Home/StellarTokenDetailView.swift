@@ -19,8 +19,9 @@ import SwiftUI
 ///
 /// Figures are public reads (`/v1/markets/:id` and its history) and the account's viewer reads (`LiteStore.account` and
 /// `holdings`), so the page fills with or without a session (decision 6). An asset no market lists (an unverified classic
-/// asset, a token found by its contract, or a Moment's coin) is named by the asset search and shows no price: a page the
-/// search opened knows it at once (`remember`), and any other page reads the search beside the market, never after it.
+/// asset, a token found by its contract, or a Moment's coin the server doesn't price) is named by the asset search, or by
+/// the account's holding of it, and shows no price: a page the search opened knows it at once (`remember`), and any other
+/// page reads the search beside the market, never after it.
 /// A launch's creator and launchpad come from the search too, read beside its chart when nothing read says them.
 struct StellarTokenDetailView: View {
     let asset: String
@@ -345,10 +346,7 @@ struct StellarTokenDetailView: View {
             LabeledContent("Made on", value: tr("DyorHQ Moments"))
             if let creator = coin.creator.flatMap(StellarAccountID.init) { StellarAddressRow(title: "Creator", address: creator) }
             if let nft = coin.nft {
-                Button("Open the Moment", systemImage: "photo.on.rectangle") {
-                    dismiss()
-                    router.openStellar(.momentV2(nft: nft))
-                }
+                Button("Open the Moment", systemImage: "photo.on.rectangle") { router.openStellar(.momentV2(nft: nft)) }
             }
         } header: {
             Text("Launched on DyorHQ")
@@ -357,9 +355,9 @@ struct StellarTokenDetailView: View {
         }
     }
 
-    /// Off this page, onto the coin's launch page on the Launch tab, as Monad's token page opens it.
+    /// The coin's launch page on the Launch tab, as Monad's token page opens it: this page stays on Home's stack, as
+    /// Monad's does (only Swap leaves it, §8.3).
     private func openLaunchPage() {
-        dismiss()
         router.openStellar(.launch(token: id))
     }
 
@@ -491,22 +489,11 @@ struct StellarTokenDetailView: View {
 
     // MARK: Launches
 
-    /// A launch coin on its curve, or past it and not yet in its pool (graduating, or refunding): it trades on its launch
-    /// page only.
-    static func isOnCurve(_ row: StellarMarketRow) -> Bool {
-        row.kind == "launch" && row.launch?.phase != "graduated"
-    }
-
-    /// The same for a launch the search found: one whose phase it doesn't say opens its launch page too, which serves
-    /// every phase.
-    static func isOnCurve(_ found: StellarAssetResult) -> Bool {
-        found.kind == "launch" && found.phase != "graduated"
-    }
-
-    /// Whether a market might list what the search found: the server's markets are the registry's assets and DyorHQ's
-    /// launches only (`/v1/markets/:id`), never a classic asset, a Moment's coin or any other token.
+    /// Whether a market might list what the search found (`/v1/markets/:id`): a registry asset, a DyorHQ launch, or a
+    /// graduated Moment's coin, priced in its pool as a graduated launch is, once the server lists it; never a classic
+    /// asset outside the registry or any other token.
     static func mayHaveMarket(_ found: StellarAssetResult) -> Bool {
-        found.kind == "registry" || found.kind == "launch"
+        found.kind == "registry" || found.kind == "launch" || found.kind == "moment"
     }
 
     /// Whether what the phone read already names `asset`, so its page shows at once while it reads: anything that isn't a
@@ -563,7 +550,7 @@ struct StellarTokenDetailView: View {
     private func load() async {
         guard let session else { return }
         if read != .reading { read = .reading }
-        let market = await Self.readMarket(asset, found: found, session: session)
+        let market = await Self.readMarket(asset, found: found, holding: holding, session: session)
         if Task.isCancelled { return }
         switch market {
         case .listed(let market):
@@ -604,13 +591,14 @@ struct StellarTokenDetailView: View {
     }
 
     /// The market of `asset`, or what the asset search says of an asset no market lists, in one wait: an asset the search
-    /// `found` as a classic asset, a Moment's coin or another token has no market and is read no further; a contract or a
-    /// classic asset nothing names yet is searched for beside its market, never after its 404, and a market that lists it
-    /// answers without waiting for that search. A search that failed beside a 404 fails the read (Retry), never reads as
-    /// an asset nothing names.
-    static func readMarket(_ asset: String, found: StellarAssetResult?, session: LiteSession) async -> MarketRead {
+    /// `found` as a classic asset or another token has no market and is read no further; a contract or a classic asset
+    /// nothing names yet (neither the search nor the account's `holding` of it) is searched for beside its market, never
+    /// after its 404, and a market that lists it answers without waiting for that search. A search that failed beside a
+    /// 404 fails the read (Retry), never reads as an asset nothing names; a held asset's holding names it.
+    static func readMarket(_ asset: String, found: StellarAssetResult?, holding: StellarHoldings.SpotHolding? = nil,
+                           session: LiteSession) async -> MarketRead {
         if let found, !mayHaveMarket(found) { return .unlisted(found) }
-        let named = found != nil || !(StrKey.isValid(.contract, asset) || isClassicID(asset))
+        let named = found != nil || holding != nil || !(StrKey.isValid(.contract, asset) || isClassicID(asset))
         let search = named ? nil : Task { try await lookUp(asset, session: session) }
         do {
             let market = try await session.publicReads.market(asset)
