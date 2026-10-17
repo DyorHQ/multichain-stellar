@@ -1,18 +1,19 @@
-// The API's database pool behind the hosted transaction pooler (db.ts POOL_OPTIONS): postgres.js writes a query on a
-// connection still running another (pipelining) when every connection of its pool is busy and one of them runs a query
-// without parameters, and the pooler never answers a query written that way. The hosted page of a launch hung so until
-// the gateway's 150 s limit whenever a viewer was named (?address=, or a session): four reads or more at once.
+// The API's database pool behind the hosted transaction pooler (db.ts oneQueryPerConnection): when no connection of its
+// pool is free, postgres.js writes the next query on a connection still running a query without parameters
+// (pipelining), and the pooler never answers a query written that way. The hosted page of a launch hung so until the
+// gateway's 150 s limit whenever a viewer was named (?address=, or a session): four reads or more at once.
 //
 // The pooler here is a stand-in that speaks Postgres's protocol: every query answers no rows, 20 ms after its Sync, and
 // a query written on a connection before the one running on it has answered is never answered, as the hosted pooler
-// does. With postgres.js's own default (pipelining up to 100 queries) a read like the launch page's hangs on it; with
-// the pool's settings every query waits for a free connection and is answered.
+// does. With postgres.js as it comes, a read like the launch page's hangs on it; through the API's pool every query
+// waits for a free connection and is answered, and transactions still run (postgres.js's own max_pipeline: 0 would
+// break them).
 import postgres from "postgres";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
-const { POOL_OPTIONS } = await import("../../supabase/functions/_shared/db.ts");
+const { oneQueryPerConnection, POOL_OPTIONS } = await import("../../supabase/functions/_shared/db.ts");
 
 const encoder = new TextEncoder();
 
@@ -83,8 +84,9 @@ function pooler(): Pooler {
   return state;
 }
 
-/** One client connection: the startup, then the extended protocol's messages, each query answered 20 ms after its Sync,
- *  unless it was written while another one ran on the connection: that one, and everything after it, never is. */
+/** One client connection: the startup, then the extended protocol's messages (and a simple query, as sql.begin sends
+ *  BEGIN), each query answered 20 ms after its Sync, unless it was written while another one ran on the connection:
+ *  that one, and everything after it, never is. */
 async function serve(conn: Deno.Conn, state: Pooler): Promise<void> {
   let buffer: Uint8Array<ArrayBuffer> = new Uint8Array();
   let started = false;
@@ -93,6 +95,8 @@ async function serve(conn: Deno.Conn, state: Pooler): Promise<void> {
   let stalled = false;
   let pending: Uint8Array[] = [];
   let parameters = 0;
+  /** The running query's command tag: BEGIN, COMMIT, ROLLBACK, or a SELECT of no rows. */
+  let tag = "SELECT 0";
   const write = (bytes: Uint8Array) => conn.write(bytes).catch(() => 0);
   const chunk = new Uint8Array(64 * 1024);
   while (true) {
@@ -130,7 +134,26 @@ async function serve(conn: Deno.Conn, state: Pooler): Promise<void> {
           const nameEnd = body.indexOf(0);
           const textEnd = body.indexOf(0, nameEnd + 1);
           parameters = new DataView(body.buffer, body.byteOffset).getInt16(textEnd + 1);
+          const word = new TextDecoder().decode(body.subarray(nameEnd + 1, textEnd)).trim().split(/\s+/)[0].toUpperCase();
+          tag = ["BEGIN", "COMMIT", "ROLLBACK"].includes(word) ? word : "SELECT 0";
           pending.push(message("1"));
+          break;
+        }
+        case "Q": {
+          // A simple query (sql.begin's BEGIN): its command tag and ReadyForQuery, 20 ms later.
+          if (running) {
+            state.pipelined++;
+            stalled = true;
+            continue;
+          }
+          running = true;
+          const word = new TextDecoder().decode(body.subarray(0, body.indexOf(0))).trim().split(/\s+/)[0].toUpperCase();
+          const out = concat([message("C", encoder.encode(`${["BEGIN", "COMMIT", "ROLLBACK"].includes(word) ? word : "SELECT 0"}\0`)), message("Z", encoder.encode("T"))]);
+          setTimeout(() => {
+            state.answered++;
+            running = false;
+            write(out);
+          }, 20);
           break;
         }
         case "D":
@@ -144,7 +167,7 @@ async function serve(conn: Deno.Conn, state: Pooler): Promise<void> {
           pending.push(message("2"));
           break;
         case "E":
-          pending.push(message("C", encoder.encode("SELECT 0\0")));
+          pending.push(message("C", encoder.encode(`${tag}\0`)));
           break;
         case "H": {
           const out = pending;
@@ -198,13 +221,12 @@ async function answersWithin(queries: Promise<unknown>[], ms: number): Promise<b
 }
 
 Deno.test({
-  name: "postgres.js's default pipelining hangs a launch page's read behind the hosted-style pooler",
+  name: "postgres.js as it comes hangs a launch page's read behind the hosted-style pooler",
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
     const pool = pooler();
-    const pipelining = { ...POOL_OPTIONS, max_pipeline: 100 };
-    const sql = postgres(pool.url, pipelining);
+    const sql = postgres(pool.url, POOL_OPTIONS);
     try {
       assertEquals(await answersWithin(await pageRead(sql), 2_000), false, "a query written behind another is never answered");
       assert(pool.pipelined > 0, "postgres.js wrote a query behind another on its connection");
@@ -220,21 +242,55 @@ Deno.test({
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
-    assertEquals(POOL_OPTIONS.max_pipeline, 0);
-    assertEquals(POOL_OPTIONS.prepare, false, "the transaction pooler keeps no prepared statements");
     const pool = pooler();
-    const sql = postgres(pool.url, POOL_OPTIONS);
+    const raw = postgres(pool.url, POOL_OPTIONS);
+    const sql = oneQueryPerConnection(raw);
     try {
-      // Twice: while the pool opens its connections, then on open ones.
+      // Twice: while the pool opens its connections, then on open ones; then two reads side by side, as requests in
+      // one isolate run.
       for (const round of [1, 2]) {
         const started = Date.now();
         assertEquals(await answersWithin(await pageRead(sql), 2_000), true, `round ${round}: every query is answered`);
         assert(Date.now() - started < 1_000, `round ${round}: in ${Date.now() - started} ms`);
       }
+      const both = await Promise.all([pageRead(sql), pageRead(sql)]);
+      assertEquals(await answersWithin(both.flat(), 2_000), true, "two reads side by side");
       assertEquals(pool.pipelined, 0, "no query was written behind another");
-      assert(pool.answered >= 14, `${pool.answered} queries answered (each connection's own type query besides)`);
+      assert(pool.answered >= 28, `${pool.answered} queries answered (each connection's own type query besides)`);
+      // What isn't a query passes through: an identifier and a list of values embed in a query as before.
+      const rows = await sql`select ${sql("token")} from lite.launches where token in ${sql(["C1", "C2"])}`;
+      assertEquals(rows.length, 0);
     } finally {
-      await sql.end({ timeout: 0 }).catch(() => {});
+      await raw.end({ timeout: 0 }).catch(() => {});
+      pool.close();
+    }
+  },
+});
+
+Deno.test({
+  name: "transactions still run through the API's pool, beside other reads; max_pipeline: 0 would refuse them",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const pool = pooler();
+    const raw = postgres(pool.url, POOL_OPTIONS);
+    const sql = oneQueryPerConnection(raw);
+    const unpipelined = postgres(pool.url, { ...POOL_OPTIONS, max_pipeline: 0 } as typeof POOL_OPTIONS);
+    try {
+      const reads = await pageRead(sql);
+      const written = sql.begin(async (tx) => {
+        await tx`select 1 from lite.launches where token = ${"C1"} for update`;
+        await tx`update lite.launches set trades = trades + 1 where token = ${"C1"}`;
+        return "committed";
+      });
+      assertEquals(await written, "committed");
+      assertEquals(await answersWithin(reads, 2_000), true);
+      assertEquals(pool.pipelined, 0);
+      const refused = await unpipelined.begin(async (tx) => await tx`select 1`).then(() => "committed", (e) => String(e?.code ?? e));
+      assertEquals(refused, "UNSAFE_TRANSACTION", "postgres.js skips sql.begin's own hook under max_pipeline: 0");
+    } finally {
+      await raw.end({ timeout: 0 }).catch(() => {});
+      await unpipelined.end({ timeout: 0 }).catch(() => {});
       pool.close();
     }
   },
