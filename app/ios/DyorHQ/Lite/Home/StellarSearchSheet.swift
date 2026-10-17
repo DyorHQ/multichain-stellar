@@ -93,13 +93,29 @@ enum StellarSearchList {
         return text.split(whereSeparator: \.isWhitespace).count < 12
     }
 
-    /// The server's answer for `text` (`/v1/assets?q=`): the public search, with or without an account; none when the
-    /// read fails. What the account holds comes from its holdings (`registry`, `heldLaunches`, `heldOthers`), never
-    /// from the search's `held`, so the search names no account: the server reads no account for it, and an expired
-    /// session's renewal never holds a search up.
+    /// The server's answer for `text` (`/v1/assets?q=`): the public search, with or without an account. A read that
+    /// fails throws, so that it never reads as a search that matched nothing. What the account holds comes from its
+    /// holdings (`registry`, `heldLaunches`, `heldOthers`), never from the search's `held`, so the search names no account:
+    /// the server reads no account for it, and an expired session's renewal never holds a search up.
     @MainActor
-    static func ask(_ text: String, session: LiteSession) async -> [StellarAssetResult] {
-        (try? await session.publicReads.searchAssets(text)) ?? []
+    static func ask(_ text: String, session: LiteSession) async throws -> [StellarAssetResult] {
+        try await session.publicReads.searchAssets(text)
+    }
+
+    /// What the main list's footer says: nothing while something is listed, the look-up of a pasted address under way,
+    /// that nothing matches, or that the server's search failed (with Retry), whatever else is listed, since what it
+    /// would have found is missing.
+    enum Footer: Equatable {
+        case none
+        case lookingUp
+        case noMatch
+        case failed(String)
+    }
+
+    static func footer(noMatch: Bool, lookingUp: Bool, failure: String?) -> Footer {
+        if let failure { return .failed(failure) }
+        guard noMatch else { return .none }
+        return lookingUp ? .lookingUp : .noMatch
     }
 
     /// The account that issues a classic asset ("CODE:G…"); nil for XLM and anything else.
@@ -170,11 +186,12 @@ enum StellarSearchList {
         results.filter { $0.kind == "moment" && !shown.contains($0.id) }.map { entry($0) }
     }
 
-    /// The server's words about a search result, as a market row's badges say them: a launch, a look-alike launch (the
-    /// search marks it unverified), a Moment's coin, or an asset DyorHQ doesn't list.
+    /// The server's words about a search result, as a market row's badges say them: a registry asset's own (Blend's test
+    /// USDC's "testAsset"), a launch, a look-alike launch (the search marks it unverified), a Moment's coin, or an asset
+    /// DyorHQ doesn't list.
     static func badges(of result: StellarAssetResult) -> [String] {
         switch result.kind {
-        case "registry": return []
+        case "registry": return result.badges ?? []
         case "launch": return result.verified ? ["launch"] : ["launch", "lookAlike"]
         case "moment": return result.verified ? ["moment"] : ["unverified"]
         default: return ["unverified"]
@@ -273,6 +290,17 @@ struct StellarSearchSheet: View {
     @State private var results: [StellarAssetResult] = []
     @State private var searched = ""
     @State private var lookingUp = false
+    /// Why the server's search for `searched` failed, in the current language; nil once one goes through.
+    @State private var failure: String?
+    /// Retry asks the server again for what is typed.
+    @State private var retries = 0
+
+    /// What asks the server again: what is typed, Retry, and the session (a sheet opened before the session had one).
+    private struct Asking: Equatable {
+        let text: String
+        let retries: Int
+        let session: ObjectIdentifier?
+    }
 
     init(purpose: StellarSearchPurpose, selected: String? = nil, onPick: @escaping (String) -> Void) {
         self.purpose = purpose
@@ -294,6 +322,8 @@ struct StellarSearchSheet: View {
 
     /// The server's answer, only while it is for what is typed now.
     private var current: [StellarAssetResult] { searched == text ? results : [] }
+    /// Why the server's search for what is typed now failed.
+    private var currentFailure: String? { searched == text ? failure : nil }
 
     var body: some View {
         let registry = self.registry
@@ -316,11 +346,18 @@ struct StellarSearchSheet: View {
                 Section {
                     ForEach(main) { row($0) }
                 } footer: {
-                    if noMatch {
-                        if lookingUp {
-                            Text("Looking up this token…")
-                        } else {
-                            Paragraph(LocalizedStringResource("No token matches. Paste a contract address to add any Stellar token.", table: "StellarToken", comment: "The Stellar token search, when nothing matches what was typed: any Stellar token can be found by pasting its contract address. Stellar is never translated"))
+                    switch StellarSearchList.footer(noMatch: noMatch, lookingUp: lookingUp, failure: currentFailure) {
+                    case .none:
+                        EmptyView()
+                    case .lookingUp:
+                        Text("Looking up this token…")
+                    case .noMatch:
+                        Paragraph(LocalizedStringResource("No token matches. Paste a contract address to add any Stellar token.", table: "StellarToken", comment: "The Stellar token search, when nothing matches what was typed: any Stellar token can be found by pasting its contract address. Stellar is never translated"))
+                    case .failed(let message):
+                        HStack(alignment: .firstTextBaseline) {
+                            InlineError(message: message)
+                            Spacer(minLength: 8)
+                            Button("Retry") { retries += 1 }.font(.footnote.weight(.semibold))
                         }
                     }
                 }
@@ -357,27 +394,39 @@ struct StellarSearchSheet: View {
             .navigationTitle(tr("Choose a Token"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .task(id: text) {
+            .task(id: Asking(text: text, retries: retries, session: session.map(ObjectIdentifier.init))) {
                 // The server's public search (`StellarSearchList.ask`): DyorHQ's launches and Moment coins by name and
                 // any asset by its address. Typing is waited out; a pasted address is looked up at once. A search the
-                // server isn't asked (`asksServer`) clears it.
+                // server isn't asked (`asksServer`) clears it. A read that fails says so, with Retry, and is asked
+                // again once the text, Retry or the session changes.
                 let text = self.text
                 guard StellarSearchList.asksServer(text), let session else {
                     results = []
+                    failure = nil
                     searched = text
                     lookingUp = false
                     return
                 }
+                // Retry says it is looking again, in place of the failure.
+                let retrying = failure != nil && searched == text
+                failure = nil
                 let address = StellarSearchList.isAddress(text)
-                lookingUp = address
+                lookingUp = address || retrying
                 if !address {
                     try? await Task.sleep(for: .milliseconds(250))
                     if Task.isCancelled { return }
                 }
-                let answer = await StellarSearchList.ask(text, session: session)
-                if Task.isCancelled { return }
-                StellarTokenDetailView.remember(answer)
-                results = answer
+                do {
+                    let answer = try await StellarSearchList.ask(text, session: session)
+                    if Task.isCancelled { return }
+                    StellarTokenDetailView.remember(answer)
+                    results = answer
+                    failure = nil
+                } catch {
+                    if Task.isCancelled { return }
+                    results = []
+                    failure = LiteErrorText.describe(error)
+                }
                 searched = text
                 lookingUp = false
             }

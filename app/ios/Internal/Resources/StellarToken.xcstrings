@@ -233,6 +233,35 @@
         }
       }
     },
+    "Graduated to Soroswap" : {
+      "comment" : "[tight] A Stellar launch coin's page, its phase in “Launched on DyorHQ”: the coin left its bonding curve and trades in its Soroswap pool. Soroswap is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Graduado a Soroswap"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gradué vers Soroswap"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soroswap으로 졸업"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已毕业至 Soroswap"
+          }
+        }
+      }
+    },
     "Issuer" : {
       "comment" : "[tight] A Stellar token's page, About: the Stellar account that issues this classic asset, a G… address",
       "localizations" : {
@@ -413,6 +442,64 @@
         }
       }
     },
+    "On its curve" : {
+      "comment" : "[tight] A Stellar launch coin's page, its phase in “Launched on DyorHQ”: the coin still trades on its bonding curve",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En su curva"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur sa courbe"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커브 거래 중"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲线交易中"
+          }
+        }
+      }
+    },
+    "Only Blend's testnet pool uses this test USDC. It isn't Circle's USDC." : {
+      "comment" : "A Stellar token's page, under “Blend test”, for Blend's test USDC: a test token the Blend lending protocol's testnet pool lends, which is not Circle's USDC. Blend, USDC and Circle are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo el pool de testnet de Blend usa este USDC de prueba. No es el USDC de Circle."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seul le pool du testnet de Blend utilise cet USDC de test. Ce n'est pas l'USDC de Circle."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 테스트 USDC는 Blend의 테스트넷 풀에서만 써요. Circle의 USDC가 아니에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有 Blend 的测试网资金池使用这种测试 USDC。它不是 Circle 的 USDC。"
+          }
+        }
+      }
+    },
     "Price on Soroswap, in %@." : {
       "comment" : "A graduated Stellar launch coin's page, under its price: the price is its Soroswap pool's. The value is the asset it is priced in (XLM, USDC), never translated. Soroswap is never translated",
       "localizations" : {
@@ -496,6 +583,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stellar 会保留你余额中的 %@ XLM，作为账户最低余额并用于未完成的挂单。移除资产或关闭挂单后即退还。"
+          }
+        }
+      }
+    },
+    "The DyorHQ launchpad on Stellar" : {
+      "comment" : "A Stellar launch coin's page, “Made on” in “Launched on DyorHQ”: the coin was launched on DyorHQ's live launchpad on the Stellar network. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El launchpad de DyorHQ en Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le launchpad DyorHQ sur Stellar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar의 DyorHQ 런치패드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 上的 DyorHQ Launchpad"
           }
         }
       }
