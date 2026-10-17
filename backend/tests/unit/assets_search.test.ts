@@ -3,10 +3,15 @@
 // - an address in any case: a pasted contract (a launch's, or any other token's), an issuer, or a CODE:G… whose issuer
 //   was typed in small letters; a code keeps its case (`searchText`);
 // - an issuer (G…): the registry's asset it issues, the account's trustlines from it, then what Horizon lists it as
-//   issuing, the most held first, unverified; the search still answers when Horizon can't list them;
-// - a launch with its phase (a coin on its curve trades on its Launch page, never in Swap);
-// - a graduated Moment's coin, by its ticker, its Moment's name or title, or its address, with its Moment and whether
-//   the account holds it; never a Moment still collecting (its coin doesn't exist yet), and only the main stack's.
+//   issuing with some in circulation, the largest supply first, unverified, never a code only trustlines name (anyone
+//   can open one to any code under any issuer), read page by page; the search still answers when Horizon can't list
+//   them; an exact CODE:G…, or a classic asset's SAC, by the same rule;
+// - a registry asset DyorHQ doesn't list (Blend's test USDC) says so, as its market row does;
+// - a launch with its phase, its creator and its launchpad (a coin on its curve trades on its Launch page, never in
+//   Swap);
+// - a graduated Moment's coin, by its ticker, its Moment's name or title, or its address, with its Moment, its decimals,
+//   its creator and whether the account holds it; never a Moment still collecting (its coin doesn't exist yet), and
+//   only the main stack's.
 import { Address, Asset, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -14,7 +19,7 @@ import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.
 setTestEnv();
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { env } = await import("../../supabase/functions/_shared/env.ts");
-const { searchText, ISSUED_MAX } = await import("../../supabase/functions/lite/routes/assets.ts");
+const { searchText, ISSUED_PAGE, ISSUED_PAGES } = await import("../../supabase/functions/lite/routes/assets.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");
 
 const net = env.network;
@@ -25,6 +30,10 @@ const CIRCLE = USDC.classic!.split(":")[1];
 const C = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n) as any);
 /** An issuer outside the registry: the account holds its FOO; it issues BAR too, held by many more. */
 const ISSUER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(21) as any).publicKey();
+/** An issuer whose one real asset, SRT, Horizon lists after a page and more of codes nobody issued. */
+const CROWDED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(22) as any).publicKey();
+/** An issuer whose one real asset comes after more codes nobody issued than the search reads. */
+const BURIED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(23) as any).publicKey();
 const FOO = `FOO:${ISSUER}`;
 const BAR = `BAR:${ISSUER}`;
 /** A launch on its curve (held) and a graduated one. */
@@ -32,32 +41,45 @@ const CAT = C(31);
 const GRAD = C(32);
 /** Another SEP-41 token: not a launch, not a SAC. */
 const WAVE = C(33);
+/** The SACs of BAR, which its issuer issued, and of AAA, which only trustlines name (anyone may deploy a SAC). */
+const BAR_SAC = new Asset("BAR", ISSUER).contractId(PASS);
+const AAA_SAC = new Asset("AAA", ISSUER).contractId(PASS);
+/** Who launched the launches. */
+const LAUNCHER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(25) as any).publicKey();
+/** Blend's test USDC, the registry's asset DyorHQ doesn't list. */
+const BLEND = net.assets.find((a) => a.id === "BUSDC")!;
 /** Moments v2's main stack, a graduated Moment's NFT and coin, a Moment still collecting, and another stack's. */
 const STACK = net.contracts.momentsV2!;
 const NFT = C(41);
 const COIN = C(42);
+/** The account that published the Moments. */
+const ARTIST = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(24) as any).publicKey();
 
 // ------------------------------------------------------------------------------------------------ the seeded world
 
 const world = {
-  /** Horizon answers /assets?asset_issuer=. */
+  /** Horizon answers /assets (an issuer's listing, and one asset's record). */
   issuerListing: true,
+  /** The pages of /assets?asset_issuer= asked for, by issuer. */
+  issuerPages: {} as Record<string, number>,
   /** The SQL of the last Moment coin search, and its parameters. */
   momentQuery: null as [string, unknown[]] | null,
 };
 
+/** A launch on its curve, a graduated one, and one of the retired v1 launchpad's (no generation recorded). */
 const LAUNCHES: Row[] = [
-  { token: CAT, symbol: "CAT", name: "Curve Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false },
-  { token: GRAD, symbol: "GRAD", name: "Graduate", look_alike: false, generation: 2, phase: "graduated", completed: true, graduated: true },
+  { token: CAT, symbol: "CAT", name: "Curve Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false, creator: LAUNCHER },
+  { token: GRAD, symbol: "GRAD", name: "Graduate", look_alike: false, generation: 2, phase: "graduated", completed: true, graduated: true, creator: LAUNCHER },
+  { token: C(34), symbol: "OLDCAT", name: "Retired Cat", look_alike: false, generation: null, phase: null, completed: true, graduated: true, creator: LAUNCHER },
 ];
 
 /** lite.moments as the search's query would find them: the main stack's graduated, listed Moment with DyorHQ's metadata
  *  first, then one still collecting (no coin yet), one of another stack and one with no metadata. */
 const MOMENTS: Row[] = [
-  { contract: STACK, state: "graduated", coin: COIN, symbol: "QAHOST", name: "DyorHQ Hosted Moment", title: "Accra at dusk", nft: NFT, listed: true },
-  { contract: STACK, state: "collecting", coin: null, symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true },
-  { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true },
-  { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false },
+  { contract: STACK, state: "graduated", coin: COIN, symbol: "QAHOST", name: "DyorHQ Hosted Moment", title: "Accra at dusk", nft: NFT, listed: true, creator: ARTIST },
+  { contract: STACK, state: "collecting", coin: null, symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
+  { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true, creator: ARTIST },
+  { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false, creator: ARTIST },
 ];
 
 /** What a `%text%` ilike pattern matches, as Postgres reads it (no escapes in these tests). */
@@ -66,12 +88,12 @@ const ilike = (value: unknown, pattern: unknown) => typeof value === "string" &&
 replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select asset, home_domain, name, image from lite.asset_directory")) return [];
   if (q.startsWith("insert into lite.asset_directory")) return [];
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated from lite.launches l where l.listed")) {
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
     const [token, symbol, name] = ps as string[];
     return LAUNCHES.filter((l) => l.token === token || ilike(l.symbol, symbol) || ilike(l.name, name));
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return ps[0] === ME ? [{ token: CAT }] : [];
-  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft from lite.moments m")) {
+  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m")) {
     world.momentQuery = [q, ps];
     const [contract, coin, symbol, name, title] = ps;
     return MOMENTS.filter((m) =>
@@ -110,10 +132,35 @@ const ACCOUNT = {
   ],
 };
 
-/** Horizon's /assets?asset_issuer= records: what each issuer issues, in Horizon's order (by code), with its holders. */
-const ISSUED: Record<string, { code: string; holders: number }[]> = {
-  [ISSUER]: [{ code: "BAR", holders: 900 }, { code: "FOO", holders: 3 }],
-  [CIRCLE]: [{ code: "BTC", holders: 11 }, { code: "USDC", holders: 133 }],
+/** One of Horizon's /assets?asset_issuer= records: a code with its trustlines (`holders`) and what is in circulation,
+ *  on trustlines and, when said, elsewhere. A code nobody issued has trustlines and nothing in circulation. */
+type Issued = { code: string; holders: number; balance?: string; claimable?: string; pools?: string; contracts?: string; frozen?: string };
+
+/** A page's worth and more of codes nobody issued, named to come before `real` in Horizon's order (by code). */
+const junk = (count: number): Issued[] => Array.from({ length: count }, (_, i) => ({ code: `A${String(i).padStart(4, "0")}`, holders: 1 }));
+
+/** What each issuer's records are, in Horizon's order (by code). Circle's testnet issuer lists codes it never issued
+ *  (USDT, a small-letter usdc, BTC), each held by trustlines alone; the issuer outside the registry issues BAR on
+ *  trustlines, CLAIM in claimable balances only, POOL in liquidity pools only, SOR in contracts only and ICE on frozen
+ *  trustlines only, and nobody issued its AAA, though the most trustlines name it. */
+const ISSUED: Record<string, Issued[]> = {
+  [ISSUER]: [
+    { code: "AAA", holders: 5000 },
+    { code: "BAR", holders: 900, balance: "1000.0000000" },
+    { code: "CLAIM", holders: 0, claimable: "0.0000002" },
+    { code: "FOO", holders: 3, balance: "50.0000000" },
+    { code: "ICE", holders: 1, frozen: "0.0000001" },
+    { code: "POOL", holders: 0, pools: "0.0000004" },
+    { code: "SOR", holders: 0, contracts: "0.0000003" },
+  ],
+  [CIRCLE]: [
+    { code: "BTC", holders: 11 },
+    { code: "USDC", holders: 111128, balance: "36954168137.4195318" },
+    { code: "USDT", holders: 152 },
+    { code: "usdc", holders: 21 },
+  ],
+  [CROWDED]: [...junk(ISSUED_PAGE + 50), { code: "SRT", holders: 2, balance: "10.0000000" }],
+  [BURIED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, balance: "10.0000000" }],
 };
 
 const answer = (v: xdr.ScVal) => ({
@@ -124,12 +171,18 @@ const answer = (v: xdr.ScVal) => ({
   events: [],
 });
 
-/** WAVE's symbol(), name() and decimals() (6, not a classic asset's 7); nothing else answers. */
+/** WAVE's symbol(), name() and decimals() (6, not a classic asset's 7), and the SACs of BAR and AAA, each named
+ *  "CODE:ISSUER" as a SAC names itself; nothing else answers. */
 function simulate(params: { transaction: string }) {
   const tx = TransactionBuilder.fromXDR(params.transaction, PASS) as Transaction;
   const call = (tx.operations[0] as any).func.invokeContract();
   const contract = Address.fromScAddress(call.contractAddress()).toString();
   const fn = call.functionName().toString();
+  for (const [sac, code] of [[BAR_SAC, "BAR"], [AAA_SAC, "AAA"]]) {
+    if (contract === sac && fn === "symbol") return answer(nativeToScVal(code, { type: "string" }));
+    if (contract === sac && fn === "name") return answer(nativeToScVal(`${code}:${ISSUER}`, { type: "string" }));
+    if (contract === sac && fn === "decimals") return answer(nativeToScVal(7, { type: "u32" }));
+  }
   if (contract === WAVE && fn === "symbol") return answer(nativeToScVal("WAVE", { type: "string" }));
   if (contract === WAVE && fn === "name") return answer(nativeToScVal("Wave", { type: "string" }));
   if (contract === WAVE && fn === "decimals") return answer(nativeToScVal(6, { type: "u32" }));
@@ -142,20 +195,33 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const url = new URL(req.url);
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === `/accounts/${ME}`) return Response.json(ACCOUNT);
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === "/assets") {
-    const issuer = url.searchParams.get("asset_issuer") ?? "";
-    // The directory's lookup of one asset (asset_code and asset_issuer): nothing published.
-    if (url.searchParams.has("asset_code")) return Response.json({ _embedded: { records: [] }, _links: {} });
     if (!world.issuerListing) return new Response("down", { status: 503 });
-    assertEquals(url.searchParams.get("limit"), String(ISSUED_MAX));
-    const records = (ISSUED[issuer] ?? []).map((a) => ({
+    const issuer = url.searchParams.get("asset_issuer") ?? "";
+    const all = (ISSUED[issuer] ?? []).map((a) => ({
       asset_type: a.code.length > 4 ? "credit_alphanum12" : "credit_alphanum4",
       asset_code: a.code,
       asset_issuer: issuer,
-      paging_token: `${a.code}_${issuer}_credit_alphanum4`,
+      paging_token: `${a.code}_${issuer}_${a.code.length > 4 ? "credit_alphanum12" : "credit_alphanum4"}`,
       accounts: { authorized: a.holders, authorized_to_maintain_liabilities: 0, unauthorized: 0 },
+      balances: { authorized: a.balance ?? "0.0000000", authorized_to_maintain_liabilities: "0.0000000", unauthorized: a.frozen ?? "0.0000000" },
+      claimable_balances_amount: a.claimable ?? "0.0000000",
+      liquidity_pools_amount: a.pools ?? "0.0000000",
+      contracts_amount: a.contracts ?? "0.0000000",
       _links: { toml: { href: "" } },
     }));
-    return Response.json({ _embedded: { records }, _links: { self: { href: url.href }, next: { href: url.href }, prev: { href: url.href } } });
+    // One asset's record (asset_code and asset_issuer): the search's check of its supply, and the directory's lookup
+    // (no stellar.toml published). Horizon's code filter is exact: "foo" isn't "FOO".
+    const code = url.searchParams.get("asset_code");
+    if (code !== null) return Response.json({ _embedded: { records: all.filter((r) => r.asset_code === code) }, _links: {} });
+    assertEquals(url.searchParams.get("limit"), String(ISSUED_PAGE));
+    world.issuerPages[issuer] = (world.issuerPages[issuer] ?? 0) + 1;
+    // A page after the cursor, as Horizon pages: its next link carries the last record's paging token.
+    const cursor = url.searchParams.get("cursor");
+    const start = cursor ? all.findIndex((r) => r.paging_token === cursor) + 1 : 0;
+    const records = all.slice(start, start + Number(url.searchParams.get("limit")));
+    const next = new URL(url.href);
+    next.searchParams.set("cursor", records.at(-1)?.paging_token ?? cursor ?? "");
+    return Response.json({ _embedded: { records }, _links: { self: { href: url.href }, next: { href: next.href }, prev: { href: url.href } } });
   }
   if (url.host === "soroban-testnet.stellar.org") {
     const body = await req.json();
@@ -164,7 +230,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return new Response("offline", { status: 503 });
 }) as typeof fetch;
 
-type Result = { id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; verified: boolean; held: boolean; phase?: string; nft?: string; decimals?: number };
+type Result = {
+  id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; verified: boolean; held: boolean;
+  phase?: string; nft?: string; decimals?: number; creator?: string; generation?: number; badges?: string[];
+};
 
 async function search(q: string): Promise<Result[]> {
   const res = await handle(new Request(`http://127.0.0.1/functions/v1/lite/v1/assets?q=${encodeURIComponent(q)}&address=${ME}`));
@@ -189,30 +258,59 @@ Deno.test("searchText: an address in capitals, whatever case it was pasted in; a
 
 Deno.test("a pasted contract in any case: a launch with its phase and the account's balance, any other token by its own name and decimals", async () => {
   assertEquals(await search(CAT.toLowerCase()), [
-    { id: CAT, kind: "launch", code: "CAT", name: "Curve Cat", contract: CAT, classic: null, verified: true, phase: "curve", held: true },
+    { id: CAT, kind: "launch", code: "CAT", name: "Curve Cat", contract: CAT, classic: null, verified: true, phase: "curve", creator: LAUNCHER, generation: 2, held: true },
   ]);
   assertEquals(await search(WAVE.toLowerCase()), [
     { id: WAVE, kind: "contract", code: "WAVE", name: "Wave", contract: WAVE, classic: null, verified: false, held: false, decimals: 6 },
   ]);
 });
 
-Deno.test("a launch carries its phase, by name or ticker: only a graduated one swaps", async () => {
+Deno.test("a launch carries its phase, its creator and its launchpad, by name or ticker: only a graduated one swaps", async () => {
   const found = await search("a");
-  assertEquals(found.filter((r) => r.kind === "launch").map((r) => [r.id, r.phase, r.held]), [[CAT, "curve", true], [GRAD, "graduated", false]]);
+  assertEquals(found.filter((r) => r.kind === "launch").map((r) => [r.id, r.phase, r.held, r.creator, r.generation]), [
+    [CAT, "curve", true, LAUNCHER, 2],
+    [GRAD, "graduated", false, LAUNCHER, 2],
+    [C(34), "graduated", false, LAUNCHER, 1],
+  ], "a launch no generation was recorded for is the retired v1 launchpad's");
+});
+
+Deno.test("a registry asset DyorHQ doesn't list says so, by its contract, its issuer or its code: the listed ones never", async () => {
+  const issuer = BLEND.classic!.split(":")[1];
+  for (const q of [BLEND.contract, issuer, BLEND.classic!]) {
+    assertEquals((await search(q)).map((r) => [r.id, r.kind, r.verified, r.badges]), [["BUSDC", "registry", true, ["testAsset"]]], q);
+  }
+  const usdc = await search("USDC");
+  assertEquals(usdc.map((r) => [r.id, r.badges]), [["USDC", undefined], ["BUSDC", ["testAsset"]]], "Circle's USDC has no badge");
 });
 
 // ------------------------------------------------------------------------------------------------ issuers
 
-Deno.test("an issuer finds what it issues: the account's trustline first, then what Horizon lists, the most held first", async () => {
+Deno.test("an issuer finds what it issues: the account's trustline first, then what is in circulation, the largest supply first", async () => {
   const found = await search(ISSUER);
-  assertEquals(found.map((r) => [r.id, r.kind, r.code, r.verified, r.held]), [[FOO, "classic", "FOO", false, true], [BAR, "classic", "BAR", false, false]]);
+  assertEquals(found.map((r) => [r.id, r.kind, r.code, r.verified, r.held]), [
+    [FOO, "classic", "FOO", false, true],
+    [BAR, "classic", "BAR", false, false],
+    [`POOL:${ISSUER}`, "classic", "POOL", false, false],
+    [`SOR:${ISSUER}`, "classic", "SOR", false, false],
+    [`CLAIM:${ISSUER}`, "classic", "CLAIM", false, false],
+    [`ICE:${ISSUER}`, "classic", "ICE", false, false],
+  ], "in liquidity pools, contracts, claimable balances or frozen trustlines it is issued all the same; never AAA, which only trustlines name");
   assertEquals(found[1].contract, new Asset("BAR", ISSUER).contractId(PASS), "its contract is its SAC");
   assertEquals(await search(ISSUER.toLowerCase()), found, "in any case");
 });
 
-Deno.test("the registry's issuer: its listed asset first, never twice, then the others it issues, unverified", async () => {
+Deno.test("the registry's issuer: its listed asset, never twice, and never a code it didn't issue, however many trustlines name it", async () => {
   const found = await search(CIRCLE);
-  assertEquals(found.map((r) => [r.id, r.kind, r.verified, r.held]), [["USDC", "registry", true, true], [`BTC:${CIRCLE}`, "classic", false, false]]);
+  assertEquals(found.map((r) => [r.id, r.kind, r.verified, r.held]), [["USDC", "registry", true, true]], "no USDT, usdc or BTC by Circle");
+});
+
+Deno.test("an issuer's real asset after a page of codes nobody issued is still found; past the pages read, knowingly not", async () => {
+  world.issuerPages = {};
+  assertEquals(ids(await search(CROWDED)), [`SRT:${CROWDED}`], "on Horizon's second page");
+  assertEquals(world.issuerPages[CROWDED], 2, "a full page asks for the next; a short one ends it");
+  assertEquals(ids(await search(BURIED)), [], `after ${ISSUED_PAGE * ISSUED_PAGES} codes: not read`);
+  assertEquals(world.issuerPages[BURIED], ISSUED_PAGES, "never more pages than that");
+  assertEquals(ids(await search(`SRT:${BURIED}`)), [`SRT:${BURIED}`], "its CODE:G… finds it all the same");
 });
 
 Deno.test("an issuer Horizon can't list for now: the search still answers with what it knows", async () => {
@@ -222,6 +320,8 @@ Deno.test("an issuer Horizon can't list for now: the search still answers with w
   try {
     assertEquals(ids(await search(ISSUER)), [FOO], "the account's own trustline from it");
     assertEquals(ids(await search(CIRCLE)), ["USDC"]);
+    assertEquals(ids(await search(FOO)), [FOO], "the account's own trustline, by its CODE:G…");
+    assertEquals(ids(await search(BAR)), [], "an asset whose supply can't be checked: never shown");
   } finally {
     console.warn = warn;
     world.issuerListing = true;
@@ -230,14 +330,26 @@ Deno.test("an issuer Horizon can't list for now: the search still answers with w
 
 Deno.test("CODE:G… with its issuer in small letters finds the asset; a code typed in another case is another asset", async () => {
   assertEquals(ids(await search(`FOO:${ISSUER.toLowerCase()}`)), [FOO]);
-  assertEquals(ids(await search(`foo:${ISSUER}`)), [`foo:${ISSUER}`], "Stellar's foo isn't FOO");
+  assertEquals(ids(await search(`BAR:${ISSUER.toLowerCase()}`)), [BAR], "issued, held elsewhere");
+  assertEquals(ids(await search(`foo:${ISSUER}`)), [], "Stellar's foo isn't FOO, and nobody issued a foo");
   assertEquals(ids(await search(`USDC:${CIRCLE.toLowerCase()}`)), ["USDC"], "the registry's own");
+});
+
+Deno.test("CODE:G… or a SAC of a code nobody issued finds nothing, a real issuer's name on it or not", async () => {
+  assertEquals(ids(await search(`USDT:${CIRCLE}`)), [], "no USDT by Circle");
+  assertEquals(ids(await search(`AAA:${ISSUER}`)), [], "trustlines alone, however many");
+  assertEquals(await search(AAA_SAC), [], "its SAC, deployed by anyone, is no more an asset");
+  assertEquals((await search(BAR_SAC.toLowerCase())).map((r) => [r.id, r.kind, r.contract, r.verified]), [[BAR, "classic", BAR_SAC, false]],
+    "an issued asset's SAC finds the asset");
 });
 
 // ------------------------------------------------------------------------------------------------ Moment coins
 
-Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, or its address, with its Moment", async () => {
-  const coin = { id: COIN, kind: "moment", code: "QAHOST", name: "DyorHQ Hosted Moment", contract: COIN, classic: null, verified: true, held: true, nft: NFT };
+Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, or its address, with its Moment, decimals and creator", async () => {
+  const coin = {
+    id: COIN, kind: "moment", code: "QAHOST", name: "DyorHQ Hosted Moment", contract: COIN, classic: null, verified: true, held: true, nft: NFT,
+    decimals: 7, creator: ARTIST,
+  };
   for (const q of ["qahost", "Hosted", "dusk", COIN, COIN.toLowerCase()]) assertEquals(await search(q), [coin], q);
   // The query keeps to the main stack's listed, graduated Moments with DyorHQ's metadata.
   const [q, ps] = world.momentQuery!;

@@ -40,9 +40,10 @@ const AQUA_ISSUER = "GAX2PVUCCLITL6T6ESGOJFHA234KIOUSINBZ2BNLPK47PYFS5MCZL2LO";
 const AQUA = `AQUA:${AQUA_ISSUER}`;
 const AQUA_SAC = new Asset("AQUA", AQUA_ISSUER).contractId(PASS);
 const WAVE = "CAG7HXJ65BFFSKCG4OE64UCFY7DZXSANMPNYNXO4OOGWCDP6XM7OSGWG";
-/** A graduated Moment's coin the account holds (assets.json's), and its Moment's NFT. */
+/** A graduated Moment's coin the account holds (assets.json's), its Moment's NFT and the Moment's creator. */
 const QAHOST = "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3";
 const QAHOST_NFT = "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7";
+const QAHOST_CREATOR = "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN";
 const NOW = Date.parse("2026-10-14T09:41:00.000Z");
 const at = (iso: string) => new Date(iso);
 /** The old stand-in for a token's name (§9), spelled in two parts so the placeholder scan finds it only where it would
@@ -301,14 +302,16 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c")) return world.cash;
   if (q.startsWith("select * from lite.launches where token = any(")) return (ps[0] as string[]).includes(ECAT) ? [ECAT_ROW] : [];
   // The asset search: the listed launches it finds, ECAT held, on its curve; the graduated Moment's coin, held.
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated from lite.launches l where l.listed")) {
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
     return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat"))
-      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false }]
+      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false, creator: ECAT_ROW.creator }]
       : [];
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT }];
-  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft from lite.moments m")) {
-    return ps.some((p) => p === QAHOST || String(p).toLowerCase().includes("qahost")) ? [{ coin: QAHOST, symbol: "QAHOST", name: "DyorHQ Hosted Moment", nft: QAHOST_NFT }] : [];
+  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m")) {
+    return ps.some((p) => p === QAHOST || String(p).toLowerCase().includes("qahost"))
+      ? [{ coin: QAHOST, symbol: "QAHOST", name: "DyorHQ Hosted Moment", nft: QAHOST_NFT, creator: QAHOST_CREATOR }]
+      : [];
   }
   if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return [{ coin: QAHOST }];
   if (q === "select token, symbol, name from lite.launches where token = ?") return [];

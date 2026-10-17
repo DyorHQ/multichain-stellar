@@ -3,16 +3,21 @@
 // (the search still answers). q is read as `searchText` reads it: an address in capitals, whatever case it was typed in.
 // At most 30 results, each found once:
 // - registry assets whose code or name contains q (case-insensitively), or whose id, contract, CODE:G… or issuer is q;
+//   one DyorHQ doesn't list (Blend's test USDC) says so (`badges`, as its market row does);
 // - listed DyorHQ launches (launchpad.ts launchSearch): the token id exactly, or the ticker or name containing q, each
-//   with its phase;
+//   with its phase, its creator and its launchpad's generation;
 // - graduated Moments' coins (`momentCoins`): the coin exactly, or its ticker or the Moment's name or title containing
 //   q, each with its Moment;
 // - the account's other trustlines whose code, or name as their issuer publishes it (directory.ts), contains q, or
-//   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues as Horizon lists them (`issuedBy`):
-//   unverified, named as their issuers publish them or not at all;
-// - an exact C… that is none of those: the token's own symbol(), name() and decimals(), read live, unverified. A launch
-//   the launchpad lists no more (a deployment's smoke launch) is never found (§9).
+//   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues (`issuedBy`): unverified, named as
+//   their issuers publish them or not at all. Outside the account's own trustlines, a classic asset is found only once
+//   its issuer put some in circulation (`issuedSupply`): any account can open a trustline to any code under any issuer,
+//   so a code nobody issued, a real issuer's name on it, is never shown;
+// - an exact C… that is none of those: the token's own symbol(), name() and decimals(), read live, unverified (a
+//   classic asset's SAC as that asset, by the same rule). A launch the launchpad lists no more (a deployment's smoke
+//   launch) is never found (§9).
 // With no q: the registry, and the account's other trustlines.
+import type { Horizon } from "@stellar/stellar-sdk";
 import { classicAssetInfo, classicSpec, resolveAsset } from "../../_shared/assets.ts";
 import type { AssetResult, AssetSearch } from "../../_shared/contract.ts";
 import { sql } from "../../_shared/db.ts";
@@ -21,14 +26,15 @@ import { env } from "../../_shared/env.ts";
 import { bad, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
 import { launchSearch } from "../../_shared/launchpad.ts";
 import { AssetInfo } from "../../_shared/networks.ts";
-import { ClassicAccount, classicBalances, horizon, isAccountId, isContractId, sv, view } from "../../_shared/stellar.ts";
+import { ClassicAccount, classicBalances, horizon, isAccountId, isContractId, sv, toStroops, view } from "../../_shared/stellar.ts";
 import { viewer } from "./auth.ts";
 
 export const MAX_RESULTS = 30;
 /** The longest q: a CODE:G… (12 + 1 + 56 characters). */
 const Q_MAX = 69;
-/** The assets an issuer issues, as many as Horizon is asked for: the most held of them are kept. */
-export const ISSUED_MAX = 50;
+/** The assets an issuer issues are read in pages of Horizon's largest (200), at most this many pages. */
+export const ISSUED_PAGE = 200;
+export const ISSUED_PAGES = 3;
 
 /** q as the search reads it: trimmed, and an address in capitals, as Stellar writes one (a contract, an account, or a
  *  classic asset's issuer), so a pasted address is found in any case. A code keeps the case it was typed in: Stellar
@@ -46,7 +52,8 @@ export function searchText(raw: string): string {
 const issuerOf = (classic: string | null): string | null => (classic && classicSpec(classic) ? classic.split(":")[1] : null);
 
 function registryResult(a: AssetInfo, held: boolean): AssetResult {
-  return { id: a.id, kind: "registry", code: a.code, name: a.name, contract: a.contract, classic: a.classic, verified: true, held };
+  const result: AssetResult = { id: a.id, kind: "registry", code: a.code, name: a.name, contract: a.contract, classic: a.classic, verified: true, held };
+  return a.listed === true ? result : { ...result, badges: ["testAsset"] };
 }
 
 function classicResult(asset: string, name: string | null, held: boolean): AssetResult {
@@ -74,40 +81,77 @@ async function holdsToken(contract: string, account: string): Promise<boolean> {
   }
 }
 
-/** The classic assets `issuer` issues ("CODE:G…"), as Horizon lists them, the most held first (at most ISSUED_MAX
- *  asked for); none when Horizon can't say (logged). */
+/** What an issuer put in circulation of one classic asset, in stroops, as Horizon's /assets record counts it: on
+ *  trustlines (authorized or not), in claimable balances, in liquidity pools and in contracts. 0 for a code nobody
+ *  issued: any account may open a trustline to CODE:<any issuer>, and Horizon lists that code under the issuer, held by
+ *  nobody. */
+export function issuedSupply(r: Horizon.ServerApi.AssetRecord): bigint {
+  const b = r.balances;
+  return [b?.authorized, b?.authorized_to_maintain_liabilities, b?.unauthorized, r.claimable_balances_amount, r.liquidity_pools_amount, r.contracts_amount]
+    .reduce((sum, amount) => sum + BigInt(toStroops(amount ?? "0")), 0n);
+}
+
+/** The classic assets `issuer` issues ("CODE:G…"): those Horizon lists it as issuing with some in circulation
+ *  (`issuedSupply`), the largest supply first, from at most ISSUED_PAGES pages of ISSUED_PAGE (Horizon lists them by
+ *  code, so an issuer with more codes than that keeps those its first pages hold). What was read before a page failed,
+ *  or none when Horizon can't say (logged). */
 export async function issuedBy(issuer: string): Promise<string[]> {
+  const records: Horizon.ServerApi.AssetRecord[] = [];
   try {
-    const page = await horizon().assets().forIssuer(issuer).limit(ISSUED_MAX).call();
-    return page.records
-      .filter((r) => r.asset_type === "credit_alphanum4" || r.asset_type === "credit_alphanum12")
-      .map((r) => ({ asset: `${r.asset_code}:${r.asset_issuer}`, held: Number(r.accounts?.authorized ?? 0) }))
-      .sort((a, b) => b.held - a.held)
-      .map((r) => r.asset);
+    let page = await horizon().assets().forIssuer(issuer).limit(ISSUED_PAGE).call();
+    records.push(...page.records);
+    for (let n = 1; n < ISSUED_PAGES && page.records.length === ISSUED_PAGE; n++) {
+      page = await page.next();
+      records.push(...page.records);
+    }
   } catch (err) {
     console.warn("assets: the issuer's assets couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
-    return [];
+  }
+  return records
+    .filter((r) => r.asset_type === "credit_alphanum4" || r.asset_type === "credit_alphanum12")
+    .map((r) => ({ asset: `${r.asset_code}:${r.asset_issuer}`, supply: issuedSupply(r) }))
+    .filter((r) => r.supply > 0n)
+    .sort((a, b) => (a.supply === b.supply ? 0 : a.supply > b.supply ? -1 : 1))
+    .map((r) => r.asset);
+}
+
+/** Whether some of the classic asset `asset` ("CODE:G…") is in circulation (`issuedSupply`), as Horizon's record of it
+ *  says: false for a code nobody issued, and when Horizon can't say (logged), so that a code the search couldn't check
+ *  is never shown under a real issuer's name. */
+export async function isIssued(asset: string): Promise<boolean> {
+  const spec = classicSpec(asset);
+  if (!spec) return false;
+  try {
+    const page = await horizon().assets().forCode(spec.code).forIssuer(spec.issuer).limit(1).call();
+    const record = page.records.find((r) => r.asset_code === spec.code && r.asset_issuer === spec.issuer);
+    return record !== undefined && issuedSupply(record) > 0n;
+  } catch (err) {
+    console.warn("assets: the asset's supply couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    return false;
   }
 }
 
+/** Every Moment's coin's decimals (moment-coin DECIMALS). */
+const MOMENT_COIN_DECIMALS = 7;
+
 /** The coins of graduated Moments (the main Moments v2 stack's, with DyorHQ's metadata: the feed's) whose coin is q, or
- *  whose ticker or Moment's name or title contains it: at most 30, an exact ticker first, then the newest graduation.
- *  A Moment's coin exists on chain only once it graduated. None before Moments v2 is deployed; a read that fails finds
- *  none, logged. */
+ *  whose ticker or Moment's name or title contains it: at most 30, an exact ticker first, then the newest graduation,
+ *  each with its Moment, its decimals and its creator. A Moment's coin exists on chain only once it graduated. None
+ *  before Moments v2 is deployed; a read that fails finds none, logged. */
 export async function momentCoins(q: string): Promise<AssetResult[]> {
   const contract = env.network.contracts.momentsV2;
   if (!q || !contract || !env.network.deploymentV2) return [];
   const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   try {
     const rows = await sql()`
-      select m.coin, m.symbol, m.name, m.nft from lite.moments m
+      select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m
        where m.generation = 2 and m.contract = ${contract} and m.listed and m.title is not null
          and m.state = 'graduated' and m.coin is not null
          and (m.coin = ${q} or m.symbol ilike ${pattern} or m.name ilike ${pattern} or m.title ilike ${pattern})
        order by upper(m.symbol) = upper(${q}) desc, m.graduated_at desc nulls last limit 30`;
     return rows.map((r) => ({
       id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
-      verified: true, held: false, nft: String(r.nft),
+      verified: true, held: false, nft: String(r.nft), decimals: MOMENT_COIN_DECIMALS, creator: String(r.creator),
     }));
   } catch (err) {
     console.warn("assets: no Moment coins found", String((err as Error)?.message ?? err).slice(0, 200));
@@ -131,13 +175,16 @@ export async function searchAssets(raw: string, account: string | null): Promise
   const lower = q.toLowerCase();
   const contains = (s: string | null) => s !== null && s.toLowerCase().includes(lower);
   const issuer = isAccountId(q) ? q : null;
-  const [acct, launches, heldLaunches, moments, heldCoins, issued] = await Promise.all([
+  const registered = (asset: string) => net.assets.some((a) => a.classic === asset);
+  const exactClassic = classicSpec(q) && !registered(q) ? q : null;
+  const [acct, launches, heldLaunches, moments, heldCoins, issued, exactIssued] = await Promise.all([
     account ? balancesOf(account) : Promise.resolve(null),
     launchSearch(q),
     account && q ? sql()`select token from lite.token_balances where address = ${account} and balance > 0` : Promise.resolve([]),
     momentCoins(q),
     account && q ? heldMomentCoins(account) : Promise.resolve(new Set<string>()),
     issuer ? issuedBy(issuer) : Promise.resolve([]),
+    exactClassic ? isIssued(exactClassic) : Promise.resolve(false),
   ]);
   const balance = (classic: string | null) => BigInt(acct?.balances.find((b) => b.asset === classic)?.balance ?? "0");
   const out: AssetResult[] = [];
@@ -154,9 +201,8 @@ export async function searchAssets(raw: string, account: string | null): Promise
   for (const l of launches) add({ ...(l as Omit<AssetResult, "held">), held: held.has(String(l.id)) });
   for (const m of moments) add({ ...m, held: heldCoins.has(m.contract) });
 
-  const registered = (asset: string) => net.assets.some((a) => a.classic === asset);
   const lines = (acct?.balances ?? []).map((b) => b.asset).filter((asset) => asset !== "native" && !registered(asset));
-  const exact = classicSpec(q) && !registered(q) ? [q] : [];
+  const exact = exactClassic && (exactIssued || lines.includes(exactClassic)) ? [exactClassic] : [];
   const others = issued.filter((asset) => !registered(asset));
   if (lines.length || exact.length || others.length) {
     const names = await directory([...lines, ...exact, ...others], net);
@@ -175,8 +221,11 @@ export async function searchAssets(raw: string, account: string | null): Promise
       });
     } else if (asset && asset.kind !== "launch") {
       const registry = net.assets.find((a) => a.contract === asset.contract);
+      const classic = asset.classic!;
       if (registry) add(registryResult(registry, balance(registry.classic) > 0n));
-      else add(classicResult(asset.classic!, (await directory([asset.classic!], net)).get(asset.classic!)?.name ?? null, balance(asset.classic) > 0n));
+      else if (lines.includes(classic) || await isIssued(classic)) {
+        add(classicResult(classic, (await directory([classic], net)).get(classic)?.name ?? null, balance(classic) > 0n));
+      }
     }
   }
   return out;

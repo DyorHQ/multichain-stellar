@@ -667,8 +667,15 @@ export interface AssetResult {
   phase?: LaunchPhase;
   /** Added. A Moment coin's Moment, by its NFT's address. */
   nft?: ContractAddress;
-  /** Added. A token found by its contract (kind "contract"): its own decimals(), read live. */
+  /** Added. A token found by its contract (kind "contract"): its own decimals(), read live; a Moment's coin: 7. */
   decimals?: number;
+  /** Added. A launch's creator, or a Moment coin's: its Moment's. */
+  creator?: AccountAddress;
+  /** Added. A launch's launchpad: 1 (the retired v1 launchpad) or 2 (launchpad-v2). */
+  generation?: 1 | 2;
+  /** Added. A registry asset DyorHQ doesn't list (Blend's test USDC): ["testAsset"], as its market and holdings rows
+   *  say it. */
+  badges?: Badge[];
 }
 
 export interface AssetSearch {

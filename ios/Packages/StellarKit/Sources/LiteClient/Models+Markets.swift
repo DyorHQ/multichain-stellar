@@ -125,9 +125,18 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let phase: String?
     /// A Moment coin's Moment, by its NFT's address; nil for anything else.
     public let nft: String?
-    /// A token found by its contract ("contract"): its own decimals, read live; nil for anything else, and from a server
-    /// that doesn't say.
+    /// A token found by its contract ("contract"): its own decimals, read live; a Moment's coin's (7); nil for anything
+    /// else, and from a server that doesn't say.
     public let decimals: Int?
+    /// A launch's creator, or a Moment coin's (its Moment's), a G…; nil for anything else, and from a server that doesn't
+    /// say.
+    public let creator: String?
+    /// A launch's launchpad: 1 (the retired v1 launchpad) or 2 (launchpad-v2); nil for anything else, and from a server
+    /// that doesn't say.
+    public let generation: Int?
+    /// A registry asset DyorHQ doesn't list (Blend's test USDC): ["testAsset"], as its market row says it; nil for
+    /// anything else.
+    public let badges: [String]?
 }
 
 /// One venue's answer to a swap quote.

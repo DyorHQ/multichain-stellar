@@ -297,7 +297,10 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(try ApiFixtures.decode("moments", as: Listed<StellarMoment>.self).view, "owner")
         let assets = try ApiFixtures.decode("assets", as: Listed<StellarAssetResult>.self)
         XCTAssertEqual(assets.view, "owner")
-        XCTAssertEqual(assets.results?.map(\.decimals), [nil, nil, nil, nil, 7], "only a token found by its contract says its decimals")
+        XCTAssertEqual(assets.results?.map(\.decimals), [nil, nil, 7, nil, 7], "a Moment's coin and a token found by its contract say their decimals")
+        XCTAssertEqual(assets.results?.map(\.creator), [nil, "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", nil, nil],
+                       "a launch's creator and a Moment coin's")
+        XCTAssertEqual(assets.results?.map(\.generation), [nil, 2, nil, nil, nil], "a launch's launchpad")
 
         let launch = try ApiFixtures.decode("launch.public", as: StellarLaunchDetail.self)
         XCTAssertEqual(launch.view, "public")

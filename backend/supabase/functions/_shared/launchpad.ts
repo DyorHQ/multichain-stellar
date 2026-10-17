@@ -1041,18 +1041,18 @@ export async function launchHistory(token: string, range: "day" | "week" | "mont
 
 /** Listed launches whose token id is `q`, or whose ticker or name contains it, for /v1/assets (§6.6): at most 30, an
  *  exact ticker first, then by all-time volume. AssetResult's fields but `held`, which the asset search adds, with the
- *  launch's phase. A read that fails finds none, logged. */
+ *  launch's phase, its creator and its launchpad's generation. A read that fails finds none, logged. */
 export async function launchSearch(q: string): Promise<Record<string, unknown>[]> {
   const text = q.trim();
   if (!text) return [];
   try {
     const rows = await sql()`
-      select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated from lite.launches l
+      select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l
        where l.listed ${searchFilter(text)}
        order by upper(l.symbol) = upper(${text}) desc, l.volume_quote desc, l.created_at desc limit 30`;
     return rows.map((r) => ({
       id: String(r.token), kind: "launch", code: String(r.symbol), name: String(r.name), contract: String(r.token), classic: null,
-      verified: r.look_alike !== true, phase: phaseOf(r),
+      verified: r.look_alike !== true, phase: phaseOf(r), creator: String(r.creator), generation: generationOf(r),
     }));
   } catch (err) {
     console.warn("launchSearch: none found", String((err as Error).message ?? err).slice(0, 200));
