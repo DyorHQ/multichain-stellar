@@ -2482,6 +2482,13 @@ phases. Today's New/Hot/Graduated segmented control is removed.
 **Loading.** The header comes from the row passed in. Unread figures show "—" or `unreadFigure`. Each part's failure
 keeps the last good value and shows its own InlineError + Retry, driven by a `reloads` counter.
 
+**Refresh (WP-46).** While the page is on screen and the app is active it reads its coin again every 20 s, the
+cadence of Monad's launch board (`LaunchpadModel.poll`), and at once after a settled action, Retry or a pull. Its price
+is the curve's (once graduated, the pool's) now (§6.9), so anyone's trade moves the price, the chart's end and the
+stats within one read, and joins the chart and Recent Trades as its own point once indexed. The chart has one span, as
+Monad's launch page has (no period picker): every indexed trade of the coin from its launch, at most 300 points, ending
+on the live price. The page asks for no candles.
+
 #### 8.10.3 Create: `StellarCreateLaunchView` (WP-36; copy of CreateLaunchView :1228-1498)
 
 **Frame.** `NavigationStack { Form }`, title "Launch a Coin" (key) via `tr`, `.keyboardDoneButton()`, Cancel and

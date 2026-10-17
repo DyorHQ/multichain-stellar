@@ -217,9 +217,9 @@ public final class LiteStore {
         return board
     }
 
-    /// A launch page (a viewer read).
-    public func launchDetail(_ token: String) async throws -> StellarLaunchDetail {
-        let detail = try await api.launch(token)
+    /// A launch page (a viewer read), with its candles of `candles` ("1m", "5m", "1h", "1d"), or none with nil.
+    public func launchDetail(_ token: String, candles: String? = "5m") async throws -> StellarLaunchDetail {
+        let detail = try await api.launch(token, candles: candles)
         learn([detail.launch])
         return detail
     }
