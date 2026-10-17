@@ -107,7 +107,7 @@ export async function issuedBy(issuer: string): Promise<string[]> {
   // The whole list holds every asset the issuer has in circulation: a trustline, a claimable balance, a pool or a
   // contract holding it makes its record.
   const named = listed.complete ? [] : await namedBy(issuer);
-  const unread = named.filter((asset) => !supply.has(asset));
+  const unread = named.filter((asset) => !supply.has(asset)).slice(0, NAMED_MAX);
   (await Promise.all(unread.map(supplyOf))).forEach((amount, i) => supply.set(unread[i], amount));
   return [...supply]
     .filter(([, amount]) => amount > 0n)
@@ -134,10 +134,11 @@ async function listedBy(issuer: string): Promise<{ records: Horizon.ServerApi.As
   }
 }
 
-/** The most assets an issuer's own word (`namedBy`) brings to its search, each read on its own. */
+/** The most assets an issuer's own word (`namedBy`) brings to its search beside those its pages read, each read on its
+ *  own. */
 const NAMED_MAX = 10;
 
-/** The classic assets ("CODE:G…") `issuer` names as its own where nobody else can add a code, at most NAMED_MAX: those
+/** The classic assets ("CODE:G…") `issuer` names as its own where nobody else can add a code, in that order: those
  *  its stellar.toml publishes (directory.ts `publishedBy`), then those of its own that moved in its first ISSUED_PAGE
  *  payments, to or from it (only an issued asset can move, and an account's first payments stay its first, however many
  *  come after). Whether each is in circulation is read after; none from a read that failed (logged). */
@@ -157,7 +158,7 @@ async function namedBy(issuer: string): Promise<string[]> {
     }
   };
   const [published, payments] = await Promise.all([publishedBy(issuer), moved()]);
-  return [...new Set([...published, ...payments])].filter((asset) => classicSpec(asset) !== null).slice(0, NAMED_MAX);
+  return [...new Set([...published, ...payments])].filter((asset) => classicSpec(asset) !== null);
 }
 
 /** What is in circulation of the classic asset `asset` ("CODE:G…") (`issuedSupply`), as Horizon's record of it says: 0

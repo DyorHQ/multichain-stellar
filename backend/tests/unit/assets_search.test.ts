@@ -34,14 +34,19 @@ const ISSUER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(21) as any).pu
 /** An issuer whose one real asset, SRT, Horizon lists after a page and more of codes nobody issued. */
 const CROWDED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(22) as any).publicKey();
 /** Issuers whose real assets come after more codes nobody issued than the search reads: one whose first payments moved
- *  them (no stellar.toml), one whose stellar.toml publishes its asset, one whose home domain isn't a host name, and one
- *  that names its asset nowhere the search reads. */
+ *  them (no stellar.toml), one whose stellar.toml publishes its asset, one whose home domain isn't a host name, one
+ *  that names its asset nowhere the search reads, and one whose stellar.toml publishes more assets the search's pages
+ *  read than the search reads on their own before the one they didn't. */
 const BURIED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(23) as any).publicKey();
 const PUBLISHED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(26) as any).publicKey();
 const ODD = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(27) as any).publicKey();
 const HIDDEN = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(28) as any).publicKey();
-/** Where PUBLISHED's stellar.toml is served, as its account's home domain says. */
+const PROLIFIC = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(29) as any).publicKey();
+/** Where PUBLISHED's and PROLIFIC's stellar.toml are served, as their accounts' home domains say. */
 const TOML_HOST = "issuer.example.com";
+const PROLIFIC_HOST = "prolific.example.com";
+/** PROLIFIC's ten assets its first pages list, B0 to B9, B9 the most in circulation. */
+const PROLIFIC_LISTED = Array.from({ length: 10 }, (_, i) => `B${i}`);
 const FOO = `FOO:${ISSUER}`;
 const BAR = `BAR:${ISSUER}`;
 /** A launch on its curve (held) and a graduated one. */
@@ -178,6 +183,11 @@ const ISSUED: Record<string, Issued[]> = {
   [PUBLISHED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "FAKE", holders: 4 }, { code: "SRT", holders: 2, claimable: "10.0000000" }],
   [ODD]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, claimable: "10.0000000" }],
   [HIDDEN]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, claimable: "10.0000000" }],
+  [PROLIFIC]: [
+    ...junk(ISSUED_PAGE * ISSUED_PAGES - PROLIFIC_LISTED.length),
+    ...PROLIFIC_LISTED.map((code, i) => ({ code, holders: 1, balance: `${i + 1}.0000000` })),
+    { code: "SRT", holders: 2, balance: "1000.0000000" },
+  ],
 };
 
 /** One of Horizon's payments records: `kind` "payment" moves `asset` (XLM when null); a path payment also moves `from`. */
@@ -202,16 +212,19 @@ const PAYMENTS: Record<string, object[]> = {
   ],
 };
 
-/** What Horizon has of each issuer's account: PUBLISHED names its home domain; ODD names one that would take the toml's
- *  URL elsewhere. */
+/** What Horizon has of each issuer's account: PUBLISHED and PROLIFIC name their home domains; ODD names one that would
+ *  take the toml's URL elsewhere. */
 const ACCOUNTS: Record<string, { home_domain?: string }> = {
   [PUBLISHED]: { home_domain: TOML_HOST },
   [ODD]: { home_domain: `${TOML_HOST}/elsewhere?` },
   [HIDDEN]: {},
+  [PROLIFIC]: { home_domain: PROLIFIC_HOST },
 };
 
-/** PUBLISHED's stellar.toml: its SRT, a FAKE it never put in circulation, and an asset of another issuer's. */
-const TOML = `
+/** The stellar.toml each host serves. PUBLISHED's: its SRT, a FAKE it never put in circulation, and an asset of another
+ *  issuer's. PROLIFIC's: the ten assets its first pages list, then its SRT. */
+const TOMLS: Record<string, string> = {
+  [TOML_HOST]: `
 [[CURRENCIES]]
 code = "SRT"
 issuer = "${PUBLISHED}"
@@ -223,7 +236,9 @@ issuer = "${PUBLISHED}"
 [[CURRENCIES]]
 code = "USDC"
 issuer = "${CIRCLE}"
-`;
+`,
+  [PROLIFIC_HOST]: [...PROLIFIC_LISTED, "SRT"].map((code) => `[[CURRENCIES]]\ncode = "${code}"\nissuer = "${PROLIFIC}"\n`).join("\n"),
+};
 
 const answer = (v: xdr.ScVal) => ({
   latestLedger: 1,
@@ -265,9 +280,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     if (url.searchParams.get("order") !== "asc" || url.searchParams.get("limit") !== String(ISSUED_PAGE)) world.wrongRequests.push(url.href);
     return Response.json({ _embedded: { records: PAYMENTS[id] ?? [] }, _links: { self: { href: url.href }, next: { href: url.href }, prev: { href: url.href } } });
   }
-  if (url.host === TOML_HOST) {
+  if (url.host in TOMLS) {
     if (url.pathname !== "/.well-known/stellar.toml" || url.search !== "") world.wrongRequests.push(url.href);
-    return new Response(TOML);
+    return new Response(TOMLS[url.host]);
   }
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === "/assets") {
     if (!world.issuerListing) return new Response("down", { status: 503 });
@@ -405,6 +420,14 @@ Deno.test("codes nobody issued never push out an asset its issuer's stellar.toml
   assertEquals(ids(await search(PUBLISHED)), [`SRT:${PUBLISHED}`], "never FAKE, published but not in circulation, or another issuer's USDC");
   assertEquals(world.issuerPages[PUBLISHED], ISSUED_PAGES);
   assertEquals(ids(await search(ODD)), [], "a home domain that isn't a host name is never read (search() checks the toml's URL)");
+});
+
+Deno.test("an issuer's own assets its pages already read leave room for the one they didn't", async () => {
+  world.issuerPages = {};
+  const listed = PROLIFIC_LISTED.map((code) => `${code}:${PROLIFIC}`).reverse();
+  assertEquals(ids(await search(PROLIFIC)), [`SRT:${PROLIFIC}`, ...listed],
+    "SRT, the eleventh its stellar.toml names, found past the codes nobody issued, the largest supply first");
+  assertEquals(world.issuerPages[PROLIFIC], ISSUED_PAGES);
 });
 
 Deno.test("an issuer that names its asset nowhere the search reads (no stellar.toml, no payment): past the pages read, knowingly not", async () => {
