@@ -8,6 +8,7 @@
 // Stellar Home's building blocks: its tiles, Top Tokens' rows and My Holdings' four tabs (docs/DESIGN-stellar-parity.md
 // §8.2.2, §8.2.5, §8.2.6). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
+import BigInt
 import DyorKit
 import DyorLite
 import StellarKit
@@ -272,9 +273,10 @@ struct StellarEarnPositionRow: View {
     }
 }
 
-/// A Moment the account holds editions of: its picture, its title, how many editions, and what they trade at, which is
-/// nothing: Stellar Moments are editions with no coin and no market. Under it, whether its window is still open, once
-/// the Moment's board row says.
+/// A Moment the account has a stake in, as Monad's Moments rows show one: its picture, its title, its editions and, for a
+/// v2 Moment, its coins (held and owed); then what they are worth at its pool's price, or "Not trading yet" before it
+/// graduates, over its phase. A retired v1 Moment has no coin and no market: "No market", over whether its window is
+/// still open, once the Moment's board row says.
 struct StellarMomentHoldingRow: View {
     let row: StellarHomeModel.MomentHolding
 
@@ -285,17 +287,34 @@ struct StellarMomentHoldingRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 title.font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text("\(row.editions) editions").font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                Group {
+                    if let coins = row.coins {
+                        // Monad's line: the editions, then the coins with their ticker, shown as they are.
+                        Text(verbatim: "\(tr("\(row.editions) editions")) · \(StellarFormat.units(Self.coins(coins).description, compact: true)) \(coins.symbol)")
+                    } else {
+                        Text("\(row.editions) editions")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 1) {
-                Text("No market", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab, where a value would be: a Stellar Moment's editions have no market, so no price")
-                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                if let state = row.state {
-                    (state.isCollecting
-                        ? Text("Open", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window is open, so editions can still be collected (an adjective)")
-                        : Text("Closed", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window has closed or it sold out, so no more editions can be collected (an adjective)"))
-                        .font(.caption2).foregroundStyle(state.isCollecting ? Color.positive : .secondary)
+                if let coins = row.coins {
+                    if Self.isNotTradingYet(coins) {
+                        Text("Not trading yet").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    } else {
+                        USDText(value: coins.valueUsd, font: .subheadline.weight(.medium))
+                    }
+                    phase(coins).font(.caption2).foregroundStyle(coins.state == "graduated" ? Color.positive : .secondary)
+                } else {
+                    Text("No market", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab, where a value would be: a Stellar Moment's editions have no market, so no price")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    if let state = row.state {
+                        (state.isCollecting
+                            ? Text("Open", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window is open, so editions can still be collected (an adjective)")
+                            : Text("Closed", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window has closed or it sold out, so no more editions can be collected (an adjective)"))
+                            .font(.caption2).foregroundStyle(state.isCollecting ? Color.positive : .secondary)
+                    }
                 }
             }
         }
@@ -306,6 +325,32 @@ struct StellarMomentHoldingRow: View {
     private var title: Text {
         if let name = row.title { return Text(verbatim: name) }
         return Text("Moment #\(row.momentId)", tableName: "StellarHome", comment: "Stellar Home, My Holdings' Moments tab: a Moment with no title, named by its number. %lld is the number")
+    }
+
+    /// Monad's phase line: graduated, expired, or how far it is toward graduation.
+    private func phase(_ coins: StellarHoldings.MomentHolding) -> Text {
+        switch coins.state {
+        case "graduated": return Text("Graduated")
+        case "expired": return Text("Expired")
+        default: return Text("\(Self.percent(coins))% to graduation")
+        }
+    }
+
+    /// The Moment's coins the row counts, as Monad's do: those in the account and those still owed, in base units.
+    static func coins(_ coins: StellarHoldings.MomentHolding) -> BigUInt {
+        (BigUInt(coins.balance) ?? 0) + (BigUInt(coins.owed) ?? 0)
+    }
+
+    /// Not graduated and not expired: its coins have no market yet (Monad's `isNotTradingYet`).
+    static func isNotTradingYet(_ coins: StellarHoldings.MomentHolding) -> Bool {
+        coins.state != "graduated" && coins.state != "expired"
+    }
+
+    /// The whole percent toward graduation, floored, so that 99.6% doesn't read 100% before it completes; 100 once it did.
+    static func percent(_ coins: StellarHoldings.MomentHolding) -> Int {
+        guard coins.state == "collecting" else { return 100 }
+        guard coins.progress.isFinite else { return 0 }
+        return min(99, max(0, Int((coins.progress * 100).rounded(.down))))
     }
 }
 #endif

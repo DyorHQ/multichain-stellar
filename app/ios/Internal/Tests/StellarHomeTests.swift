@@ -3,6 +3,7 @@
 // sign-out, Top Tokens rank as Monad's and never list a test asset, a look-alike or a retired launch, their change
 // capsule is compact, My Holdings' rows, the add-funds card's phases (Friendbot once, no cash), and the source rules Home
 // keeps.
+import BigInt
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -116,7 +117,7 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(model.availableBalance, 12.3, "Avail. Balance is the Spot total (R23)")
         XCTAssertEqual(model.availableBalance, model.split?.spot, "and equals the Spot split")
         XCTAssertEqual(model.inUse, 19.01, "In Use is the Earn total (R23)")
-        XCTAssertEqual(model.momentsValue, 0, "editions have no market")
+        XCTAssertEqual(model.momentsValue, 0, "a retired v1 Moment's editions have no coin: nothing to count")
         XCTAssertEqual(model.change24hPercent, -1.3, "the server's fraction as a percent (R24)")
         XCTAssertEqual(model.changeAmount, -0.42)
         XCTAssertEqual(model.holdings.map(\.id), ["XLM"], "a zero balance isn't a holding")
@@ -331,6 +332,69 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(rows.map(\.title), ["Sunset", nil])
         XCTAssertEqual(rows.map(\.state), [.collecting, .windowClosed])
         XCTAssertNil(StellarHomeModel.momentHoldings(editions, board: [], now: Date()).first?.state, "no board row, no state said")
+    }
+
+    /// `/v1/holdings` for an account with a stake in two v2 Moments and an edition of a retired v1 Moment: the first
+    /// graduated (editions 1 and 2, 30M coins in the account and 20M owed at $0.000001: $50), the second its own, still
+    /// collecting (its 10M coins as the creator owed, not trading yet), read `asOf`.
+    private func momentsHoldings(asOf: String = "2026-10-15T09:41:00.000Z") throws -> StellarHoldings {
+        let nft1 = "CDMRU245AEOTGAAWXOYCWOKGQUY6PR3ANIMU73ZEBUOU7ZJ3DCJJJESB"
+        let nft2 = "CBQ6XKZKRQAJDNNLSQ2VXGNQIK6CHVIZHXYAPDBYVKA6RLZEFPI7SIIJ"
+        let image = "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/\(stellar)/a53e0437-986e-4b08-a84d-d8be3933e242.jpg"
+        return try decode(StellarHoldings.self, """
+            {"address": "\(stellar)", "exists": true, "asOf": "\(asOf)",
+             "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": null,
+             "spot": [], "earn": [], "launch": [],
+             "moments": {"count": 3, "editions": [
+               {"tokenId": 1, "momentId": 5, "title": "Harbour lights", "mediaUrl": "\(image)", "posterUrl": null, "mediaType": "image", "contract": "\(nft1)"},
+               {"tokenId": 2, "momentId": 5, "title": "Harbour lights", "mediaUrl": "\(image)", "posterUrl": null, "mediaType": "image", "contract": "\(nft1)"},
+               {"tokenId": 7, "momentId": 3, "title": "Sunset", "posterUrl": null, "mediaUrl": null, "mediaType": "image", "contract": "\(pool)"}],
+               "holdings": [
+               {"nft": "\(nft1)", "number": 5, "title": "Harbour lights", "symbol": "HRBR", "image": "\(image)", "mediaType": "image",
+                "state": "graduated", "progress": 1, "editions": [1, 2], "coin": "\(coin)", "pool": "\(pool)",
+                "balance": "300000000000000", "owed": "200000000000000", "priceUsd": 0.000001, "valueUsd": 50, "stale": false},
+               {"nft": "\(nft2)", "number": 6, "title": "Own", "symbol": "OWN", "image": null, "mediaType": null,
+                "state": "collecting", "progress": 0.4567, "editions": [], "coin": null, "pool": null,
+                "balance": "0", "owed": "100000000000000", "priceUsd": null, "valueUsd": null, "stale": false}]},
+             "totals": {"spot": 0, "earn": 0, "launch": 0, "moments": 50, "total": 50, "complete": true},
+             "change24h": {"usd": 0, "pct": null, "complete": false},
+             "parts": {"spot": "ok", "earn": "ok", "launch": "ok", "moments": "ok"}, "view": "owner"}
+            """)
+    }
+
+    func testV2MomentsListTheirEditionsAndCoinsAndOpenTheirOwnPage() async throws {
+        let read = try momentsHoldings(asOf: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120)))
+        let saved = temporarySaved()
+        let model = model(saved)
+        model.take(read, statuses: Self.allRead)
+        XCTAssertEqual(model.momentsValue, 50, "the coins' value, held and owed, as the server totals it")
+        XCTAssertEqual(model.total, 50)
+        XCTAssertTrue(model.hasHoldings)
+
+        // One row per Moment: the two v2 Moments, in the server's order, then the retired v1 Moment's edition.
+        let rows = model.momentRows(board: [], now: Date())
+        XCTAssertEqual(rows.map(\.title), ["Harbour lights", "Own", "Sunset"])
+        XCTAssertEqual(rows.map(\.editions), [2, 0, 1])
+        XCTAssertEqual(rows.map(\.destination), [.momentV2(nft: "CDMRU245AEOTGAAWXOYCWOKGQUY6PR3ANIMU73ZEBUOU7ZJ3DCJJJESB"),
+                                                 .momentV2(nft: "CBQ6XKZKRQAJDNNLSQ2VXGNQIK6CHVIZHXYAPDBYVKA6RLZEFPI7SIIJ"), .moment(id: 3)],
+                       "a v2 Moment opens its own page by its NFT; a retired one by its number")
+        XCTAssertEqual(rows.map { $0.coins?.symbol }, ["HRBR", "OWN", nil], "a retired v1 Moment has no coin")
+
+        // Monad's row: the coins held and owed together, the value, or not trading yet with how far it got.
+        let graduated = try XCTUnwrap(rows[0].coins)
+        let collecting = try XCTUnwrap(rows[1].coins)
+        XCTAssertEqual(StellarMomentHoldingRow.coins(graduated), BigUInt(500_000_000_000_000), "30M held + 20M owed")
+        XCTAssertEqual(StellarMomentHoldingRow.coins(collecting), BigUInt(100_000_000_000_000))
+        XCTAssertFalse(StellarMomentHoldingRow.isNotTradingYet(graduated))
+        XCTAssertTrue(StellarMomentHoldingRow.isNotTradingYet(collecting))
+        XCTAssertEqual(StellarMomentHoldingRow.percent(collecting), 45, "floored")
+        XCTAssertEqual(StellarMomentHoldingRow.percent(graduated), 100)
+
+        // Saved with Home's figures: a cold launch shows the same rows before any read.
+        try await waitForSave(saved)
+        let relaunched = self.model(saved)
+        XCTAssertEqual(relaunched.momentRows(board: [], now: Date()), rows)
+        XCTAssertEqual(relaunched.momentsValue, 50)
     }
 
     // MARK: - The add-funds card

@@ -291,8 +291,13 @@ final class StellarPortfolioTests: XCTestCase {
     func testMyHoldingsListsEveryHeldTokenTheMostValuableFirst() throws {
         let holdings = try fixture(StellarHoldings.self, "holdings.json")
         let assets = StellarPortfolioModel.assets(holdings)
-        XCTAssertEqual(assets.map(\.code), ["XLM", "ECAT", "USDC", "AQUA"], "Spot and launch coins together, by value; unpriced last")
-        XCTAssertEqual(StellarPortfolioModel.tokensValue(holdings) ?? 0, 1906.2295 + 9.48, accuracy: 1e-9, "the server's Spot and Launch totals")
+        XCTAssertEqual(assets.map(\.code), ["XLM", "HRBR", "ECAT", "USDC", "AQUA"], "Spot, launch and Moment coins together, by value; unpriced last")
+        // The Moment's 30,857,143.0114285 coins in the account at $0.000000571371 (those still owed aren't in it).
+        let moment = try XCTUnwrap(holdings.moments.holdings?.first)
+        XCTAssertEqual(StellarPortfolioModel.heldValue(moment), 17.63)
+        XCTAssertEqual(assets[1].id, "moment-\(try XCTUnwrap(moment.coin))", "listed by its coin, which its row opens")
+        XCTAssertEqual(StellarPortfolioModel.tokensValue(holdings) ?? 0, 1906.2295 + 9.48 + 17.63, accuracy: 1e-9,
+                       "the server's Spot and Launch totals and the Moment coins in the account")
         XCTAssertEqual(StellarPortfolioModel.unpricedCodes(assets), ["AQUA"], "an unverified asset has no price, and the total says so")
         XCTAssertTrue(StellarPortfolioModel.assets(nil).isEmpty)
 
@@ -331,6 +336,34 @@ final class StellarPortfolioTests: XCTestCase {
         // keeps what was known of it, and a coin no longer held is gone.
         XCTAssertEqual(StellarPortfolioModel.retired(["A", "B", "C"], read: ["A": true, "B": false], known: ["B", "C", "D"]), ["A", "C"])
         XCTAssertEqual(StellarPortfolioModel.retired(["A"], read: [:], known: []), [])
+    }
+
+    func testAV2EditionIsListedAndOpensItsMomentInDyorHQ() throws {
+        // holdings.json: the v2 Moment's two editions first, then the retired v1 Moment's, as /v1/holdings lists them.
+        let holdings = try fixture(StellarHoldings.self, "holdings.json")
+        let moment = try XCTUnwrap(holdings.moments.holdings?.first)
+        let rows = StellarPortfolioModel.editions(holdings)
+        XCTAssertEqual(rows.map(\.edition.tokenId), [1, 2, 7, 8])
+        XCTAssertEqual(rows.prefix(2).map { StellarPortfolioModel.destination($0.edition, v1Moments: [v1Moments]) },
+                       [.momentV2(nft: moment.nft), .momentV2(nft: moment.nft)], "its Moment's page, by its NFT")
+    }
+
+    func testNoPortfolioOrHoldingsTapOpensFreighter() throws {
+        // Portfolio and Home's My Holdings open everything in DyorHQ: Freighter is never where a row or tile leads.
+        var home = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { home.deleteLastPathComponent() }
+        home.append(path: "DyorHQ/Lite/Home")
+        let holdings = try ["StellarHomeView.swift", "StellarHomeRows.swift", "StellarHomeModel.swift"].map {
+            ($0, try String(contentsOf: home.appending(path: $0), encoding: .utf8))
+        }
+        for (name, text) in try sources() + holdings {
+            XCTAssertFalse(text.contains("Freighter"), "\(name): no way into Freighter")
+        }
+        // A Moment's coin is pushed by its contract onto the token page Home's search opens; an edition opens its Moment.
+        let view = try source("StellarPortfolioView.swift")
+        XCTAssertTrue(view.contains("NavigationLink(value: StellarAssetPage(asset: coin))"))
+        XCTAssertTrue(view.contains(".navigationDestination(for: StellarAssetPage.self) { page in StellarTokenDetailView(asset: page.asset) }"))
+        XCTAssertTrue(view.contains("router.openStellar(destination)"))
     }
 
     func testEditionsAreKeyedByTheirNFTContractAndNumber() throws {

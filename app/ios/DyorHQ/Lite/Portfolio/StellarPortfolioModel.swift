@@ -152,15 +152,17 @@ final class StellarPortfolioModel {
     /// bridges stay in Activity, as plain history.
     nonisolated static let pastBridge = "bridge"
 
-    /// A token the Assets card lists: a Spot holding or a launch coin.
+    /// A token the Assets card lists: a Spot holding, a launch coin, or a Moment's coin in the account.
     enum Asset: Identifiable, Equatable {
         case spot(StellarHoldings.SpotHolding)
         case coin(StellarHoldings.LaunchHolding)
+        case momentCoin(StellarHoldings.MomentHolding)
 
         var id: String {
             switch self {
             case .spot(let row): return "spot-\(row.id)"
             case .coin(let coin): return "coin-\(coin.token)"
+            case .momentCoin(let moment): return "moment-\(moment.coin ?? moment.nft)"
             }
         }
 
@@ -168,6 +170,7 @@ final class StellarPortfolioModel {
             switch self {
             case .spot(let row): return row.valueUsd
             case .coin(let coin): return coin.valueUsd
+            case .momentCoin(let moment): return StellarPortfolioModel.heldValue(moment)
             }
         }
 
@@ -175,6 +178,7 @@ final class StellarPortfolioModel {
             switch self {
             case .spot(let row): return row.code
             case .coin(let coin): return coin.symbol
+            case .momentCoin(let moment): return moment.symbol
             }
         }
     }
@@ -242,23 +246,32 @@ final class StellarPortfolioModel {
     // MARK: Holdings
 
     /// The tokens the account holds, the most valuable first (ties in the server's order): Spot holdings with a balance,
-    /// then the launch coins, as one list, as Monad's lists every token it holds.
+    /// then the launch coins and the Moments' coins in the account, as one list, as Monad's lists every token it holds.
     static func assets(_ holdings: StellarHoldings?) -> [Asset] {
         guard let holdings else { return [] }
         let spot = holdings.spot.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.spot)
         let coins = holdings.launch.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.coin)
-        return (spot + coins).enumerated().sorted { a, b in
+        let momentCoins = (holdings.moments.holdings ?? []).filter { $0.coin != nil && (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.momentCoin)
+        return (spot + coins + momentCoins).enumerated().sorted { a, b in
             let (x, y) = (a.element.valueUsd ?? 0, b.element.valueUsd ?? 0)
             return x != y ? x > y : a.offset < b.offset
         }.map(\.element)
     }
 
-    /// What the tokens are worth together: the server's Spot and Launch totals, once both were read (`parts`); nil while
-    /// one is missing, so a part is never passed off as the whole.
+    /// What a Moment's coins in the account are worth at its pool's price, to the cent (those still owed aren't in the
+    /// account); nil without a price.
+    nonisolated static func heldValue(_ moment: StellarHoldings.MomentHolding) -> Double? {
+        guard let price = moment.priceUsd, let units = Double(moment.balance) else { return nil }
+        let coins = units / pow(10, Double(StellarFormat.decimals))
+        return (coins * price * 100).rounded() / 100
+    }
+
+    /// What the tokens are worth together: the server's Spot and Launch totals and the Moments' coins in the account,
+    /// once their parts were read (`parts`); nil while one is missing, so a part is never passed off as the whole.
     static func tokensValue(_ holdings: StellarHoldings?) -> Double? {
-        guard let holdings, holdings.parts["spot"] != "failed", holdings.parts["launch"] != "failed",
+        guard let holdings, holdings.parts["spot"] != "failed", holdings.parts["launch"] != "failed", holdings.parts["moments"] != "failed",
               let spot = holdings.totals.spot, let launch = holdings.totals.launch else { return nil }
-        return spot + launch
+        return spot + launch + (holdings.moments.holdings ?? []).compactMap(heldValue).reduce(0, +)
     }
 
     /// The codes of held tokens with no price (an unverified classic asset): the total leaves them out, and says so.
