@@ -785,35 +785,6 @@
         }
       }
     },
-    "Review Send" : {
-      "comment" : "The title of the Stellar review of a send to another Stellar address",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Revisar envío"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vérifier l'envoi"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "보내기 검토"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "确认发送"
-          }
-        }
-      }
-    },
     "Send XLM or any Stellar asset you've enabled to this address. No memo needed: this address is yours alone." : {
       "comment" : "Deposit on Stellar, under the account's address: what can be sent to it, and that no memo is needed (an exchange may ask for one when it sends to a shared address; this one is the user's own). XLM and Stellar are never translated",
       "localizations" : {

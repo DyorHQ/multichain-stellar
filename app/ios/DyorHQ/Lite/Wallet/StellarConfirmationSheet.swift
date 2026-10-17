@@ -531,7 +531,8 @@ struct StellarBoundRows: View {
     var minimumReceived = false
     /// What the review's own screen called an asset, by its id and the contract the phone derives from it (Swap's two
     /// sides, as Monad's review names both by symbol): it names a row for an asset the registry doesn't list (a DyorHQ
-    /// coin, a pasted asset) before anything a step's intent says, and reads its units at the decimals that screen used.
+    /// coin, a pasted asset, or Blend's test USDC, which the registry holds unlisted under Circle's code) before anything
+    /// a step's intent says, and reads its units at the decimals that screen used.
     var named: [String: Name] = [:]
 
     /// An asset as a row names it: its code, and the decimals its units are read at.
@@ -629,11 +630,19 @@ struct StellarBoundRows: View {
         return StellarFormat.amount(line.units, code: name.code, decimals: name.decimals)
     }
 
-    /// An asset's name: the registry's code, else what the review's screen called it (`named`), else what a step's
-    /// intent calls it, else its short contract id.
+    /// An asset's name: the registry's code (for an asset it holds unlisted, the screen's name first), else what the
+    /// review's screen called it (`named`), else what a step's intent calls it, else its short contract id.
     static func name(_ asset: String, store: LiteStore?, named: [String: Name], intents: [Intent]) -> Name {
-        if let known = store?.asset(asset)?.code { return Name(code: known) }
+        name(asset, registry: store?.asset(asset), named: named, intents: intents)
+    }
+
+    /// The same, given the registry's entry for the asset (nil when it has none). An asset the registry holds but doesn't
+    /// list (Blend's test USDC, under Circle's code) is named as the review's screen called it, when it did: its code
+    /// alone would read as the asset the registry lists under that code. A listed asset is always the registry's code.
+    static func name(_ asset: String, registry: AssetInfo?, named: [String: Name], intents: [Intent]) -> Name {
+        if let registry, registry.listed != false { return Name(code: registry.code) }
         if let shown = named[asset] { return shown }
+        if let registry { return Name(code: registry.code) }
         for intent in intents {
             let display = intent.display ?? [:]
             if case .string(let token)? = display["token"], token == asset, case .string(let symbol)? = display["symbol"] { return Name(code: symbol) }

@@ -626,12 +626,13 @@ struct StellarSendSheet: View {
 
     // MARK: Review
 
-    /// The review: the plan the server builds, bound on the phone to the address and memo typed here, which it shows in
-    /// full (`StellarConfirmationSheet`'s To and Memo, with what the user pays). These rows say what the plan can't.
+    /// The review, titled as Monad's ("Send USDC"): the plan the server builds, bound on the phone to the address and memo
+    /// typed here, which it shows in full (`StellarConfirmationSheet`'s To and Memo, with what the user pays). These rows
+    /// say what the plan can't.
     private func reviewSheet(_ review: StellarSendReview) -> some View {
         let store = store
         return StellarConfirmationSheet(
-            title: LocalizedStringResource("Review Send", table: "StellarWallet", comment: "The title of the Stellar review of a send to another Stellar address"),
+            title: "Send \(review.asset.code)",
             confirmTitle: "Send",
             build: {
                 guard let store else { throw LiteAPIError.notSignedIn }

@@ -2,10 +2,11 @@
 // on testnet only, to an account that exists (as Home's add-funds card does), and Enable USDC, never cash or a bridge; Send
 // takes a G… or C… address (never an M… or a secret key, pasted without hidden characters), checks the recipient (a
 // missing account takes XLM only, 1 XLM at least; an account without the trustline is blocked; a contract needs its
-// acknowledgement and must exist), the memo and the amount (VoiceOver hears Available first), and ranks the assets as
-// Monad's list does; Transfer's frozen, over-supplied and not-free problems, its shortfall and Blend's test USDC; each
-// send, transfer and claim goes through the route that logs it once; and the sources hold no seam, no legacy screen, no
-// lock, no cash and no bridge.
+// acknowledgement and must exist), the memo and the amount (VoiceOver hears Available first), ranks the assets as Monad's
+// list does, and titles its review as Monad's; Transfer's frozen, over-supplied and not-free problems, its shortfall,
+// Blend's test USDC (one name, from the amount to the review's rows; its swap once a quote answers), a whole position
+// withdrawn in full and Blend's pool named as Earn names it; each send, transfer and claim goes through the route that
+// logs it once; Profile opens these sheets; and the sources hold no seam, no legacy screen, no lock, no cash and no bridge.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -378,6 +379,189 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertTrue(transfer.contains("StellarTokenBadge(.testAsset)"))
     }
 
+    /// Where the amount is typed and in every row of the review, Blend's test USDC has the one name the sheet gives it: the
+    /// plan's You pay and Minimum take the name the sheet passes, for an asset the registry holds but doesn't list. A
+    /// screen never renames an asset the registry lists, and a review that passes no name reads the registry's code.
+    func testTheReviewNamesBlendsTestUSDCAsTheSheetDoes() throws {
+        let assets = try registry()
+        let test = try XCTUnwrap(assets.first { $0.id == "BUSDC" })
+        let circle = try XCTUnwrap(assets.first { $0.id == "USDC" })
+        let shown = StellarBoundRows.Name(code: "Blend test USDC")
+        XCTAssertEqual(StellarBoundRows.name(blendUSDC, registry: test, named: [blendUSDC: shown], intents: []), shown,
+                       "You pay and Minimum say what the sheet says, not the wallet's USDC")
+        XCTAssertEqual(StellarBoundRows.name(blendUSDC, registry: test, named: [:], intents: []).code, "USDC", "a review that names nothing")
+        XCTAssertEqual(StellarBoundRows.name(usdcContract, registry: circle, named: [usdcContract: shown], intents: []).code, "USDC",
+                       "a listed asset is always the registry's code")
+        let unsaid = try XCTUnwrap(try registry(saysListed: false).first { $0.id == "BUSDC" })
+        XCTAssertEqual(StellarBoundRows.name(blendUSDC, registry: unsaid, named: [blendUSDC: shown], intents: []).code, "USDC",
+                       "a registry that doesn't say which it lists keeps its code")
+
+        let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
+        XCTAssertTrue(transfer.contains("code: market.map { name(of: $0) }"), "the amount field names it as the sheet does")
+        XCTAssertTrue(transfer.contains("let shown = StellarBoundRows.Name(code: name(of: market), decimals: market.decimals)"))
+        XCTAssertTrue(transfer.contains("named: [market.asset: shown]"), "the plan's rows, by the contract its limits and minimums are bound to")
+        XCTAssertTrue(transfer.contains("StellarFormat.amount(amount, code: shown.code, decimals: shown.decimals)"), "the review's Amount")
+    }
+
+    /// The route check believes only an answer: a quote whose best route brings something is a route, `no_route` or a
+    /// route that brings nothing is none, and a quote that couldn't be had (offline, a timeout, a session not renewed, a
+    /// server error) is asked again while the sheet is open, as Earn's ticket asks.
+    func testTheRouteCheckAsksAgainUntilAQuoteAnswers() throws {
+        func quote(_ out: String) throws -> SwapQuote {
+            try decode(SwapQuote.self, """
+                {"quoteId": "q1", "sell": "USDC", "buy": "BUSDC", "amountIn": "10000000", "slippageBps": 100,
+                 "best": {"venue": "soroswap", "amountOut": "\(out)", "path": ["\(usdcContract)", "\(blendUSDC)"], "minOut": null},
+                 "alternatives": [], "expiresAt": "2026-10-17T09:41:00.000Z"}
+                """)
+        }
+        XCTAssertEqual(StellarTransferCheck.route(.success(try quote("9900000"))), true)
+        XCTAssertEqual(StellarTransferCheck.route(.success(try quote("0"))), false, "a best route that brings nothing")
+        XCTAssertEqual(StellarTransferCheck.route(.failure(LiteAPIError.server(status: 404, code: "no_route", message: "No route from USDC to USDC right now."))),
+                       false)
+        XCTAssertNil(StellarTransferCheck.route(.failure(LiteAPIError.transport("offline"))), "offline: asked again")
+        XCTAssertNil(StellarTransferCheck.route(.failure(URLError(.timedOut))), "a timeout")
+        XCTAssertNil(StellarTransferCheck.route(.failure(LiteAPIError.notSignedIn)), "a session that couldn't be renewed")
+        XCTAssertNil(StellarTransferCheck.route(.failure(LiteAPIError.server(status: 502, code: "upstream_error", message: "Try again."))), "a 5xx")
+        XCTAssertEqual(StellarTransferCheck.routeRetry, StellarEarnModel.pollInterval)
+
+        let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
+        XCTAssertTrue(transfer.contains("while !Task.isCancelled, routes[id] == nil {"), "asked until a quote answers")
+        XCTAssertTrue(transfer.contains("if let found = StellarTransferCheck.route(answer) {"))
+        XCTAssertFalse(transfer.contains("routes[id] = false"), "no failure is taken for no route")
+        XCTAssertFalse(transfer.contains("routes[id] = true"), "no answer is taken for a route unread")
+    }
+
+    /// Max of a withdrawal, where the pool has the whole position free, takes everything, as Earn's Withdraw does: with
+    /// the interest earned until it goes through, so no dust stays in Earn and Portfolio. A part, or a Max held to what the
+    /// pool has free, asks for that amount; a deposit never asks for everything.
+    func testAWithdrawalOfTheWholePositionTakesItAllAsEarnDoes() throws {
+        let market = try market(supplied: 1_000, utilization: 0.6) // 400 USDC free
+        let whole: Int64 = 200_000_010
+        let max = StellarTransferCheck.maximum(.toSpot, market: market, wallet: 0, supplied: whole)
+        XCTAssertEqual(max, whole)
+        XCTAssertTrue(StellarTransferCheck.takesEverything(.toSpot, amount: max, supplied: whole), "Max: the whole position")
+        XCTAssertFalse(StellarTransferCheck.takesEverything(.toSpot, amount: whole - 1, supplied: whole), "a part")
+        let held = StellarTransferCheck.maximum(.toSpot, market: market, wallet: 0, supplied: 9_000_000_000)
+        XCTAssertFalse(StellarTransferCheck.takesEverything(.toSpot, amount: held, supplied: 9_000_000_000), "Max held to what is free")
+        XCTAssertFalse(StellarTransferCheck.takesEverything(.toEarn, amount: whole, supplied: whole), "never a deposit")
+        XCTAssertFalse(StellarTransferCheck.takesEverything(.toSpot, amount: 0, supplied: 0), "no position")
+
+        let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
+        XCTAssertTrue(transfer.contains("let all = StellarTransferCheck.takesEverything(direction, amount: amount, supplied: supplied)"))
+        XCTAssertTrue(transfer.contains("store.earnPlan(deposit: deposit, market: market, amount: amount, all: all)"))
+        XCTAssertTrue(transfer.contains(#"Text("Your whole position, with what it earns until the withdrawal goes through.", tableName: "StellarEarn""#),
+                      "the review says so, in Earn's words")
+    }
+
+    /// Transfer names Blend's pool as Earn does ("Blend · TestnetV2"), in the market row and in the review: never the
+    /// pool's own "Blend TestnetV2" after "Blend · ".
+    func testTransferNamesThePoolAsEarnDoes() throws {
+        XCTAssertEqual(StellarEarnModel.poolLabel("Blend TestnetV2"), "Blend · TestnetV2")
+        let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
+        XCTAssertEqual(transfer.components(separatedBy: "StellarEarnModel.poolLabel(market.poolName)").count - 1, 2, "the market row and the review")
+        XCTAssertFalse(transfer.contains(#""Blend · \("#))
+    }
+
+    // MARK: - Against a Lite server on testnet
+
+    /// The wallet's actions end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack),
+    /// on an account it makes itself, as an imported wallet's (Friendbot made it outside DyorHQ): Deposit offers the one
+    /// Friendbot claim and then never again; Send binds the address and memo typed, its review's To is the whole typed
+    /// address, and it creates the fresh account it pays; Transfer supplies 20 XLM to Earn, then Max of Earn → Spot takes
+    /// the whole position (its minimum, Max, bound), and nothing stays in Earn. Every one of them is one activity item with
+    /// its transaction's hash.
+    func testTheWalletsActionsSettleOnTestnetWithOneActivityItemEach() async throws {
+        guard let base = ProcessInfo.processInfo.environment["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let (session, store, _) = try await liveAccount(base: base, friendbot: true)
+        XCTAssertTrue(session.isTestnet)
+        await store.refreshAccount()
+
+        // Deposit: Fund with Friendbot, once.
+        XCTAssertEqual(StellarDeposit.friendbot(isTestnet: true, account: store.account, config: store.config), "10000")
+        try await store.faucet()
+        XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: store.account, config: store.config), "claimed: never offered again")
+
+        // Send: 2 XLM with a text memo to an address that doesn't exist yet.
+        let fresh = try XCTUnwrap(StellarAccountID(try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) }).address))
+        let send = try await store.sendPlan(asset: "XLM", to: fresh.checksummed, amount: 20_000_000, memo: "wp32", memoType: "text")
+        XCTAssertEqual(send.bindings.destination, .confirmed(to: fresh.checksummed, memo: Intent.Memo(type: "text", value: "wp32")))
+        XCTAssertEqual(StellarBoundRows.recipient(send.bindings, intents: send.plan.steps.compactMap(\.intent)), fresh.checksummed,
+                       "the review's To: the whole address typed")
+        let sends = try await store.run(send, reason: "Confirm Send")
+        let sent = try XCTUnwrap(sends.last)
+        XCTAssertEqual(sent.status, "success")
+        let created = try await store.recipient(fresh.checksummed, asset: "XLM")
+        XCTAssertTrue(created.exists, "at least 1 XLM created it")
+
+        // Transfer: Spot → Earn 20 XLM, then Earn → Spot's Max.
+        await store.refreshEarn()
+        let xlm = try XCTUnwrap(store.asset("XLM")?.contract)
+        let market = try XCTUnwrap(store.earnMarkets.first { $0.asset == xlm })
+        let supply = try await store.earnPlan(deposit: true, market: market, amount: 200_000_000)
+        XCTAssertEqual(supply.limits, [xlm: 200_000_000])
+        let supplies = try await store.run(supply, reason: "Confirm Deposit")
+        let supplied = try XCTUnwrap(supplies.last)
+        XCTAssertEqual(supplied.status, "success")
+        func position() -> EarnPosition? { store.holdings?.earn.first { $0.pool == market.pool && $0.asset == xlm && (Int64($0.supplied) ?? 0) > 0 } }
+        await store.refreshHoldings()
+        await store.refreshEarn()
+        let whole = try XCTUnwrap(position().flatMap { Int64($0.supplied) })
+        let now = try XCTUnwrap(store.earnMarkets.first { $0.id == market.id })
+        let max = StellarTransferCheck.maximum(.toSpot, market: now, wallet: 0, supplied: whole)
+        XCTAssertEqual(max, whole, "the pool has it free")
+        XCTAssertTrue(StellarTransferCheck.takesEverything(.toSpot, amount: max, supplied: whole))
+        try await Task.sleep(for: .seconds(15)) // interest accrues while the review is read
+        let withdraw = try await store.earnPlan(deposit: false, market: now, amount: max, all: true)
+        XCTAssertEqual(withdraw.bindings.minimums, [xlm: max], "the least it brings: Max")
+        let withdrawals = try await store.run(withdraw, reason: "Confirm Withdraw")
+        let withdrawn = try XCTUnwrap(withdrawals.last)
+        XCTAssertEqual(withdrawn.status, "success")
+        await store.refreshHoldings()
+        XCTAssertEqual(store.status(.earn), .read)
+        XCTAssertNil(position(), "nothing stays in Earn")
+
+        // One activity item each, with its hash.
+        await store.refreshActivity()
+        let items = store.activity
+        XCTAssertEqual(items.filter { $0.kind == "faucet" }.count, 1, "\(items.map(\.kind))")
+        XCTAssertNotNil(items.first { $0.kind == "faucet" }?.hash)
+        for (what, hash) in [("send", sent.hash), ("deposit", supplied.hash), ("withdrawal", withdrawn.hash)] {
+            XCTAssertEqual(items.filter { $0.hash == hash }.count, 1, "\(what) \(hash)")
+        }
+    }
+
+    /// A fresh account on the Lite server at `base`, set up as the app sets one up: a silent sign-in, the account (Friendbot
+    /// on testnet) and Enable USDC; then its figures read. With `friendbot`, Friendbot makes the account first, as an
+    /// imported wallet's is already there. Removed from this iPhone when the test ends.
+    private func liveAccount(base: URL, friendbot: Bool = false) async throws -> (LiteSession, LiteStore, String) {
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let address = try StellarSigner(seed: seed).address
+        let activated = LiteSession.activatedKey(address)
+        let signedOut = LiteSession.signedOutKey(address)
+        addTeardownBlock {
+            StellarKeychain.erase(account: address)
+            UserDefaults.standard.removeObject(forKey: activated)
+            UserDefaults.standard.removeObject(forKey: signedOut)
+        }
+        if friendbot {
+            let (_, response) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "https://friendbot.stellar.org/?addr=\(address)")))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Friendbot")
+        }
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
+                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+                                  keys: keys)
+        await session.run()
+        XCTAssertEqual(session.state, .waiting(.setUp))
+        await session.setUp(invite: nil)
+        XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
+        let store = try XCTUnwrap(session.store)
+        async let account: Void = store.refreshAccount()
+        async let fees: Void = store.refreshFees()
+        _ = await (account, fees)
+        return (session, store, address)
+    }
+
     // MARK: - Sources
 
     /// The wallet sheets' sources (ios/DyorHQ/Lite/Wallet), read from this checkout.
@@ -432,7 +616,7 @@ final class StellarWalletTests: XCTestCase {
         func count(_ text: String, _ needle: String) -> Int { text.components(separatedBy: needle).count - 1 }
         XCTAssertEqual(count(send, "store.sendPlan("), 1)
         XCTAssertEqual(count(send, "StellarConfirmationSheet("), 1)
-        XCTAssertEqual(count(transfer, "store.earnPlan(deposit: deposit, market: market, amount: amount)"), 1)
+        XCTAssertEqual(count(transfer, "store.earnPlan(deposit: deposit, market: market, amount: amount, all: all)"), 1)
         XCTAssertEqual(count(transfer, "StellarConfirmationSheet("), 1)
         for text in [send, transfer, deposit] { XCTAssertFalse(text.contains("store.run("), "the review sheet runs the plan, once") }
         XCTAssertEqual(count(deposit, "store.faucet()"), 1)
@@ -444,6 +628,39 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertTrue(send.contains("store.sendPlan(asset: review.asset.sendID, to: review.to.checksummed, amount: review.amount,"))
         XCTAssertTrue(send.contains("memo: review.memo?.value, memoType: review.memo?.kind.rawValue)"))
         XCTAssertTrue(send.contains("StellarConfirmationSheet("), "the review is Stellar's review sheet, which shows the whole address bound")
+    }
+
+    /// Send's review is titled as Monad's SendSheet titles it, "Send %@" with the asset's code ("Send USDC"), by Monad's
+    /// own key, translated in every language the app ships; the wallet table keeps no "Review Send".
+    func testSendsReviewIsTitledAsMonads() throws {
+        let send = try XCTUnwrap(try walletSources().first { $0.name == "StellarSendSheet.swift" }).text
+        XCTAssertTrue(send.contains(#"title: "Send \(review.asset.code)","#))
+        XCTAssertFalse(send.contains("Review Send"))
+        XCTAssertNil(try walletTable()["Review Send"])
+
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() } // StellarWalletTests.swift → Tests → Internal → ios
+        let monad = try String(contentsOf: url.appendingPathComponent("DyorHQ/Profile/ProfileView.swift"), encoding: .utf8)
+        XCTAssertTrue(monad.contains(#"ConfirmationSheet(title: "Send \(review.token.symbol)""#), "Monad's SendSheet")
+        let catalog = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url.appendingPathComponent("DyorHQ/Resources/Localizable.xcstrings"))) as? [String: Any])
+        let entry = try XCTUnwrap((catalog["strings"] as? [String: Any])?["Send %@"] as? [String: Any])
+        let languages = try XCTUnwrap(entry["localizations"] as? [String: Any])
+        XCTAssertEqual(Set(languages.keys), ["es", "fr", "ko", "zh-Hans"])
+    }
+
+    /// Profile › Wallet › Receive and Send open the wallet sheets Home opens (Monad's look, "Receive", Friendbot only for
+    /// an account that exists), never DyorLite's deposit and withdraw sheets or its style.
+    func testProfilesReceiveAndSendAreTheWalletSheets() throws {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() } // StellarWalletTests.swift → Tests → Internal → ios
+        let profile = try String(contentsOf: url.appendingPathComponent("DyorHQ/Lite/StellarProfile.swift"), encoding: .utf8)
+        let presenter = try XCTUnwrap(profile.components(separatedBy: "private struct StellarWalletSheetPresenter").last)
+        XCTAssertTrue(presenter.contains("case .deposit: StellarReceiveSheet()"))
+        XCTAssertTrue(presenter.contains("case .withdraw: StellarSendSheet()"))
+        for gone in ["LiteDepositSheet", "LiteWithdrawSheet", "liteStyle"] {
+            XCTAssertFalse(presenter.contains(gone), gone)
+        }
+        XCTAssertFalse(profile.contains("LiteDepositSheet") || profile.contains("LiteWithdrawSheet"))
     }
 
     /// The wallet sheets' string table (ios/Internal/Resources/StellarWallet.xcstrings), by key.

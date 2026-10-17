@@ -94,14 +94,38 @@ enum StellarTransferCheck {
         guard let own = assets.first(where: { $0.contract == market.asset }), own.listed != true else { return nil }
         return assets.first { $0.listed == true && $0.code == own.code && $0.id != own.id }
     }
+
+    /// Whether a withdrawal of `amount` takes the whole position (`supplied`, as last read; Max when the pool has it all
+    /// free): it then asks Blend for everything, with the interest earned until it goes through, as Earn's Withdraw does
+    /// (`StellarEarnModel.takesEverything`), so no dust stays behind; `amount` stays the least it receives. Never a
+    /// deposit.
+    @MainActor static func takesEverything(_ direction: StellarTransferDirection, amount: Int64, supplied: Int64) -> Bool {
+        StellarEarnModel.takesEverything(direction == .toEarn ? .deposit : .withdraw, amount: amount, supplied: supplied)
+    }
+
+    /// What the route check's answer says of a swap from the wallet's USDC into a pool's own test asset, as Earn's ticket
+    /// reads it (`StellarEarnModel.checkRoute`): a route when the best one brings something; none when no venue can
+    /// fill it (`no_route`) or the best brings nothing; nil when the quote couldn't be had (a timeout, a session that
+    /// couldn't be renewed, a server error), to be asked again.
+    static func route(_ answer: Result<SwapQuote, Error>) -> Bool? {
+        switch answer {
+        case .success(let quote): return (Int64(quote.best.amountOut) ?? 0) > 0
+        case .failure(let error as LiteAPIError) where error.code == "no_route": return false
+        case .failure: return nil
+        }
+    }
+
+    /// How long the route check waits before it asks again after a quote that couldn't be had: Earn's own interval.
+    @MainActor static let routeRetry = StellarEarnModel.pollInterval
 }
 
 /// Moves an asset between Spot (the wallet) and Earn (Blend's lending markets), as Monad's Transfer moves AUSD between Spot
 /// and Perps: Spot → Earn supplies it to the market, Earn → Spot withdraws it back. The market is picked from Earn's
 /// (its logo, code and supply APY). A frozen pool takes no deposits; a withdrawal is held to what was supplied and to what
-/// the pool has free. A deposit short of the asset offers "Swap for %@" (Swap, on the Earn tab). Blend's testnet pool
-/// lends its own test USDC: its market is "Blend test USDC", says it isn't the USDC in the wallet, and offers the swap
-/// for it only once a quote from the wallet's USDC found a route (§8.6.3).
+/// the pool has free, and one of the whole position takes it all, as Earn's does. A deposit short of the asset offers
+/// "Swap for %@" (Swap, on the Earn tab). Blend's testnet pool lends its own test USDC: its market is "Blend test USDC",
+/// where the amount is typed and in every row of the review too, says it isn't the USDC in the wallet, and offers the
+/// swap for it only once a quote from the wallet's USDC found a route (§8.6.3). The pool is named as Earn names it.
 struct StellarTransferSheet: View {
     @Environment(\.stellarSession) private var session
     @Environment(\.stellarActions) private var actions
@@ -215,7 +239,7 @@ struct StellarTransferSheet: View {
                 }
                 Section {
                     marketRow
-                    StellarAmountField(title: "0" as String, text: $amountText, code: market?.code) {
+                    StellarAmountField(title: "0" as String, text: $amountText, code: market.map { name(of: $0) }) {
                         Haptics.selection()
                         guard let market, let store else { return }
                         let wallet = direction == .toEarn
@@ -279,7 +303,7 @@ struct StellarTransferSheet: View {
                             Text(verbatim: market.code).font(.headline).foregroundStyle(Color.primary)
                             if twin(of: market) != nil { StellarTokenBadge(.testAsset) }
                         }
-                        Text(verbatim: "Blend · \(market.poolName)").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                        Text(verbatim: StellarEarnModel.poolLabel(market.poolName)).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     Text("\(NumberStyle.percent(market.supplyApyPercent, signed: false)) APY", tableName: "StellarWallet", comment: "[tight] Transfer on Stellar, beside a Blend lending market: the yearly rate supplying it earns. %@ is a percentage (3.10%). APY: annual percentage yield")
@@ -344,11 +368,15 @@ struct StellarTransferSheet: View {
     // MARK: Review
 
     /// Supply to Earn or Withdraw to Spot: the plan the server builds (Blend's submit, from and to this account, which the
-    /// phone checks), with the market and its rate.
+    /// phone checks), with the market and its rate, in Earn's review rows. A withdrawal of the whole position asks for
+    /// everything, as Earn's does. The plan's own rows (You pay, Minimum) name the asset as this sheet does: Blend's test
+    /// USDC by that name, never as the wallet's USDC.
     private func review(_ market: EarnMarket) -> some View {
         let store = store
         let deposit = direction == .toEarn
         let amount = raw
+        let all = StellarTransferCheck.takesEverything(direction, amount: amount, supplied: supplied)
+        let shown = StellarBoundRows.Name(code: name(of: market), decimals: market.decimals)
         return StellarConfirmationSheet(
             title: deposit
                 ? LocalizedStringResource("Supply to Earn", table: "StellarWallet", comment: "Transfer on Stellar, Spot → Earn: the header over the amount supplied to a Blend lending market; also the title of its review")
@@ -356,12 +384,18 @@ struct StellarTransferSheet: View {
             confirmTitle: deposit ? "Deposit" : "Withdraw",
             build: {
                 guard let store else { throw LiteAPIError.notSignedIn }
-                return try await store.earnPlan(deposit: deposit, market: market, amount: amount)
+                return try await store.earnPlan(deposit: deposit, market: market, amount: amount, all: all)
             },
-            onDone: { dismiss() }
+            onDone: { dismiss() },
+            named: [market.asset: shown]
         ) {
-            DetailRow("Amount", verbatim: StellarFormat.amount(amount, code: name(of: market), decimals: market.decimals))
-            DetailRow(deposit ? "To" : "From", verbatim: "Blend · \(market.poolName)") // not localized: Blend's pool, by its own name
+            DetailRow("Amount", verbatim: StellarFormat.amount(amount, code: shown.code, decimals: shown.decimals))
+            if all {
+                Text("Your whole position, with what it earns until the withdrawal goes through.", tableName: "StellarEarn", comment: "Stellar Earn's withdrawal review, under the amount, when the whole position is withdrawn: the amount shown is the least that arrives, and the interest earned in the meantime comes too")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            DetailRow(deposit ? "To" : "From", verbatim: StellarEarnModel.poolLabel(market.poolName)) // not localized: Blend is a protocol's name, the pool's is its own
             DetailRow(Text("Supply APY", tableName: "StellarWallet", comment: "The Stellar review of a transfer to or from Earn: the yearly rate supplying the Blend market earns. APY: annual percentage yield"),
                       Text(verbatim: NumberStyle.percent(market.supplyApyPercent, signed: false)))
         }
@@ -385,16 +419,25 @@ struct StellarTransferSheet: View {
     }
 
     /// Whether Swap can buy the test asset with the wallet's USDC: a quote of one whole USDC for it (`swapQuote`, which
-    /// answers no_route when no venue can fill it). Until a quote finds a route, or when it can't be had, only the
-    /// footer shows: the swap is offered only where it can fill.
+    /// answers no_route when no venue can fill it). Until a quote finds a route, or when none can fill it, only the
+    /// footer shows: the swap is offered only where it can fill. A quote that couldn't be had says nothing either way: it
+    /// is asked again while the sheet is open (`StellarTransferCheck.route`), as Earn's ticket asks.
     private func checkRoute() async {
-        guard let id = routeCheck, routes[id] == nil, let store, let market, let usdc = twin(of: market) else { return }
+        guard let id = routeCheck, let store, let market, let usdc = twin(of: market) else { return }
         let one = Int64(pow(10, Double(min(max(usdc.decimals, 0), 18))))
-        do {
-            _ = try await store.swapQuote(sell: usdc.id, buy: swapID(of: market), amount: one, slippageBps: 100)
-            routes[id] = true
-        } catch {
-            if !Task.isCancelled { routes[id] = false }
+        while !Task.isCancelled, routes[id] == nil {
+            let answer: Result<SwapQuote, Error>
+            do {
+                answer = .success(try await store.swapQuote(sell: usdc.id, buy: swapID(of: market), amount: one, slippageBps: 100))
+            } catch {
+                answer = .failure(error)
+            }
+            guard !Task.isCancelled else { return }
+            if let found = StellarTransferCheck.route(answer) {
+                routes[id] = found
+                return
+            }
+            try? await Task.sleep(for: StellarTransferCheck.routeRetry)
         }
     }
 }
