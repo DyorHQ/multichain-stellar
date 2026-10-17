@@ -41,6 +41,7 @@ struct StellarSwapRequest: Hashable {
 /// | `stellar:launch[/<C…>]` | Launch |
 /// | `stellar:moment[/<id>]` | Moments; a retired v1 Moment by its number |
 /// | `stellar:moment/<C…>` | A v2 Moment, by its NFT contract |
+/// | `stellar:coin/<C…>` | A v2 Moment's coin page, by the coin's contract |
 /// | `stellar:portfolio` | Portfolio |
 ///
 /// The starter swap is never in a reference: a notification never offers DyorHQ's fee again. Stellar has no Bridge for
@@ -55,6 +56,10 @@ enum StellarDestination: Hashable {
     case moment(id: Int?)
     /// A v2 Moment over the Moments tab, by its NFT contract (its id): `StellarMomentDetailView(nft:)`.
     case momentV2(nft: String)
+    /// A v2 Moment's coin page over the Moments tab, by the coin's contract: `StellarMomentCoinView(coin:)`, where the coin
+    /// is bought, sold and claimed. The way into it from anywhere (My Holdings, Portfolio, a notification): the page reads
+    /// its Moment from the coin.
+    case momentCoin(coin: String)
     case portfolio
 
     /// What starts every Stellar reference.
@@ -85,6 +90,9 @@ enum StellarDestination: Hashable {
             if StrKey.isValid(.contract, id) { self = .momentV2(nft: id); return }
             guard id.allSatisfy(\.isASCII), let number = Int(id), number >= 0 else { return nil }
             self = .moment(id: number)
+        case "coin":
+            guard let id, StrKey.isValid(.contract, id) else { return nil }
+            self = .momentCoin(coin: id)
         default: return nil
         }
     }
@@ -100,6 +108,7 @@ enum StellarDestination: Hashable {
         case .launch(let token): path = token.map { "launch/\($0)" } ?? "launch"
         case .moment(let id): path = id.map { "moment/\($0)" } ?? "moment"
         case .momentV2(let nft): path = "moment/\(nft)"
+        case .momentCoin(let coin): path = "coin/\(coin)"
         case .portfolio: path = "portfolio"
         }
         return Self.scheme + path
@@ -111,7 +120,7 @@ enum StellarDestination: Hashable {
         case .home: .home
         case .swap, .earn: .earn
         case .launch: .launch
-        case .moment, .momentV2: .moments
+        case .moment, .momentV2, .momentCoin: .moments
         case .portfolio: nil
         }
     }
@@ -173,12 +182,12 @@ extension Router {
         switch destination {
         case .swap: stellarTradeMode = .swap
         case .earn: stellarTradeMode = .earn
-        case .home, .launch, .moment, .momentV2, .portfolio: break
+        case .home, .launch, .moment, .momentV2, .momentCoin, .portfolio: break
         }
         switch destination {
         case .home, .portfolio, .earn(market: nil), .launch(token: nil), .moment(id: nil):
             pendingStellar = nil
-        case .swap, .earn, .launch, .moment, .momentV2:
+        case .swap, .earn, .launch, .moment, .momentV2, .momentCoin:
             pendingStellar = destination
         }
         if destination == .portfolio { presented = .portfolio }

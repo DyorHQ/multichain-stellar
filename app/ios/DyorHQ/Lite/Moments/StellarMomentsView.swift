@@ -60,6 +60,7 @@ struct StellarMomentsView: View {
             .navigationDestination(for: StellarMomentLink.self) { link in
                 switch link {
                 case .moment(let nft): StellarMomentDetailView(nft: nft)
+                case .coin(let coin): StellarMomentCoinView(coin: coin)
                 case let .retired(contract, id): StellarMomentDetailView(contract: contract, id: id)
                 }
             }
@@ -259,13 +260,17 @@ struct StellarMomentsView: View {
         }
     }
 
-    /// A Stellar destination for this tab (a notification, a link): a v2 Moment pushed by its address, a retired one by
-    /// its number. The tab is lazy: one asked for before it was first shown is followed as it appears.
+    /// A Stellar destination for this tab (a notification, a link): a v2 Moment pushed by its address, a Moment's coin by
+    /// the coin's, a retired one by its number. The tab is lazy: one asked for before it was first shown is followed as it
+    /// appears.
     private func follow(_ pending: StellarDestination?) {
         switch pending {
         case .momentV2(let nft):
             router.pendingStellar = nil
             path = NavigationPath([StellarMomentLink.moment(nft: nft)])
+        case .momentCoin(let coin):
+            router.pendingStellar = nil
+            path = NavigationPath([StellarMomentLink.coin(coin)])
         case .moment(let id?):
             router.pendingStellar = nil
             path = NavigationPath()
@@ -276,10 +281,11 @@ struct StellarMomentsView: View {
     }
 }
 
-/// A Moment the board opens by its reference alone: a v2 Moment by its NFT address (its page reads the rest), or a
-/// retired v1 Moment by the contract that minted it and its number there.
+/// A Moment the board opens by its reference alone: a v2 Moment by its NFT address (its page reads the rest), a v2
+/// Moment's coin page by the coin's contract, or a retired v1 Moment by the contract that minted it and its number there.
 enum StellarMomentLink: Hashable {
     case moment(nft: String)
+    case coin(String)
     case retired(contract: String, id: Int)
 }
 

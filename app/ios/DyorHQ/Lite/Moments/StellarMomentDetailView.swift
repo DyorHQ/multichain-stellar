@@ -93,6 +93,10 @@ private struct StellarMomentPage: View {
     @State private var failures: [Part: String] = [:]
     @State private var action: Action?
     @State private var freighter: StellarFreighterEdition?
+    /// The coin's market once the Moment graduated (its price from its pool), read with the pool section.
+    @State private var coinMarket: StellarMarketRow?
+    /// The coin page opened from the pool section (`StellarMomentCoinView`), by the coin's contract.
+    @State private var coinPage: String?
     /// What the open review's plan binds, once built: the editions a collect mints, and what a graduation attempt does.
     @State private var boundCollect: StellarCollectV2?
     @State private var attempt: StellarGraduationAttemptV2?
@@ -152,6 +156,7 @@ private struct StellarMomentPage: View {
         .task(id: "\(phase?.rawValue ?? "")-\(reloads)") { await follow() }
         .sheet(item: $action) { sheet(for: $0) }
         .sheet(item: $freighter) { StellarFreighterSheet(edition: $0) }
+        .navigationDestination(item: $coinPage) { StellarMomentCoinView(coin: $0) }
     }
 
     /// What the page shows of the time at `time`: its phase, whether graduation is slow, whether it can expire.
@@ -477,6 +482,22 @@ private struct StellarMomentPage: View {
 
     private func poolSection(_ status: StellarMomentStatusV2) -> some View {
         Section {
+            // The coin's price from its pool, and its page: where it is bought, sold and claimed.
+            Button {
+                Haptics.tap()
+                coinPage = status.coin
+            } label: {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        USDText(price: coinMarket?.priceUsd)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                } label: {
+                    Text("Coin price")
+                }
+            }
+            .foregroundStyle(.primary)
+            .task(id: "\(status.coin)-\(reloads)") { await readCoinMarket(status.coin) }
             if let coin = StellarAccountID(status.coin) { StellarAddressRow(title: "Coin", address: coin) }
             if let pool = status.pool.flatMap(StellarAccountID.init) { StellarAddressRow(title: "Pool", address: pool) }
             if let graduated = status.graduatedAt.flatMap(StellarFormat.date) { LabeledContent("Graduated", value: MomentsFormat.date(graduated)) }
@@ -669,6 +690,17 @@ private struct StellarMomentPage: View {
             failures[part] = nil
         } catch {
             if !Task.isCancelled { failures[part] = LiteErrorText.describe(error) }
+        }
+    }
+
+    /// The coin's market, for its price: again every 20 seconds while it has none, a minute at most. The market is the
+    /// API's indexer's, which records a graduation up to a minute after the page has read it from the contract.
+    private func readCoinMarket(_ coin: String) async {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(20)) }
+            guard !Task.isCancelled else { return }
+            if let row = (try? await session?.publicReads.market(coin))?.row { coinMarket = row }
+            if coinMarket?.priceUsd != nil { return }
         }
     }
 
