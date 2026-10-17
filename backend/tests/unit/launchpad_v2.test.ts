@@ -127,8 +127,15 @@ interface World {
   recipient: string;
   takeover: { new: string; effective: number; expires: number } | null;
   owed: bigint;
+  /** The viewer's coins (the token's balance). */
+  held: bigint;
   pending: [bigint, bigint];
   queued: [bigint, bigint, number];
+  /** Each reward pool's reward per share (quote, token): 0 until the coin's first release. */
+  acc: [bigint, bigint];
+  /** RPC's latest ledger, and how far it moves on after each read of it (a ledger closing while a build waits). */
+  latest: number;
+  ledgersPerRead: number;
   position: { lp: bigint; principal: bigint; lastHarvest: number; kind: Kind } | null;
   pair: { token: bigint; quote: bigint; total: bigint };
   graduate: xdr.ScVal | { error: string };
@@ -159,8 +166,12 @@ function fresh(): World {
     recipient: ME,
     takeover: null,
     owed: 0n,
+    held: 0n,
     pending: [0n, 0n],
     queued: [0n, 0n, 0],
+    acc: [0n, 0n],
+    latest: 5_300_000,
+    ledgersPerRead: 0,
     position: null,
     pair: { token: 4_000_000n, quote: 1_000_000n, total: 2_000_000n },
     graduate: vec([xdr.ScVal.scvSymbol("Graduated"), addr(POOL)]),
@@ -174,6 +185,8 @@ function fresh(): World {
 let world = fresh();
 /** The contract functions the fake RPC was asked to run, in order. */
 let calls: string[] = [];
+/** The latest ledger when each function was last simulated. */
+const simulatedAt = new Map<string, number>();
 
 const venueSv = (v: VenueRow) =>
   struct({ id: u32(v.id), kind: u32(v.kind), executor: addr(v.executor), params: struct({ fee_fraction: u32(v.feeFraction) }), enabled: bool(true) });
@@ -394,11 +407,21 @@ function answer(contract: string, fn: string, args: xdr.ScVal[]): Answer {
   if (contract === TOKEN) {
     switch (fn) {
       case "sharing":
-        return ok(world.launch.sharing ? struct({ quote: addr(world.launch.quote), eligible: i128(5_000_000_000_000_000n), queued_ledger: u32(world.queued[2] - 1) }) : none());
+        return ok(world.launch.sharing
+          ? struct({
+            quote: addr(world.launch.quote),
+            eligible: i128(5_000_000_000_000_000n),
+            queued_ledger: u32(Math.max(0, world.queued[2] - 1)),
+            q: struct({ acc: i128(world.acc[0]), queued: i128(world.queued[0]), funded: i128(world.queued[0]), paid: i128(0n), protocol_owed: i128(0n) }),
+            t: struct({ acc: i128(world.acc[1]), queued: i128(world.queued[1]), funded: i128(world.queued[1]), paid: i128(0n), protocol_owed: i128(0n) }),
+          })
+          : none());
       case "queued_rewards":
         return ok(vec([i128(world.queued[0]), i128(world.queued[1]), u32(world.queued[2])]));
       case "pending_rewards":
         return ok(vec([i128(world.pending[0]), i128(world.pending[1])]));
+      case "balance":
+        return ok(i128(world.held));
       case "claim":
         return ok(vec([i128(world.pending[0]), i128(world.pending[1])]), signed(TOKEN, fn, args));
     }
@@ -445,6 +468,7 @@ function simulate(transaction: string) {
   const contract = Address.fromScAddress(call.contractAddress()).toString();
   const fn = call.functionName().toString();
   calls.push(fn);
+  simulatedAt.set(fn, world.latest);
   const a = answer(contract, fn, call.args());
   if ("error" in a) return { latestLedger: 1, error: a.error };
   return {
@@ -503,7 +527,13 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (url.host === "soroban-testnet.stellar.org") {
     if (world.down) return new Response("unavailable", { status: 503 });
     const body = await req.json();
-    const result = body.method === "simulateTransaction" ? simulate(body.params.transaction) : body.method === "getLedgerEntries" ? accountEntry(ME) : null;
+    const result = body.method === "simulateTransaction"
+      ? simulate(body.params.transaction)
+      : body.method === "getLedgerEntries"
+      ? accountEntry(ME)
+      : body.method === "getHealth"
+      ? { status: "healthy", latestLedger: (world.latest += world.ledgersPerRead) - world.ledgersPerRead, oldestLedger: 5_000_000, ledgerRetentionWindow: 120_960 }
+      : null;
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   }
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === `/accounts/${ME}`) return Response.json(horizonAccount());
@@ -525,6 +555,7 @@ function reset(change: (w: World) => void = () => {}): void {
   world = fresh();
   change(world);
   calls = [];
+  simulatedAt.clear();
   v2.forgetLaunchV2Reads();
 }
 
@@ -898,6 +929,61 @@ Deno.test("buy and sell (Curve phase) act for the user and bind the client's min
   assertEquals([sell.intent.spend, sell.intent.receive], [{ [TOKEN]: "1000000000000" }, { [XLM]: "49000000" }]);
 });
 
+/** A new coin that shares fees, whose first buy queued holder rewards in the latest ledger (5,300,000): they are
+ *  releasable from the next. */
+const FIRST_BUY_QUEUED = (w: World) => {
+  w.queued = [750_000n, 0n, 5_300_001];
+  w.latest = 5_300_000;
+};
+
+Deno.test("a trade right after a sharing coin's first buy is simulated once the queued rewards are releasable", async () => {
+  // A sale built in the ledger of the coin's first buy waits for the next ledger, then is simulated: it releases the
+  // rewards there too, so its footprint has the seller's holder entry the release writes on chain.
+  reset((w) => {
+    FIRST_BUY_QUEUED(w);
+    w.ledgersPerRead = 1;
+  });
+  const started = Date.now();
+  const sell = await v2.launchSellStepV2(ME, { kind: v2.LAUNCH_V2_STEPS.sell, token: TOKEN, amount: "1000000000000", minOut: "49000000" });
+  assertStep(sell, PAD, "sell");
+  assert((simulatedAt.get("sell") ?? 0) >= 5_300_001, `simulated at ledger ${simulatedAt.get("sell")}`);
+  assert(Date.now() - started < 5_000);
+
+  // The wait itself: a ledger closes per poll, and the wait ends at the releasable one.
+  let polls = 0;
+  const poll = async () => polls++;
+  reset((w) => {
+    FIRST_BUY_QUEUED(w);
+    w.ledgersPerRead = 1;
+  });
+  await v2.awaitQueuedRelease(TOKEN, poll);
+  assertEquals([polls, world.latest], [1, 5_300_002]);
+  // Nothing waits once the coin has released rewards (every simulation writes its traders' entries), with nothing
+  // queued, or without sharing.
+  for (
+    const change of [
+      (w: World) => (w.acc = [1_000n, 0n]),
+      (w: World) => (w.queued = [0n, 0n, 5_300_001]),
+      (w: World) => (w.launch.sharing = false),
+    ]
+  ) {
+    reset((w) => {
+      FIRST_BUY_QUEUED(w);
+      change(w);
+    });
+    polls = 0;
+    await v2.awaitQueuedRelease(TOKEN, poll);
+    assertEquals([polls, world.latest], [0, 5_300_000]);
+  }
+  // Already releasable at the latest ledger: no poll.
+  reset((w) => {
+    FIRST_BUY_QUEUED(w);
+    w.latest = 5_300_001;
+  });
+  await v2.awaitQueuedRelease(TOKEN, poll);
+  assertEquals(polls, 0);
+});
+
 Deno.test("refund (Rescued): the burned launch tokens are the outflow, at the fixed rate, with no fees", async () => {
   // 40 XLM raised over 400,000,000 tokens: 0.0000001 XLM per token, the same for every holder.
   reset((w) => (w.curve = { ...w.curve, phase: 3, stuckSince: nowS() - 31 * 86_400, completedAt: nowS() - 32 * 86_400, refundQuote: 400_000_000n, refundSupply: 4_000_000_000_000_000n }));
@@ -971,19 +1057,22 @@ Deno.test("live reads: rewards in both assets, the recipient, a pending takeover
     w.recipient = NEXT;
     w.takeover = { new: G(11), effective: now - 60, expires: now + 3_600 };
     w.owed = 1_200_000n;
+    w.held = 41_000_000_000_000n;
     w.pending = [250_000n, 7_000_000_000n];
     w.queued = [10_000n, 0n, 5_300_200];
   });
   const s = await v2.launchStateV2(TOKEN, ME);
+  assertEquals([s.name, s.symbol], ["E2E Cat", "ECAT"], "named by the launchpad: a page with no row yet names its trade");
   assertEquals(s.status.graduatedVenue?.name, "Soroswap");
   assertEquals([s.quote, s.recipient, s.creatorFees], [{ id: "XLM", code: "XLM", contract: XLM }, NEXT, "3900000"]);
   assertEquals(s.pendingTakeover, { new: G(11), effectiveAt: new Date((now - 60) * 1000).toISOString(), expiresAt: new Date((now + 3_600) * 1000).toISOString(), state: "open" });
   assertEquals(s.rewards, { sharing: true, eligible: "5000000000000000", queuedQuote: "10000", queuedToken: "0", releasableFromLedger: 5_300_200, pendingQuote: "250000", pendingToken: "7000000000" });
-  assertEquals(s.you, { isRecipient: false, creatorOwed: "1200000" });
+  assertEquals(s.you, { isRecipient: false, creatorOwed: "1200000", balance: "41000000000000" }, "the coins held now: what a sale may take");
   world.launch.sharing = false;
   world.queued = [0n, 0n, 0];
   const off = await v2.launchStateV2(TOKEN, null);
   assertEquals([off.rewards.sharing, off.rewards.eligible, off.rewards.releasableFromLedger, off.rewards.pendingQuote, off.you], [false, null, null, null, null]);
+  assertEquals(off.symbol, "ECAT", "without a viewer too");
 });
 
 // ------------------------------------------------------------------------------------------------ graduation paths
@@ -1040,6 +1129,7 @@ Deno.test("claims: creator fees to the current recipient (anyone's to send), owe
     w.curve.creatorFees = 3_900_000n;
     w.recipient = NEXT;
     w.owed = 1_200_000n;
+    w.held = 41_000_000_000_000n;
     w.pending = [250_000n, 7_000_000_000n];
   });
   const claim = await v2.launchClaimStepV2(ME, { kind: v2.LAUNCH_V2_STEPS.claim, token: TOKEN });
