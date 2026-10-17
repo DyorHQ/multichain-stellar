@@ -3,6 +3,7 @@
 // (the search still answers). At most 30 results, each found once:
 // - registry assets whose code or name contains q (case-insensitively), or whose id, contract or CODE:G… is q;
 // - listed DyorHQ launches (launchpad.ts launchSearch): the token id exactly, or the ticker or name containing q;
+// - listed v2 Moments' coins (moments_v2_feed.ts momentCoinSearch): likewise, by the coin's id, ticker or name;
 // - the account's other trustlines whose code, or name as their issuer publishes it (directory.ts), contains q, then an
 //   exact CODE:G…: unverified, named as their issuer publishes them or not at all;
 // - an exact C… that is none of those: the token's own symbol(), name() and decimals(), read live, unverified. A launch
@@ -15,6 +16,7 @@ import { directory } from "../../_shared/directory.ts";
 import { env } from "../../_shared/env.ts";
 import { bad, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
 import { launchSearch } from "../../_shared/launchpad.ts";
+import { momentCoinSearch, momentCoinsHeld } from "../../_shared/moment_coins.ts";
 import { AssetInfo } from "../../_shared/networks.ts";
 import { ClassicAccount, classicBalances, isContractId, sv, view } from "../../_shared/stellar.ts";
 import { viewer } from "./auth.ts";
@@ -56,10 +58,12 @@ export async function searchAssets(q: string, account: string | null): Promise<A
   const net = env.network;
   const lower = q.toLowerCase();
   const contains = (s: string | null) => s !== null && s.toLowerCase().includes(lower);
-  const [acct, launches, heldLaunches] = await Promise.all([
+  const [acct, launches, coins, heldLaunches, heldCoins] = await Promise.all([
     account ? balancesOf(account) : Promise.resolve(null),
     launchSearch(q),
+    momentCoinSearch(q),
     account && q ? sql()`select token from lite.token_balances where address = ${account} and balance > 0` : Promise.resolve([]),
+    account && q ? momentCoinsHeld(account) : Promise.resolve(new Set<string>()),
   ]);
   const balance = (classic: string | null) => BigInt(acct?.balances.find((b) => b.asset === classic)?.balance ?? "0");
   const out: AssetResult[] = [];
@@ -70,8 +74,9 @@ export async function searchAssets(q: string, account: string | null): Promise<A
   for (const a of net.assets) {
     if (!q || a.id === q || a.contract === q || a.classic === q || contains(a.code) || contains(a.name)) add(registryResult(a, balance(a.classic) > 0n));
   }
-  const held = new Set(heldLaunches.map((t) => String(t.token)));
+  const held = new Set([...heldLaunches.map((t) => String(t.token)), ...heldCoins]);
   for (const l of launches) add({ ...(l as Omit<AssetResult, "held">), held: held.has(String(l.id)) });
+  for (const c of coins) add({ ...c, held: held.has(c.id) });
 
   const lines = (acct?.balances ?? []).map((b) => b.asset).filter((asset) => asset !== "native" && !net.assets.some((a) => a.classic === asset));
   const exact = classicSpec(q) && !net.assets.some((a) => a.classic === q) ? [q] : [];
@@ -87,7 +92,7 @@ export async function searchAssets(q: string, account: string | null): Promise<A
     const asset = await resolveAsset(q).catch(() => null);
     if (asset && asset.kind === "sac") {
       add({ id: asset.id, kind: "contract", code: asset.code, name: asset.name, contract: asset.contract, classic: null, verified: false, held: account ? await holdsToken(q, account) : false });
-    } else if (asset && asset.kind !== "launch") {
+    } else if (asset && asset.kind !== "launch" && asset.kind !== "moment") {
       const registry = net.assets.find((a) => a.contract === asset.contract);
       if (registry) add(registryResult(registry, balance(registry.classic) > 0n));
       else add(classicResult(asset.classic!, (await directory([asset.classic!], net)).get(asset.classic!)?.name ?? null, balance(asset.classic) > 0n));

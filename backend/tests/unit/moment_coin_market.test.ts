@@ -1,0 +1,338 @@
+// A v2 Moment's coin wherever the app names a token (_shared/moments_v2_feed.ts, _shared/moment_coins.ts;
+// docs/DESIGN-stellar-parity.md §6.4, §6.6; docs/DESIGN-stellar-contracts-v2.md §21 "Swap"):
+// - GET /v1/markets/:id answers a Moment's coin (it answered 404, so the app's coin page and Swap couldn't name or
+//   price it): its row (kind "moment", the Moment's ticker, name and art, badge "moment"), priced from its Soroswap
+//   pool in USDC and USD once the Moment graduated and with no market before, and its Moment; it equals the API
+//   contract's fixture market.moment.json; any other unknown id is still 404;
+// - the pool is read live (either token order), kept 30 s, and a pool that can't be read leaves the coin unpriced;
+// - its history: the pool's opening price at graduation when the range reaches it, and its price now;
+// - search finds listed Moments' coins by ticker, name or address, on the main stack only;
+// - an account's balances list its Moment coins: the indexed ones in the public view, and in the owner's view the coins
+//   of graduated Moments it collected or published too, read live (the indexed balance when that read fails), so a
+//   coin just claimed can be sold;
+// - resolveAsset names a Moment's coin from the database (kind "moment", verified), with no RPC call.
+// A fixture changed on purpose is recorded again, and the diff shows what changed:
+//   FIXTURES_RECORD=1 deno test -A --config backend/supabase/functions/deno.json backend/tests/unit/moment_coin_market.test.ts
+import { StrKey } from "@stellar/stellar-sdk";
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { fakeSql, goOffline, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
+
+setTestEnv();
+goOffline();
+const STORAGE = "https://example.supabase.co";
+const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
+const { env } = await import("../../supabase/functions/_shared/env.ts");
+const { ApiError } = await import("../../supabase/functions/_shared/http.ts");
+const { forgetReferencePrices } = await import("../../supabase/functions/_shared/refprices.ts");
+const { resolveAsset } = await import("../../supabase/functions/_shared/assets.ts");
+const m = await import("../../supabase/functions/_shared/markets.ts");
+const f = await import("../../supabase/functions/_shared/moments_v2_feed.ts");
+const mc = await import("../../supabase/functions/_shared/moment_coins.ts");
+
+const api = new URL("../fixtures/api/", import.meta.url);
+const RECORD = Deno.env.get("FIXTURES_RECORD") === "1";
+
+const NOW = Date.UTC(2026, 9, 17, 19, 0);
+const C = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n) as any);
+const net = env.network;
+const STACK = net.contracts.momentsV2!;
+const USDC = net.assets.find((a) => a.id === "USDC")!.contract;
+const ME = USER.publicKey();
+const MEDIA = `${STORAGE}/storage/v1/object/public/lite-media/`;
+const at = (iso: string) => new Date(iso);
+
+const NFT = C(81);
+const COIN = C(82);
+const POOL = C(83);
+const PENDING_NFT = C(84);
+const PENDING_COIN = C(85);
+
+/** A v2 Moment as lite.moments holds it (lite-indexer/v2_events.ts). */
+function moment(fields: Row): Row {
+  return {
+    id: null,
+    generation: 2,
+    contract: STACK,
+    quote: USDC,
+    max_editions: 0,
+    listed: true,
+    platform_bps: 500,
+    royalty_bps: 500,
+    durations: null,
+    reserve: "0",
+    total_gross: "0",
+    entitlements: "0",
+    completed_at: null,
+    graduated_at: null,
+    expired_at: null,
+    expiry_creator_share: null,
+    expiry_treasury_share: null,
+    pool: null,
+    usdc_used: null,
+    pool_coins: null,
+    description: null,
+    taken_on: null,
+    taken_at: null,
+    ...fields,
+  };
+}
+
+/** Graduated two hours ago: its pool opened with 10 USDC and 38.57M coins. */
+const GRADUATED = moment({
+  nft: NFT,
+  number: 4,
+  creator: ME,
+  uri: `${MEDIA}moments/${ME}/d0aa27af-20e5-40bc-94f3-d6eab9570110.json`,
+  name: "Stellar Ghana Demo Day",
+  symbol: "SGDD",
+  title: "Stellar Ghana Demo Day",
+  place: "Ghana",
+  media_type: "image",
+  media_url: `${MEDIA}uploads/${ME}/a4f3ffb2-d26c-4681-adc0-4e749a78815b.jpg`,
+  poster_url: `${MEDIA}uploads/${ME}/a4f3ffb2-d26c-4681-adc0-4e749a78815b.jpg`,
+  coin: COIN,
+  pool: POOL,
+  usdc_used: "100000000",
+  pool_coins: "385714283142858",
+  price: "100000000",
+  threshold: "100000000",
+  total_gross: "133333334",
+  entitlements: "514285716857142",
+  minted: 2,
+  collects: 2,
+  collectors: 1,
+  creator_alloc_bps: 1000,
+  state: "graduated",
+  deadline: at("2026-11-16T13:58:57.000Z"),
+  completed_at: at("2026-10-17T16:58:00.000Z"),
+  graduated_at: at("2026-10-17T17:00:00.000Z"),
+  created_at: at("2026-10-17T13:58:57.000Z"),
+});
+
+/** Still collecting: its coin's address is fixed, but the coin doesn't exist yet. */
+const COLLECTING = moment({
+  nft: PENDING_NFT,
+  number: 5,
+  creator: ME,
+  uri: `${MEDIA}moments/${ME}/ee6fc4d2-6147-49ed-95de-1e99cc424887.json`,
+  name: "Accra Sunset",
+  symbol: "SUNSET",
+  title: "Accra Sunset",
+  media_type: "video",
+  media_url: `${MEDIA}uploads/${ME}/9d5758e9-bc18-490a-865d-50898d8ef082.mp4`,
+  poster_url: `${MEDIA}uploads/${ME}/1b2c3d4e-0000-4000-8000-000000000005.jpg`,
+  coin: PENDING_COIN,
+  price: "20000000",
+  threshold: "100000000",
+  reserve: "15000000",
+  total_gross: "20000000",
+  minted: 1,
+  collects: 1,
+  collectors: 1,
+  creator_alloc_bps: 1000,
+  state: "collecting",
+  deadline: at("2026-10-24T19:00:00.000Z"),
+  created_at: at("2026-10-17T18:00:00.000Z"),
+});
+
+/** The pool: 10.5 USDC against 36M coins (token_1 is the coin), and the coins in circulation. */
+const RESERVES = { usdc: 105000000n, coins: 360000000000000n };
+const SUPPLY = 714285716857142n;
+
+/** Indexed coin balances: mine of the graduated Moment's coin. */
+const COIN_BALANCES: Row[] = [{ coin: COIN, address: ME, balance: "308571430114285" }];
+
+let asked: string[] = [];
+
+function seed(rows: Row[] = [GRADUATED, COLLECTING]): void {
+  asked = [];
+  const ofStack = (q: string, params: unknown[]) => {
+    assert(q.includes("m.generation = 2 and m.contract = ?"), `keeps to v2's main stack: ${q}`);
+    assert(params.includes(STACK), q);
+    return rows.filter((r) => r.generation === 2 && r.contract === STACK);
+  };
+  replaceSql(fakeSql((q, params) => {
+    asked.push(q);
+    if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") {
+      return [{ ref: "USDC", usd: "0.9998", source: "kraken", market: "Kraken USDC/USD", change_24h: "0.0001", volume_24h_usd: "912003.5", quoted_at: new Date(NOW - 60_000) }];
+    }
+    if (q.startsWith("select m.* from lite.moments m where m.coin = ? and")) return ofStack(q, params).filter((r) => r.coin === params[0]).slice(0, 1);
+    if (q.startsWith("select 1 from lite.launches where token = ?")) return [];
+    if (q.startsWith("select token, symbol, name from lite.launches where token = ?")) return [];
+    if (q.startsWith("select symbol, name from lite.moments where coin = ? and generation = 2 and contract = ?")) {
+      assertEquals(params[1], STACK);
+      return rows.filter((r) => r.coin === params[0] && r.contract === params[1]).map((r) => ({ symbol: r.symbol, name: r.name }));
+    }
+    if (q.startsWith("select m.coin, m.symbol, m.name from lite.moments m where")) {
+      const text = String(params.find((p) => typeof p === "string" && !String(p).startsWith("%") && p !== STACK));
+      const like = String(params.find((p) => typeof p === "string" && String(p).startsWith("%"))).slice(1, -1).toLowerCase();
+      return ofStack(q, params)
+        .filter((r) => r.listed && r.coin && (r.coin === text || String(r.symbol).toLowerCase().includes(like) || String(r.name).toLowerCase().includes(like)))
+        .map((r) => ({ coin: r.coin, symbol: r.symbol, name: r.name }));
+    }
+    if (q.startsWith("select m.coin, m.symbol, m.name, coalesce(b.balance, 0) as indexed from lite.moments m left join lite.moment_coin_balances b")) {
+      // The owner's: indexed, or graduated Moments the account published or collected.
+      return ofStack(q, params)
+        .filter((r) => r.coin)
+        .map((r) => ({ r, b: COIN_BALANCES.find((b) => b.coin === r.coin && b.address === params[0]) }))
+        .filter(({ r, b }) => (b && BigInt(b.balance as string) > 0n) || (r.state === "graduated" && r.creator === params[0]))
+        .map(({ r, b }) => ({ coin: r.coin, symbol: r.symbol, name: r.name, indexed: b?.balance ?? "0" }));
+    }
+    if (q.startsWith("select m.coin, m.symbol, m.name, b.balance as indexed from lite.moment_coin_balances b join lite.moments m")) {
+      const coins = ofStack(q, params).map((r) => r.coin);
+      return COIN_BALANCES.filter((b) => b.address === params[0] && coins.includes(b.coin))
+        .map((b) => {
+          const r = rows.find((x) => x.coin === b.coin)!;
+          return { coin: b.coin, symbol: r.symbol, name: r.name, indexed: b.balance };
+        });
+    }
+    throw new Error(`unexpected query: ${q}`);
+  }));
+  forgetReferencePrices();
+  f.forgetCoinPools();
+}
+
+/** The pool and the coin, as RPC answers their views; counts the reads. */
+function chain(opts: { coinFirst?: boolean; fails?: boolean; balances?: Record<string, bigint | Error> } = {}) {
+  let reads = 0;
+  const read = (contract: string, fn: string): Promise<any> => {
+    reads++;
+    if (opts.fails) return Promise.reject(new ApiError(422, "simulation_failed", "pool unreadable"));
+    if (contract === POOL && fn === "get_reserves") return Promise.resolve(opts.coinFirst ? [RESERVES.coins, RESERVES.usdc] : [RESERVES.usdc, RESERVES.coins]);
+    if (contract === POOL && fn === "token_0") return Promise.resolve(opts.coinFirst ? COIN : USDC);
+    if (contract === COIN && fn === "total_supply") return Promise.resolve(SUPPLY);
+    if (fn === "balance") {
+      const b = opts.balances?.[contract];
+      return b instanceof Error ? Promise.reject(b) : Promise.resolve(b ?? 0n);
+    }
+    return Promise.reject(new Error(`unexpected view ${contract}.${fn}`));
+  };
+  return { read: read as any, reads: () => reads };
+}
+
+/** `got` equals the fixture `name`; FIXTURES_RECORD=1 writes it instead. */
+async function matches(name: string, got: unknown): Promise<void> {
+  const file = new URL(`${name}.json`, api);
+  const text = JSON.stringify(got, null, 2) + "\n";
+  if (RECORD) return await Deno.writeTextFile(file, text);
+  assertEquals(JSON.parse(text), JSON.parse(await Deno.readTextFile(file)), name);
+}
+
+const PRICES = { XLM: { usd: 0.19 }, USDC: { usd: 0.9998 } } as any;
+
+// ------------------------------------------------------------------------------------------------ the row
+
+Deno.test("a graduated Moment's coin: its ticker, name and art, a DyorHQ Moment's coin, priced from its pool in USDC and USD", () => {
+  const row = f.momentCoinRowOf(GRADUATED, { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY }, PRICES, NOW, net);
+  assertEquals(row.kind, "moment");
+  assertEquals([row.id, row.contract, row.code, row.name, row.decimals], [COIN, COIN, "SGDD", "Stellar Ghana Demo Day", 7]);
+  assertEquals(row.image, GRADUATED.poster_url);
+  assertEquals([row.verified, row.badges, row.classic, row.logo, row.launch], [true, ["moment"], null, null, null]);
+  // 10.5 USDC / 36M coins = 0.000000291666… USDC a coin, at 0.9998 USD.
+  assertEquals(row.priceSource, { kind: "pool", quote: "USDC", quotePrice: "0.000000291666666666", at: new Date(NOW).toISOString() });
+  assertEquals(row.priceUsd, Number((0.000000291666666666 * 0.9998).toPrecision(6)));
+  assertEquals(row.marketCapUsd, Math.round((Number(SUPPLY) / 1e7) * row.priceUsd! * 100) / 100);
+  // Graduated two hours ago: new, so no 24h change.
+  assertEquals([row.isNew, row.change24h, row.volume24hUsd, row.stale], [true, null, null, false]);
+});
+
+Deno.test("a Moment's coin before graduation, or with its pool unread: no market, no price", () => {
+  const pending = f.momentCoinRowOf(COLLECTING, null, PRICES, NOW, net);
+  assertEquals([pending.id, pending.code, pending.priceUsd, pending.marketCapUsd, pending.isNew], [PENDING_COIN, "SUNSET", null, null, false]);
+  assertEquals(pending.priceSource, { kind: "none", at: null });
+  // A video's poster is its art.
+  assertEquals(pending.image, COLLECTING.poster_url);
+  const unread = f.momentCoinRowOf(GRADUATED, null, PRICES, NOW, net);
+  assertEquals([unread.priceUsd, unread.priceSource.kind], [null, "none"]);
+});
+
+Deno.test("the pool: read live whichever token comes first, kept 30 s; an unreadable pool is kept as unread", async () => {
+  f.forgetCoinPools();
+  const first = chain({ coinFirst: true });
+  assertEquals(await f.coinPool(POOL, COIN, NOW, first.read), { usdcPerCoin: "0.000000291666666666", supply: SUPPLY });
+  assertEquals(first.reads(), 3);
+  assertEquals(await f.coinPool(POOL, COIN, NOW + 29_000, first.read), { usdcPerCoin: "0.000000291666666666", supply: SUPPLY });
+  assertEquals(first.reads(), 3, "kept 30 s");
+  const second = chain({ coinFirst: false });
+  assertEquals((await f.coinPool(POOL, COIN, NOW + 30_000, second.read))?.usdcPerCoin, "0.000000291666666666");
+  assertEquals(second.reads(), 3, "read again after 30 s");
+  f.forgetCoinPools();
+  assertEquals(await f.coinPool(POOL, COIN, NOW, chain({ fails: true }).read), null);
+});
+
+// ------------------------------------------------------------------------------------------------ markets
+
+Deno.test("GET /v1/markets/:id for a Moment's coin equals market.moment.json: the row, its About and its Moment", async () => {
+  seed();
+  // Offline, the pool can't be read: the fixture's coin is priced by a pool read seeded first.
+  await f.coinPool(POOL, COIN, NOW, chain({ coinFirst: false }).read);
+  const detail = await m.market(COIN, net, NOW);
+  await matches("market.moment", detail);
+  assertEquals(detail.moment?.nft, NFT);
+  assertEquals(detail.about, { contract: COIN, classic: null, issuer: null, decimals: 7, homeDomain: null });
+});
+
+Deno.test("GET /v1/markets/:id: a coin still to graduate answers with no market; an id that is no coin is still 404", async () => {
+  seed();
+  const pending = await m.market(PENDING_COIN, net, NOW);
+  assertEquals([pending.row.kind, pending.row.priceUsd, pending.row.priceSource.kind, pending.moment?.state], ["moment", null, "none", "collecting"]);
+  const err = await m.market(C(99), net, NOW).then(() => null, (e) => e);
+  assert(err instanceof ApiError && err.status === 404, `expected 404, got ${err}`);
+  // A Moment's NFT is no coin.
+  const nft = await m.market(NFT, net, NOW).then(() => null, (e) => e);
+  assert(nft instanceof ApiError && nft.status === 404);
+});
+
+Deno.test("GET /v1/markets/:id/history for a Moment's coin: the opening price in range, then now; never complete", async () => {
+  const pool = { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY };
+  const opening = Number((Number(f.ratioText(100000000n, 385714283142858n)) * 0.9998).toPrecision(6));
+  const now = Number((0.000000291666666666 * 0.9998).toPrecision(6));
+  assertEquals(f.momentCoinPoints(GRADUATED, pool, 0.9998, "day", NOW), [
+    { t: "2026-10-17T17:00:00.000Z", usd: opening },
+    { t: new Date(NOW).toISOString(), usd: now },
+  ]);
+  // A day later the graduation is out of the day's range.
+  assertEquals(f.momentCoinPoints(GRADUATED, pool, 0.9998, "day", NOW + 86_400_000), [{ t: new Date(NOW + 86_400_000).toISOString(), usd: now }]);
+  assertEquals(f.momentCoinPoints(GRADUATED, pool, 0.9998, "all", NOW + 86_400_000).length, 2);
+  assertEquals(f.momentCoinPoints(COLLECTING, null, 0.9998, "all", NOW), []);
+  assertEquals(f.momentCoinPoints(GRADUATED, pool, null, "all", NOW), []);
+
+  seed();
+  await f.coinPool(POOL, COIN, NOW, chain().read);
+  const history = await m.marketHistory(COIN, "week", net, NOW);
+  assertEquals({ ...history, points: history.points.length }, { id: COIN, range: "week", intervalS: 3600, source: "pool", complete: false, points: 2 });
+  const err = await m.marketHistory(C(99), "day", net, NOW).then(() => null, (e) => e);
+  assert(err instanceof ApiError && err.status === 404);
+});
+
+// ------------------------------------------------------------------------------------------------ search and balances
+
+Deno.test("search: listed Moments' coins by ticker, name or address, on the main stack", async () => {
+  seed([GRADUATED, COLLECTING, { ...GRADUATED, nft: C(91), coin: C(92), contract: C(93), symbol: "SGDD2" }, { ...COLLECTING, nft: C(94), coin: C(95), listed: false, symbol: "SUNSET2" }]);
+  assertEquals((await mc.momentCoinSearch("sgdd", net)).map((r) => r.id), [COIN]);
+  assertEquals(await mc.momentCoinSearch("sunset", net), [{ id: PENDING_COIN, kind: "moment", code: "SUNSET", name: "Accra Sunset", contract: PENDING_COIN, classic: null, verified: true }]);
+  assertEquals((await mc.momentCoinSearch(COIN, net)).map((r) => r.code), ["SGDD"]);
+  assertEquals(await mc.momentCoinSearch("  ", net), []);
+});
+
+Deno.test("balances: the public view's indexed coins; the owner's read live, with the coins of graduated Moments it published", async () => {
+  seed();
+  const row = (balance: string) => ({ asset: COIN, code: "SGDD", name: "Stellar Ghana Demo Day", contract: COIN, classic: null, decimals: 7, balance, enabled: true, kind: "moment" as const, verified: true, logo: null });
+  const offline = chain({ fails: true });
+  assertEquals(await mc.momentCoinBalances(ME, false, net, offline.read), [row("308571430114285")]);
+  assertEquals(offline.reads(), 0, "the public view makes no RPC call");
+  // Claimed and bought since the indexer last read: the live balance.
+  assertEquals(await mc.momentCoinBalances(ME, true, net, chain({ balances: { [COIN]: 400000000000000n } }).read), [row("400000000000000")]);
+  // A live read that fails keeps the indexed balance; a coin sold to nothing is dropped.
+  assertEquals(await mc.momentCoinBalances(ME, true, net, chain({ balances: { [COIN]: new Error("rpc down") } }).read), [row("308571430114285")]);
+  assertEquals(await mc.momentCoinBalances(ME, true, net, chain({ balances: { [COIN]: 0n } }).read), []);
+  // Nobody else holds any.
+  assertEquals(await mc.momentCoinBalances("GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", false, net, offline.read), []);
+});
+
+Deno.test("resolveAsset: a Moment's coin is a verified DyorHQ coin, named from the database, with no RPC call", async () => {
+  seed();
+  assertEquals(await resolveAsset(COIN), { id: COIN, code: "SGDD", name: "Stellar Ghana Demo Day", decimals: 7, contract: COIN, classic: null, kind: "moment", verified: true, logo: null });
+  assertEquals((await resolveAsset(PENDING_COIN)).code, "SUNSET");
+  assert(asked.some((q) => q.startsWith("select symbol, name from lite.moments where coin = ?")));
+});
