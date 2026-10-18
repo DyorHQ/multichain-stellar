@@ -1168,6 +1168,13 @@ Feeds Home's balance card, My Holdings, the allocation ring and Portfolio's asse
 **Launch balances** come from `lite.token_balances`, confirmed by a live `balance()` view (at most 50 in parallel).
 On an RPC failure, the indexed value is shown with `stale: true`.
 
+**Moment stakes** (WP-52): only Moments with DyorHQ's metadata are listed (one without has no page, §8.11.2). For the
+owner, a graduated Moment's coin in the account (`balance()`) and the coins owed (`position`, and `ledger`'s
+`creator_claimed` for its creator) are read live together, at one ledger, as Monad reads them in one multicall: a claim
+moves coins from owed to the account, so reading one live beside the other indexed would count a claim the index trails
+twice. Reads that straddle a ledger are made again once; when they fail or never meet, both indexed figures are shown
+with `stale: true`. The public view reads both from the index.
+
 **Public view** (viewer route, §6.0): the same shape with `"view": "public"`. Balances, Earn `supplied`, editions,
 prices, totals and `change24h` are on-chain facts and stay. These are DyorHQ history and are `null`: `earn[].deposited`,
 `withdrawn`, `earned` (with `earnedComplete: false`), `launch[].costBasisUsd` and `pnlUsd`. Launch balances are the

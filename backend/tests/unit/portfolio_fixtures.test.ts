@@ -123,8 +123,13 @@ function simulate(params: { transaction: string }) {
   const contract = Address.fromScAddress(call.contractAddress()).toString();
   const fn = call.functionName().toString();
   if (contract === ECAT && fn === "balance") return answer(nativeToScVal(12_000_000_000_000n, { type: "i128" }));
-  // The Moment's coin (holdings.json's 30,857,143.0114285) and its pool: 25 USDC against 43.75M coins, USDC first.
+  // The Moment's coin (holdings.json's 30,857,143.0114285), the account's position in it (51,428,571.69 promised as a
+  // collector, 30,857,143.01 of it claimed) and its pool: 25 USDC against 43.75M coins, USDC first.
   if (contract === MOMENT.coin && fn === "balance") return answer(nativeToScVal(308_571_430_114_285n, { type: "i128" }));
+  if (contract === env.network.contracts.momentsV2 && fn === "position") {
+    const field = (k: string, v: bigint) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val: nativeToScVal(v, { type: "i128" }) });
+    return answer(xdr.ScVal.scvMap([field("claimed", 308_571_430_114_285n), field("entitlement", 514_285_716_857_142n)]));
+  }
   if (contract === MOMENT.pool && fn === "token_0") return answer(new Address(USDC.contract).toScVal());
   if (contract === MOMENT.pool && fn === "get_reserves") {
     return answer(xdr.ScVal.scvVec([nativeToScVal(250_000_000n, { type: "i128" }), nativeToScVal(437_500_000_000_000n, { type: "i128" })]));
@@ -292,7 +297,7 @@ replaceSql(fakeSql((q, ps) => {
   }
   if (q.includes("from lite.moment_editions e join lite.moments m")) return EDITIONS;
   // Its v2 Moment: the Moment, its editions, its position and its coin.
-  if (q.startsWith("select m.* from lite.moments m where m.generation = 2 and m.contract = ? and (m.creator = ?")) return [MOMENT_ROW];
+  if (q.startsWith("select m.* from lite.moments m where m.generation = 2 and m.contract = ? and m.title is not null and (m.creator = ?")) return [MOMENT_ROW];
   if (q.startsWith("select e.contract as nft, e.token_id from lite.moment_editions e where e.owner = ?")) {
     return MOMENT.editions.map((id: number) => ({ nft: MOMENT.nft, token_id: id }));
   }
@@ -371,8 +376,9 @@ Deno.test("GET /v1/holdings as its owner is holdings.json, ECAT's balance confir
   const h = await ask("/holdings");
   assertEquals([h.status, h.cache], [200, "no-store"]);
   assertEquals(h.body, asAnswered(HOLDINGS, h.body.asOf));
-  // The owner's launch and Moment coin balances read live, and the Moment's pool (its reserves and first token).
-  assertEquals(world.rpcCalls, 4);
+  // The owner's launch balance read live, its Moment coin balance and position read live together, and the Moment's
+  // pool (its reserves and first token).
+  assertEquals(world.rpcCalls, 5);
   // The Moment, by hand: (30,857,143.0114285 held + 20,571,428.6742857 owed) × 25/43,750,000 USDC × $0.9999 = $29.38.
   assertEquals(Math.round(51_428_571.6857142 * (25 / 43_750_000) * 0.9999 * 100) / 100, HOLDINGS.moments.holdings[0].valueUsd);
   // The 24-hour change, by hand: XLM 1901 × −0.0123/0.9877, USDC 5.2295 × 0.0001/1.0001, ECAT 9.48 × 0.12/1.12 and the

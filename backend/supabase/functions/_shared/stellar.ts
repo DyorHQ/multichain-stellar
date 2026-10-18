@@ -257,11 +257,16 @@ export function restoreTx(source: Account, preamble: RestorePreamble, timeoutSec
 
 /** A read-only contract call (no state change). */
 export async function view(contract: string, fn: string, args: xdr.ScVal[] = []): Promise<any> {
+  return (await viewAt(contract, fn, args)).value;
+}
+
+/** view(), with the ledger RPC read it at: reads made at the same ledger saw the same state. */
+export async function viewAt(contract: string, fn: string, args: xdr.ScVal[] = []): Promise<{ value: any; ledger: number }> {
   const source = new Account(Keypair.random().publicKey(), "0");
   const tx = newTx(source, 30).addOperation(new Contract(contract).call(fn, ...args)).build();
   const r = await rpcServer().simulateTransaction(tx);
   if (rpc.Api.isSimulationError(r)) throw new ApiError(422, "simulation_failed", simulationMessage(r.error), { raw: r.error.slice(0, 600) });
-  return r.result ? scValToNative(r.result.retval) : undefined;
+  return { value: r.result ? scValToNative(r.result.retval) : undefined, ledger: r.latestLedger };
 }
 
 export async function invoke(source: Account, contract: string, fn: string, args: xdr.ScVal[], timeoutSec = USER_TX_TIMEOUT_S): Promise<Transaction> {

@@ -10,10 +10,12 @@
 //   an unauthenticated caller. Each is valued at its launch's price (launchpad.ts).
 // - moments: the v2 Moments it has a stake in (editions, the coin in the account, coins owed as a collector or as the
 //   creator), each worth its coins (held and owed) at its pool's price once graduated, as Monad counts a Moment's coins;
-//   nothing before (no market yet). The coin is read live for the owner as launch tokens are (the indexed
-//   lite.moment_coin_balances in the public view); each pool's price is read live and kept 30 s for every caller, the
-//   public view's too: one read per graduated Moment, however many accounts hold its coin. Then the retired v1 Moments'
-//   editions (moments.ts), which have no coin.
+//   nothing before (no market yet). A Moment published without DyorHQ's metadata isn't one: it has no page. For the
+//   owner, a Moment's coin in the account and the coins owed are read live together, at one ledger, as Monad reads them
+//   in one multicall (a claim moves coins from one to the other); the public view reads both indexed
+//   (lite.moment_coin_balances, lite.moment_positions). Each pool's price is read live and kept 30 s for every caller,
+//   the public view's too: one read per graduated Moment, however many accounts hold its coin. Then the retired v1
+//   Moments' editions (moments.ts), which have no coin.
 // Each part is read on its own: one that fails is "failed" in `parts`, its total null, and so is the account's total.
 // Whether the account exists is never a guess: Horizon's answer (the spot part's) or, when Horizon couldn't read it,
 // RPC's; when neither answers, the request fails (502) rather than say it doesn't.
@@ -37,7 +39,7 @@ import { momentRowV2Of } from "./moments_v2_feed.ts";
 import { AssetInfo, assetById, NetworkConfig, PriceRef } from "./networks.ts";
 import { pricingOf, referencePrices, RefPrice, REFS, usdOf } from "./refprices.ts";
 import { usd4 } from "./stats.ts";
-import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, xdr } from "./stellar.ts";
+import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, viewAt, xdr } from "./stellar.ts";
 
 type Row = postgres.Row;
 
@@ -275,17 +277,46 @@ export function owedCoins(m: Pick<MomentRowV2, "state" | "creator" | "creatorAll
   return (collector > 0n ? collector : 0n) + (creator > 0n ? creator : 0n);
 }
 
+/** What `address` has in a Moment: the coin in the account, and what owedCoins reads (lite.moment_positions' columns). */
+type Stake = { balance: bigint; position: Row | undefined; stale: boolean };
+
+/** The owner's stake in a graduated Moment read live, every part at one ledger, as Monad reads them in one multicall:
+ *  the coin in the account, its collector position and, for the Moment's creator, the allocation it claimed. A claim
+ *  moves coins from owed to the account, so the two are only ever read together: an index that trails the claim would
+ *  count its coins twice. Reads that straddle a ledger are made again, once; null when a read fails or they never meet. */
+async function liveStake(contract: string, m: MomentRowV2 & { coin: string }, address: string): Promise<Omit<Stake, "stale"> | null> {
+  const account = sv.addr(address);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [balance, position, ledger] = await Promise.all([
+        viewAt(m.coin, "balance", [account]),
+        viewAt(contract, "position", [sv.addr(m.nft), account]),
+        m.creator === address ? viewAt(contract, "ledger", [sv.addr(m.nft)]) : null,
+      ]);
+      if (position.ledger !== balance.ledger || (ledger && ledger.ledger !== balance.ledger)) continue;
+      return {
+        balance: BigInt(balance.value),
+        position: { entitlement: position.value.entitlement, collector_claimed: position.value.claimed, creator_claimed: ledger?.value.creator_claimed ?? 0n },
+      };
+    }
+  } catch {
+    // The indexed stake stands.
+  }
+  return null;
+}
+
 /** The v2 Moments `address` has a stake in, newest first (§6.5): those it holds editions of, holds the coin of (indexed),
- *  was promised coins in, or published. Each with its editions, the coins in the account (the owner's read live, at most
- *  50 at once, the indexed balance, stale, when a read fails; the public view's indexed only) and owed, valued at its
- *  pool's price once graduated. A Moment with none of these left (an expired one of its own, say) isn't listed. */
+ *  was promised coins in, or published, with DyorHQ's metadata. Each with its editions, the coins in the account and
+ *  owed (the owner's read live together once the Moment has a coin, at most 50 reads at once, the indexed ones, stale,
+ *  when the reads fail; the public view's indexed only), valued at its pool's price once graduated. A Moment with none
+ *  of these left (an expired one of its own, say) isn't listed. */
 async function momentHoldingsV2(address: string, owner: boolean, refs: Record<PriceRef, RefPrice>, net: NetworkConfig, now: number): Promise<{ editions: Edition[]; holdings: MomentHolding[] }> {
   const contract = momentsV2Id(net);
   const stack = sql()`m.generation = 2 and m.contract = ${contract}`;
   const [rows, held, positions, coins] = await Promise.all([
     sql()`
       select m.* from lite.moments m
-       where ${stack} and (m.creator = ${address}
+       where ${stack} and m.title is not null and (m.creator = ${address}
           or m.nft in (select e.contract from lite.moment_editions e where e.owner = ${address})
           or m.nft in (select p.nft from lite.moment_positions p where p.account = ${address})
           or m.coin in (select b.coin from lite.moment_coin_balances b where b.address = ${address} and b.balance > 0))
@@ -302,15 +333,13 @@ async function momentHoldingsV2(address: string, owner: boolean, refs: Record<Pr
   const moments = rows.map((r) => momentRowV2Of(r, refs, now, net));
   const usdc = assetById(net, "USDC");
   const usdcUsd = usdOf(usdc, refs);
-  const [balances, prices] = await Promise.all([
-    mapLimited(moments, LIVE_READS, async (m) => {
-      const fallback = { balance: m.coin ? indexed.get(m.coin) ?? 0n : 0n, stale: false };
-      if (!owner || !m.coin) return fallback;
-      try {
-        return { balance: BigInt(await view(m.coin, "balance", [sv.addr(address)])), stale: false };
-      } catch {
-        return { ...fallback, stale: true };
-      }
+  const [stakes, prices] = await Promise.all([
+    // Three reads a Moment at most.
+    mapLimited(moments, Math.floor(LIVE_READS / 3), async (m): Promise<Stake> => {
+      const fromIndex = { balance: m.coin ? indexed.get(m.coin) ?? 0n : 0n, position: positionOf.get(m.nft), stale: false };
+      if (!owner || !m.coin) return fromIndex;
+      const live = await liveStake(contract, { ...m, coin: m.coin }, address);
+      return live ? { ...live, stale: false } : { ...fromIndex, stale: true };
     }),
     Promise.all(moments.map((m) => (m.coin && m.pool && usdc ? poolPrice(m.pool, m.coin, usdc.contract, now) : Promise.resolve(null)))),
   ]);
@@ -318,8 +347,8 @@ async function momentHoldingsV2(address: string, owner: boolean, refs: Record<Pr
   const holdings: MomentHolding[] = [];
   moments.forEach((m, i) => {
     const ids = editionsOf.get(m.nft) ?? [];
-    const { balance, stale } = balances[i];
-    const owed = owedCoins(m, address, positionOf.get(m.nft));
+    const { balance, position, stale } = stakes[i];
+    const owed = owedCoins(m, address, position);
     if (ids.length === 0 && balance <= 0n && owed <= 0n) return;
     for (const id of ids) editions.push(editionV2(m, id));
     const usd = prices[i] === null || usdcUsd === null ? null : prices[i]! * usdcUsd;
