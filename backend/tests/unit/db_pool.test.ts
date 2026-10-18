@@ -1,5 +1,4 @@
-// The API's database pool behind the hosted transaction pooler (db.ts oneQueryPerConnection): when no connection of its
-// pool is free, postgres.js writes the next query on a connection still running a query without parameters
+// The API's database pool behind the hosted transaction pooler (db.ts sql()): when no connection of its pool is free, postgres.js writes the next query on a connection still running a query without parameters
 // (pipelining), and the pooler never answers a query written that way. The hosted page of a launch hung so until the
 // gateway's 150 s limit whenever a viewer was named (?address=, or a session): four reads or more at once.
 //
@@ -7,13 +6,26 @@
 // a query written on a connection before the one running on it has answered is never answered, as the hosted pooler
 // does. With postgres.js as it comes, a read like the launch page's hangs on it; through the API's pool every query
 // waits for a free connection and is answered, and transactions still run (postgres.js's own max_pipeline: 0 would
-// break them).
+// break them). db_pipelining.test.ts checks the same pool against a stand-in Postgres that answers pipelined queries.
 import postgres from "postgres";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
-const { oneQueryPerConnection, POOL_OPTIONS } = await import("../../supabase/functions/_shared/db.ts");
+const { closeDb, POOL_OPTIONS, replaceSql, sql: apiPool } = await import("../../supabase/functions/_shared/db.ts");
+
+/** The API's own pool (db.ts sql()), opened on `url`. */
+function apiPoolOn(url: string): postgres.Sql {
+  Deno.env.set("LITE_DB_URL", url);
+  replaceSql(null);
+  return apiPool();
+}
+
+/** Closes the API's pool and forgets the stand-in's URL. */
+async function closeApiPool(): Promise<void> {
+  await closeDb().catch(() => {});
+  Deno.env.delete("LITE_DB_URL");
+}
 
 const encoder = new TextEncoder();
 
@@ -243,8 +255,7 @@ Deno.test({
   sanitizeResources: false,
   async fn() {
     const pool = pooler();
-    const raw = postgres(pool.url, POOL_OPTIONS);
-    const sql = oneQueryPerConnection(raw);
+    const sql = apiPoolOn(pool.url);
     try {
       // Twice: while the pool opens its connections, then on open ones; then two reads side by side, as requests in
       // one isolate run.
@@ -261,7 +272,7 @@ Deno.test({
       const rows = await sql`select ${sql("token")} from lite.launches where token in ${sql(["C1", "C2"])}`;
       assertEquals(rows.length, 0);
     } finally {
-      await raw.end({ timeout: 0 }).catch(() => {});
+      await closeApiPool();
       pool.close();
     }
   },
@@ -273,8 +284,7 @@ Deno.test({
   sanitizeResources: false,
   async fn() {
     const pool = pooler();
-    const raw = postgres(pool.url, POOL_OPTIONS);
-    const sql = oneQueryPerConnection(raw);
+    const sql = apiPoolOn(pool.url);
     const unpipelined = postgres(pool.url, { ...POOL_OPTIONS, max_pipeline: 0 } as typeof POOL_OPTIONS);
     try {
       const reads = await pageRead(sql);
@@ -289,7 +299,7 @@ Deno.test({
       const refused = await unpipelined.begin(async (tx) => await tx`select 1`).then(() => "committed", (e) => String(e?.code ?? e));
       assertEquals(refused, "UNSAFE_TRANSACTION", "postgres.js skips sql.begin's own hook under max_pipeline: 0");
     } finally {
-      await raw.end({ timeout: 0 }).catch(() => {});
+      await closeApiPool();
       await unpipelined.end({ timeout: 0 }).catch(() => {});
       pool.close();
     }

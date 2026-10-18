@@ -1,8 +1,9 @@
 // A launch's page is live (WP-46): its price, market cap and progress are what the coin's curve holds now (once
 // graduated, its Soroswap pool), read live, so a trade the indexer hasn't read yet already moves them, the viewer's own
-// trade the moment it settles; the index's figures stand where the chain holds what it recorded. And the page's reads
-// never hang behind the hosted transaction pooler: no read of the page runs beside a query without parameters, which is
-// what postgres.js pipelines another query behind when every connection of its pool is busy.
+// trade the moment it settles; the index's figures stand where the chain holds what it recorded. The public view keeps
+// a live read 5 s, and only beside the index's record it was read with, so it never goes back past a trade the indexer
+// has recorded. And no read of the page runs beside a query without parameters (db_pipelining.test.ts has the pool's
+// own guarantee).
 import { Address, nativeToScVal, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import type postgres from "postgres";
 import { assert, assertEquals } from "jsr:@std/assert@1";
@@ -101,13 +102,40 @@ const QUOTES = [
   },
 ];
 
+/** COIN after someone's 50 XLM buy, on the chain and once the indexer records it (lite-indexer/v2_events.ts). */
+const BOUGHT = { quote: 20990000000n, tokens: 9528346831824678n, real: 990000000n, phase: 0 };
+const BOUGHT_ROW: Row = {
+  ...COIN_ROW,
+  quote_reserve: "20990000000",
+  token_reserve: "9528346831824678",
+  real_quote: "990000000",
+  last_price: "0.0000022029005",
+  volume_quote: "1000000000",
+  volume_24h: "1000000000",
+  trades: 2,
+  updated_at: new Date(NOW + 1_000),
+};
+
+/** GRADUATED's pool after a buy of 5,269,394.5 GRAD for 25.4688818 XLM, and the indexer's record of its sync. */
+const SWAPPED: [bigint, bigint] = [43500242018n, 894730605485113n];
+const SWAPPED_ROW: Row = {
+  ...GRADUATED_ROW,
+  pool_token: "894730605485113",
+  pool_quote: "43500242018",
+  last_price: "0.000048618256435315",
+  updated_at: new Date(NOW + 1_000),
+};
+
+/** What the indexer holds of each coin now. */
+let indexed: Row[] = [COIN_ROW, GRADUATED_ROW];
+
 /** The rows each of the page's reads answers. */
 function answer(q: string, p: unknown[]): Row[] {
   if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") {
     return QUOTES;
   }
   if (q.startsWith("select l.*, greatest(l.burned, coalesce(b.burned, 0)) as burned_total")) {
-    return [COIN_ROW, GRADUATED_ROW].filter((r) => p.includes(r.token));
+    return indexed.filter((r) => p.includes(r.token));
   }
   // My developer buy, and nothing since: the indexer hasn't read the trades after it.
   if (q.startsWith("select token, side, quote_amount, token_amount from (")) {
@@ -174,6 +202,7 @@ function fresh(): void {
   forgetReferencePrices();
   lp.forgetLaunchReads();
   replaceSql(fakeSql(answer));
+  indexed = [COIN_ROW, GRADUATED_ROW];
   curveNow = { quote: 20495000000n, tokens: 9758477677482313n, real: 495000000n, phase: 0 };
   reservesNow = [43245553200n, 900000000000000n];
   rpcDown = false;
@@ -226,15 +255,75 @@ Deno.test("the viewer's own trade moves the price the moment it settles: the own
   assertEquals(calls.filter((c) => c === "launchpad-v2 get_curve").length, 2, "a fresh read each time");
 });
 
-Deno.test("the public view keeps the curve it read 30 s, then reads the trade", async () => {
+Deno.test("the public view keeps the curve it read 5 s while the index stands, then reads the trade", async () => {
   fresh();
   await lp.launchDetail(COIN, anyone, undefined, NOW);
-  curveNow = { quote: 20990000000n, tokens: 9528346831824678n, real: 990000000n, phase: 0 };
+  curveNow = BOUGHT;
   assertEquals(
-    (await lp.launchDetail(COIN, anyone, undefined, NOW + 29_000)).launch.priceQuote,
+    (await lp.launchDetail(COIN, anyone, undefined, NOW + 4_999)).launch.priceQuote,
     "0.000002100225124999",
   );
-  assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW + 30_000)).launch.priceQuote, "0.0000022029005");
+  assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW + 5_000)).launch.priceQuote, "0.0000022029005");
+  assertEquals(calls.filter((c) => c === "launchpad-v2 get_curve").length, 2, "one read kept, then one fresh");
+});
+
+Deno.test("a signed-out viewer's next read, 20 s on, has a trade the indexer hasn't read yet", async () => {
+  fresh();
+  assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW)).launch.priceQuote, "0.000002100225124999");
+  curveNow = BOUGHT;
+  const next = await lp.launchDetail(COIN, anyone, undefined, NOW + 20_000);
+  assertEquals([next.launch.priceQuote, next.launch.realQuote, next.launch.progress], [
+    "0.0000022029005",
+    "990000000",
+    0.0228,
+  ]);
+});
+
+Deno.test("the public view never goes back past the index: a trade it recorded since the curve was read is read fresh", async () => {
+  for (const later of [1_000, 20_000]) {
+    fresh();
+    assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW)).launch.priceQuote, "0.000002100225124999");
+    // Someone buys, and the indexer records it, while the public view still keeps the curve it read before.
+    curveNow = BOUGHT;
+    indexed = [BOUGHT_ROW, GRADUATED_ROW];
+    const page = await lp.launchDetail(COIN, anyone, undefined, NOW + later);
+    assertEquals([page.launch.priceQuote, page.launch.realQuote, page.launch.progress, page.launch.trades], [
+      "0.0000022029005",
+      "990000000",
+      0.0228,
+      2,
+    ], `${later} ms on`);
+    assertEquals([page.stats?.priceQuote, page.curve?.realQuote, page.curve?.quoteReserve], [
+      "0.0000022029005",
+      "990000000",
+      "20990000000",
+    ]);
+    assertEquals(calls.filter((c) => c === "launchpad-v2 get_curve").length, 2, "the curve read again");
+  }
+});
+
+Deno.test("nor past the index's pool: a swap it recorded since the pool was read is read fresh", async () => {
+  for (const later of [1_000, 20_000]) {
+    fresh();
+    assertEquals((await lp.launchDetail(GRADUATED, anyone, undefined, NOW)).launch.priceQuote, "0.000048050614666666");
+    reservesNow = SWAPPED;
+    indexed = [COIN_ROW, SWAPPED_ROW];
+    const page = await lp.launchDetail(GRADUATED, anyone, undefined, NOW + later);
+    assertEquals(page.launch.priceQuote, "0.000048618256435315", `${later} ms on`);
+    assertEquals(calls.filter((c) => c === "pair get_reserves").length, 2, "the pool read again");
+  }
+});
+
+Deno.test("a read kept beside the index's latest record answers 5 s, then the chain's newer trade shows", async () => {
+  fresh();
+  curveNow = BOUGHT;
+  indexed = [BOUGHT_ROW, GRADUATED_ROW];
+  assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW)).launch.priceQuote, "0.0000022029005");
+  // A second buy the indexer hasn't read: the read kept beside the index's record stands its 5 s, then the chain's.
+  curveNow = { quote: 21485000000n, tokens: 9309050488727929n, real: 1485000000n, phase: 0 };
+  assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW + 4_000)).launch.priceQuote, "0.0000022029005");
+  assertEquals((await lp.launchDetail(COIN, anyone, undefined, NOW + 6_000)).launch.priceQuote, "0.000002307969005648");
+  assertEquals(calls.filter((c) => c === "launchpad-v2 get_curve").length, 2);
 });
 
 Deno.test("once graduated, the price is the pool's now: a swap the indexer hasn't read yet moves it", async () => {
