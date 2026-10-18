@@ -484,13 +484,16 @@ final class StellarLaunchTests: XCTestCase {
 
     // MARK: - Against a Lite server on testnet
 
-    /// Owner bug A end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack): a first
-    /// account launches a coin quoted in XLM and one quoted in USDC, and a second account, set up as the app sets one up
-    /// (USDC got on Swap's route), buys each and sells it back as the page's ticket and review do: launchpad v2's state
-    /// read first (it names the coin), the quote for the amount, its plan with the quote's minimum bound, verified,
-    /// signed, sent and settled. The second sale of each is the whole balance the state reads (Max), which leaves none.
-    /// Each trade moves the coin's curve price and lands in the account's Activity. It spends Friendbot's test XLM on
-    /// accounts it makes itself, and prints each transaction's hash.
+    /// Owner bug A end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack whose
+    /// indexer runs): a first account launches four coins, quoted in XLM and in USDC, each with holder fee sharing on
+    /// (Create's default) and off (as the owner's two were), and a second account, set up as the app sets one up (USDC got
+    /// on Swap's route), buys each and sells it back as the page's ticket and review do: launchpad v2's state read first
+    /// (it names the coin), the quote for the amount, its plan with the quote's minimum bound, verified, signed, sent and
+    /// settled. Half the coins bought are sold at once (on a new sharing coin, the ledger after its first rewards were
+    /// queued), the rest later as the whole balance the state reads (Max), which leaves none. The coin's page price rises
+    /// with the buy and falls with the last sale, the account's holdings list the coins held and drop them with that sale,
+    /// and every trade lands in the account's Activity. It spends Friendbot's test XLM on accounts it makes itself, and
+    /// prints each transaction's hash.
     func testASecondAccountBuysAndSellsLaunchCoinsOnTestnet() async throws {
         let variables = ProcessInfo.processInfo.environment
         guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
@@ -503,71 +506,86 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertTrue(launches.isPinned, "this build signs on launchpad v2")
         print("WP-50 creator \(creatorAddress), buyer \(buyer)")
 
-        // USDC for the USDC coin: 30 XLM's worth on Swap's best route, as Swap buys it.
+        // The first account's launches, as Create makes them (no developer buy).
+        var coins: [LiveCoin] = []
+        let launched: [(quote: String, spend: Int64, sharing: Bool)] = [("XLM", 50_000_000, true), ("XLM", 50_000_000, false), ("USDC", 5_000_000, true),
+                                                                         ("USDC", 5_000_000, false)]
+        for (quote, spend, sharing) in launched {
+            let symbol = "W\(quote.prefix(1))\(Int.random(in: 10_000...99_999))"
+            let form = LaunchV2Form(name: "WP50 \(quote) coin", symbol: symbol, quote: quote, creatorFeeBps: 100, holderSharing: sharing)
+            let preview = try await creator.preview(form)
+            let created = try await creatorStore.run(try await creator.createPlan(form, terms: preview.terms, image: nil), reason: "Launch")
+            let token = try XCTUnwrap(StellarCreateLaunchView.launchedToken(created), "the new coin's contract")
+            print("WP-50 launched \(symbol) (\(quote), sharing \(sharing)) \(token) in \(created.map(\.hash))")
+            coins.append(LiveCoin(token: token, symbol: symbol, quote: quote, spend: spend, sharing: sharing))
+        }
+
+        // USDC for the USDC coins: 30 XLM's worth on Swap's best route, as Swap buys it.
         let usdcQuote = try await buyerStore.swapQuote(sell: "XLM", buy: "USDC", amount: 300_000_000, slippageBps: 300)
         let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: PinnedContracts.testnet.allContracts).first)
         let usdcRun = try await buyerStore.run(try await buyerStore.swapPlan(usdcQuote, venue: route.venue), reason: "Confirm Swap")
         XCTAssertEqual(usdcRun.last?.status, "success")
         await buyerStore.refreshAccount()
         let usdc = try XCTUnwrap(buyerStore.account?.balance("USDC"))
-        XCTAssertGreaterThan(usdc, 10_000_000, "at least 1 USDC to buy with")
+        XCTAssertGreaterThanOrEqual(usdc, coins.filter { $0.quote == "USDC" }.map(\.spend).reduce(0, +), "enough USDC to buy with")
+
+        // Each coin's page once the indexer has recorded it: its price before any trade.
+        var opening: [String: Double] = [:]
+        for coin in coins { opening[coin.token] = try await pagePrice(buyerStore, coin.token) { _ in true } }
 
         var hashes: [String] = []
-        for (quote, spend) in [("XLM", Int64(50_000_000)), ("USDC", Int64(10_000_000))] {
-            let symbol = "W\(quote.prefix(1))\(Int.random(in: 10_000...99_999))"
-            // The first account's launch, as Create makes it (no developer buy).
-            let form = LaunchV2Form(name: "WP50 \(quote) coin", symbol: symbol, quote: quote, creatorFeeBps: 100)
-            let preview = try await creator.preview(form)
-            let created = try await creatorStore.run(try await creator.createPlan(form, terms: preview.terms, image: nil), reason: "Launch")
-            let token = try XCTUnwrap(StellarCreateLaunchView.launchedToken(created), "the new coin's contract")
-            print("WP-50 launched \(symbol) (\(quote)) \(token) in \(created.map(\.hash))")
-
+        var held: [String: Int64] = [:]
+        for coin in coins {
             // The second account's page: launchpad v2's state names the coin and opens its ticket, with no page read.
-            let read = try await launches.state(token)
+            let read = try await launches.state(coin.token)
             let state = try XCTUnwrap(read, "a v2 launch")
-            XCTAssertEqual(state.symbol, symbol)
-            XCTAssertEqual(state.quote.id, quote)
+            XCTAssertEqual(state.symbol, coin.symbol)
+            XCTAssertEqual(state.quote.id, coin.quote)
+            XCTAssertEqual(state.rewards.sharing, coin.sharing)
             XCTAssertEqual([state.status.actions.buy, state.status.actions.sell], [true, true])
             XCTAssertEqual(state.you?.balance, "0")
             XCTAssertTrue(StellarLaunchDetailView.canAct(canSign: true, symbol: StellarLaunchDetailView.ticker(row: nil, state: state.symbol)))
 
             // Buy, as the ticket and its review do.
-            let buyQuote = try await launches.quote(token: token, side: .buy, amount: spend)
+            let buyQuote = try await launches.quote(token: coin.token, side: .buy, amount: coin.spend)
             XCTAssertGreaterThan(buyQuote.out, 0)
-            let buy = try await launches.tradePlan(buyQuote, token: token, symbol: symbol, asset: state.quote)
-            XCTAssertEqual(buy.bindings.minimums[token], buyQuote.minOut, "the minimum shown is the one bound")
-            XCTAssertEqual(buy.limits[state.quote.contract], spend, "the amount typed is the one spent")
-            let buyRun = try await buyerStore.run(buy, reason: "Buy")
-            let bought = try XCTUnwrap(buyRun.last)
-            XCTAssertEqual(bought.status, "success")
-            hashes.append(bought.hash)
-            print("WP-50 bought \(symbol) with \(spend) \(quote): \(bought.hash)")
-            let afterBuy = try await launches.state(token)
-            let held = try XCTUnwrap(afterBuy?.you?.balance.flatMap { Int64($0) })
-            XCTAssertGreaterThanOrEqual(held, buyQuote.minOut, "at least the minimum bought, read live")
+            let buy = try await launches.tradePlan(buyQuote, token: coin.token, symbol: coin.symbol, asset: state.quote)
+            XCTAssertEqual(buy.bindings.minimums[coin.token], buyQuote.minOut, "the minimum shown is the one bound")
+            XCTAssertEqual(buy.limits[state.quote.contract], coin.spend, "the amount typed is the one spent")
+            hashes.append(try await settled(buy, store: buyerStore, reason: "Buy"))
+            print("WP-50 bought \(coin.symbol) with \(coin.spend) \(coin.quote): \(hashes.last ?? "")")
+            let bought = try await liveBalance(coin, launches: launches)
+            XCTAssertGreaterThanOrEqual(bought, buyQuote.minOut, "at least the minimum bought, read live")
 
-            // Sell half, then the rest: Max sells every coin the state reads.
-            var left = held
-            for amount in [held / 2, held - held / 2] {
-                let sellQuote = try await launches.quote(token: token, side: .sell, amount: amount)
-                let sell = try await launches.tradePlan(sellQuote, token: token, symbol: symbol, asset: state.quote)
-                XCTAssertEqual(sell.bindings.minimums[state.quote.contract], sellQuote.minOut)
-                XCTAssertEqual(sell.limits[token], amount)
-                let sellRun = try await buyerStore.run(sell, reason: "Sell")
-                let sold = try XCTUnwrap(sellRun.last)
-                XCTAssertEqual(sold.status, "success")
-                hashes.append(sold.hash)
-                print("WP-50 sold \(amount) \(symbol) for at least \(sellQuote.minOut) \(quote): \(sold.hash)")
-                left -= amount
-                let afterSale = try await launches.state(token)
-                let now = try XCTUnwrap(afterSale?.you?.balance.flatMap { Int64($0) })
-                XCTAssertEqual(now, left, "the coins held, read live after the sale")
-                if left > 0 {
-                    // Max writes the whole balance back exactly: the field reads it as every coin.
-                    XCTAssertEqual(StellarLaunchDetailView.units(StellarFormat.plain(units: now)), now)
-                }
-            }
-            XCTAssertEqual(left, 0, "the whole balance sold")
+            // Half of it sold at once.
+            held[coin.token] = try await sell(bought / 2, of: coin, held: bought, launches: launches, store: buyerStore, hashes: &hashes)
+        }
+
+        // The account's holdings list each coin held, and its page is priced above its opening price.
+        var holding: [String: Double] = [:]
+        for coin in coins {
+            let row = try await holdingsRow(coin, store: buyerStore) { row in row.flatMap { Int64($0.balance) } == held[coin.token] }
+            XCTAssertEqual(row?.symbol, coin.symbol, "\(coin.symbol) in the holdings")
+            let price = try await pagePrice(buyerStore, coin.token) { $0 > opening[coin.token] ?? .infinity }
+            print("WP-50 \(coin.symbol) page price \(opening[coin.token] ?? 0) → \(price) \(coin.quote)")
+            holding[coin.token] = price
+        }
+
+        // Max: the rest, every coin the state reads.
+        for coin in coins {
+            let left = try XCTUnwrap(held[coin.token])
+            // Max writes the whole balance back exactly: the field reads it as every coin.
+            XCTAssertEqual(StellarLaunchDetailView.units(StellarFormat.plain(units: left)), left)
+            let none = try await sell(left, of: coin, held: left, launches: launches, store: buyerStore, hashes: &hashes)
+            XCTAssertEqual(none, 0, "the whole balance sold")
+        }
+
+        // The holdings drop each coin sold out, and its page price falls back.
+        for coin in coins {
+            let row = try await holdingsRow(coin, store: buyerStore) { $0 == nil }
+            XCTAssertNil(row, "\(coin.symbol) sold out")
+            let price = try await pagePrice(buyerStore, coin.token) { $0 < holding[coin.token] ?? 0 }
+            print("WP-50 \(coin.symbol) page price after the last sale \(price) \(coin.quote)")
         }
 
         // Each trade in the account's Activity.
@@ -579,6 +597,77 @@ final class StellarLaunchTests: XCTestCase {
             try await Task.sleep(for: .seconds(3))
         }
         XCTAssertTrue(Set(hashes).isSubset(of: listed), "Activity lists \(listed.intersection(hashes).count) of \(hashes.count) trades")
+    }
+
+    /// A coin the test launched: its contract and ticker, its quote asset, how much of it a buy spends, and whether it
+    /// shares its fees with holders.
+    private struct LiveCoin {
+        let token: String
+        let symbol: String
+        let quote: String
+        let spend: Int64
+        let sharing: Bool
+    }
+
+    /// Runs `action` as its review does and returns its last transaction's hash, which settled.
+    private func settled(_ action: PreparedAction, store: LiteStore, reason: String) async throws -> String {
+        let run = try await store.run(action, reason: reason)
+        let last = try XCTUnwrap(run.last)
+        XCTAssertEqual(last.status, "success", reason)
+        return last.hash
+    }
+
+    /// The coins of `coin` the account holds now, as launchpad v2's state reads them live.
+    private func liveBalance(_ coin: LiveCoin, launches: LaunchV2Store) async throws -> Int64 {
+        let state = try await launches.state(coin.token)
+        return try XCTUnwrap(state?.you?.balance.flatMap { Int64($0) })
+    }
+
+    /// Sells `amount` of the `held` coins of `coin` as the ticket and its review do, with the quote's minimum bound, and
+    /// returns the coins left, read live.
+    private func sell(_ amount: Int64, of coin: LiveCoin, held: Int64, launches: LaunchV2Store, store: LiteStore,
+                      hashes: inout [String]) async throws -> Int64 {
+        let read = try await launches.state(coin.token)
+        let state = try XCTUnwrap(read)
+        let quote = try await launches.quote(token: coin.token, side: .sell, amount: amount)
+        let plan = try await launches.tradePlan(quote, token: coin.token, symbol: coin.symbol, asset: state.quote)
+        XCTAssertEqual(plan.bindings.minimums[state.quote.contract], quote.minOut)
+        XCTAssertEqual(plan.limits[coin.token], amount)
+        hashes.append(try await settled(plan, store: store, reason: "Sell"))
+        print("WP-50 sold \(amount) \(coin.symbol) for at least \(quote.minOut) \(coin.quote): \(hashes.last ?? "")")
+        let left = try await liveBalance(coin, launches: launches)
+        XCTAssertEqual(left, held - amount, "the coins held, read live after the sale")
+        return left
+    }
+
+    /// The coin's page price in its quote asset once `matches` holds, read again every 5 s for up to 3 minutes: the page
+    /// answers once the indexer has recorded the coin, and keeps a live read 5 s.
+    private func pagePrice(_ store: LiteStore, _ token: String, until matches: (Double) -> Bool) async throws -> Double {
+        var last: Double?
+        for _ in 0..<36 {
+            if let price = (try? await store.launchDetail(token, candles: nil))?.launch.priceQuote.flatMap(Double.init) {
+                last = price
+                if matches(price) { return price }
+            }
+            try await Task.sleep(for: .seconds(5))
+        }
+        XCTFail("\(token)'s page price \(last.map { "\($0)" } ?? "unread")")
+        return last ?? 0
+    }
+
+    /// The account's holdings row of `coin` once `matches` holds, read again every 5 s for up to 3 minutes: a coin is
+    /// listed once the indexer has seen it held or traded, at its live balance.
+    private func holdingsRow(_ coin: LiveCoin, store: LiteStore,
+                             until matches: (StellarHoldings.LaunchHolding?) -> Bool) async throws -> StellarHoldings.LaunchHolding? {
+        var row: StellarHoldings.LaunchHolding?
+        for _ in 0..<36 {
+            await store.refreshHoldings()
+            row = store.holdings?.launch.first { $0.token == coin.token }
+            if store.parts[.launch] == .read, matches(row) { return row }
+            try await Task.sleep(for: .seconds(5))
+        }
+        XCTFail("\(coin.symbol)'s holdings row: \(row.map { "\($0.balance)" } ?? "none")")
+        return row
     }
 
     /// A fresh account on the Lite server at `base`, set up as the app sets one up: a silent sign-in, the account (Friendbot
