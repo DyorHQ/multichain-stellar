@@ -1730,6 +1730,35 @@
         }
       }
     },
+    "This ticker looks like %@, a widely traded token this coin isn't. Choose another ticker." : {
+      "comment" : "Under the ticker field of Stellar's Launch a Coin screen: the ticker reads as a widely traded token's (XLM, USDC, AQUA…), which DyorHQ refuses. The value is that token's ticker, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este ticker se parece a %@, un token muy negociado que esta moneda no es. Elige otro ticker."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce ticker ressemble à %@, un jeton largement échangé que ce jeton n'est pas. Choisissez un autre ticker."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 티커는 널리 거래되는 토큰(%@)과 비슷하지만, 이 코인은 그 토큰이 아닙니다. 다른 티커를 선택하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此代码看起来像 %@（一种被广泛交易的代币，而此币并不是它）。换一个代码。"
+          }
+        }
+      }
+    },
     "This version of DyorHQ can't launch on Stellar's new launchpad yet. Update DyorHQ." : {
       "comment" : "On Stellar's Launch a Coin screen: this build of the app can't sign for the new launchpad. DyorHQ and Stellar are never translated",
       "localizations" : {

@@ -2518,7 +2518,8 @@ Review (keys). Sections in Monad's order:
 3. **Your Coin preview:** `StellarLaunchPreviewCard` (copy of :1501-1533), with "New" (key) and "Pairs with %@" (key).
 4. **Coin.**
    - "Name" (key): at most 32 UTF-8 bytes, with `SymbolSafety.createRefusal(name:symbol:maxName: 32)` shown inline.
-   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters.
+   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters. One that reads as a reserved ticker or a
+     registry code (§6.9's fold, `reservedLookAlike`) is refused under the field, as the metadata write would refuse it.
    - "Description" (key): `axis: .vertical`, `lineLimit(2...5)`, at most 500 characters.
 5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard.
 6. **Pairing** (key):

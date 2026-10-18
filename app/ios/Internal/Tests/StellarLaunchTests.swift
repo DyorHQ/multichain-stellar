@@ -257,6 +257,34 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertNil(StellarTickerV2.normalized("ABCDEFGHIJK"))
     }
 
+    /// A ticker that reads as a widely traded token's is refused under the field, before any review, as the API refuses it
+    /// (the coin's metadata answers 400 look_alike_symbol once Review builds the launch): Monad's own guard
+    /// (`SymbolSafety`) doesn't know Stellar's tokens, so it let AQUA, YXLM, BLND and X1M through to the review.
+    func testATickerThatReadsAsAWidelyTradedTokensIsRefusedOnTheForm() {
+        typealias Create = StellarCreateLaunchView
+        let registry = ["XLM", "USDC", "USDC"]
+        for ticker in ["XLM", "AQUA", "YXLM", "BLND", "EURC"] {
+            XCTAssertNil(SymbolSafety.createRefusal(name: "My Coin", symbol: ticker, maxName: Create.maxNameBytes), "\(ticker): Monad's guard lets it through")
+        }
+        for ticker in ["XLM", "USDC", "AQUA", "YXLM", "BLND", "EURC", "PYUSD", "BTC", "DYOR", "DYORHQ"] {
+            XCTAssertEqual(Create.reservedLookAlike(ticker, registry: registry), ticker)
+        }
+        // Read as the API reads them: 0→O, 1→I, L→I, 5→S, 8→B.
+        XCTAssertEqual(Create.reservedLookAlike("X1M", registry: registry), "XLM")
+        XCTAssertEqual(Create.reservedLookAlike("XIM", registry: registry), "XLM")
+        XCTAssertEqual(Create.reservedLookAlike("U5DC", registry: registry), "USDC")
+        XCTAssertEqual(Create.reservedLookAlike("8LND", registry: registry), "BLND")
+        XCTAssertEqual(Create.reservedLookAlike("DY0RHQ", registry: registry), "DYORHQ")
+        // The registry's codes count too, whatever the list holds.
+        XCTAssertEqual(Create.reservedLookAlike("QA", registry: ["QA"]), "QA")
+        XCTAssertNil(Create.reservedLookAlike("QA", registry: registry))
+        // Only the whole ticker: a coin may carry a token's name inside its own.
+        for ticker in ["XLMDOG", "AQUAMAN", "WPLTN", "ECAT", "HARBOR", "QALNCH"] {
+            XCTAssertNil(Create.reservedLookAlike(ticker, registry: registry), ticker)
+        }
+        XCTAssertEqual(Create.reservedTickerMessage("AQUA").key, "This ticker looks like %@, a widely traded token this coin isn't. Choose another ticker.")
+    }
+
     /// The launch preview of an XLM launch on Soroswap (venue 0) for an account that can spend `spendable` on its first buy.
     private func preview(spendable: String, shortfall: String?, quoteBalance: String = "0") throws -> StellarLaunchPreviewV2 {
         try decode(StellarLaunchPreviewV2.self, """

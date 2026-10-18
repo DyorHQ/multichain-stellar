@@ -15,8 +15,9 @@ import SwiftUI
 /// tax). The launchpad's terms and the 10 XLM launch fee are read live (`/v1/economics`, the launch preview); the review
 /// shows every term the launch binds, its durations included, and its network fee. Done opens the new coin's page.
 ///
-/// A ticker must be 2–10 ASCII letters or digits and is refused here with a clear message, before any review; a name
-/// is at most 32 bytes and passes `SymbolSafety`. Too little XLM for the launch fee, the network fee and the account's
+/// A ticker must be 2–10 ASCII letters or digits that don't read as a widely traded token's (`reservedLookAlike`, the
+/// API's own rule), and is refused here with a clear message, before any review; a name is at most 32 bytes and passes
+/// `SymbolSafety`. Too little XLM for the launch fee, the network fee and the account's
 /// minimum balance is said with what is missing, before the review.
 struct StellarCreateLaunchView: View {
     /// Once the launch settled and Create closed, exactly once (Done, a swipe of the settled review, or View): the new
@@ -77,6 +78,34 @@ struct StellarCreateLaunchView: View {
     /// off.
     private var refusal: SymbolSafety.CreateRefusal? {
         SymbolSafety.createRefusal(name: trimmedName, symbol: symbol, maxName: Self.maxNameBytes)
+    }
+
+    /// The token this ticker reads as, among those no Stellar launch may imitate (`reservedLookAlike`): said under the
+    /// ticker, and Review stays off. Nil when the ticker may be launched.
+    private var reservedTicker: String? {
+        ticker.flatMap { Self.reservedLookAlike($0, registry: store?.config?.assets.map(\.code) ?? []) }
+    }
+
+    /// The tickers no Stellar launch may imitate besides the registry's own codes: the API's list (networks.ts
+    /// `RESERVED_SYMBOLS`; a backend test holds the two equal). The coin's metadata, written before its plan is built,
+    /// refuses a ticker that reads as one of them (symbols.ts `symbolLooksReserved`), so the form says so first.
+    static let reservedTickers = ["XLM", "USDC", "EURC", "USDT", "PYUSD", "AQUA", "BLND", "YXLM", "BTC", "WBTC", "ETH", "WETH", "SOL", "MON", "DYOR", "DYORHQ"]
+
+    /// How the API reads a ticker of A–Z and 0–9 against those: a digit or letter drawn like another as that one.
+    static let tickerFold: [Character: Character] = ["0": "O", "1": "I", "L": "I", "5": "S", "8": "B"]
+
+    /// The reserved ticker, or the registry's code (`registry`), that `ticker` reads as, as the API decides it: "AQUA"
+    /// for AQUA, "XLM" for X1M, "USDC" for U5DC. Nil for a ticker that reads as none of them.
+    static func reservedLookAlike(_ ticker: String, registry: [String]) -> String? {
+        func folded(_ text: String) -> String { String(text.uppercased().map { tickerFold[$0] ?? $0 }) }
+        let read = folded(ticker)
+        guard !read.isEmpty else { return nil }
+        return (reservedTickers + registry.map { $0.uppercased() }).first { folded($0) == read }
+    }
+
+    /// What the form says under a ticker that reads as `token`.
+    static func reservedTickerMessage(_ token: String) -> LocalizedStringResource {
+        LocalizedStringResource("This ticker looks like \(token), a widely traded token this coin isn't. Choose another ticker.", table: "StellarLaunch", comment: "Under the ticker field of Stellar's Launch a Coin screen: the ticker reads as a widely traded token's (XLM, USDC, AQUA…), which DyorHQ refuses. The value is that token's ticker, never translated")
     }
 
     private var quotes: [StellarLaunchpadEconomicsV2.Quote] { economics?.quotes.filter(\.enabled) ?? [] }
@@ -176,7 +205,7 @@ struct StellarCreateLaunchView: View {
     /// Review waits for the preview of the quote and venue chosen too: its shortfall is what the launch checks first.
     /// While it is missing the footer always says why: checking, or the read's error with Retry.
     private var valid: Bool {
-        trimmedName.count >= 2 && ticker != nil && refusal == nil && terms != nil && blocker == nil && !recipientInvalid && linksValid
+        trimmedName.count >= 2 && ticker != nil && refusal == nil && reservedTicker == nil && terms != nil && blocker == nil && !recipientInvalid && linksValid
             && currentPreview != nil && shortfall == nil && (initialBuy == 0 || firstBuy != nil) && (session?.canSign ?? false)
     }
 
@@ -208,6 +237,8 @@ struct StellarCreateLaunchView: View {
                     if let refusal, refusal.isAboutSymbol { InlineError(message: refusal.message) }
                     else if !symbol.isEmpty, ticker == nil {
                         InlineError(message: LocalizedStringResource("Ticker: 2–10 letters (A–Z) or digits, without accents, spaces or symbols.", table: "StellarLaunch", comment: "Under the ticker field of Stellar's Launch a Coin screen: what a Stellar coin's ticker may hold. A–Z stays as it is"))
+                    } else if let reservedTicker {
+                        InlineError(message: Self.reservedTickerMessage(reservedTicker))
                     }
                     TextField("Description", text: $description, axis: .vertical)
                         .lineLimit(2...5)
@@ -273,7 +304,7 @@ struct StellarCreateLaunchView: View {
     }
 
     @ViewBuilder private var previewSection: some View {
-        if trimmedName.count >= 2, ticker != nil, refusal == nil {
+        if trimmedName.count >= 2, ticker != nil, refusal == nil, reservedTicker == nil {
             Section {
                 StellarLaunchPreviewCard(name: trimmedName, symbol: symbol, image: previewImage, pairSymbol: quoteCode)
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))

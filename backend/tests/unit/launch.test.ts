@@ -550,6 +550,21 @@ Deno.test("create's rules: a URI this creator's metadata wrote for this name and
   assertEquals([noMin.status, noMin.code], [400, "bad_amount"]);
 });
 
+Deno.test("the phone's Create refuses under the ticker the reserved tickers create refuses, with the server's list and fold", async () => {
+  // The metadata a launch writes before its plan refuses them (look_alike_symbol), and the preview doesn't look: the form
+  // says it first, from its own copy (StellarCreateLaunchView.reservedTickers and .tickerFold), never after Review.
+  const swift = await Deno.readTextFile(new URL("../../../app/ios/DyorHQ/Lite/Launch/StellarCreateLaunchView.swift", import.meta.url));
+  const list = /static let reservedTickers = \[([^\]]*)\]/.exec(swift);
+  assert(list, "StellarCreateLaunchView.reservedTickers");
+  assertEquals([...list[1].matchAll(/"([A-Z0-9]+)"/g)].map((m) => m[1]), TESTNET.reservedSymbols);
+  const fold = /static let tickerFold: \[Character: Character\] = \[([^\]]*)\]/.exec(swift);
+  assert(fold, "StellarCreateLaunchView.tickerFold");
+  const { foldSymbol } = await import("../../supabase/functions/_shared/symbols.ts");
+  const pairs = [...fold[1].matchAll(/"([A-Z0-9])": "([A-Z])"/g)].map((m) => [m[1], m[2]]);
+  // Every character a ticker may hold (A–Z, 0–9) folds on the phone as it does here.
+  for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") assertEquals(pairs.find(([from]) => from === c)?.[1] ?? c, foldSymbol(c), c);
+});
+
 // ------------------------------------------------------------------------------------------------ metadata
 
 Deno.test("a v1 ticker is 2-10 ASCII letters or digits, refused first (422 bad_symbol): Soroswap reads the symbol as UTF-8", async () => {
