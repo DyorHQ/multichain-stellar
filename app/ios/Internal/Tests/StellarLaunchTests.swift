@@ -285,6 +285,19 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertEqual(Create.reservedTickerMessage("AQUA").key, "This ticker looks like %@, a widely traded token this coin isn't. Choose another ticker.")
     }
 
+    /// A developer buy that fills the curve says what comes back, as the launch page says it of a buy: the launch takes only
+    /// what reaches the threshold. On testnet a 4,500 XLM developer buy (creator tax 1%) took 4,412.8115511 XLM and brought
+    /// 6,837,722,339,663,241 base units of WPSMT; Max offers all the XLM the launch leaves, often more than the curve holds.
+    func testADeveloperBuyThatFillsTheCurveSaysWhatIsRefunded() throws {
+        let terms = try decode(StellarLaunchTermsV2.self, Self.terms())
+        let full = try XCTUnwrap(LaunchV2Store.firstBuy(45_000_000_000, terms: terms, creatorFeeBps: 100))
+        XCTAssertEqual(full.used, 44_128_115_511)
+        XCTAssertEqual(full.tokensOut, 6_837_722_339_663_241)
+        XCTAssertEqual(StellarCreateLaunchView.curveRefund(initialBuy: 45_000_000_000, firstBuy: full), 871_884_489)
+        let part = try XCTUnwrap(LaunchV2Store.firstBuy(250_000_000, terms: terms, creatorFeeBps: 100))
+        XCTAssertNil(StellarCreateLaunchView.curveRefund(initialBuy: 250_000_000, firstBuy: part), "the curve takes all of it")
+    }
+
     /// The launch preview of an XLM launch on Soroswap (venue 0) for an account that can spend `spendable` on its first buy.
     private func preview(spendable: String, shortfall: String?, quoteBalance: String = "0") throws -> StellarLaunchPreviewV2 {
         try decode(StellarLaunchPreviewV2.self, """

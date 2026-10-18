@@ -398,6 +398,9 @@ struct StellarCreateLaunchView: View {
             }
             if let firstBuy {
                 DetailRow("You receive", verbatim: "\(StellarFormat.units(firstBuy.tokensOut, compact: true)) \(ticker ?? symbol)")
+                if let refund = Self.curveRefund(initialBuy: initialBuy, firstBuy: firstBuy) {
+                    DetailRow("Refunded (curve full)", verbatim: StellarFormat.amount(refund, code: quoteCode))
+                }
             }
         } header: {
             Text("Developer Buy (Optional)")
@@ -543,6 +546,9 @@ struct StellarCreateLaunchView: View {
                 if let firstBuy {
                     DetailRow("Developer buy", verbatim: StellarFormat.amount(initialBuy, code: quoteCode))
                     DetailRow("You receive", verbatim: "\(StellarFormat.units(firstBuy.tokensOut, compact: true)) \(ticker)")
+                    if let refund = Self.curveRefund(initialBuy: initialBuy, firstBuy: firstBuy) {
+                        DetailRow("Refunded (curve full)", verbatim: StellarFormat.amount(refund, code: quoteCode))
+                    }
                 }
                 DetailRow("Curve fee", verbatim: NumberStyle.basisPoints(terms.feeBps))
                 DetailRow("Supply", verbatim: StellarFormat.units(terms.supply, compact: true))
@@ -556,6 +562,13 @@ struct StellarCreateLaunchView: View {
                 durationRow(Text("Pool fees collected every", tableName: "StellarLaunch", comment: "In the review of a Stellar launch: how often its pool's fees are collected after graduation"), terms.durations.harvestInterval)
             }
         }
+    }
+
+    /// What a developer buy of `initialBuy` gets back because it fills the curve (the launch takes only what reaches the
+    /// graduation threshold, `firstBuy.used`, and refunds the rest in the same transaction), as the launch page says it of
+    /// a buy; nil when the curve takes all of it. Max offers all the XLM the launch leaves, often more than the curve holds.
+    static func curveRefund(initialBuy: Int64, firstBuy: LaunchV2FirstBuy) -> Int64? {
+        initialBuy > firstBuy.used ? initialBuy - firstBuy.used : nil
     }
 
     /// The new coin's contract, from what its launch returned; nil when it returned none.
