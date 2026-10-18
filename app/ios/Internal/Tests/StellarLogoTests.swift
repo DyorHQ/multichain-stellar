@@ -1,7 +1,8 @@
 // A DyorHQ coin's picture on Stellar (docs/DESIGN-stellar-parity.md §3.5, §3.8): what a logo and a coin's artwork show
 // for a launch's image on the hosted media base, for media a local stack served (QALNCH's), and for the assets whose
-// logos ship in the app; that a hosted image decodes through the app's image pipeline, Storage's render first; and that
-// a coin with no picture wears the same monogram, in the same colour, as a round logo and as artwork.
+// logos ship in the app; that every route a launch's row comes from gives the row its image, and that a Moment's coin
+// wears its Moment's picture; that a hosted image decodes through the app's image pipeline, Storage's render first; and
+// that a coin with no picture wears the same monogram, in the same colour, as a round logo and as artwork.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -58,6 +59,56 @@ final class StellarLogoTests: XCTestCase {
                        .remote([RemoteImageSource(url: URL(string: image)!)]))
     }
 
+    // MARK: - What the routes give the rows
+
+    /// Each route's answer for a launch with an image, as the API's fixtures hold it (backend/tests/fixtures/api: the
+    /// routes' own code produces them in the backend's fixture tests), read as the phone reads it: Top Tokens
+    /// (/v1/markets), My Holdings and the Portfolio (/v1/holdings, both views), the Launch board (/v1/launches), My
+    /// Launchpad (/v1/launchpad/me), the launch's page (/v1/launches/:token) and the search (/v1/assets). Each gives its
+    /// row ECAT's upload, and the logo drawn from it is the picture under the fixtures' media base (https), never letters.
+    func testEveryRouteGivesALaunchsRowsItsImageAndTheLogoShowsIt() throws {
+        let base = URL(string: "https://example.supabase.co/storage/v1/object/public/lite-media/")!
+        let ecat = "\(base.absoluteString)uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png"
+        let markets = try fixture("markets", as: StellarMarkets.self).rows
+        let images: [String: String?] = [
+            "markets": markets.first { $0.code == "ECAT" }?.image,
+            "holdings": try fixture("holdings", as: StellarHoldings.self).launch.first { $0.symbol == "ECAT" }?.image,
+            "holdings.public": try fixture("holdings.public", as: StellarHoldings.self).launch.first { $0.symbol == "ECAT" }?.image,
+            "launches": try fixture("launches", as: StellarLaunchBoard.self).launches.first { $0.symbol == "ECAT" }?.image,
+            "launchpad-me": try fixture("launchpad-me", as: StellarMyLaunchpad.self).held.first { $0.launch.symbol == "ECAT" }?.launch.image,
+            "launch.public": try fixture("launch.public", as: StellarLaunchDetail.self).launch.image,
+            "assets": try fixture("assets", as: AssetSearch.self).results.first { $0.kind == "launch" }?.image,
+        ]
+        for (route, image) in images {
+            XCTAssertEqual(image, ecat, route)
+            XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: image, pointSize: 34, mediaBase: base, renderBase: nil),
+                           .remote([RemoteImageSource(url: URL(string: ecat)!)]), route)
+        }
+        // Swap's pickers name a side from Top Tokens' row, so a coin's side wears its image too.
+        let swap = StellarSwapModel(defaults: try temporaryDefaults(), pinned: .testnet)
+        swap.markets = markets
+        XCTAssertEqual(swap.token("CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V").image, ecat)
+        // The registry's assets carry none: their logos ship in the app.
+        XCTAssertEqual(markets.filter { $0.kind == "registry" }.map(\.image), [nil, nil])
+    }
+
+    /// A Moment's coin wears its Moment's picture, as the Moments feed (/v1/moments/v2, its fixture) gives it: the photo,
+    /// or a video's cover frame, never the video itself, which a logo can't draw.
+    func testAMomentsCoinWearsItsMomentsPicture() throws {
+        let base = URL(string: "https://example.supabase.co/storage/v1/object/public/lite-media/")!
+        let feed = try fixture("moments-v2", as: StellarMomentFeedV2.self).moments
+        let graduated = try XCTUnwrap(feed.first { $0.coin != nil })
+        let photo = try XCTUnwrap(graduated.image)
+        XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: photo, pointSize: 34, mediaBase: base, renderBase: nil),
+                       .remote([RemoteImageSource(url: URL(string: photo)!)]))
+        let video = try XCTUnwrap(feed.first(where: \.isVideo))
+        let poster = try XCTUnwrap(video.image)
+        XCTAssertTrue(poster.hasSuffix(".jpg"), poster)
+        XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: poster, pointSize: 34, mediaBase: base, renderBase: nil),
+                       .remote([RemoteImageSource(url: URL(string: poster)!)]))
+        XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: video.mediaUrl, pointSize: 34, mediaBase: base, renderBase: nil), .letters)
+    }
+
     // MARK: - It renders
 
     func testAHostedLaunchImageDecodesThroughTheAppsImagePipelineRenderFirst() async throws {
@@ -104,6 +155,25 @@ final class StellarLogoTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// /v1/assets as the phone reads it.
+    private struct AssetSearch: Decodable {
+        let results: [StellarAssetResult]
+    }
+
+    /// The API's fixture `name` (backend/tests/fixtures/api, read from this checkout) as `type`.
+    private func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
+        var folder = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { folder.deleteLastPathComponent() } // StellarLogoTests.swift → Tests → Internal → ios → app → repository
+        let url = folder.appendingPathComponent("backend/tests/fixtures/api/\(name).json")
+        return try JSONDecoder().decode(T.self, from: try Data(contentsOf: url))
+    }
+
+    private func temporaryDefaults() throws -> UserDefaults {
+        let suite = "stellar-logo-tests-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return try XCTUnwrap(UserDefaults(suiteName: suite))
+    }
 
     private static let oneScale: UIGraphicsImageRendererFormat = {
         let format = UIGraphicsImageRendererFormat()
