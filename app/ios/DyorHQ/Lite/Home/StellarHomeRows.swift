@@ -75,14 +75,13 @@ struct StellarHomeAction: View {
 
 /// A ranked market row for Top Tokens: rank, logo, code with its badge, name, the price and its 24h change ("New" for a
 /// coin under a day old, which has none yet). The change stays on one line, written compactly (`StellarChangeBadge`),
-/// and the badge keeps at least its first word and a letter ("DyorHQ L…"): the name column takes the squeeze.
+/// and the code is always whole, its badge taking only the room left beside it (`StellarCodeLine`): the name column
+/// takes the squeeze, and the row never grows wider than the card at any text size.
 struct StellarTokenListRow: View {
     let rank: Int
     let row: StellarMarketRow
     /// The rank column's width (`StellarHomeView.rankWidth`).
     let rankWidth: CGFloat
-    /// The narrowest the badge gets beside a long ticker and price: "DyorHQ L…" at the default text size.
-    @ScaledMetric(relativeTo: .caption2) private var badgeMinWidth: CGFloat = 66
 
     private static let spacing: CGFloat = 12
     private static let logoSize: CGFloat = 34
@@ -95,12 +94,7 @@ struct StellarTokenListRow: View {
             Text(verbatim: "\(rank)").font(.footnote.monospacedDigit()).foregroundStyle(.tertiary).frame(width: rankWidth, alignment: .center)
             stellarLogo(code: row.code, classic: row.classic, image: row.image, size: Self.logoSize)
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(verbatim: row.code).font(.subheadline.weight(.semibold)).lineLimit(1).layoutPriority(1)
-                    if let badge = StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code) {
-                        StellarTokenBadge(badge).frame(minWidth: badgeMinWidth, alignment: .leading)
-                    }
-                }
+                StellarCodeLine(code: row.code, badge: StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code))
                 Text(verbatim: row.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -119,6 +113,45 @@ struct StellarTokenListRow: View {
         .padding(.vertical, 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A code and its badge on one line, as Monad's rows give a badge only the room its symbol leaves: the code always whole,
+/// and beside it the badge in full, else cut to its first word and a letter ("DyorHQ L…"), else left out, never a hard
+/// width that squeezes the code to a letter or pushes the row past its card. A warning (Unverified, a look-alike) is
+/// never left out: the code gives way to it instead.
+struct StellarCodeLine: View {
+    let code: String
+    let badge: StellarTokenBadge.Kind?
+    /// The badge cut to its first word and a letter: "DyorHQ L…" at the default text size.
+    @ScaledMetric(relativeTo: .caption2) private var compactBadgeWidth: CGFloat = 66
+
+    var body: some View {
+        if let badge {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { codeText; StellarTokenBadge(badge) }
+                HStack(spacing: 6) { codeText; StellarTokenBadge(badge).frame(width: compactBadgeWidth, alignment: .leading) }
+                if Self.isWarning(badge) {
+                    HStack(spacing: 6) { codeText; StellarTokenBadge(badge).layoutPriority(1) }
+                } else {
+                    codeText
+                }
+            }
+        } else {
+            codeText
+        }
+    }
+
+    private var codeText: some View {
+        Text(verbatim: code).font(.subheadline.weight(.semibold)).lineLimit(1)
+    }
+
+    /// A badge that warns about the asset, which a row always shows.
+    static func isWarning(_ badge: StellarTokenBadge.Kind) -> Bool {
+        switch badge {
+        case .unverified, .imitation: true
+        case .launch, .moment, .testAsset, .new: false
+        }
     }
 }
 
