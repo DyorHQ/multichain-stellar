@@ -1200,6 +1200,10 @@ export interface MomentRowV2 {
   completedAt: IsoTime | null;
   graduatedAt: IsoTime | null;
   expiredAt: IsoTime | null;
+  /** Added: a graduated Moment's coin's FDV in USD, its whole supply at its pool's latest price the indexer read (the
+   *  board card's FDV, as Monad's); absent before graduation and until the indexer has read the pool, null without
+   *  USDC's reference price. */
+  fdvUsd?: Usd;
 }
 
 export interface MomentFeedV2 {

@@ -5,7 +5,9 @@
 //   pool in USDC and USD once the Moment graduated and with no market before, and its Moment; it equals the API
 //   contract's fixture market.moment.json; any other unknown id is still 404;
 // - the pool is read live (either token order), kept 30 s, and a pool that can't be read leaves the coin unpriced;
-// - its history: the pool's opening price at graduation when the range reaches it, and its price now;
+// - its history: the prices the indexer recorded from its pool (each one, or per bucket past COIN_POINTS_MAX, with the
+//   price a later range carries in), else the pool's opening price at graduation when the range reaches it; then its
+//   price now; complete once the pool was read from its graduation;
 // - search finds listed Moments' coins by ticker, name or address, on the main stack only;
 // - an account's balances list its Moment coins: the indexed ones in the public view, and in the owner's view the coins
 //   of graduated Moments it collected or published too, read live (the indexed balance when that read fails), so a
@@ -145,6 +147,15 @@ const SUPPLY = 714285716857142n;
 /** Indexed coin balances: mine of the graduated Moment's coin. */
 const COIN_BALANCES: Row[] = [{ coin: COIN, address: ME, balance: "308571430114285" }];
 
+/** The prices the indexer recorded from the graduated Moment's pool (lite.moment_pool_prices): the graduation's deposit,
+ *  a sell three minutes later and a buy a minute after that. */
+let POOL_PRICES: Row[] = [];
+const RECORDED: Row[] = [
+  { event_id: "0001-1", nft: NFT, price: "0.000000259259259259", ts: at("2026-10-17T17:00:00.000Z") },
+  { event_id: "0002-1", nft: NFT, price: "0.000000240000000000", ts: at("2026-10-17T17:03:07.000Z") },
+  { event_id: "0003-1", nft: NFT, price: "0.000000291666666666", ts: at("2026-10-17T17:04:22.000Z") },
+];
+
 let asked: string[] = [];
 
 function seed(rows: Row[] = [GRADUATED, COLLECTING]): void {
@@ -160,6 +171,17 @@ function seed(rows: Row[] = [GRADUATED, COLLECTING]): void {
       return [{ ref: "USDC", usd: "0.9998", source: "kraken", market: "Kraken USDC/USD", change_24h: "0.0001", volume_24h_usd: "912003.5", quoted_at: new Date(NOW - 60_000) }];
     }
     if (q.startsWith("select m.* from lite.moments m where m.coin = ? and")) return ofStack(q, params).filter((r) => r.coin === params[0]).slice(0, 1);
+    // The pool's recorded prices, USDC at 0.9998 throughout (lite.ref_usd_at).
+    const prices = (nft: unknown) => POOL_PRICES.filter((p) => p.nft === nft).sort((a, b) => (a.ts as Date).getTime() - (b.ts as Date).getTime());
+    if (q.startsWith("select p.ts, p.price, lite.ref_usd_at(?, p.ts) as quote_usd from lite.moment_pool_prices p")) {
+      const [, nft, from, to, limit] = params as [string, string, Date, Date, number];
+      return prices(nft).filter((p) => (p.ts as Date) >= from && (p.ts as Date) <= to).slice(0, limit).map((p) => ({ ts: p.ts, price: p.price, quote_usd: "0.9998" }));
+    }
+    if (q.startsWith("select ?::timestamptz as ts, p.price, lite.ref_usd_at(?, ?::timestamptz) as quote_usd from lite.moment_pool_prices p")) {
+      const [start, , , nft] = params as [Date, string, Date, string];
+      return prices(nft).filter((p) => (p.ts as Date) < start).slice(-1).map((p) => ({ ts: start, price: p.price, quote_usd: "0.9998" }));
+    }
+    if (q === "select min(ts) as first from lite.moment_pool_prices where nft = ?") return [{ first: prices(params[0])[0]?.ts ?? null }];
     if (q.startsWith("select 1 from lite.launches where token = ?")) return [];
     if (q.startsWith("select token, symbol, name from lite.launches where token = ?")) return [];
     if (q.startsWith("select symbol, name from lite.moments where coin = ? and generation = 2 and contract = ?")) {
@@ -299,7 +321,8 @@ Deno.test("GET /v1/markets/:id: a coin still to graduate answers with no market;
   assert(nft instanceof ApiError && nft.status === 404);
 });
 
-Deno.test("GET /v1/markets/:id/history for a Moment's coin: the opening price in range, then now; never complete", async () => {
+Deno.test("GET /v1/markets/:id/history for a Moment's coin with no recorded prices: the opening price in range, then now; not complete", async () => {
+  POOL_PRICES = [];
   const pool = { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY };
   const opening = Number((Number(f.ratioText(100000000n, 385714283142858n)) * 0.9998).toPrecision(6));
   const now = Number((0.000000291666666666 * 0.9998).toPrecision(6));
@@ -381,4 +404,65 @@ Deno.test("a Moment's coin whose ticker reads as a listed asset's is not verifie
   const resolved = await resolveAsset(IMPOSTOR.coin);
   assertEquals([resolved.code, resolved.kind, resolved.verified], ["USDC", "moment", false]);
   assertEquals((await resolveAsset(COIN)).verified, true);
+});
+
+// ------------------------------------------------------------------------------------------------ the pool's recorded prices
+
+Deno.test("GET /v1/markets/:id/history charts every price the indexer recorded from the pool, then the price now; complete from graduation", async () => {
+  seed();
+  POOL_PRICES = RECORDED;
+  await f.coinPool(POOL, COIN, NOW, chain().read);
+  const usd = (price: string) => Number((Number(price) * 0.9998).toPrecision(6));
+  // The reviewer's case: a sell and a buy minutes after graduation, each a point of its own.
+  const day = await m.marketHistory(COIN, "day", net, NOW);
+  assertEquals(day.points, [
+    { t: "2026-10-17T17:00:00.000Z", usd: usd("0.000000259259259259") },
+    { t: "2026-10-17T17:03:07.000Z", usd: usd("0.000000240000000000") },
+    { t: "2026-10-17T17:04:22.000Z", usd: usd("0.000000291666666666") },
+    { t: new Date(NOW).toISOString(), usd: usd("0.000000291666666666") },
+  ]);
+  assertEquals([day.source, day.complete, day.intervalS], ["pool", true, 900]);
+  // A range that starts after the graduation starts with the price it carries in (USDC's quote still under a day old).
+  const later = NOW + 23 * 3_600_000;
+  POOL_PRICES = [...RECORDED, { event_id: "0004-1", nft: NFT, price: "0.000000300000000000", ts: new Date(later - 3_600_000) }];
+  await f.coinPool(POOL, COIN, later, chain().read);
+  const next = await m.marketHistory(COIN, "day", net, later);
+  assertEquals(next.points.map((p) => p.t), [new Date(later - 86_400_000).toISOString(), new Date(later - 3_600_000).toISOString(), new Date(later).toISOString()]);
+  assertEquals(next.points[0].usd, usd("0.000000291666666666"), "the price the day starts at");
+  // Read from a later ledger than the graduation's (a gap): not complete.
+  POOL_PRICES = RECORDED.slice(1);
+  assertEquals((await m.marketHistory(COIN, "day", net, NOW)).complete, false);
+  POOL_PRICES = [];
+});
+
+Deno.test("the pool's recorded prices: one a bucket past COIN_POINTS_MAX; none, and the Moment's own row, when they can't be read", async () => {
+  const buckets: unknown[][] = [];
+  replaceSql(fakeSql((q, params) => {
+    if (q.startsWith("select p.ts, p.price, lite.ref_usd_at")) return Array.from({ length: f.COIN_POINTS_MAX + 1 }, (_, i) => ({ ts: new Date(NOW - i), price: "0.0000003", quote_usd: "1" }));
+    if (q.startsWith("select min(ts) as first from lite.moment_pool_prices")) return [{ first: GRADUATED.graduated_at }];
+    if (q.startsWith("select b.bucket, (select p.price from lite.moment_pool_prices p")) {
+      buckets.push(params);
+      return [{ bucket: new Date(NOW - 900_000), price: "0.0000003", quote_usd: "1" }, { bucket: new Date(NOW), price: null, quote_usd: "1" }];
+    }
+    throw new Error(`unexpected query: ${q}`);
+  }));
+  const many = await f.indexedCoinPoints(GRADUATED, "day", 900, NOW, net);
+  assertEquals(many, { points: [{ t: new Date(NOW - 900_000).toISOString(), usd: 3e-7 }], complete: true });
+  assertEquals(buckets.length, 1);
+  assert(buckets[0].includes("900 seconds"));
+  // Before the migration: the table isn't there.
+  replaceSql(fakeSql(() => {
+    throw new Error('relation "lite.moment_pool_prices" does not exist');
+  }));
+  assertEquals(await f.indexedCoinPoints(GRADUATED, "day", 900, NOW, net), null);
+  // Before graduation there is nothing to read.
+  assertEquals(await f.indexedCoinPoints(COLLECTING, "day", 900, NOW, net), { points: [], complete: false });
+});
+
+Deno.test("a graduated Moment's row gives its coin's FDV at the pool's latest recorded price; none before the indexer read it", () => {
+  // 0.0000003 USDC a coin × 100M coins × 0.9998.
+  assertEquals(f.momentRowV2Of({ ...GRADUATED, pool_price: "0.0000003" }, PRICES, NOW, net).fdvUsd, 29.99);
+  assertEquals(f.momentRowV2Of({ ...GRADUATED, pool_price: "0.0000003" }, { USDC: { usd: null, stale: true } } as any, NOW, net).fdvUsd, null);
+  assert(!("fdvUsd" in f.momentRowV2Of(GRADUATED, PRICES, NOW, net)), "the pool not read yet");
+  assert(!("fdvUsd" in f.momentRowV2Of({ ...COLLECTING, pool_price: "0.0000003" }, PRICES, NOW, net)), "before graduation");
 });

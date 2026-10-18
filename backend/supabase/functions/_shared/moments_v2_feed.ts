@@ -21,7 +21,7 @@ import { num, sql } from "./db.ts";
 import { env } from "./env.ts";
 import { bad, notFound } from "./http.ts";
 import { type MomentViewer, takenText } from "./moments.ts";
-import { durationsOf, type MomentsV2Durations, momentsV2Id, type MomentV2State, pinnedDurations } from "./moments_v2.ts";
+import { durationsOf, type MomentsV2Durations, momentsV2Id, type MomentV2State, pinnedDurations, SUPPLY } from "./moments_v2.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
 import { besides } from "./moment_coins.ts";
@@ -87,12 +87,17 @@ function mediaTypeOf(r: Row): "image" | "video" | null {
   return r.media_type === "image" || r.media_type === "video" ? r.media_type : null;
 }
 
-/** A lite.moments row of generation 2 as the API's MomentRowV2. */
+/** A lite.moments row of generation 2 as the API's MomentRowV2; a graduated Moment whose pool the indexer has read
+ *  also gives its coin's FDV (`fdvUsd`: the whole supply at the pool's latest price, in USD). */
 export function momentRowV2Of(r: Row, prices: Prices, now: number, net: NetworkConfig = env.network): MomentRowV2 {
   const quote = assetById(net, String(r.quote));
   const state = stateOf(r.state);
   const graduated = state === "graduated";
   const price = num(r.price);
+  const usdcUsd = usdOf(quote, prices);
+  const fdv = graduated && known(r.pool_price)
+    ? { fdvUsd: usdcUsd === null ? null : usdAmount(Number(num(r.pool_price)) * (Number(SUPPLY) / 1e7) * usdcUsd) }
+    : {};
   return {
     generation: 2,
     nft: String(r.nft),
@@ -132,6 +137,7 @@ export function momentRowV2Of(r: Row, prices: Prices, now: number, net: NetworkC
     completedAt: isoOrNull(r.completed_at),
     graduatedAt: isoOrNull(r.graduated_at),
     expiredAt: isoOrNull(r.expired_at),
+    ...fdv,
   };
 }
 
@@ -471,28 +477,84 @@ export async function momentCoinMarket(coin: string, net: NetworkConfig = env.ne
 /** How far back each range reaches (§6.6); `all` from graduation. */
 const RANGE_MS: Record<Period, number | null> = { day: DAY, week: 7 * DAY, month: 30 * DAY, all: null };
 
-/** The price points a Moment's coin has (USD, oldest first): its pool's opening price at graduation, when that falls in
- *  the range (the USDC and coins the graduation seeded it with), and its price now. The pool's trades in between aren't
- *  indexed, so the history is never complete. */
-export function momentCoinPoints(r: Row, pool: CoinPool | null, usdcUsd: number | null, range: Period, now: number): PriceHistory["points"] {
-  if (stateOf(r.state) !== "graduated" || usdcUsd === null) return [];
-  const points: PriceHistory["points"] = [];
+/** A range's prices the indexer recorded, at most this many one by one; past that, one a bucket. */
+export const COIN_POINTS_MAX = 300;
+
+/** The coin's prices the indexer recorded from its pool over `range` (lite.moment_pool_prices, migration
+ *  20261018000014), in USD, oldest first: every recorded price from the later of the range's start and the graduation,
+ *  each at its time, when there are at most COIN_POINTS_MAX of them, else per bucket of `intervalS` the last price by the
+ *  bucket's end, carried forward, as launchHistory gives a launch's; each times USDC's reference price then (a price
+ *  either is unknown for is left out). A range that starts after the graduation starts with the price it carries in.
+ *  `complete` once the pool was read from its graduation. Null when the prices can't be read (before the migration). */
+export async function indexedCoinPoints(r: Row, range: Period, intervalS: number, now: number, net: NetworkConfig = env.network): Promise<{ points: PriceHistory["points"]; complete: boolean } | null> {
+  const ref = assetById(net, String(r.quote))?.priceRef;
+  if (!ref || !known(r.graduated_at)) return { points: [], complete: false };
+  const nft = String(r.nft);
+  const graduated = new Date(r.graduated_at);
+  const reach = RANGE_MS[range];
+  const start = reach === null || now - reach < graduated.getTime() ? graduated : new Date(now - reach);
+  const until = new Date(now);
+  const usd = (rows: readonly Row[], at: string) =>
+    rows.flatMap((p) => (known(p.price) && known(p.quote_usd) ? [{ t: iso(p[at]), usd: usdPrice(Number(num(p.price)) * Number(num(p.quote_usd))) }] : []));
+  try {
+    const [recorded, carried, first] = await Promise.all([
+      sql()`
+        select p.ts, p.price, lite.ref_usd_at(${ref}, p.ts) as quote_usd from lite.moment_pool_prices p
+         where p.nft = ${nft} and p.ts >= ${start} and p.ts <= ${until}
+         order by p.ts, p.event_id limit ${COIN_POINTS_MAX + 1}`,
+      start > graduated
+        ? sql()`
+            select ${start}::timestamptz as ts, p.price, lite.ref_usd_at(${ref}, ${start}::timestamptz) as quote_usd from lite.moment_pool_prices p
+             where p.nft = ${nft} and p.ts < ${start} order by p.ts desc, p.event_id desc limit 1`
+        : Promise.resolve([]),
+      sql()`select min(ts) as first from lite.moment_pool_prices where nft = ${nft}`,
+    ]);
+    const complete = known(first[0]?.first) && new Date(first[0].first).getTime() <= graduated.getTime();
+    if (recorded.length <= COIN_POINTS_MAX) return { points: [...usd(carried, "ts"), ...usd(recorded, "ts")], complete };
+    const width = `${intervalS} seconds`;
+    const buckets = await sql()`
+      select b.bucket,
+             (select p.price from lite.moment_pool_prices p
+               where p.nft = ${nft} and p.ts <= least(b.bucket + ${width}::interval, ${until}::timestamptz)
+               order by p.ts desc, p.event_id desc limit 1) as price,
+             lite.ref_usd_at(${ref}, b.bucket) as quote_usd
+        from generate_series(date_bin(${width}::interval, ${start}::timestamptz, timestamptz 'epoch'), ${until}::timestamptz, ${width}::interval) as b(bucket)
+       order by b.bucket`;
+    return { points: usd(buckets, "bucket"), complete };
+  } catch (err) {
+    console.warn("moment coin: the pool's recorded prices couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    return null;
+  }
+}
+
+/** The price points a Moment's coin has (USD, oldest first): those the indexer recorded from its pool (`indexed`), else
+ *  its pool's opening price at graduation, when that falls in the range (the USDC and coins the graduation seeded it
+ *  with); then its price now, read live, after the last of them. */
+export function momentCoinPoints(r: Row, pool: CoinPool | null, usdcUsd: number | null, range: Period, now: number, indexed: PriceHistory["points"] = []): PriceHistory["points"] {
+  if (stateOf(r.state) !== "graduated") return [];
+  const points: PriceHistory["points"] = [...indexed];
   const reach = RANGE_MS[range];
   const at = known(r.graduated_at) ? new Date(r.graduated_at).getTime() : null;
   const seeded = big(r.usdc_used) > 0n && big(r.pool_coins) > 0n;
-  if (at !== null && seeded && (reach === null || at >= now - reach) && at < now) {
+  if (!points.length && usdcUsd !== null && at !== null && seeded && (reach === null || at >= now - reach) && at < now) {
     points.push({ t: new Date(at).toISOString(), usd: usdPrice(Number(ratioText(big(r.usdc_used), big(r.pool_coins))) * usdcUsd) });
   }
-  if (pool) points.push({ t: new Date(now).toISOString(), usd: usdPrice(Number(pool.usdcPerCoin) * usdcUsd) });
+  const last = points.length ? new Date(points[points.length - 1].t).getTime() : null;
+  if (pool && usdcUsd !== null && (last === null || last < now)) points.push({ t: new Date(now).toISOString(), usd: usdPrice(Number(pool.usdcPerCoin) * usdcUsd) });
   return points;
 }
 
-/** GET /v1/markets/:id/history for a v2 Moment's coin (momentCoinPoints); null for any other id. */
+/** GET /v1/markets/:id/history for a v2 Moment's coin (momentCoinPoints over indexedCoinPoints); null for any other id.
+ *  Complete once its pool was read from its graduation. */
 export async function momentCoinHistory(coin: string, range: Period, intervalS: number, net: NetworkConfig = env.network, now: number = Date.now()): Promise<PriceHistory | null> {
   const r = await momentOfCoin(coin, net);
   if (!r) return null;
   const graduated = stateOf(r.state) === "graduated" && known(r.pool);
-  const [pool, prices] = await Promise.all([graduated ? coinPool(String(r.pool), coin, now) : Promise.resolve(null), referencePrices(now, net)]);
+  const [pool, prices, indexed] = await Promise.all([
+    graduated ? coinPool(String(r.pool), coin, now) : Promise.resolve(null),
+    referencePrices(now, net),
+    graduated ? indexedCoinPoints(r, range, intervalS, now, net) : Promise.resolve(null),
+  ]);
   const usdcUsd = usdOf(assetById(net, String(r.quote)), prices);
-  return { id: coin, range, intervalS, source: "pool", complete: false, points: momentCoinPoints(r, pool, usdcUsd, range, now) };
+  return { id: coin, range, intervalS, source: "pool", complete: indexed?.complete ?? false, points: momentCoinPoints(r, pool, usdcUsd, range, now, indexed?.points ?? []) };
 }

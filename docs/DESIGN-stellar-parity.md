@@ -1221,6 +1221,13 @@ Balances come from the viewer `/v1/account` (§6.0).
 - **Registry assets** use `lite.ref_candles`: day uses 900 s buckets, week and month 3600 s, all 86400 s.
 - **Launch tokens** use `lite.token_candles` close × `lite.ref_usd_at(quoteRef, bucket)`, forward-filled per bucket
   from max(since, createdAt). Their `source` is `"curve+pool"`.
+- **A v2 Moment's coin** (WP-51; its page is `GET /v1/markets/<coin>`: `kind: "moment"`, `badges: ["moment"]`, its
+  Moment beside the row, `priceSource` its Soroswap pool's price read live once the Moment graduated, `{kind: "none"}`
+  before; a ticker that reads as a reserved one is `verified: false` with `lookAlike`, as a launch's) uses the prices the
+  indexer records from its pool (`lite.moment_pool_prices`: each sync, deposit and withdraw), each one when the range
+  holds at most 300 of them, else the last per bucket, × `lite.ref_usd_at("USDC", t)`, then the live price now.
+  Its `source` is `"pool"`; `complete` once the pool was read from its graduation. The Moments board's graduated rows
+  carry the coin's `fdvUsd` (its 100M coins at the pool's latest recorded price).
 
 **`GET /v1/assets?q=`** (viewer: `held` from the token's address, or in the public view from `?address=`; without
 either, `held` is `false`) →
@@ -1589,6 +1596,7 @@ functions and grants `lite_api`. Storage changes are guarded with `to_regclass('
 | `20261014000011_lite_bridge.sql` | WP-17 | `bridge_transfers.relay_day` and an index for the relay cap. |
 | `20261014000012_lite_auth_refresh.sql` | WP-02b | `lite.auth_refresh` (`id uuid`, `family uuid`, `address`, `token_hash text unique` (sha256 hex), `created_at`, `expires_at`, `used_at`, `revoked_at`, `replaced_by`), indexes on `family` and `address`, the RLS loop, `lite_api` grants. No raw token is ever stored. |
 | `20261014000013_lite_wallet_history.sql` | WP-63 (M4) | `lite.external_trades` (renumbered from 12 so the M0 migration sorts first). |
+| `20261018000014_lite_moment_pools.sql` | WP-51 | `watch_v2_contracts` role `pool`; `moment_pool_prices` (one row per pool reserve change: price in USDC a coin, reserves); `moments.pool_price`, `pool_event`. The indexer watches each graduated Moment's pool from its coin's first ledger. |
 
 Hosted order (owner, O-2): 20261011000001, 0004, 0003, 0002 (the cron, last), then 0005 to 0012 in order, before the
 cron is switched on. 0013 comes with M4.
