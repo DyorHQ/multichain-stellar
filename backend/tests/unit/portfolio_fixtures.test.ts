@@ -44,6 +44,9 @@ const WAVE = "CAG7HXJ65BFFSKCG4OE64UCFY7DZXSANMPNYNXO4OOGWCDP6XM7OSGWG";
 const QAHOST = "CAVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCVLQ3";
 const QAHOST_NFT = "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7";
 const QAHOST_CREATOR = "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN";
+/** QAHOST's Moment's photo, its coin's picture. */
+const QAHOST_PICTURE =
+  "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/6f1d2c3a-9b8e-4f70-a1d2-3c4b5a697887.jpg";
 const NOW = Date.parse("2026-10-14T09:41:00.000Z");
 const at = (iso: string) => new Date(iso);
 /** The old stand-in for a token's name (§9), spelled in two parts so the placeholder scan finds it only where it would
@@ -308,9 +311,12 @@ replaceSql(fakeSql((q, ps) => {
       : [];
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT }];
-  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m")) {
+  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator, m.poster_url, m.media_url, m.media_type from lite.moments m")) {
     return ps.some((p) => p === QAHOST || String(p).toLowerCase().includes("qahost"))
-      ? [{ coin: QAHOST, symbol: "QAHOST", name: "DyorHQ Hosted Moment", nft: QAHOST_NFT, creator: QAHOST_CREATOR }]
+      ? [{
+        coin: QAHOST, symbol: "QAHOST", name: "DyorHQ Hosted Moment", nft: QAHOST_NFT, creator: QAHOST_CREATOR, media_type: "image",
+        media_url: QAHOST_PICTURE, poster_url: QAHOST_PICTURE,
+      }]
       : [];
   }
   if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return [{ coin: QAHOST }];

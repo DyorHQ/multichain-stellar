@@ -301,6 +301,7 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(assets.results?.map(\.creator), [nil, "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", nil, nil],
                        "a launch's creator and a Moment coin's")
         XCTAssertEqual(assets.results?.map(\.generation), [nil, 2, nil, nil, nil], "a launch's launchpad")
+        XCTAssertEqual(assets.results?.map { $0.image != nil }, [false, false, true, false, false], "a Moment coin's picture")
 
         let launch = try ApiFixtures.decode("launch.public", as: StellarLaunchDetail.self)
         XCTAssertEqual(launch.view, "public")

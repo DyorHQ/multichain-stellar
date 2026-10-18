@@ -14,8 +14,9 @@
 // - a launch with its phase, its creator and its launchpad (a coin on its curve trades on its Launch page, never in
 //   Swap);
 // - a graduated Moment's coin, by its ticker, its Moment's name or title, its address or its Moment's, with its Moment,
-//   its decimals, its creator and whether the account holds it, a look-alike ticker unverified; never a Moment still
-//   collecting (its coin doesn't exist yet), and only the main stack's; found however many launches match too.
+//   its decimals, its creator, its Moment's picture and whether the account holds it, a look-alike ticker unverified;
+//   never a Moment still collecting (its coin doesn't exist yet), and only the main stack's; found however many launches
+//   match too.
 import { Address, Asset, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -111,15 +112,28 @@ const LAUNCHES: Row[] = [
   { token: C(34), symbol: "OLDCAT", name: "Retired Cat", look_alike: false, generation: null, phase: null, completed: true, graduated: true, creator: LAUNCHER },
 ];
 
+/** Where the Moments' pictures are kept. */
+const MEDIA = "https://example.supabase.co/storage/v1/object/public/lite-media/moments";
+
 /** lite.moments as the search's query would find them: the main stack's graduated, listed Moment with DyorHQ's metadata
- *  first, then one still collecting (no coin yet), one of another stack and one with no metadata. */
+ *  (a photo) first, then one still collecting (no coin yet), one of another stack and one with no metadata; then a
+ *  look-alike whose photo has no poster recorded, and a video's with its poster. */
 const MOMENTS: Row[] = [
-  { contract: STACK, state: "graduated", coin: COIN, symbol: "QAHOST", name: "DyorHQ Hosted Moment", title: "Accra at dusk", nft: NFT, listed: true, creator: ARTIST },
+  {
+    contract: STACK, state: "graduated", coin: COIN, symbol: "QAHOST", name: "DyorHQ Hosted Moment", title: "Accra at dusk", nft: NFT, listed: true,
+    creator: ARTIST, media_type: "image", media_url: `${MEDIA}/dusk.jpg`, poster_url: `${MEDIA}/dusk.jpg`,
+  },
   { contract: STACK, state: "collecting", coin: null, symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
   { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true, creator: ARTIST },
   { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false, creator: ARTIST },
-  { contract: STACK, state: "graduated", coin: FAKE_USDC, symbol: "USDC", name: "Circle Dollar", title: "Not Circle's", nft: C(50), listed: true, creator: ARTIST },
-  { contract: STACK, state: "graduated", coin: SGDD, symbol: "SGDD", name: "Ghana Moment", title: "Accra market", nft: C(52), listed: true, creator: ARTIST },
+  {
+    contract: STACK, state: "graduated", coin: FAKE_USDC, symbol: "USDC", name: "Circle Dollar", title: "Not Circle's", nft: C(50), listed: true,
+    creator: ARTIST, media_type: "image", media_url: `${MEDIA}/usdc.png`, poster_url: null,
+  },
+  {
+    contract: STACK, state: "graduated", coin: SGDD, symbol: "SGDD", name: "Ghana Moment", title: "Accra market", nft: C(52), listed: true,
+    creator: ARTIST, media_type: "video", media_url: `${MEDIA}/market.mp4`, poster_url: `${MEDIA}/market-poster.jpg`,
+  },
 ];
 
 /** What a `%text%` ilike pattern matches, as Postgres reads it (no escapes in these tests). */
@@ -134,13 +148,13 @@ replaceSql(fakeSql((q, ps) => {
     return [...LAUNCHES, ...world.moreLaunches].filter((l) => l.token === token || ilike(l.symbol, symbol) || ilike(l.name, name)).slice(0, 30);
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return ps[0] === ME ? [{ token: CAT }] : [];
-  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m")) {
+  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator, m.poster_url, m.media_url, m.media_type from lite.moments m")) {
     world.momentQuery = [q, ps];
     const [contract, coin, nft, symbol, name, title] = ps;
     return MOMENTS.filter((m) =>
       m.contract === contract && m.listed && m.title !== null && m.state === "graduated" && m.coin !== null &&
       (m.coin === coin || m.nft === nft || ilike(m.symbol, symbol) || ilike(m.name, name) || ilike(m.title, title))
-    );
+    ).map((m) => ({ poster_url: null, media_url: null, media_type: null, ...m }));
   }
   if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return ps[0] === ME ? [{ coin: COIN }] : [];
   if (q === "select token, symbol, name from lite.launches where token = ?") return LAUNCHES.filter((l) => l.token === ps[0]);
@@ -381,8 +395,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 
 type Result = {
-  id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; verified: boolean; held: boolean;
-  phase?: string; nft?: string; decimals?: number; creator?: string; generation?: number; badges?: string[];
+  id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; image?: string | null; verified: boolean;
+  held: boolean; phase?: string; nft?: string; decimals?: number; creator?: string; generation?: number; badges?: string[];
 };
 
 async function search(q: string): Promise<Result[]> {
@@ -574,10 +588,10 @@ Deno.test("CODE:G… or a SAC of a code nobody issued finds nothing, a real issu
 
 // ------------------------------------------------------------------------------------------------ Moment coins
 
-Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, or its address, with its Moment, decimals and creator", async () => {
+Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, or its address, with its Moment, decimals, creator and picture", async () => {
   const coin = {
-    id: COIN, kind: "moment", code: "QAHOST", name: "DyorHQ Hosted Moment", contract: COIN, classic: null, verified: true, held: true, nft: NFT,
-    decimals: 7, creator: ARTIST,
+    id: COIN, kind: "moment", code: "QAHOST", name: "DyorHQ Hosted Moment", contract: COIN, classic: null, image: `${MEDIA}/dusk.jpg`,
+    verified: true, held: true, nft: NFT, decimals: 7, creator: ARTIST,
   };
   for (const q of ["qahost", "Hosted", "dusk", COIN, COIN.toLowerCase(), NFT, NFT.toLowerCase()]) assertEquals(await search(q), [coin], q);
   // The query keeps to the main stack's listed, graduated Moments with DyorHQ's metadata.
@@ -585,6 +599,19 @@ Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, 
   assert(q.includes("m.generation = 2 and m.contract = ? and m.listed and m.title is not null and m.state = 'graduated' and m.coin is not null"), q);
   assert(q.includes("m.coin = ? or m.nft = ?"), "its Moment's address finds it: search() checks no contract call reads the NFT as a token");
   assertEquals(ps[0], STACK);
+});
+
+Deno.test("a Moment's coin wears its Moment's picture: a video's poster, never the video, and a photo itself when no poster is recorded", async () => {
+  const image = async (q: string) => (await search(q)).find((r) => r.kind === "moment")?.image;
+  assertEquals(await image("SGDD"), `${MEDIA}/market-poster.jpg`, "a video's poster");
+  assertEquals(await image("Circle Dollar"), `${MEDIA}/usdc.png`, "the photo");
+  const bare = { ...MOMENTS[0], media_type: "video", media_url: `${MEDIA}/dusk.mp4`, poster_url: null };
+  MOMENTS.push({ ...bare, coin: C(53), nft: C(54), symbol: "NOPIC", name: "No Picture" });
+  try {
+    assertEquals(await image("NOPIC"), null, "a video with no poster: none, never the video");
+  } finally {
+    MOMENTS.pop();
+  }
 });
 
 Deno.test("a Moment's coin whose ticker reads as a listed asset's is a look-alike, as a launch's is: never verified", async () => {

@@ -661,6 +661,9 @@ export interface AssetResult {
   name: string | null;
   contract: ContractAddress;
   classic: string | null;
+  /** Added. A Moment's coin's picture, its Moment's (the photo, or the video's poster), as its Moment's page shows it:
+   *  null when it has none, and absent for every other kind here. */
+  image?: string | null;
   verified: boolean;
   held: boolean;
   /** Added. A launch's phase: until it graduates, it trades on its Launch page, never in Swap. */

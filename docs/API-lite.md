@@ -436,8 +436,9 @@ stellar.toml lists it, and only operations between the first and latest 200 name
 counting among those) isn't answered for the issuer's G…; its `CODE:G…` or its contract finds it. A graduated Moment's
 coin is also found by its Moment's NFT address; one whose ticker reads as a reserved one is `verified: false`, as a
 look-alike launch is. Optional fields: a launch's `phase`, `creator` and `generation` (1 for the retired launchpad, 2 for
-launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a contract's `decimals`; and `badges: ["testAsset"]` on a
-registry asset DyorHQ doesn't list.
+launchpad-v2); a Moment coin's `nft`, `decimals`, `creator` and `image` (its Moment's photo, or its video's poster, as
+the Moment's page shows it; null without one); a contract's `decimals`; and `badges: ["testAsset"]` on a registry asset
+DyorHQ doesn't list.
 
 **`GET /v1/prices`** (public) → `{usd: {id: number}, reference, at}`, kept for older clients. Values come from the
 reference cache (BUSDC as USDC); an unknown price is left out, never 1.
