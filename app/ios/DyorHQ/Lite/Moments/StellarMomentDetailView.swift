@@ -15,8 +15,9 @@ import SwiftUI
 /// A Stellar Moment's page, pushed over the Moments board. A Moment of contracts v2 is its NFT contract, keyed by that
 /// address: its progress to the threshold, the collect ticket while it collects, its graduation (or expiry), the
 /// account's editions and coins as they vest, the creator's proceeds and the pool once it exists. A retired v1 Moment
-/// (`init(contract:id:)`, or `init(id:)` on its own) is shown as it stands: its editions and their way into Freighter,
-/// never a collect.
+/// (`init(contract:id:)`, or `init(id:)` on its own) is shown as it stands: its editions and its collectors, never a
+/// collect. Freighter, the Stellar wallet that can show an edition, is one secondary row in About on either page
+/// (`StellarFreighterRow`), and nowhere else in the app.
 struct StellarMomentDetailView: View {
     private enum Key: Hashable {
         case moment(StellarMomentListingV2)
@@ -69,7 +70,8 @@ struct StellarMomentDetailView: View {
 
 /// One v2 Moment's page (MomentDetailView's sections, for Stellar): every figure read live from its contract through the
 /// API (`MomentsV2Store`), every write a review (`StellarConfirmationSheet`), and Monad's Share button at the top right
-/// (`StellarMomentShareButton`). No OpenSea row: Stellar editions are seen in Freighter (`StellarFreighterSheet`).
+/// (`StellarMomentShareButton`). No OpenSea row: About's one Freighter row shows how to see an edition there
+/// (`StellarFreighterRow`).
 private struct StellarMomentPage: View {
     let listing: StellarMomentListingV2
     @Environment(\.stellarSession) private var session
@@ -93,6 +95,10 @@ private struct StellarMomentPage: View {
     @State private var failures: [Part: String] = [:]
     @State private var action: Action?
     @State private var freighter: StellarFreighterEdition?
+    /// The coin's market once the Moment graduated (its price from its pool), read with the pool section.
+    @State private var coinMarket: StellarMarketRow?
+    /// The coin page opened from the pool section (`StellarMomentCoinView`), by the coin's contract.
+    @State private var coinPage: String?
     /// What the open review's plan binds, once built: the editions a collect mints, and what a graduation attempt does.
     @State private var boundCollect: StellarCollectV2?
     @State private var attempt: StellarGraduationAttemptV2?
@@ -122,7 +128,7 @@ private struct StellarMomentPage: View {
             headerSection
             if let status, let phase {
                 if phase != .graduated, phase != .expired { progressSection(status, phase: phase) }
-                statsSection(status)
+                statsSection(status, phase: phase)
                 if phase == .collecting { collectSection(status) }
                 switch phase {
                 case .graduating, .graduationFailed: graduationSection(status, phase: phase)
@@ -152,6 +158,7 @@ private struct StellarMomentPage: View {
         .task(id: "\(phase?.rawValue ?? "")-\(reloads)") { await follow() }
         .sheet(item: $action) { sheet(for: $0) }
         .sheet(item: $freighter) { StellarFreighterSheet(edition: $0) }
+        .navigationDestination(item: $coinPage) { StellarMomentCoinView(coin: $0) }
     }
 
     /// What the page shows of the time at `time`: its phase, whether graduation is slow, whether it can expire.
@@ -219,24 +226,40 @@ private struct StellarMomentPage: View {
         }
     }
 
-    private func statsSection(_ status: StellarMomentStatusV2) -> some View {
+    /// Monad's strip: once graduated, the coin's price, its FDV and its change since the pool opened ("—" until the coin's
+    /// market is read); before, the collect price, the graduation FDV, the editions and the collects.
+    private func statsSection(_ status: StellarMomentStatusV2, phase: StellarMomentPhaseV2) -> some View {
         Section {
             HStack(spacing: 0) {
-                stat(Text("Per edition"), StellarMomentText.perEdition(status.price))
-                Divider().frame(height: 34)
-                stat(Text("Graduation FDV"), StellarMomentText.fdvAtOpen(status).map(StellarMomentText.fdv) ?? "—")
-                Divider().frame(height: 34)
-                stat(Text("Editions"), "\(status.editions)")
-                Divider().frame(height: 34)
-                stat(Text("Collects"), "\(status.collects)")
+                if phase == .graduated {
+                    let price = StellarMomentText.usdcPerCoin(coinMarket)
+                    let fdv = price.flatMap { StellarMomentText.fdv(usdcPerCoin: $0, supply: economics?.supply) }
+                    stat(Text("Coin price", comment: "[tight] Moment stat: the coin's price"), price.map(MomentsFormat.coinPrice) ?? "—",
+                         spoken: price.map(MomentsFormat.coinPriceSpoken))
+                    Divider().frame(height: 34)
+                    stat(Text("FDV", comment: "[tight] Fully diluted valuation: a stat on a Moment's page and on its card"), fdv.map(MomentsFormat.fdv) ?? "—")
+                    Divider().frame(height: 34)
+                    stat(Text("Since open", comment: "[tight] Moment stat: the price change since the pool opened"),
+                         fdv.flatMap { StellarMomentText.changeSinceOpen(fdv: $0, status: status) }.map { NumberStyle.percent($0) } ?? "—")
+                } else {
+                    stat(Text("Per edition"), StellarMomentText.perEdition(status.price))
+                    Divider().frame(height: 34)
+                    stat(Text("Graduation FDV"), StellarMomentText.fdvAtOpen(status).map(StellarMomentText.fdv) ?? "—")
+                    Divider().frame(height: 34)
+                    stat(Text("Editions"), "\(status.editions)")
+                    Divider().frame(height: 34)
+                    stat(Text("Collects"), "\(status.collects)")
+                }
             }
         }
     }
 
-    /// One of the strip's four stats, each a quarter of its width whatever its figure.
-    private func stat(_ label: Text, _ value: String) -> some View {
+    /// One of the strip's stats, each an equal share of its width whatever its figure; `spoken` is what VoiceOver reads for
+    /// `value` when the two differ (a subscripted price, `PriceFormat.spoken`).
+    private func stat(_ label: Text, _ value: String, spoken: String? = nil) -> some View {
         VStack(spacing: 3) {
             Text(verbatim: value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(spoken ?? value)
             label.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(minWidth: 0, maxWidth: .infinity)
@@ -390,19 +413,23 @@ private struct StellarMomentPage: View {
         let side = vesting?.collector
         if !editions.isEmpty || owed != nil {
             Section {
-                if !editions.isEmpty {
-                    LabeledContent("Editions", value: StellarMomentText.editions(editions))
-                    ForEach(editions.prefix(3), id: \.self) { edition in
-                        Button {
-                            freighter = freighterEdition(edition)
-                        } label: {
-                            Label { Text("View #\(String(edition)) in Freighter", tableName: "StellarMoments", comment: "A button on a Stellar Moment: how to see this edition in Freighter, the Stellar wallet. The value is the edition's number. Freighter is never translated") } icon: { Image(systemName: "wallet.bifold") }
-                        }
-                        .disabled(freighterEdition(edition) == nil)
-                    }
-                }
+                if !editions.isEmpty { LabeledContent("Editions", value: StellarMomentText.editions(editions)) }
                 if let owed {
-                    LabeledContent("Coins owed", value: StellarMomentText.coins(owed, symbol: shown.symbol))
+                    // The coin's page, before graduation too: what is owed, and its claim once it vests.
+                    Button {
+                        Haptics.tap()
+                        coinPage = status.coin
+                    } label: {
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                Text(verbatim: StellarMomentText.coins(owed, symbol: shown.symbol))
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                        } label: {
+                            Text("Coins owed")
+                        }
+                    }
+                    .foregroundStyle(.primary)
                     if phase == .graduated, let side { vestingRows(side, claimable: vesting?.claimable.collector ?? "0") }
                 }
                 claimButton(status, phase: phase)
@@ -477,6 +504,25 @@ private struct StellarMomentPage: View {
 
     private func poolSection(_ status: StellarMomentStatusV2) -> some View {
         Section {
+            // The coin's price from its pool, in USDC a coin as Monad's row gives it, and its page: where it is bought, sold
+            // and claimed.
+            Button {
+                Haptics.tap()
+                coinPage = status.coin
+            } label: {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        let price = StellarMomentText.usdcPerCoin(coinMarket)
+                        Text(verbatim: price.map(MomentsFormat.coinPrice) ?? "—").monospacedDigit()
+                            .accessibilityLabel(price.map(MomentsFormat.coinPriceSpoken) ?? "—")
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                } label: {
+                    Text("Coin price")
+                }
+            }
+            .foregroundStyle(.primary)
+            .task(id: "\(status.coin)-\(reloads)") { await readCoinMarket(status.coin) }
             if let coin = StellarAccountID(status.coin) { StellarAddressRow(title: "Coin", address: coin) }
             if let pool = status.pool.flatMap(StellarAccountID.init) { StellarAddressRow(title: "Pool", address: pool) }
             if let graduated = status.graduatedAt.flatMap(StellarFormat.date) { LabeledContent("Graduated", value: MomentsFormat.date(graduated)) }
@@ -532,6 +578,9 @@ private struct StellarMomentPage: View {
                         Label { Text("View on StellarExpert", tableName: "StellarCommon") } icon: { Image(systemName: "safari") }
                     }
                 }
+            }
+            if let number = StellarMomentText.freighterEdition(editions), let edition = freighterEdition(number) {
+                StellarFreighterRow(edition: edition) { freighter = $0 }
             }
         } header: {
             Text("About this Moment")
@@ -669,6 +718,17 @@ private struct StellarMomentPage: View {
             failures[part] = nil
         } catch {
             if !Task.isCancelled { failures[part] = LiteErrorText.describe(error) }
+        }
+    }
+
+    /// The coin's market, for its price: again every 20 seconds while it has none, a minute at most. The market is the
+    /// API's indexer's, which records a graduation up to a minute after the page has read it from the contract.
+    private func readCoinMarket(_ coin: String) async {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(20)) }
+            guard !Task.isCancelled else { return }
+            if let row = (try? await session?.publicReads.market(coin))?.row { coinMarket = row }
+            if StellarMomentText.usdcPerCoin(coinMarket) != nil { return }
         }
     }
 
@@ -813,8 +873,9 @@ private struct StellarMomentPhaseLabel: View {
 
 // MARK: - A retired v1 Moment
 
-/// A Moment of the retired v1 contract (SEP-50 editions, no coin): its media, figures, the account's editions with their
-/// way into Freighter, its collectors and what was fixed at publish. Nothing is collected or published there any more.
+/// A Moment of the retired v1 contract (SEP-50 editions, no coin): its media, figures, the account's editions, its
+/// collectors and what was fixed at publish, with About's one Freighter row. Nothing is collected or published there any
+/// more.
 private struct StellarRetiredMomentPage: View {
     let id: Int
     /// The v1 Moments contract that minted it, when its opener knows it.
@@ -902,14 +963,6 @@ private struct StellarRetiredMomentPage: View {
         if !editions.isEmpty {
             Section {
                 LabeledContent("Editions", value: StellarMomentText.editions(editions))
-                ForEach(editions.prefix(3), id: \.self) { edition in
-                    Button {
-                        freighter = freighterEdition(edition, of: detail.moment)
-                    } label: {
-                        Label { Text("View #\(String(edition)) in Freighter", tableName: "StellarMoments") } icon: { Image(systemName: "wallet.bifold") }
-                    }
-                    .disabled(freighterEdition(edition, of: detail.moment) == nil)
-                }
             } header: {
                 Text("Your Position")
             } footer: {
@@ -969,6 +1022,9 @@ private struct StellarRetiredMomentPage: View {
                     }
                 }
             }
+            if let number = StellarMomentText.freighterEdition(detail?.you?.editions ?? []), let edition = freighterEdition(number, of: m) {
+                StellarFreighterRow(edition: edition) { freighter = $0 }
+            }
         } header: {
             Text("About this Moment")
         } footer: {
@@ -999,6 +1055,26 @@ private struct StellarRetiredMomentPage: View {
 }
 
 // MARK: - Shared pieces
+
+/// A Moment page's one way into Freighter, the Stellar wallet that can show an edition once it is added
+/// (`StellarFreighterSheet`): a secondary row in About, for the account's first edition (`StellarMomentText.freighterEdition`).
+/// No main row and no other screen opens Freighter (owner direction: the app shows a collected edition itself).
+private struct StellarFreighterRow: View {
+    let edition: StellarFreighterEdition
+    let open: (StellarFreighterEdition) -> Void
+
+    var body: some View {
+        Button {
+            open(edition)
+        } label: {
+            Label {
+                Text("View #\(edition.tokenText) in Freighter", tableName: "StellarMoments", comment: "A button on a Stellar Moment: how to see this edition in Freighter, the Stellar wallet. The value is the edition's number. Freighter is never translated")
+            } icon: {
+                Image(systemName: "wallet.bifold")
+            }
+        }
+    }
+}
 
 /// A video looping muted, filling its frame: a Moment's media over its poster. Only DyorHQ's own uploads reach it
 /// (`StellarImages.video`).
@@ -1066,6 +1142,9 @@ enum StellarMomentText {
         return numbers.count > 2 ? "\(shown) +\(numbers.count - 2)" : shown
     }
 
+    /// The edition About's Freighter row names: the account's first (lowest) one; nil when it holds none.
+    static func freighterEdition(_ numbers: [Int]) -> Int? { numbers.min() }
+
     /// When the creator said the Moment happened, as the page's header shows it, Monad's way: the day, in the app's
     /// language ("October 14, 2026"). A day ("2026-10-14") is that day wherever it is read; a date and time
     /// ("2026-10-14T18:30:00+02:00", what Publish writes) is the day it was where it is read, as Monad shows a Moment's
@@ -1097,6 +1176,27 @@ enum StellarMomentText {
 
     /// The graduation FDV as the stats strip shows it, as Monad states it: in full, whole dollars from $100 ("$2,000").
     static func fdv(_ units: Int64) -> String { MomentsFormat.fdv(Double(units) / 1e7) }
+
+    /// A graduated Moment's coin price, USDC a coin, from its market's pool price (`row.priceSource`), as Monad's
+    /// `MomentPool.usdcPerCoin`; nil until the market is read, and while the coin has no pool price.
+    static func usdcPerCoin(_ row: StellarMarketRow?) -> Double? {
+        guard let row, row.priceSource.kind == "pool", let value = row.priceSource.quotePrice.flatMap(Double.init), value > 0, value.isFinite else { return nil }
+        return value
+    }
+
+    /// The coin's FDV at `usdcPerCoin`, in USDC: its whole supply (`supply`, every Moment coin's, in base units) at that
+    /// price, as Monad's `MomentPool.fdvUSD` values its 100M coins; nil without the supply.
+    static func fdv(usdcPerCoin: Double, supply: String?) -> Double? {
+        guard let supply = supply.flatMap(Double.init), supply > 0 else { return nil }
+        return usdcPerCoin * supply / 1e7
+    }
+
+    /// The change since the pool opened, in percent, as Monad's `MomentPool.changeSinceOpen`: the FDV `fdv` (USDC) over the
+    /// FDV the pool opened at (`fdvAtOpen`: the collect price, fixed at publish), less one; nil without that.
+    static func changeSinceOpen(fdv: Double, status: StellarMomentStatusV2) -> Double? {
+        guard let open = fdvAtOpen(status), open > 0 else { return nil }
+        return (fdv / (Double(open) / 1e7) - 1) * 100
+    }
 
     /// What collecting `quantity` editions gets, from the Moment's own terms (moments-v2's collect): the editions minted,
     /// fewer than asked for the collect that completes it (its gross over the price, rounded up), and the coins promised

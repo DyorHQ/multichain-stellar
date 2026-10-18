@@ -121,6 +121,16 @@ final class StellarMomentsBoardTests: XCTestCase {
 
     /// Each route's totals alone are the tiles' figures: GET /v1/moments/mine for the retired Moments, GET
     /// /v1/moments/v2/mine for v2's.
+    /// Reviewer: a graduated Moment's card kept its collect price, where Monad's card gives the coin's FDV. It gives the
+    /// FDV the API states, "—" until the API's indexer has read its pool; a Moment still collecting gives its collect price.
+    func testAGraduatedMomentsCardGivesItsCoinsFDV() throws {
+        XCTAssertEqual(StellarMomentBoard.cardFigure(try Self.row(state: "graduated", fdvUsd: 29.99)), MomentsFormat.usd(29.99))
+        XCTAssertEqual(StellarMomentBoard.cardFigure(try Self.row(state: "graduated", fdvUsd: 1_234.5)), MomentsFormat.usd(1_234.5))
+        XCTAssertEqual(StellarMomentBoard.cardFigure(try Self.row(state: "graduated")), "—")
+        XCTAssertEqual(StellarMomentBoard.cardFigure(try Self.row(state: "collecting")), StellarMomentText.amount("10000000", code: "USDC"))
+        XCTAssertNil(try Self.row(state: "collecting").fdvUsd)
+    }
+
     func testTheTilesAreEachMyMomentsRoutesTotals() throws {
         let legacy = try JSONDecoder().decode(StellarMomentsMine.self, from: Data(Self.mine.utf8))
         let retired = StellarMyMomentsModel.HistoryTotals(v2: nil, v1: legacy.totals)
@@ -205,13 +215,6 @@ final class StellarMomentsBoardTests: XCTestCase {
         XCTAssertEqual(StellarMyMomentsModel.vestingNFTs(holdings: [], created: [published, none, gone]), [Self.nftA])
     }
 
-    func testARetiredEditionOpensInFreighterByItsContract() throws {
-        let mine = try JSONDecoder().decode(StellarMomentsMine.self, from: Data(Self.mine.utf8))
-        let edition = try XCTUnwrap(StellarMyMomentsModel.freighter(mine.collected[0]))
-        XCTAssertEqual(edition.contract.checksummed, Self.nftA)
-        XCTAssertEqual(edition.tokenText, "7")
-    }
-
     // MARK: - Fixtures
 
     static let creator = "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR"
@@ -226,7 +229,7 @@ final class StellarMomentsBoardTests: XCTestCase {
 
     /// A v2 feed row as the API writes it (`GET /v1/moments/v2`).
     static func row(nft: String = StellarMomentsBoardTests.nftA, state: String = "collecting", deadline: String = StellarMomentsBoardTests.deadline, open: Bool = true, title: String? = "Dusk",
-                    name: String = "Dusk", poster: String? = nil, progress: Double = 0.5, allocBps: Int = 1000) throws -> StellarMomentRowV2 {
+                    name: String = "Dusk", poster: String? = nil, progress: Double = 0.5, allocBps: Int = 1000, fdvUsd: Double? = nil) throws -> StellarMomentRowV2 {
         let json = """
         {"generation":2,"nft":"\(nft)","number":1,"creator":"\(creator)","uri":"https://media.test/m.json","name":"\(name)","symbol":"DUSK",
          "title":\(quoted(title)),"description":null,"place":null,"takenOn":null,"mediaUrl":\(quoted(poster)),"mediaType":"image","posterUrl":\(quoted(poster)),
@@ -235,7 +238,7 @@ final class StellarMomentsBoardTests: XCTestCase {
          "royaltyBps":500,"deadline":"\(deadline)","state":"\(state)","open":\(open),"coin":null,"pool":null,
          "durations":{"vestPeriod":604800,"stuckExpiry":604800,"pendingBackstop":2592000,"timelock":172800,"timelockWindow":604800,"minWindow":3600,
           "maxWindow":2592000,"harvestInterval":3600},
-         "publishedAt":"2026-10-15T09:41:00.000Z","completedAt":null,"graduatedAt":null,"expiredAt":null}
+         "publishedAt":"2026-10-15T09:41:00.000Z","completedAt":null,"graduatedAt":null,"expiredAt":null\(fdvUsd.map { ",\"fdvUsd\":\($0)" } ?? "")}
         """
         return try JSONDecoder().decode(StellarMomentRowV2.self, from: Data(json.utf8))
     }

@@ -73,6 +73,7 @@ final class ApiFixtureTests: XCTestCase {
         "swap-quote": (roundTrip(SwapQuote.self), []),
         "swap-quote.legacy": (roundTrip(SwapQuote.self), []),
         "markets": (roundTrip(StellarMarkets.self), []),
+        "market.moment": (roundTrip(StellarMarketDetail.self), []),
         "market": (roundTrip(StellarMarketDetail.self), []),
         "market-history": (roundTrip(StellarPriceHistory.self), []),
         "assets": (roundTrip(Listed<StellarAssetResult>.self), []),
