@@ -1,7 +1,8 @@
 // A Moment's coin page (docs/DESIGN-stellar-parity.md §8.3, §8.11; docs/DESIGN-stellar-contracts-v2.md §21): the coin's
 // market tells a Moment's coin from a launch's, a coin trades only once its Moment graduated and its pool is priced, the
 // account's coins come from its balances, its vesting adds up both sides, the phase is Monad's words, the price line is
-// the API's points, and the badge is Monad's "DyorHQ Moment".
+// the API's points, and the badge is Monad's "DyorHQ Moment", or its look-alike warning. A graduated Moment's page shows
+// Monad's strip from the coin's market: its price in USDC a coin, its FDV and its change since the pool opened.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -18,12 +19,15 @@ final class StellarMomentCoinTests: XCTestCase {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 
-    /// `/v1/markets/<coin>` for a Moment's coin in `state`, priced or not.
-    private func market(state: String = "graduated", priceUsd: Double? = 2.59233e-7) throws -> StellarMarketDetail {
-        let source = priceUsd == nil ? #"{"kind": "none", "at": null}"# : #"{"kind": "pool", "quote": "USDC", "quotePrice": "0.000000259259260987", "at": "2026-10-17T19:23:57.004Z"}"#
+    /// `/v1/markets/<coin>` for a Moment's coin in `state`, priced or not: with a pool price when `pooled` (by default when
+    /// priced in USD), with `badges`.
+    private func market(state: String = "graduated", priceUsd: Double? = 2.59233e-7, pooled: Bool? = nil, code: String = "SGDD",
+                        badges: [String] = ["moment"]) throws -> StellarMarketDetail {
+        let source = !(pooled ?? (priceUsd != nil)) ? #"{"kind": "none", "at": null}"# : #"{"kind": "pool", "quote": "USDC", "quotePrice": "0.000000259259260987", "at": "2026-10-17T19:23:57.004Z"}"#
+        let marks = badges.map { "\"\($0)\"" }.joined(separator: ", ")
         return try decode(StellarMarketDetail.self, """
-            {"row": {"id": "\(coin)", "kind": "moment", "contract": "\(coin)", "classic": null, "code": "SGDD", "name": "Stellar Ghana Demo Day",
-                     "decimals": 7, "logo": null, "image": null, "verified": true, "badges": ["moment"], "note": null,
+            {"row": {"id": "\(coin)", "kind": "moment", "contract": "\(coin)", "classic": null, "code": "\(code)", "name": "Stellar Ghana Demo Day",
+                     "decimals": 7, "logo": null, "image": null, "verified": \(!badges.contains("lookAlike")), "badges": [\(marks)], "note": null,
                      "priceUsd": \(priceUsd.map { "\($0)" } ?? "null"), "change24h": null, "isNew": true, "volume24hUsd": null, "marketCapUsd": null,
                      "priceSource": \(source), "stale": false, "launch": null},
              "about": {"contract": "\(coin)", "classic": null, "issuer": null, "decimals": 7, "homeDomain": null},
@@ -63,6 +67,47 @@ final class StellarMomentCoinTests: XCTestCase {
         XCTAssertTrue(StellarMomentCoinText.notTradingYet(try market(state: "graduation_pending", priceUsd: nil)))
         XCTAssertTrue(StellarMomentCoinText.notTradingYet(try market(priceUsd: nil)), "a pool that couldn't be priced")
         XCTAssertFalse(StellarMomentCoinText.notTradingYet(nil), "nothing read yet: no verdict")
+    }
+
+    /// Reviewer: with USDC's reference price unknown, the server sends the pool's price in USDC with no USD price, and the
+    /// page called the coin "Not trading yet" and hid Buy and Sell though its pool trades. It trades: the price shows in
+    /// USDC.
+    func testACoinWhosePoolIsPricedOnlyInUSDCStillTrades() throws {
+        let detail = try market(priceUsd: nil, pooled: true)
+        XCTAssertFalse(StellarMomentCoinText.notTradingYet(detail))
+        XCTAssertEqual(detail.row.priceSource.quotePrice, "0.000000259259260987")
+        XCTAssertTrue(StellarMomentCoinText.notTradingYet(try market(state: "collecting", priceUsd: nil, pooled: true)), "never before graduation")
+    }
+
+    /// Reviewer: a graduated Moment's page kept its collecting stats (Per edition, Graduation FDV, Editions, Collects), and
+    /// its Coin price row gave dollars. Monad's strip: the coin's price, USDC a coin, its FDV at that price over the whole
+    /// supply, and its change since the pool opened at the graduation FDV; the row gives the price in USDC a coin too.
+    func testAGraduatedMomentsStripIsTheCoinsPriceItsFDVAndItsChangeSinceOpen() throws {
+        let price = try XCTUnwrap(StellarMomentText.usdcPerCoin(try market().row))
+        XCTAssertEqual(price, 0.000000259259260987, accuracy: 1e-21)
+        // 100M coins (the API's economics supply, in base units) at that price.
+        let fdv = try XCTUnwrap(StellarMomentText.fdv(usdcPerCoin: price, supply: "1000000000000000"))
+        XCTAssertEqual(fdv, 25.9259260987, accuracy: 1e-9)
+        XCTAssertEqual(MomentsFormat.fdv(fdv), MomentsFormat.fdv(25.93))
+        // The pool opened at the graduation FDV, 25.9259259 USDC for a 10 USDC threshold, 75% reserve and 10% allocation.
+        let status = try StellarMomentsTests.status(reserve: "0", state: "graduated")
+        XCTAssertEqual(try XCTUnwrap(StellarMomentText.changeSinceOpen(fdv: fdv, status: status)), 0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(StellarMomentText.changeSinceOpen(fdv: fdv * 1.5, status: status)), 50, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(StellarMomentText.changeSinceOpen(fdv: fdv * 0.8, status: status)), -20, accuracy: 0.001)
+        // Priced in USDC with USDC's dollar price unknown: the price still stands.
+        XCTAssertEqual(StellarMomentText.usdcPerCoin(try market(priceUsd: nil, pooled: true).row), price)
+        // Nothing to show before graduation, before the market is read, or without the supply.
+        XCTAssertNil(StellarMomentText.usdcPerCoin(try market(state: "collecting", priceUsd: nil).row))
+        XCTAssertNil(StellarMomentText.usdcPerCoin(nil))
+        XCTAssertNil(StellarMomentText.fdv(usdcPerCoin: price, supply: nil))
+    }
+
+    /// Reviewer: a Moment coin called USDC was served as a verified DyorHQ Moment. The server now badges it lookAlike; its
+    /// page gives Monad's look-alike warning where a Moment's coin says where it was made.
+    func testALookAlikeMomentCoinIsWarnedAbout() throws {
+        XCTAssertTrue(StellarMomentCoinText.isImitation(try market(code: "USDC", badges: ["moment", "lookAlike"]).row))
+        XCTAssertFalse(StellarMomentCoinText.isImitation(try market().row))
+        XCTAssertEqual(StellarTokenBadge.kind(badges: ["moment", "lookAlike"], verified: false, code: "USDC"), .imitation("USDC"))
     }
 
     func testTheAccountsCoinsAndTheirValue() throws {

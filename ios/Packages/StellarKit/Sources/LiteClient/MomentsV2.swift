@@ -354,6 +354,9 @@ public struct StellarMomentRowV2: Codable, Equatable, Sendable, Identifiable {
     public let completedAt: String?
     public let graduatedAt: String?
     public let expiredAt: String?
+    /// A graduated Moment's coin's FDV in USD: its whole supply at its pool's latest price the indexer read (the board
+    /// card's FDV). Nil before graduation, until the indexer has read the pool, and without USDC's reference price.
+    public let fdvUsd: Double?
 
     public var id: String { nft }
     public var isVideo: Bool { mediaType == "video" }

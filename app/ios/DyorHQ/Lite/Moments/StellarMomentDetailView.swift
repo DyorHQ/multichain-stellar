@@ -126,7 +126,7 @@ private struct StellarMomentPage: View {
             headerSection
             if let status, let phase {
                 if phase != .graduated, phase != .expired { progressSection(status, phase: phase) }
-                statsSection(status)
+                statsSection(status, phase: phase)
                 if phase == .collecting { collectSection(status) }
                 switch phase {
                 case .graduating, .graduationFailed: graduationSection(status, phase: phase)
@@ -224,24 +224,40 @@ private struct StellarMomentPage: View {
         }
     }
 
-    private func statsSection(_ status: StellarMomentStatusV2) -> some View {
+    /// Monad's strip: once graduated, the coin's price, its FDV and its change since the pool opened ("—" until the coin's
+    /// market is read); before, the collect price, the graduation FDV, the editions and the collects.
+    private func statsSection(_ status: StellarMomentStatusV2, phase: StellarMomentPhaseV2) -> some View {
         Section {
             HStack(spacing: 0) {
-                stat(Text("Per edition"), StellarMomentText.perEdition(status.price))
-                Divider().frame(height: 34)
-                stat(Text("Graduation FDV"), StellarMomentText.fdvAtOpen(status).map(StellarMomentText.fdv) ?? "—")
-                Divider().frame(height: 34)
-                stat(Text("Editions"), "\(status.editions)")
-                Divider().frame(height: 34)
-                stat(Text("Collects"), "\(status.collects)")
+                if phase == .graduated {
+                    let price = StellarMomentText.usdcPerCoin(coinMarket)
+                    let fdv = price.flatMap { StellarMomentText.fdv(usdcPerCoin: $0, supply: economics?.supply) }
+                    stat(Text("Coin price", comment: "[tight] Moment stat: the coin's price"), price.map(MomentsFormat.coinPrice) ?? "—",
+                         spoken: price.map(MomentsFormat.coinPriceSpoken))
+                    Divider().frame(height: 34)
+                    stat(Text("FDV", comment: "[tight] Fully diluted valuation: a stat on a Moment's page and on its card"), fdv.map(MomentsFormat.fdv) ?? "—")
+                    Divider().frame(height: 34)
+                    stat(Text("Since open", comment: "[tight] Moment stat: the price change since the pool opened"),
+                         fdv.flatMap { StellarMomentText.changeSinceOpen(fdv: $0, status: status) }.map { NumberStyle.percent($0) } ?? "—")
+                } else {
+                    stat(Text("Per edition"), StellarMomentText.perEdition(status.price))
+                    Divider().frame(height: 34)
+                    stat(Text("Graduation FDV"), StellarMomentText.fdvAtOpen(status).map(StellarMomentText.fdv) ?? "—")
+                    Divider().frame(height: 34)
+                    stat(Text("Editions"), "\(status.editions)")
+                    Divider().frame(height: 34)
+                    stat(Text("Collects"), "\(status.collects)")
+                }
             }
         }
     }
 
-    /// One of the strip's four stats, each a quarter of its width whatever its figure.
-    private func stat(_ label: Text, _ value: String) -> some View {
+    /// One of the strip's stats, each an equal share of its width whatever its figure; `spoken` is what VoiceOver reads for
+    /// `value` when the two differ (a subscripted price, `PriceFormat.spoken`).
+    private func stat(_ label: Text, _ value: String, spoken: String? = nil) -> some View {
         VStack(spacing: 3) {
             Text(verbatim: value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(spoken ?? value)
             label.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(minWidth: 0, maxWidth: .infinity)
@@ -407,7 +423,21 @@ private struct StellarMomentPage: View {
                     }
                 }
                 if let owed {
-                    LabeledContent("Coins owed", value: StellarMomentText.coins(owed, symbol: shown.symbol))
+                    // The coin's page, before graduation too: what is owed, and its claim once it vests.
+                    Button {
+                        Haptics.tap()
+                        coinPage = status.coin
+                    } label: {
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                Text(verbatim: StellarMomentText.coins(owed, symbol: shown.symbol))
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                        } label: {
+                            Text("Coins owed")
+                        }
+                    }
+                    .foregroundStyle(.primary)
                     if phase == .graduated, let side { vestingRows(side, claimable: vesting?.claimable.collector ?? "0") }
                 }
                 claimButton(status, phase: phase)
@@ -482,14 +512,17 @@ private struct StellarMomentPage: View {
 
     private func poolSection(_ status: StellarMomentStatusV2) -> some View {
         Section {
-            // The coin's price from its pool, and its page: where it is bought, sold and claimed.
+            // The coin's price from its pool, in USDC a coin as Monad's row gives it, and its page: where it is bought, sold
+            // and claimed.
             Button {
                 Haptics.tap()
                 coinPage = status.coin
             } label: {
                 LabeledContent {
                     HStack(spacing: 6) {
-                        USDText(price: coinMarket?.priceUsd)
+                        let price = StellarMomentText.usdcPerCoin(coinMarket)
+                        Text(verbatim: price.map(MomentsFormat.coinPrice) ?? "—").monospacedDigit()
+                            .accessibilityLabel(price.map(MomentsFormat.coinPriceSpoken) ?? "—")
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                 } label: {
@@ -700,7 +733,7 @@ private struct StellarMomentPage: View {
             if attempt > 0 { try? await Task.sleep(for: .seconds(20)) }
             guard !Task.isCancelled else { return }
             if let row = (try? await session?.publicReads.market(coin))?.row { coinMarket = row }
-            if coinMarket?.priceUsd != nil { return }
+            if StellarMomentText.usdcPerCoin(coinMarket) != nil { return }
         }
     }
 
@@ -1129,6 +1162,27 @@ enum StellarMomentText {
 
     /// The graduation FDV as the stats strip shows it, as Monad states it: in full, whole dollars from $100 ("$2,000").
     static func fdv(_ units: Int64) -> String { MomentsFormat.fdv(Double(units) / 1e7) }
+
+    /// A graduated Moment's coin price, USDC a coin, from its market's pool price (`row.priceSource`), as Monad's
+    /// `MomentPool.usdcPerCoin`; nil until the market is read, and while the coin has no pool price.
+    static func usdcPerCoin(_ row: StellarMarketRow?) -> Double? {
+        guard let row, row.priceSource.kind == "pool", let value = row.priceSource.quotePrice.flatMap(Double.init), value > 0, value.isFinite else { return nil }
+        return value
+    }
+
+    /// The coin's FDV at `usdcPerCoin`, in USDC: its whole supply (`supply`, every Moment coin's, in base units) at that
+    /// price, as Monad's `MomentPool.fdvUSD` values its 100M coins; nil without the supply.
+    static func fdv(usdcPerCoin: Double, supply: String?) -> Double? {
+        guard let supply = supply.flatMap(Double.init), supply > 0 else { return nil }
+        return usdcPerCoin * supply / 1e7
+    }
+
+    /// The change since the pool opened, in percent, as Monad's `MomentPool.changeSinceOpen`: the FDV `fdv` (USDC) over the
+    /// FDV the pool opened at (`fdvAtOpen`: the collect price, fixed at publish), less one; nil without that.
+    static func changeSinceOpen(fdv: Double, status: StellarMomentStatusV2) -> Double? {
+        guard let open = fdvAtOpen(status), open > 0 else { return nil }
+        return (fdv / (Double(open) / 1e7) - 1) * 100
+    }
 
     /// What collecting `quantity` editions gets, from the Moment's own terms (moments-v2's collect): the editions minted,
     /// fewer than asked for the collect that completes it (its gross over the price, rounded up), and the coins promised
