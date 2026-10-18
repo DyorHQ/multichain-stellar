@@ -389,7 +389,9 @@ Deno.test("GET /v1/portfolio?period=week is portfolio.json", async () => {
   const p = await ask("/portfolio?period=week");
   assertEquals([p.status, p.cache], [200, "no-store"]);
   assertEquals(Date.parse(p.body.asOf) - Date.parse(p.body.since), 7 * 86_400_000);
-  assertEquals({ ...p.body, asOf: NOW, since: NOW }, { ...fixture("portfolio"), asOf: NOW, since: NOW });
+  // The route answers what portfolio() reads at the route's own time: the fixture is NOW's (above), whatever the day the
+  // tests run on.
+  assertEquals(p.body, JSON.parse(JSON.stringify(await portfolio(ME, "week", Date.parse(p.body.asOf)))));
   // DyorHQ's history: a session route.
   assertEquals((await ask("/portfolio?period=week", null)).status, 401);
 });
