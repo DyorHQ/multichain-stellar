@@ -1,6 +1,7 @@
 // The Stellar launch page and Create (docs/DESIGN-stellar-parity.md §8.10.2, §8.10.3; docs/DESIGN-stellar-contracts-v2.md
 // §21): the phase each v2 status reads as, the holders' minimum and its footnote, the price chart's points (no stray
-// one) and its distinct time labels, a new coin's page waiting for its row, the create screen's name, description, links,
+// one, another account's trade moving it within one read) and its distinct time labels, the page reading its coin again
+// every 20 s, a new coin's page waiting for its row, the create screen's name, description, links,
 // ticker, XLM shortage, preview (read again for another account or once XLM is added), Advanced's footer and durations,
 // Done opening the new coin's page, actions waiting for the coin's row, no phase shown before anything is read, a retired
 // launch known from its row, and the source rules the Lite launch screens keep.
@@ -179,6 +180,38 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertFalse(StellarLaunchDetailView.waitsForRow(justLaunched: true, hasRow: false, waits: StellarLaunchDetailView.rowWaitLimit))
         XCTAssertFalse(StellarLaunchDetailView.waitsForRow(justLaunched: true, hasRow: true, waits: 0))
         XCTAssertFalse(StellarLaunchDetailView.waitsForRow(justLaunched: false, hasRow: false, waits: 0), "a link to a coin the server doesn't know")
+    }
+
+    /// The page follows its coin: it reads it at once, then every 20 seconds (Monad's launch board's cadence), until its
+    /// task ends (the page closing, the app leaving the foreground, or another read asked for).
+    func testThePageReadsItsCoinAgainEveryTwentySeconds() async throws {
+        XCTAssertEqual(StellarLaunchDetailView.refresh, .seconds(20))
+        let reads = Reads()
+        let following = Task { @MainActor in await StellarLaunchDetailView.follow(every: .milliseconds(40)) { reads.count += 1 } }
+        try await Task.sleep(for: .milliseconds(150))
+        following.cancel()
+        await following.value
+        let read = reads.count
+        XCTAssertGreaterThanOrEqual(read, 3, "at once, then every interval")
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(reads.count, read, "nothing read once the task ends")
+    }
+
+    /// Someone else's buy moves the chart within one read, before the indexer has recorded it: the line ends on the live
+    /// price the page reads; once recorded, the trade is a point of its own. Testnet's figures of 2026-10-17 (WP-46).
+    func testAnotherAccountsTradeMovesTheChartWithinOneRead() throws {
+        let indexed = try decode([StellarLaunchDetail.Point].self, #"[{"t": "2026-10-17T06:10:00Z", "price": "0.000002"}, {"t": "2026-10-17T06:10:00Z", "price": "0.0000020470"}]"#)
+        let now = try XCTUnwrap(StellarFormat.date("2026-10-17T06:12:00Z"))
+        let before = StellarLaunchDetailView.priceSeries(indexed, current: 0.000002047, launchedAt: nil, quoteUSD: 0.18, now: now)
+        XCTAssertEqual(before.first?.usd, before.last?.usd, "nothing traded since the developer buy: flat")
+        // The page read 20 s later: the curve already holds the buy.
+        let moved = StellarLaunchDetailView.priceSeries(indexed, current: 0.0000021, launchedAt: nil, quoteUSD: 0.18, now: now.addingTimeInterval(20))
+        XCTAssertEqual(moved.last?.usd ?? 0, 0.0000021 * 0.18, accuracy: 1e-15)
+        XCTAssertGreaterThan(moved.last?.usd ?? 0, moved.first?.usd ?? 0, "up after a buy")
+        // The indexer recorded it: its own point, and the live price after it.
+        let recorded = try decode([StellarLaunchDetail.Point].self, #"[{"t": "2026-10-17T06:10:00Z", "price": "0.000002047"}, {"t": "2026-10-17T06:12:10Z", "price": "0.0000021"}]"#)
+        let later = StellarLaunchDetailView.priceSeries(recorded, current: 0.0000021, launchedAt: nil, quoteUSD: 0.18, now: now.addingTimeInterval(40))
+        XCTAssertEqual(later.map(\.time), ["2026-10-17T06:10:00Z", "2026-10-17T06:12:10Z"].compactMap(StellarFormat.date) + [now.addingTimeInterval(40)])
     }
 
     // MARK: - Create
@@ -365,4 +398,10 @@ final class StellarLaunchTests: XCTestCase {
             XCTAssertFalse(text.contains("LiteLegacyScreens"), name)
         }
     }
+}
+
+/// What `StellarLaunchDetailView.follow` read, counted on the main actor.
+@MainActor
+private final class Reads {
+    var count = 0
 }
