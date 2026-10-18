@@ -215,13 +215,6 @@ final class StellarMomentsBoardTests: XCTestCase {
         XCTAssertEqual(StellarMyMomentsModel.vestingNFTs(holdings: [], created: [published, none, gone]), [Self.nftA])
     }
 
-    func testARetiredEditionOpensInFreighterByItsContract() throws {
-        let mine = try JSONDecoder().decode(StellarMomentsMine.self, from: Data(Self.mine.utf8))
-        let edition = try XCTUnwrap(StellarMyMomentsModel.freighter(mine.collected[0]))
-        XCTAssertEqual(edition.contract.checksummed, Self.nftA)
-        XCTAssertEqual(edition.tokenText, "7")
-    }
-
     // MARK: - Fixtures
 
     static let creator = "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR"

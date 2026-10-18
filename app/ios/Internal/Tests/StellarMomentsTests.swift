@@ -90,6 +90,38 @@ final class StellarMomentsTests: XCTestCase {
         XCTAssertNil(StellarAccountID("S" + Self.nft.dropFirst()), "never a seed")
     }
 
+    /// Owner: Freighter is never where a tap on an edition goes. A Moment's page names it once, a secondary row in About
+    /// for the account's first edition; its Position lists the editions only, and no other screen opens Freighter.
+    func testFreighterIsOneRowInAMomentPagesAboutAndNowhereElse() throws {
+        XCTAssertEqual(StellarMomentText.freighterEdition([14, 3, 9]), 3, "the account's first edition")
+        XCTAssertNil(StellarMomentText.freighterEdition([]), "no row without an edition")
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() } // StellarMomentsTests.swift → Tests → Internal → ios
+        lite.appendPathComponent("DyorHQ/Lite")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: lite, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 50, "the Stellar sources were found")
+        for file in files where file.lastPathComponent != "StellarFreighterSheet.swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            let sheets = text.components(separatedBy: "StellarFreighterSheet(").count - 1
+            let rows = text.components(separatedBy: "StellarFreighterRow(edition:").count - 1
+            if file.lastPathComponent == "StellarMomentDetailView.swift" {
+                XCTAssertEqual(sheets, 2, "the v2 page's and the retired page's")
+                XCTAssertEqual(rows, 2, "one row a page")
+                XCTAssertEqual(text.components(separatedBy: "in Freighter\"").count - 1, 1, "one label, the row's")
+                for page in ["private func positionSection(_ status: StellarMomentStatusV2", "private func positionSection(_ detail: StellarMomentDetail)"] {
+                    let position = try XCTUnwrap(text.range(of: page), page)
+                    let body = text[position.upperBound...]
+                    let end = try XCTUnwrap(body.range(of: "\n    }\n"), page)
+                    XCTAssertFalse(body[..<end.lowerBound].contains("freighter"), "\(page): Your Position opens no Freighter")
+                }
+            } else {
+                XCTAssertEqual(sheets, 0, file.lastPathComponent)
+                XCTAssertFalse(text.contains("in Freighter\""), file.lastPathComponent)
+                XCTAssertFalse(text.contains("freighter = "), file.lastPathComponent)
+            }
+        }
+    }
+
     func testACollectsEditionsAreItsTokenIds() throws {
         let results = [try JSONDecoder().decode(TxStatus.self, from: Data(#"{"hash":"\#(String(repeating: "b", count: 64))","status":"success","returnValue":{"first_rank":12,"editions":3,"gross":"30000000","entitlement":"6000000000"}}"#.utf8))]
         XCTAssertEqual(MomentsV2Store.collectedEditions(results).map(Array.init), [12, 13, 14])

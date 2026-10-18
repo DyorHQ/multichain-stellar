@@ -246,41 +246,6 @@
         }
       }
     },
-    "Collected on Stellar. OpenSea doesn't list Stellar; add an edition to Freighter to see it there." : {
-      "comment" : "Under the editions of My Moments on Stellar. OpenSea, Stellar and Freighter are never translated",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Collected on Stellar. OpenSea doesn't list Stellar; add an edition to Freighter to see it there."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Coleccionado en Stellar. OpenSea no lista Stellar; añade una edición a Freighter para verla allí."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collecté sur Stellar. OpenSea ne liste pas Stellar ; ajoutez une édition à Freighter pour l'y voir."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收藏于 Stellar。OpenSea 不支持 Stellar；将版本添加到 Freighter 即可在那里查看。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stellar에서 수집했어요. OpenSea는 Stellar를 지원하지 않아요. Freighter에 에디션을 추가하면 거기서 볼 수 있어요."
-          }
-        }
-      }
-    },
     "collecting editions" : {
       "comment" : "[tight] My Moments tile on Stellar, under the amount Spent",
       "localizations" : {
@@ -491,37 +456,37 @@
         }
       }
     },
-    "Legacy editions from DyorHQ's first Stellar Moments contract: view them and add them to Freighter. Collecting is closed." : {
-      "comment" : "Under the Retired section of My Moments on Stellar. DyorHQ, Stellar and Freighter are never translated",
+    "Legacy editions from DyorHQ's first Stellar Moments contract. Collecting is closed." : {
+      "comment" : "Under the Retired section of My Moments on Stellar. DyorHQ and Stellar are never translated",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Legacy editions from DyorHQ's first Stellar Moments contract: view them and add them to Freighter. Collecting is closed."
+            "value" : "Legacy editions from DyorHQ's first Stellar Moments contract. Collecting is closed."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ediciones heredadas del primer contrato de Moments de DyorHQ en Stellar: velas y añádelas a Freighter. Ya no se puede coleccionar."
+            "value" : "Ediciones heredadas del primer contrato de Moments de DyorHQ en Stellar. Ya no se puede coleccionar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Éditions héritées du premier contrat Moments de DyorHQ sur Stellar : consultez-les et ajoutez-les à Freighter. La collecte est fermée."
+            "value" : "Éditions héritées du premier contrat Moments de DyorHQ sur Stellar. La collecte est fermée."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "来自 DyorHQ 首个 Stellar Moments 合约的旧版版本：可查看并添加到 Freighter。收藏已关闭。"
+            "value" : "来自 DyorHQ 首个 Stellar Moments 合约的旧版版本。收藏已关闭。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DyorHQ의 첫 Stellar Moments 컨트랙트의 레거시 에디션이에요. 확인하고 Freighter에 추가할 수 있어요. 수집은 종료되었어요."
+            "value" : "DyorHQ의 첫 Stellar Moments 컨트랙트의 레거시 에디션이에요. 수집은 종료되었어요."
           }
         }
       }
@@ -802,41 +767,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "베스팅에 따라 해제"
-          }
-        }
-      }
-    },
-    "View in Freighter" : {
-      "comment" : "A swipe and menu action on a Moment edition in My Moments on Stellar: how to see it in Freighter. Freighter is never translated",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "View in Freighter"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ver en Freighter"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Voir dans Freighter"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Freighter 中查看"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Freighter에서 보기"
           }
         }
       }

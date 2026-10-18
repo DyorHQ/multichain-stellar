@@ -15,8 +15,9 @@ import SwiftUI
 /// A Stellar Moment's page, pushed over the Moments board. A Moment of contracts v2 is its NFT contract, keyed by that
 /// address: its progress to the threshold, the collect ticket while it collects, its graduation (or expiry), the
 /// account's editions and coins as they vest, the creator's proceeds and the pool once it exists. A retired v1 Moment
-/// (`init(contract:id:)`, or `init(id:)` on its own) is shown as it stands: its editions and their way into Freighter,
-/// never a collect.
+/// (`init(contract:id:)`, or `init(id:)` on its own) is shown as it stands: its editions and its collectors, never a
+/// collect. Freighter, the Stellar wallet that can show an edition, is one secondary row in About on either page
+/// (`StellarFreighterRow`), and nowhere else in the app.
 struct StellarMomentDetailView: View {
     private enum Key: Hashable {
         case moment(StellarMomentListingV2)
@@ -69,7 +70,8 @@ struct StellarMomentDetailView: View {
 
 /// One v2 Moment's page (MomentDetailView's sections, for Stellar): every figure read live from its contract through the
 /// API (`MomentsV2Store`), every write a review (`StellarConfirmationSheet`), and Monad's Share button at the top right
-/// (`StellarMomentShareButton`). No OpenSea row: Stellar editions are seen in Freighter (`StellarFreighterSheet`).
+/// (`StellarMomentShareButton`). No OpenSea row: About's one Freighter row shows how to see an edition there
+/// (`StellarFreighterRow`).
 private struct StellarMomentPage: View {
     let listing: StellarMomentListingV2
     @Environment(\.stellarSession) private var session
@@ -411,17 +413,7 @@ private struct StellarMomentPage: View {
         let side = vesting?.collector
         if !editions.isEmpty || owed != nil {
             Section {
-                if !editions.isEmpty {
-                    LabeledContent("Editions", value: StellarMomentText.editions(editions))
-                    ForEach(editions.prefix(3), id: \.self) { edition in
-                        Button {
-                            freighter = freighterEdition(edition)
-                        } label: {
-                            Label { Text("View #\(String(edition)) in Freighter", tableName: "StellarMoments", comment: "A button on a Stellar Moment: how to see this edition in Freighter, the Stellar wallet. The value is the edition's number. Freighter is never translated") } icon: { Image(systemName: "wallet.bifold") }
-                        }
-                        .disabled(freighterEdition(edition) == nil)
-                    }
-                }
+                if !editions.isEmpty { LabeledContent("Editions", value: StellarMomentText.editions(editions)) }
                 if let owed {
                     // The coin's page, before graduation too: what is owed, and its claim once it vests.
                     Button {
@@ -586,6 +578,9 @@ private struct StellarMomentPage: View {
                         Label { Text("View on StellarExpert", tableName: "StellarCommon") } icon: { Image(systemName: "safari") }
                     }
                 }
+            }
+            if let number = StellarMomentText.freighterEdition(editions), let edition = freighterEdition(number) {
+                StellarFreighterRow(edition: edition) { freighter = $0 }
             }
         } header: {
             Text("About this Moment")
@@ -878,8 +873,9 @@ private struct StellarMomentPhaseLabel: View {
 
 // MARK: - A retired v1 Moment
 
-/// A Moment of the retired v1 contract (SEP-50 editions, no coin): its media, figures, the account's editions with their
-/// way into Freighter, its collectors and what was fixed at publish. Nothing is collected or published there any more.
+/// A Moment of the retired v1 contract (SEP-50 editions, no coin): its media, figures, the account's editions, its
+/// collectors and what was fixed at publish, with About's one Freighter row. Nothing is collected or published there any
+/// more.
 private struct StellarRetiredMomentPage: View {
     let id: Int
     /// The v1 Moments contract that minted it, when its opener knows it.
@@ -967,14 +963,6 @@ private struct StellarRetiredMomentPage: View {
         if !editions.isEmpty {
             Section {
                 LabeledContent("Editions", value: StellarMomentText.editions(editions))
-                ForEach(editions.prefix(3), id: \.self) { edition in
-                    Button {
-                        freighter = freighterEdition(edition, of: detail.moment)
-                    } label: {
-                        Label { Text("View #\(String(edition)) in Freighter", tableName: "StellarMoments") } icon: { Image(systemName: "wallet.bifold") }
-                    }
-                    .disabled(freighterEdition(edition, of: detail.moment) == nil)
-                }
             } header: {
                 Text("Your Position")
             } footer: {
@@ -1034,6 +1022,9 @@ private struct StellarRetiredMomentPage: View {
                     }
                 }
             }
+            if let number = StellarMomentText.freighterEdition(detail?.you?.editions ?? []), let edition = freighterEdition(number, of: m) {
+                StellarFreighterRow(edition: edition) { freighter = $0 }
+            }
         } header: {
             Text("About this Moment")
         } footer: {
@@ -1064,6 +1055,26 @@ private struct StellarRetiredMomentPage: View {
 }
 
 // MARK: - Shared pieces
+
+/// A Moment page's one way into Freighter, the Stellar wallet that can show an edition once it is added
+/// (`StellarFreighterSheet`): a secondary row in About, for the account's first edition (`StellarMomentText.freighterEdition`).
+/// No main row and no other screen opens Freighter (owner direction: the app shows a collected edition itself).
+private struct StellarFreighterRow: View {
+    let edition: StellarFreighterEdition
+    let open: (StellarFreighterEdition) -> Void
+
+    var body: some View {
+        Button {
+            open(edition)
+        } label: {
+            Label {
+                Text("View #\(edition.tokenText) in Freighter", tableName: "StellarMoments", comment: "A button on a Stellar Moment: how to see this edition in Freighter, the Stellar wallet. The value is the edition's number. Freighter is never translated")
+            } icon: {
+                Image(systemName: "wallet.bifold")
+            }
+        }
+    }
+}
 
 /// A video looping muted, filling its frame: a Moment's media over its poster. Only DyorHQ's own uploads reach it
 /// (`StellarImages.video`).
@@ -1130,6 +1141,9 @@ enum StellarMomentText {
         let shown = numbers.prefix(2).map { "#\($0)" }.joined(separator: ", ")
         return numbers.count > 2 ? "\(shown) +\(numbers.count - 2)" : shown
     }
+
+    /// The edition About's Freighter row names: the account's first (lowest) one; nil when it holds none.
+    static func freighterEdition(_ numbers: [Int]) -> Int? { numbers.min() }
 
     /// When the creator said the Moment happened, as the page's header shows it, Monad's way: the day, in the app's
     /// language ("October 14, 2026"). A day ("2026-10-14") is that day wherever it is read; a date and time

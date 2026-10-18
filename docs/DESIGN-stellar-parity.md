@@ -2624,9 +2624,9 @@ terms are read; there is no blocker; no upload is running.
    - Button "Collect %lld Editions" (key; plural variant for 1).
    - "Sign in to collect." (key) when the session can't sign.
    - Footer: "Paid in %@: %@ to the creator, %@ DyorHQ. Your editions show in My Moments as soon as it settles."
-4. **Your Position** (key): "Editions" `#12, #13 +4`. For the first 3: "View #%@ in Freighter" (`wallet.bifold`) →
-   `StellarFreighterSheet`. Footer: "Each edition is an NFT in your Stellar account. Freighter can show it once you
-   add it."
+4. **Your Position** (key): "Editions" `#12, #13 +4`. Footer: "Each edition is an NFT in your Stellar account.
+   Freighter can show it once you add it." No Freighter row here (owner, build 31: Freighter is at most one secondary
+   row on the Moment page, and no other screen opens it).
 5. **You Created This** (key): "Earned" per quote. Footer: "%@ of every collect is paid straight to your account as it
    happens; there is nothing to withdraw."
 6. **Collectors:** "Collectors" count and "Largest collector" `short · %lld editions`. Empty: "No collects yet."
@@ -2634,7 +2634,9 @@ terms are read; there is no blocker; no upload is running.
    - `StellarAddressRow` "Creator"; "Published"; "Collect window" "until %@" (keys);
    - "Split" "%@ creator · %@ DyorHQ"; "NFT royalty" (key); "Edition size" (max, or "Open edition");
    - "Open video" / "Open media" (keys; URL through the media policy);
-   - `StellarAddressRow` "Collection"; "View on StellarExpert".
+   - `StellarAddressRow` "Collection"; "View on StellarExpert";
+   - for an account holding editions, one row "View #%@ in Freighter" (`wallet.bifold`, its first edition) →
+     `StellarFreighterSheet`: the app's only way into Freighter.
    - Footer: "Fixed at publish; nothing about a live Moment can be changed." (key)
 
 #### 8.11.3 Collect review (MC)
@@ -2687,10 +2689,9 @@ A sheet, `List(.insetGrouped)`, "My Moments" (key), Done.
   - "Moments" / "collected";
   - "Spent" / "collecting editions" (per quote);
   - "Earned" / "from your Moments" (per quote).
-- **Your Editions:** `StellarEditionRow` (copy :281-320) showing art 44, title, "Edition #%@" and price. Swipe and
-  context menu offer "View in Freighter".
+- **Your Editions:** `StellarEditionRow` (copy :281-320) showing art 44, title, "Edition #%@" and price; a tap opens
+  the Moment's page. No swipe or menu action, and no Freighter (it is only the Moment page's About row).
 - **Published by You:** art, title, "%lld of %lld collected" or "%lld collected", and earned.
-- **Footer:** "Collected on Stellar. OpenSea doesn't list Stellar; add an edition to Freighter to see it there."
 - **States:**
   - loading: "Reading your Moments…" (key);
   - error: InlineError + Retry;
