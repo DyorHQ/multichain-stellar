@@ -181,7 +181,7 @@ struct StellarLaunchpadProfileView: View {
     /// claim waiting, and Claim All.
     @ViewBuilder private var claimSection: some View {
         let claims = self.claims
-        let fees = model.mine.map { mine in StellarLaunchFeeLines(fees: mine.fees, claims: claims, code: code) }
+        let fees = model.mine.map { mine in StellarLaunchFeeLines(fees: mine.fees, claims: claims, code: code, unindexed: model.unindexed) }
         // Claim All sends only what the latest read found: a claim as last read is claimed on its own row.
         let current = StellarLaunchClaim.claimAll(claims)
         Section {
@@ -418,11 +418,11 @@ struct StellarLaunchpadProfileView: View {
             switch target {
             case .one(let claim):
                 StellarClaimReview(claim: claim, account: store.address, build: { try await claim.plan(store: store, launches: launches) },
-                                   onDone: { Task { await load() } })
+                                   onClaimed: { model.claimed($0, by: store.address) }, onDone: { Task { await load() } })
             case .all(let claims):
                 StellarClaimAllSheet(claims: claims, account: store.address, build: { try await $0.plan(store: store, launches: launches) },
                                      estimate: { kind in store.fees?.estimate(kind) ?? StellarFeeDefaults.estimate(kind) },
-                                     onDone: { Task { await load() } })
+                                     onClaimed: { model.claimed($0, by: store.address) }, onDone: { Task { await load() } })
             }
         }
     }
@@ -575,6 +575,15 @@ struct StellarLaunchClaim: Identifiable, Equatable {
         return LocalizedStringResource("These creator fees now go to the coin's fee recipient, not to you.", table: "StellarLaunchBoard", comment: "The creator fee claim review on Stellar, when the coin's fee recipient is no longer this account: the claim would pay someone else, so it is refused")
     }
 
+    /// The creator fees its plan pays, in their quote asset, as Received counts them once the server has the claim: the
+    /// plan's own amount where it says one, else the figure its row showed. Nil for holder rewards, which Received doesn't
+    /// count.
+    func paid(in display: [String: StellarJSON]?) -> Fee? {
+        guard let fee else { return nil }
+        if case .string(let text)? = display?["amount"], let units = Int64(text), units >= 0 { return Fee(quote: fee.quote, units: units) }
+        return fee
+    }
+
     /// The claims Claim All sends: those whose figures were all read in the latest load.
     static func claimAll(_ claims: [StellarLaunchClaim]) -> [StellarLaunchClaim] { claims.filter(\.current) }
 
@@ -698,9 +707,10 @@ struct StellarLaunchFeeLines: Equatable {
     /// Received is the server's figure for each quote asset. Claimable is what `claims`, My Launchpad's claim rows, pay in
     /// it (`StellarLaunchClaim.fee`): a coin's creator fees only while the account is its fee recipient, whatever the
     /// server books for a coin whose fees now go to someone else, and the fees owed to the account from before a recipient
-    /// change. A quote asset only owed fees are in comes after the server's. Dollar values: the server's for its own
-    /// amount, otherwise its price for the quote asset applied to the amount.
-    init(fees: StellarMyLaunchpad.Fees, claims: [StellarLaunchClaim], code: (String) -> String) {
+    /// change. A quote asset only owed fees are in comes after the server's. `unindexed`: creator fees claimed here that
+    /// the server's Received doesn't count yet (`StellarLaunchpadProfileModel.unindexed`), which Received counts until it
+    /// does. Dollar values: the server's for its own amount, otherwise its price for the quote asset applied to the amount.
+    init(fees: StellarMyLaunchpad.Fees, claims: [StellarLaunchClaim], code: (String) -> String, unindexed: [String: Int64] = [:]) {
         func line(_ id: String, _ units: Int64, _ usd: Double?) -> Line { Line(id: id, amount: StellarFormat.amount(units, code: code(id)), usd: usd) }
         var owing: [String: Int64] = [:]
         var quotes = fees.byQuote.map(\.quote)
@@ -708,13 +718,20 @@ struct StellarLaunchFeeLines: Equatable {
             if !quotes.contains(fee.quote) { quotes.append(fee.quote) }
             owing[fee.quote] = Self.sum(owing[fee.quote] ?? 0, fee.units)
         }
+        for quote in unindexed.keys.sorted() where !quotes.contains(quote) && (unindexed[quote] ?? 0) > 0 { quotes.append(quote) }
         var total: [Line] = []
         var received: [Line] = []
         var claimable: [Line] = []
         for quote in quotes {
             let server = fees.byQuote.first { $0.quote == quote }
-            let got = server.flatMap { Int64($0.received) } ?? 0
-            let gotUsd: Double? = if let server { server.receivedUsd } else { 0 }
+            let claimedHere = max(0, unindexed[quote] ?? 0)
+            let got = Self.sum(server.flatMap { Int64($0.received) } ?? 0, claimedHere)
+            let serverGotUsd: Double? = if let server { server.receivedUsd } else { 0 }
+            let gotUsd: Double? = if claimedHere == 0 {
+                serverGotUsd
+            } else {
+                serverGotUsd.flatMap { usd in Self.usdPerUnit(server, claims: claims.filter { $0.fee?.quote == quote }).map { usd + Double(claimedHere) * $0 } }
+            }
             let waiting = owing[quote] ?? 0
             let waitingUsd: Double?
             if let server, Int64(server.claimable) == waiting {
@@ -786,6 +803,42 @@ final class StellarLaunchpadProfileModel {
     /// When the figures on screen were saved, while they are what was saved when last read in full; nil once read.
     private(set) var savedAt: Date?
     private var restoredFor: Address?
+    /// Creator fees claimed here that the server's Received doesn't count yet, by quote asset: its index records a claim
+    /// within about a minute of it settling, and until then a reload would show them neither claimable nor received. The
+    /// Received tile counts them (`StellarLaunchFeeLines`) until the server's figure has grown by them.
+    private var claimedHere: [String: Claimed] = [:]
+    /// The account `claimedHere` is for.
+    private var claimedBy: String?
+
+    /// Creator fees claimed here, in one quote asset: what the server counted as received when the first of them settled,
+    /// and how much they come to.
+    struct Claimed: Equatable {
+        let counted: Int64
+        var units: Int64
+    }
+
+    /// What Received counts besides the server's figure, by quote asset.
+    var unindexed: [String: Int64] { claimedHere.mapValues(\.units) }
+
+    /// A claim of `fee` settled for `account`: Received counts it until the server's figure has.
+    func claimed(_ fee: StellarLaunchClaim.Fee?, by account: String) {
+        guard let fee, fee.units > 0 else { return }
+        if claimedBy != account { claimedHere = [:] }
+        claimedBy = account
+        let counted = mine?.fees.byQuote.first { $0.quote == fee.quote }.flatMap { Int64($0.received) } ?? 0
+        var claimed = claimedHere[fee.quote] ?? Claimed(counted: counted, units: 0)
+        claimed.units = claimed.units.addingReportingOverflow(fee.units).overflow ? .max : claimed.units + fee.units
+        claimedHere[fee.quote] = claimed
+    }
+
+    /// The claims the server's Received (`fees`) doesn't count yet: those of a quote asset whose figure hasn't grown by them
+    /// since they settled.
+    nonisolated static func unindexed(_ claimed: [String: Claimed], fees: StellarMyLaunchpad.Fees) -> [String: Claimed] {
+        claimed.filter { quote, claimed in
+            let received = fees.byQuote.first { $0.quote == quote }.flatMap { Int64($0.received) } ?? 0
+            return received - claimed.counted < claimed.units
+        }
+    }
 
     /// What My Launchpad saves for an account once read in full (`SavedScreens.Screen.myLaunchpad`).
     struct Saved: Codable, Sendable {
@@ -842,6 +895,8 @@ final class StellarLaunchpadProfileModel {
         guard !Task.isCancelled else { return }
         let readAt = Date()
         let unread = reads.read.count < tokens.count
+        if claimedBy != store.address { claimedHere = [:] }
+        claimedHere = Self.unindexed(claimedHere, fees: read.fees)
         mine = read
         mineCurrent = true
         fresh = reads.read
@@ -1003,6 +1058,8 @@ private struct StellarClaimReview: View {
     /// The account's address: who the claim must pay.
     let account: String
     let build: () async throws -> PreparedAction
+    /// The creator fees the claim paid, once it settled (nil for holder rewards).
+    let onClaimed: (StellarLaunchClaim.Fee?) -> Void
     let onDone: () -> Void
     @State private var built: PreparedAction?
     @State private var failed = false
@@ -1017,7 +1074,8 @@ private struct StellarClaimReview: View {
                 await MainActor.run { failed = true }
                 throw error
             }
-        }, onDone: onDone, check: { claim.refusal(in: $0.claimDisplay, account: account) }) {
+        }, onDone: onDone, onCompleted: { _ in onClaimed(claim.paid(in: built?.claimDisplay)) },
+        check: { claim.refusal(in: $0.claimDisplay, account: account) }) {
             StellarClaimFigure(label: claim.reviewLabel, value: amount, reading: reading)
             StellarClaimFigure(label: Text("To"), value: payee, reading: reading)
         }
@@ -1259,6 +1317,8 @@ extension StellarXLMShortage {
 @MainActor
 private struct StellarClaimAllSheet: View {
     let account: String
+    /// The creator fees each claim paid, as it settles (nil for holder rewards).
+    let onClaimed: (StellarLaunchClaim.Fee?) -> Void
     /// The caller's reload once a claim settled: on Done, or when the sheet goes.
     let onDone: () -> Void
 
@@ -1276,8 +1336,9 @@ private struct StellarClaimAllSheet: View {
     @State private var cleanedUp = false
 
     init(claims: [StellarLaunchClaim], account: String, build: @escaping (StellarLaunchClaim) async throws -> PreparedAction,
-         estimate: @escaping (String) -> Int64?, onDone: @escaping () -> Void) {
+         estimate: @escaping (String) -> Int64?, onClaimed: @escaping (StellarLaunchClaim.Fee?) -> Void, onDone: @escaping () -> Void) {
         self.account = account
+        self.onClaimed = onClaimed
         self.onDone = onDone
         _model = State(initialValue: StellarClaimAllModel(claims: claims, account: account, build: build, estimate: estimate))
     }
@@ -1500,7 +1561,10 @@ private struct StellarClaimAllSheet: View {
         await model.confirm { claim, action in
             let run = StellarReviewRun()
             runs[claim.id] = run
-            if await run.start(action, store: store, reason: reason, passkey: passkey) != nil { return .settled }
+            if await run.start(action, store: store, reason: reason, passkey: passkey) != nil {
+                onClaimed(claim.paid(in: action.claimDisplay))
+                return .settled
+            }
             if case .failed(let message) = run.phase { return .failed(message, reachedNetwork: run.progress.reachedNetwork) }
             return .failed(TransactionRun.notSent, reachedNetwork: run.progress.reachedNetwork)
         }

@@ -491,6 +491,66 @@ final class StellarLaunchBoardTests: XCTestCase {
         XCTAssertNil(more.total.last?.usd)
     }
 
+    /// A claim settled here counts as Received until the server's figure has it. The server counts a claim once its index
+    /// records it (within about a minute on testnet), so My Launchpad read just after one found the fees neither claimable
+    /// (the coin's state, read live: 0) nor received (the server's: still 0), and Total fell to 0 under the payout.
+    func testAClaimSettledHereCountsAsReceivedUntilTheServerCountsIt() async throws {
+        let byQuote = { (received: String, receivedUsd: Double) in
+            #"[{"quote": "XLM", "received": "\#(received)", "claimable": "7500000", "receivedUsd": \#(receivedUsd), "claimableUsd": 0.13}]"#
+        }
+        let server = BoardServer { request, attempt in
+            switch request.path {
+            case "/v1/launchpad/me":
+                // Before the claim, just after it (not indexed yet), then once the index has it.
+                let received = attempt >= 2 ? ("7500000", 0.13) : ("0", 0.0)
+                return (200, BoardJSON.mine(held: [], created: [("CV2MINE", "MINE", 2, "7500000")], byQuote: byQuote(received.0, received.1)))
+            case "/v1/launches/CV2MINE/state":
+                return (200, BoardJSON.state("CV2MINE", creatorFees: attempt == 0 ? "7500000" : "0", sharing: false))
+            default:
+                return nil
+            }
+        }
+        let store = try await resumedStore(server, seed: (0..<32).map { _ in UInt8.random(in: 0...255) })
+        let model = StellarLaunchpadProfileModel()
+        func lines() throws -> StellarLaunchFeeLines {
+            let mine = try XCTUnwrap(model.mine)
+            let claims = StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh, mineCurrent: model.mineCurrent, code: { $0 })
+            return StellarLaunchFeeLines(fees: mine.fees, claims: claims, code: { $0 }, unindexed: model.unindexed)
+        }
+        let xlm = { (units: Int64) in [StellarFormat.amount(units, code: "XLM")] }
+        await model.load(store: store, owner: nil)
+        let mine = try XCTUnwrap(model.mine)
+        let claim = try XCTUnwrap(StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh, mineCurrent: true, code: { $0 }).first)
+        XCTAssertEqual(try lines().claimable.map(\.amount), xlm(7_500_000))
+        XCTAssertEqual(try lines().total.map(\.amount), xlm(7_500_000))
+        // The claim settles, paying what its plan says.
+        let paid = claim.paid(in: ["amount": .string("7500000"), "quote": .string("XLM"), "to": .string(store.address)])
+        XCTAssertEqual(paid, StellarLaunchClaim.Fee(quote: "XLM", units: 7_500_000))
+        model.claimed(paid, by: store.address)
+        await model.load(store: store, owner: nil)
+        let after = try XCTUnwrap(model.mine)
+        let none = StellarLaunchClaim.claims(after, states: model.states, fresh: model.fresh, mineCurrent: true, code: { $0 })
+        XCTAssertTrue(none.isEmpty, "nothing left to claim")
+        XCTAssertEqual(StellarLaunchFeeLines(fees: after.fees, claims: none, code: { $0 }).total.map(\.amount), xlm(0),
+                       "the server's figures alone: the payout counted nowhere")
+        XCTAssertEqual(model.unindexed, ["XLM": 7_500_000])
+        XCTAssertEqual(try lines().received.map(\.amount), xlm(7_500_000), "Received counts it")
+        XCTAssertEqual(try lines().received.first?.usd ?? 0, 0.13, accuracy: 1e-9, "at the server's price for XLM")
+        XCTAssertEqual(try lines().claimable.map(\.amount), xlm(0))
+        XCTAssertEqual(try lines().total.map(\.amount), xlm(7_500_000))
+        // Once the server counts it, its figure alone: never twice.
+        await model.load(store: store, owner: nil)
+        XCTAssertEqual(model.unindexed, [:])
+        XCTAssertEqual(try lines().received.map(\.amount), xlm(7_500_000))
+        XCTAssertEqual(try lines().total.map(\.amount), xlm(7_500_000))
+        // Holder rewards aren't creator fees: Received never counts them.
+        XCTAssertNil(StellarLaunchClaim(kind: .rewards(token: "CV2MINE", symbol: "MINE"), amount: "1 XLM", usd: nil, current: true).paid(in: ["pendingQuote": .string("10000000")]))
+        // Another account's claim is never counted for this one.
+        model.claimed(paid, by: Self.someoneElse)
+        await model.load(store: store, owner: nil)
+        XCTAssertEqual(model.unindexed, [:])
+    }
+
     func testThePortfolioIsTheHeldCoinsValueOrADashWhenNoneIsPriced() throws {
         XCTAssertEqual(StellarLaunchpadProfileView.portfolioUSD(try mine(held: [], created: [])), 0)
         XCTAssertEqual(StellarLaunchpadProfileView.portfolioUSD(try mine(held: [("CA1", "ECAT", 2), ("CA2", "DOGE", 1)], created: [])) ?? 0, 18.96, accuracy: 1e-9)
