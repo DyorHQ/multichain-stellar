@@ -509,16 +509,18 @@ final class StellarWalletTests: XCTestCase {
         let now = try XCTUnwrap(store.earnMarkets.first { $0.id == market.id })
         let max = StellarTransferCheck.maximum(.toSpot, market: now, wallet: 0, supplied: whole)
         XCTAssertEqual(max, whole, "the pool has it free")
-        XCTAssertTrue(StellarTransferCheck.takesEverything(.toSpot, amount: max, supplied: whole))
+        // The review's own rule, as the sheet asks it.
+        let all = StellarTransferCheck.takesEverything(.toSpot, amount: max, supplied: whole)
+        XCTAssertTrue(all, "Max: the whole position")
         try await Task.sleep(for: .seconds(15)) // interest accrues while the review is read
-        let withdraw = try await store.earnPlan(deposit: false, market: now, amount: max, all: true)
+        let withdraw = try await store.earnPlan(deposit: false, market: now, amount: max, all: all)
         XCTAssertEqual(withdraw.bindings.minimums, [xlm: max], "the least it brings: Max")
         let withdrawals = try await store.run(withdraw, reason: "Confirm Withdraw")
         let withdrawn = try XCTUnwrap(withdrawals.last)
         XCTAssertEqual(withdrawn.status, "success")
         await store.refreshHoldings()
         XCTAssertEqual(store.status(.earn), .read)
-        XCTAssertNil(position(), "nothing stays in Earn")
+        XCTAssertNil(position(), "nothing stays in Earn: \(position()?.supplied ?? "") left supplied")
 
         // One activity item each, with its hash.
         await store.refreshActivity()
