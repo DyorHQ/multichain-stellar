@@ -1334,6 +1334,15 @@ and a send to an account without the asset's trustline (`recipient_missing`, `re
 
 - `trades` merges curve and pool trades, each with `venue: "curve"|"soroswap"`, newest 50.
 - `pricePoints` hold at most 300 points.
+- **Live price (WP-46):** the page reads its curve live, and once graduated its Soroswap pool (`get_reserves`): fresh
+  in the owner's view; in the public view a read is kept 5 s (about one ledger, under the page's 20 s refresh), and
+  only while the index still holds the record it was read beside (its reserves and `updated_at`), so the page never
+  goes back past a trade the indexer has recorded. Where those reserves moved since the indexer recorded them,
+  `launch` and `stats` are priced from them, with the market cap and progress: a trade the indexer hasn't read yet
+  already moves the page, and the user's own the moment it settles.
+- **No pipelining:** the API's pool (`_shared/db.ts`) gives each query a connection of its own. postgres.js would
+  write a query behind one without parameters on a busy connection, and the hosted transaction pooler never answers
+  a query written so: any route's read could hang until the gateway's 150 s limit.
 - **Viewer routes** (§6.0): the board and the detail answer without a session. In the public view, `you` is
   `{balance, isCreator, costBasisQuote: null, pnlQuote: null}` for `?address=` (indexed balance), or `null` without
   it. `GET /v1/economics` is public.
@@ -2480,6 +2489,14 @@ phases. Today's New/Hot/Graduated segmented control is removed.
 
 **Loading.** The header comes from the row passed in. Unread figures show "—" or `unreadFigure`. Each part's failure
 keeps the last good value and shows its own InlineError + Retry, driven by a `reloads` counter.
+
+**Refresh (WP-46).** While the page is on screen and the app is active it reads its coin again every 20 s, the
+cadence of Monad's launch board (`LaunchpadModel.poll`), and at once after a settled action, Retry or a pull. Its price
+is the curve's (once graduated, the pool's) now (§6.9), so anyone's trade moves the price, the chart's end and the
+stats within one read (in the public view, a read under 5 s after the trade may come from another viewer's: the next
+one has it), and joins the chart and Recent Trades as its own point once indexed. The chart has one span, as
+Monad's launch page has (no period picker): every indexed trade of the coin from its launch, at most 300 points, ending
+on the live price. The page asks for no candles.
 
 #### 8.10.3 Create: `StellarCreateLaunchView` (WP-36; copy of CreateLaunchView :1228-1498)
 
