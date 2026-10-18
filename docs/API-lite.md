@@ -410,7 +410,7 @@ dropping unpriced rows.
 | `verified`, `badges` | Badges: `launch`, `moment`, `unverified`, `lookAlike` (never listed), `testAsset`. A launch's or Moment coin's ticker that reads as a reserved one is `verified: false` with `lookAlike`. |
 | `note` | e.g. "Test XLM". |
 | `priceUsd`, `change24h`, `volume24hUsd`, `marketCapUsd` | `marketCapUsd` = `priceUsd × circulating` for a launch, null for registry assets. |
-| `isNew` | Created less than 24 hours ago; `change24h` is null then. |
+| `isNew` | Created (a Moment's coin: graduated) less than 24 hours ago; `change24h` is null then. A Moment's coin's `change24h` is against the last pool price the indexer recorded a day before. |
 | `priceSource` | `{kind: "reference", market: "Kraken XLM/USD", at}` or `{kind: "curve" \| "pool", quote: "XLM", quotePrice: "0.0000021", at}`, or `{kind: "none", at: null}` for a Moment's coin before its Moment graduates. |
 | `stale` | The price is older than 10 minutes. Older than 24 hours, it is null. |
 | `launch` | `{phase: "curve" \| "completed" \| "graduated", progress, pair}`, or null. |

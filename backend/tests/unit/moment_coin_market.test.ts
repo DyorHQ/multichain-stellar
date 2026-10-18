@@ -8,6 +8,7 @@
 // - its history: the prices the indexer recorded from its pool (each one, or per bucket past COIN_POINTS_MAX, with the
 //   price a later range carries in), else the pool's opening price at graduation when the range reaches it; then its
 //   price now; complete once the pool was read from its graduation;
+// - a day after graduation its row's 24h change is in USD against the last price the indexer recorded a day before;
 // - search finds listed Moments' coins by ticker, name or address, on the main stack only;
 // - an account's balances list its Moment coins: the indexed ones in the public view, and in the owner's view the coins
 //   of graduated Moments it collected or published too, read live (the indexed balance when that read fails), so a
@@ -186,6 +187,11 @@ function seed(rows: Row[] = [GRADUATED, COLLECTING]): void {
       return prices(nft).filter((p) => (p.ts as Date) < start).slice(-1).map((p) => ({ ts: start, price: p.price, quote_usd: "0.9998" }));
     }
     if (q === "select min(ts) as first from lite.moment_pool_prices where nft = ?") return [{ first: prices(params[0])[0]?.ts ?? null }];
+    if (q.startsWith("select p.price, lite.ref_usd_at(?, ?::timestamptz) as quote_usd from lite.moment_pool_prices p where p.nft = ? and p.ts <= ?")) {
+      assert(q.endsWith("order by p.ts desc, p.event_id desc limit 1"), "the last price by then");
+      const [, , nft, by] = params as [string, Date, string, Date];
+      return prices(nft).filter((p) => (p.ts as Date) <= by).slice(-1).map((p) => ({ price: p.price, quote_usd: "0.9998" }));
+    }
     if (q.startsWith("select 1 from lite.launches where token = ?")) return [];
     if (q.startsWith("select token, symbol, name from lite.launches where token = ?")) return [];
     if (q.startsWith("select symbol, name from lite.moments where coin = ? and generation = 2 and contract = ?")) {
@@ -346,6 +352,42 @@ Deno.test("GET /v1/markets/:id/history for a Moment's coin with no recorded pric
   assertEquals({ ...history, points: history.points.length }, { id: COIN, range: "week", intervalS: 3600, source: "pool", complete: false, points: 2 });
   const err = await m.marketHistory(C(99), "day", net, NOW).then(() => null, (e) => e);
   assert(err instanceof ApiError && err.status === 404);
+});
+
+Deno.test("a Moment's coin a day after graduation: its 24h change in USD against the price the indexer recorded a day before", async () => {
+  // 25 hours after graduation (USDC's quote 23 hours old): 12 USDC against 36M coins now; a day before, the buy at
+  // 17:04:22 had left 0.000000291666… USDC a coin.
+  const later = NOW + 23 * 3_600_000;
+  const moved = ((contract: string, fn: string) =>
+    Promise.resolve(contract === POOL && fn === "get_reserves" ? [120000000n, RESERVES.coins] : fn === "token_0" ? USDC : SUPPLY)) as any;
+  seed();
+  POOL_PRICES = RECORDED;
+  await f.coinPool(POOL, COIN, later, moved);
+  const page = await m.market(COIN, net, later);
+  assertEquals([page.row.isNew, page.row.change24h], [false, 0.142857], "0.000000333… / 0.000000291666… − 1");
+  assert(asked.some((q) => q.startsWith("select p.price, lite.ref_usd_at(?, ?::timestamptz) as quote_usd from lite.moment_pool_prices p")));
+  // Nothing recorded by then: no change.
+  seed();
+  POOL_PRICES = RECORDED.map((p) => ({ ...p, ts: new Date(later - 3_600_000) }));
+  await f.coinPool(POOL, COIN, later, moved);
+  assertEquals((await m.market(COIN, net, later)).row.change24h, null);
+  // In its first day it is new, with no change, and the price a day before isn't read.
+  seed();
+  POOL_PRICES = RECORDED;
+  await f.coinPool(POOL, COIN, NOW, moved);
+  assertEquals([(await m.market(COIN, net, NOW)).row.isNew, (await m.market(COIN, net, NOW)).row.change24h], [true, null]);
+  assert(!asked.some((q) => q.startsWith("select p.price, lite.ref_usd_at(")));
+  POOL_PRICES = [];
+  // The row: with no price a day before, or no USD price now, no change.
+  const pool = { usdcPerCoin: f.ratioText(120000000n, RESERVES.coins), supply: SUPPLY };
+  assertEquals(f.momentCoinRowOf(GRADUATED, pool, PRICES, later, net, { usdcPerCoin: 0.000000291666666666, usdcUsd: 0.9998 }).change24h, 0.142857);
+  assertEquals(f.momentCoinRowOf(GRADUATED, pool, PRICES, later, net, null).change24h, null);
+  assertEquals(f.momentCoinRowOf(GRADUATED, pool, { USDC: { usd: null, stale: true } } as any, later, net, { usdcPerCoin: 0.0000003, usdcUsd: 1 }).change24h, null);
+  // Before the migration the price a day before can't be read: none.
+  replaceSql(fakeSql(() => {
+    throw new Error('relation "lite.moment_pool_prices" does not exist');
+  }));
+  assertEquals(await f.coinPriceAt(NFT, "USDC", new Date(NOW)), null);
 });
 
 // ------------------------------------------------------------------------------------------------ search and balances

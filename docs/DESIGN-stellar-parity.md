@@ -1226,7 +1226,8 @@ Balances come from the viewer `/v1/account` (§6.0).
   before; a ticker that reads as a reserved one is `verified: false` with `lookAlike`, as a launch's) uses the prices the
   indexer records from its pool (`lite.moment_pool_prices`: each sync, deposit and withdraw), each one when the range
   holds at most 300 of them, else the last per bucket, × `lite.ref_usd_at("USDC", t)`, then the live price now.
-  Its `source` is `"pool"`; `complete` once the pool was read from its graduation. The Moments board's graduated rows
+  Its `source` is `"pool"`; `complete` once the pool was read from its graduation. Its row's `change24h` (null in its
+  first day, `isNew`) is in USD against the last price recorded a day before. The Moments board's graduated rows
   carry the coin's `fdvUsd` (its 100M coins at the pool's latest recorded price).
 
 **`GET /v1/assets?q=`** (viewer: `held` from the token's address, or in the public view from `?address=`; without
