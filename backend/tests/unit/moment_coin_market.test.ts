@@ -10,7 +10,10 @@
 // - an account's balances list its Moment coins: the indexed ones in the public view, and in the owner's view the coins
 //   of graduated Moments it collected or published too, read live (the indexed balance when that read fails), so a
 //   coin just claimed can be sold;
-// - resolveAsset names a Moment's coin from the database (kind "moment", verified), with no RPC call.
+// - resolveAsset names a Moment's coin from the database (kind "moment", verified), with no RPC call;
+// - a coin whose ticker reads as a listed asset's (the contract takes any ticker) is not verified anywhere it is named,
+//   and its row carries the lookAlike badge, as a launch's does; with USDC's reference price unknown or old, a
+//   graduated coin keeps its pool price in USDC and its row is stale.
 // A fixture changed on purpose is recorded again, and the diff shows what changed:
 //   FIXTURES_RECORD=1 deno test -A --config backend/supabase/functions/deno.json backend/tests/unit/moment_coin_market.test.ts
 import { StrKey } from "@stellar/stellar-sdk";
@@ -236,6 +239,19 @@ Deno.test("a graduated Moment's coin: its ticker, name and art, a DyorHQ Moment'
   assertEquals([row.isNew, row.change24h, row.volume24hUsd, row.stale], [true, null, null, false]);
 });
 
+Deno.test("a graduated Moment's coin with USDC's price unknown or old: priced in USDC, its USD price unknown, stale", () => {
+  const pool = { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY };
+  // No quote younger than a day: the pool still trades, and the row says so in USDC.
+  const unknown = f.momentCoinRowOf(GRADUATED, pool, { USDC: { usd: null, stale: true } } as any, NOW, net);
+  assertEquals([unknown.priceUsd, unknown.marketCapUsd, unknown.stale], [null, null, true]);
+  assertEquals(unknown.priceSource, { kind: "pool", quote: "USDC", quotePrice: "0.000000291666666666", at: new Date(NOW).toISOString() });
+  // A quote older than ten minutes: priced, and stale.
+  const old = f.momentCoinRowOf(GRADUATED, pool, { USDC: { usd: 0.9998, stale: true } } as any, NOW, net);
+  assertEquals([old.priceUsd !== null, old.stale], [true, true]);
+  // Before graduation there is nothing to be stale.
+  assertEquals(f.momentCoinRowOf(COLLECTING, null, { USDC: { usd: null, stale: true } } as any, NOW, net).stale, false);
+});
+
 Deno.test("a Moment's coin before graduation, or with its pool unread: no market, no price", () => {
   const pending = f.momentCoinRowOf(COLLECTING, null, PRICES, NOW, net);
   assertEquals([pending.id, pending.code, pending.priceUsd, pending.marketCapUsd, pending.isNew], [PENDING_COIN, "SUNSET", null, null, false]);
@@ -335,4 +351,34 @@ Deno.test("resolveAsset: a Moment's coin is a verified DyorHQ coin, named from t
   assertEquals(await resolveAsset(COIN), { id: COIN, code: "SGDD", name: "Stellar Ghana Demo Day", decimals: 7, contract: COIN, classic: null, kind: "moment", verified: true, logo: null });
   assertEquals((await resolveAsset(PENDING_COIN)).code, "SUNSET");
   assert(asked.some((q) => q.startsWith("select symbol, name from lite.moments where coin = ?")));
+});
+
+// ------------------------------------------------------------------------------------------------ look-alikes
+
+/** Published on the contract itself, which takes any ticker of 2 to 10 letters or digits: a coin called USDC, graduated,
+ *  and one whose ticker reads as USDC, still collecting. DyorHQ's own publish refuses both (launch_metadata.ts). */
+const IMPOSTOR = { ...GRADUATED, nft: C(86), coin: C(87), pool: C(88), symbol: "USDC", name: "USD Coin" };
+const LOOKALIKE = { ...COLLECTING, nft: C(89), coin: C(90), symbol: "U5DC", name: "Accra Dollars" };
+
+Deno.test("a Moment's coin whose ticker reads as a listed asset's is not verified and is badged lookAlike, wherever it is named", async () => {
+  const pool = { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY };
+  const row = f.momentCoinRowOf(IMPOSTOR, pool, PRICES, NOW, net);
+  assertEquals([row.code, row.kind, row.verified, row.badges], ["USDC", "moment", false, ["moment", "lookAlike"]]);
+  assertEquals([f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net).verified, f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net).badges], [false, ["moment", "lookAlike"]]);
+
+  seed([GRADUATED, COLLECTING, IMPOSTOR, LOOKALIKE]);
+  // Its page.
+  const page = await m.market(IMPOSTOR.coin, net, NOW);
+  assertEquals([page.row.code, page.row.verified, page.row.badges], ["USDC", false, ["moment", "lookAlike"]]);
+  // Search: beside the real USDC, never as a verified coin.
+  assertEquals((await mc.momentCoinSearch("USDC", net)).map((r) => [r.code, r.verified]), [["USDC", false]]);
+  assertEquals((await mc.momentCoinSearch("u5dc", net)).map((r) => [r.code, r.verified]), [["U5DC", false]]);
+  assertEquals((await mc.momentCoinSearch("sgdd", net)).map((r) => [r.code, r.verified]), [["SGDD", true]]);
+  // The account's balances: its creator holds some.
+  const held = await mc.momentCoinBalances(ME, true, net, chain({ balances: { [IMPOSTOR.coin]: 5_0000000n } }).read);
+  assertEquals(held.map((b) => [b.code, b.kind, b.verified]), [["USDC", "moment", false]]);
+  // The asset lookup Swap and the plans name it by.
+  const resolved = await resolveAsset(IMPOSTOR.coin);
+  assertEquals([resolved.code, resolved.kind, resolved.verified], ["USDC", "moment", false]);
+  assertEquals((await resolveAsset(COIN)).verified, true);
 });

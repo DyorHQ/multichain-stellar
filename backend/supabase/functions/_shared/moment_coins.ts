@@ -9,6 +9,7 @@ import { num, sql } from "./db.ts";
 import { env } from "./env.ts";
 import { NetworkConfig } from "./networks.ts";
 import { isContractId, sv, view } from "./stellar.ts";
+import { symbolLooksReserved } from "./symbols.ts";
 
 type Row = Record<string, any>;
 
@@ -38,13 +39,15 @@ export async function besides(what: string, read: () => PromiseLike<readonly Row
   }
 }
 
-/** The ticker and name of the main stack's v2 Moment coin `coin` (assets.ts resolveAsset), or null: any other id, and
- *  when the database can't say (the coin is then named by its own symbol() and name(), as any token contract is). */
-export async function momentCoinNamed(coin: string, net: NetworkConfig = env.network): Promise<{ code: string; name: string } | null> {
+/** The ticker and name of the main stack's v2 Moment coin `coin` (assets.ts resolveAsset), and whether its ticker reads
+ *  as a reserved one (`lookAlike`, symbols.ts: the contract takes any ticker of 2 to 10 letters or digits, so a Moment
+ *  published on the contract itself can be called USDC); or null: any other id, and when the database can't say (the
+ *  coin is then named by its own symbol() and name(), as any token contract is). */
+export async function momentCoinNamed(coin: string, net: NetworkConfig = env.network): Promise<{ code: string; name: string; lookAlike: boolean } | null> {
   const contract = stackOf(net);
   if (!contract || !isContractId(coin)) return null;
   const rows = await besides("the coin's name", () => sql()`select symbol, name from lite.moments where coin = ${coin} and generation = 2 and contract = ${contract} limit 1`);
-  return rows.length ? { code: String(rows[0].symbol), name: String(rows[0].name) } : null;
+  return rows.length ? { code: String(rows[0].symbol), name: String(rows[0].name), lookAlike: symbolLooksReserved(String(rows[0].symbol), net) } : null;
 }
 
 /** The Moment coins `address` holds by the indexer's count (search's `held`); none when the database can't say. */
@@ -54,7 +57,8 @@ export async function momentCoinsHeld(address: string): Promise<Set<string>> {
 }
 
 /** Search (§6.6): the main stack's v2 Moments whose coin is `q` exactly, or whose ticker or name holds it, listed
- *  Moments only, the exact ticker first; graduated Moments' coins and those still to graduate alike. */
+ *  Moments only, the exact ticker first; graduated Moments' coins and those still to graduate alike. A coin whose
+ *  ticker reads as a reserved one is not verified, as a launch's isn't (launchpad.ts launchSearch). */
 export async function momentCoinSearch(q: string, net: NetworkConfig = env.network): Promise<Omit<AssetResult, "held">[]> {
   const text = q.trim();
   const contract = stackOf(net);
@@ -66,7 +70,10 @@ export async function momentCoinSearch(q: string, net: NetworkConfig = env.netwo
        where ${ofTheStack(contract)} and m.listed and m.coin is not null
          and (m.coin = ${text} or m.symbol ilike ${like} or m.name ilike ${like})
        order by upper(m.symbol) = upper(${text}) desc, m.created_at desc limit 30`;
-    return rows.map((r) => ({ id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null, verified: true }));
+    return rows.map((r) => ({
+      id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
+      verified: !symbolLooksReserved(String(r.symbol), net),
+    }));
   } catch (err) {
     console.warn("momentCoinSearch: none found", String((err as Error).message ?? err).slice(0, 200));
     return [];
@@ -77,7 +84,7 @@ export async function momentCoinSearch(q: string, net: NetworkConfig = env.netwo
  *  (`live`) also the coins of graduated Moments it collected or published, each read live with balance() (the indexed
  *  balance when that read fails), so coins just claimed or bought show before the indexer has read them. The public
  *  view's are the indexed ones, with no RPC call. Rows with nothing left are dropped; none when the database can't
- *  say, and the account's other balances stand. */
+ *  say, and the account's other balances stand. A coin whose ticker reads as a reserved one is not verified. */
 export async function momentCoinBalances(address: string, live: boolean, net: NetworkConfig = env.network, read: typeof view = view): Promise<BalanceRow[]> {
   const contract = stackOf(net);
   if (!contract) return [];
@@ -113,7 +120,7 @@ export async function momentCoinBalances(address: string, live: boolean, net: Ne
       balance: balances[i].toString(),
       enabled: true,
       kind: "moment",
-      verified: true,
+      verified: !symbolLooksReserved(String(r.symbol), net),
       logo: null,
     });
   });

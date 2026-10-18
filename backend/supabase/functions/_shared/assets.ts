@@ -62,7 +62,7 @@ export async function resolveAsset(id: string): Promise<ResolvedAsset> {
       return { id, code: String(l.symbol), name: String(l.name), decimals: 7, contract: id, classic: null, kind: "launch", verified: true, logo: null };
     }
     const moment = await momentCoinNamed(id);
-    if (moment) return { id, code: moment.code, name: moment.name, decimals: 7, contract: id, classic: null, kind: "moment", verified: true, logo: null };
+    if (moment) return { id, code: moment.code, name: moment.name, decimals: 7, contract: id, classic: null, kind: "moment", verified: !moment.lookAlike, logo: null };
     return await tokenContract(id);
   }
   if (classicSpec(id)) return classicAssetInfo(id);

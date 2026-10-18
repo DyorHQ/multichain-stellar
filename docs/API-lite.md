@@ -402,21 +402,21 @@ dropping unpriced rows.
 
 | `MarketRow` field | Notes |
 |---|---|
-| `id` | Registry id, or the launch token's contract. |
-| `kind` | `registry \| launch` |
+| `id` | Registry id, or the launch token's or Moment coin's contract. |
+| `kind` | `registry \| launch \| moment` (*added*: a v2 Moment's coin, on its own page, never in the list) |
 | `contract`, `classic`, `code`, `name`, `decimals` | `classic` is null for a launch. |
 | `logo` | A bundled logo key (`XLM`, `USDC`) or null. |
 | `image` | A launch's image on DyorHQ's media storage, or null. |
-| `verified`, `badges` | Badges: `launch`, `unverified`, `lookAlike` (never listed), `testAsset`. |
+| `verified`, `badges` | Badges: `launch`, `moment`, `unverified`, `lookAlike` (never listed), `testAsset`. A launch's or Moment coin's ticker that reads as a reserved one is `verified: false` with `lookAlike`. |
 | `note` | e.g. "Test XLM". |
 | `priceUsd`, `change24h`, `volume24hUsd`, `marketCapUsd` | `marketCapUsd` = `priceUsd × circulating` for a launch, null for registry assets. |
 | `isNew` | Created less than 24 hours ago; `change24h` is null then. |
-| `priceSource` | `{kind: "reference", market: "Kraken XLM/USD", at}` or `{kind: "curve" \| "pool", quote: "XLM", quotePrice: "0.0000021", at}`. |
+| `priceSource` | `{kind: "reference", market: "Kraken XLM/USD", at}` or `{kind: "curve" \| "pool", quote: "XLM", quotePrice: "0.0000021", at}`, or `{kind: "none", at: null}` for a Moment's coin before its Moment graduates. |
 | `stale` | The price is older than 10 minutes. Older than 24 hours, it is null. |
 | `launch` | `{phase: "curve" \| "completed" \| "graduated", progress, pair}`, or null. |
 
 **`GET /v1/markets/:id`** (public, *added*) → `{row: MarketRow, about: {contract, classic, issuer, decimals,
-homeDomain}}`. Balances come from `/v1/account`.
+homeDomain}}`, and for a Moment's coin its Moment (`moment: MomentRowV2`). Balances come from `/v1/account`.
 
 **`GET /v1/markets/:id/history?range=day|week|month|all`** (public, *added*) → `{id, range, intervalS, source,
 complete, points: [{t, usd}]}`, oldest first. Registry assets: reference candles, `day` in 900 s buckets, `week` and

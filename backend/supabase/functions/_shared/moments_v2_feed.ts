@@ -26,6 +26,7 @@ import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
 import { besides } from "./moment_coins.ts";
 import { isContractId, view } from "./stellar.ts";
+import { symbolLooksReserved } from "./symbols.ts";
 
 type Row = Record<string, any>;
 type Prices = Record<PriceRef, RefPrice>;
@@ -406,8 +407,11 @@ function coinImage(r: Row): string | null {
 
 /** A v2 Moment's coin as exactly a MarketRow (§6.6): named by the Moment's ticker and name, its art for a logo, a
  *  DyorHQ Moment's coin (`badges` ["moment"]), priced from its pool (`pool`, read live) in USDC and so in USD once the
- *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). New for a day after
- *  graduation. No 24h change or volume: the pool's trades aren't indexed. */
+ *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). A ticker that reads as
+ *  a reserved one (symbols.ts) is not verified and carries the lookAlike badge, as a launch's does (launchpad.ts): the
+ *  contract takes any ticker. With USDC's reference price unknown, the pool's price stands in USDC with no USD price,
+ *  and the row is stale, as a launch's is when its quote's price is. New for a day after graduation. No 24h change or
+ *  volume: the pool's trades aren't indexed. */
 export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, now: number, net: NetworkConfig = env.network): MarketRow {
   const usdc = assetById(net, String(r.quote));
   const usdcUsd = usdOf(usdc, prices);
@@ -415,6 +419,7 @@ export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, n
   const priced = graduated && pool !== null;
   const priceUsd = priced && usdcUsd !== null ? usdPrice(Number(pool!.usdcPerCoin) * usdcUsd) : null;
   const graduatedAt = known(r.graduated_at) ? new Date(r.graduated_at).getTime() : null;
+  const lookAlike = symbolLooksReserved(String(r.symbol ?? ""), net);
   return {
     id: String(r.coin),
     kind: "moment",
@@ -425,8 +430,8 @@ export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, n
     decimals: 7,
     logo: null,
     image: coinImage(r),
-    verified: true,
-    badges: ["moment"],
+    verified: !lookAlike,
+    badges: lookAlike ? ["moment", "lookAlike"] : ["moment"],
     note: null,
     priceUsd,
     change24h: null,
@@ -434,7 +439,7 @@ export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, n
     volume24hUsd: null,
     marketCapUsd: priceUsd !== null && pool!.supply !== null ? usdAmount((Number(pool!.supply) / 1e7) * priceUsd) : null,
     priceSource: priced ? { kind: "pool", quote: usdc?.code ?? "USDC", quotePrice: pool!.usdcPerCoin, at: new Date(now).toISOString() } : { kind: "none", at: null },
-    stale: false,
+    stale: priced && (usdcUsd === null || prices[usdc!.priceRef!].stale === true),
     launch: null,
   };
 }
