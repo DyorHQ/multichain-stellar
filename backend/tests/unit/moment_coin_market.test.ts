@@ -148,9 +148,10 @@ const SUPPLY = 714285716857142n;
 const COIN_BALANCES: Row[] = [{ coin: COIN, address: ME, balance: "308571430114285" }];
 
 /** The prices the indexer recorded from the graduated Moment's pool (lite.moment_pool_prices): the graduation's deposit,
- *  a sell three minutes later and a buy a minute after that. */
+ *  and its sync in the same ledger, a sell three minutes later and a buy a minute after that. */
 let POOL_PRICES: Row[] = [];
 const RECORDED: Row[] = [
+  { event_id: "0001-0", nft: NFT, price: "0.000000259259259259", ts: at("2026-10-17T17:00:00.000Z") },
   { event_id: "0001-1", nft: NFT, price: "0.000000259259259259", ts: at("2026-10-17T17:00:00.000Z") },
   { event_id: "0002-1", nft: NFT, price: "0.000000240000000000", ts: at("2026-10-17T17:03:07.000Z") },
   { event_id: "0003-1", nft: NFT, price: "0.000000291666666666", ts: at("2026-10-17T17:04:22.000Z") },
@@ -173,9 +174,12 @@ function seed(rows: Row[] = [GRADUATED, COLLECTING]): void {
     if (q.startsWith("select m.* from lite.moments m where m.coin = ? and")) return ofStack(q, params).filter((r) => r.coin === params[0]).slice(0, 1);
     // The pool's recorded prices, USDC at 0.9998 throughout (lite.ref_usd_at).
     const prices = (nft: unknown) => POOL_PRICES.filter((p) => p.nft === nft).sort((a, b) => (a.ts as Date).getTime() - (b.ts as Date).getTime());
-    if (q.startsWith("select p.ts, p.price, lite.ref_usd_at(?, p.ts) as quote_usd from lite.moment_pool_prices p")) {
+    if (q.startsWith("select distinct on (p.ts) p.ts, p.price, lite.ref_usd_at(?, p.ts) as quote_usd from lite.moment_pool_prices p")) {
+      assert(q.includes("order by p.ts, p.event_id desc"), "a ledger's last event");
       const [, nft, from, to, limit] = params as [string, string, Date, Date, number];
-      return prices(nft).filter((p) => (p.ts as Date) >= from && (p.ts as Date) <= to).slice(0, limit).map((p) => ({ ts: p.ts, price: p.price, quote_usd: "0.9998" }));
+      const within = prices(nft).filter((p) => (p.ts as Date) >= from && (p.ts as Date) <= to);
+      const last = within.filter((p, i) => i === within.length - 1 || (within[i + 1].ts as Date).getTime() !== (p.ts as Date).getTime());
+      return last.slice(0, limit).map((p) => ({ ts: p.ts, price: p.price, quote_usd: "0.9998" }));
     }
     if (q.startsWith("select ?::timestamptz as ts, p.price, lite.ref_usd_at(?, ?::timestamptz) as quote_usd from lite.moment_pool_prices p")) {
       const [start, , , nft] = params as [Date, string, Date, string];
@@ -430,7 +434,7 @@ Deno.test("GET /v1/markets/:id/history charts every price the indexer recorded f
   assertEquals(next.points.map((p) => p.t), [new Date(later - 86_400_000).toISOString(), new Date(later - 3_600_000).toISOString(), new Date(later).toISOString()]);
   assertEquals(next.points[0].usd, usd("0.000000291666666666"), "the price the day starts at");
   // Read from a later ledger than the graduation's (a gap): not complete.
-  POOL_PRICES = RECORDED.slice(1);
+  POOL_PRICES = RECORDED.slice(2);
   assertEquals((await m.marketHistory(COIN, "day", net, NOW)).complete, false);
   POOL_PRICES = [];
 });
@@ -438,7 +442,7 @@ Deno.test("GET /v1/markets/:id/history charts every price the indexer recorded f
 Deno.test("the pool's recorded prices: one a bucket past COIN_POINTS_MAX; none, and the Moment's own row, when they can't be read", async () => {
   const buckets: unknown[][] = [];
   replaceSql(fakeSql((q, params) => {
-    if (q.startsWith("select p.ts, p.price, lite.ref_usd_at")) return Array.from({ length: f.COIN_POINTS_MAX + 1 }, (_, i) => ({ ts: new Date(NOW - i), price: "0.0000003", quote_usd: "1" }));
+    if (q.startsWith("select distinct on (p.ts) p.ts, p.price, lite.ref_usd_at")) return Array.from({ length: f.COIN_POINTS_MAX + 1 }, (_, i) => ({ ts: new Date(NOW - i), price: "0.0000003", quote_usd: "1" }));
     if (q.startsWith("select min(ts) as first from lite.moment_pool_prices")) return [{ first: GRADUATED.graduated_at }];
     if (q.startsWith("select b.bucket, (select p.price from lite.moment_pool_prices p")) {
       buckets.push(params);

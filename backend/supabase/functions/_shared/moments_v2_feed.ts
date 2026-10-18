@@ -482,7 +482,7 @@ export const COIN_POINTS_MAX = 300;
 
 /** The coin's prices the indexer recorded from its pool over `range` (lite.moment_pool_prices, migration
  *  20261018000014), in USD, oldest first: every recorded price from the later of the range's start and the graduation,
- *  each at its time, when there are at most COIN_POINTS_MAX of them, else per bucket of `intervalS` the last price by the
+ *  each at its time (a ledger's last), when there are at most COIN_POINTS_MAX of them, else per bucket of `intervalS` the last price by the
  *  bucket's end, carried forward, as launchHistory gives a launch's; each times USDC's reference price then (a price
  *  either is unknown for is left out). A range that starts after the graduation starts with the price it carries in.
  *  `complete` once the pool was read from its graduation. Null when the prices can't be read (before the migration). */
@@ -498,10 +498,11 @@ export async function indexedCoinPoints(r: Row, range: Period, intervalS: number
     rows.flatMap((p) => (known(p.price) && known(p.quote_usd) ? [{ t: iso(p[at]), usd: usdPrice(Number(num(p.price)) * Number(num(p.quote_usd))) }] : []));
   try {
     const [recorded, carried, first] = await Promise.all([
+      // The last of a ledger's events: a graduation's deposit and sync, or a trade's sync, are one price at one time.
       sql()`
-        select p.ts, p.price, lite.ref_usd_at(${ref}, p.ts) as quote_usd from lite.moment_pool_prices p
+        select distinct on (p.ts) p.ts, p.price, lite.ref_usd_at(${ref}, p.ts) as quote_usd from lite.moment_pool_prices p
          where p.nft = ${nft} and p.ts >= ${start} and p.ts <= ${until}
-         order by p.ts, p.event_id limit ${COIN_POINTS_MAX + 1}`,
+         order by p.ts, p.event_id desc limit ${COIN_POINTS_MAX + 1}`,
       start > graduated
         ? sql()`
             select ${start}::timestamptz as ts, p.price, lite.ref_usd_at(${ref}, ${start}::timestamptz) as quote_usd from lite.moment_pool_prices p
