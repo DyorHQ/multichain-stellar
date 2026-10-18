@@ -151,6 +151,21 @@ final class LiteStoreTests: XCTestCase {
         XCTAssertEqual(action.spends, ["XLM"], "what a shortfall on the network names")
     }
 
+    /// Reviewer: the phone filed a swap of a Moment's coin under Launch (it took any contract outside the registry for a
+    /// launch's coin) while the server files it as a swap. A swap is a launch's only when one side is a coin the store
+    /// read as a launch's, as the server's launches list decides.
+    func testASwapIsALaunchsOnlyWhenASideIsACoinTheStoreReadAsALaunchs() async throws {
+        let (_, store) = try await readySession(keys: TestAccount.seedKeys(appLock: false, tally: tally))
+        let momentCoin = "CCFEDXIDE4Q4FDPWQKVXQE4JEEDK2NPYNNVEYZEJGUKIKBRJHUSX2PGG"
+        let ecat = "CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V"
+        XCTAssertFalse(store.isLaunchToken(momentCoin), "a Moment's coin")
+        XCTAssertFalse(store.isLaunchToken("XLM"))
+        XCTAssertFalse(store.isLaunchToken(try XCTUnwrap(store.asset("USDC")?.contract)))
+        await store.refreshLaunches(sort: "new")
+        XCTAssertTrue(store.isLaunchToken(ecat), "a launch's coin the store read")
+        XCTAssertFalse(store.isLaunchToken(momentCoin))
+    }
+
     // MARK: - What the user confirmed besides the spends (PlanBindings)
 
     func testASwapBindsTheMinimumItsQuoteShowedAndTheRunIsHeldToIt() async throws {

@@ -44,7 +44,7 @@ public final class LitePublicReads {
         refreshing = nil
     }
 
-    /// A token page: a registry id ("XLM") or a launch token's contract.
+    /// A token page: a registry id ("XLM"), or a launch token's or a Moment coin's contract (with its Moment).
     public func market(_ id: String) async throws -> StellarMarketDetail { try await api.market(id) }
 
     /// A token's USD price over `range`, oldest first.

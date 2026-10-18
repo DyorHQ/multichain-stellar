@@ -1221,6 +1221,14 @@ Balances come from the viewer `/v1/account` (§6.0).
 - **Registry assets** use `lite.ref_candles`: day uses 900 s buckets, week and month 3600 s, all 86400 s.
 - **Launch tokens** use `lite.token_candles` close × `lite.ref_usd_at(quoteRef, bucket)`, forward-filled per bucket
   from max(since, createdAt). Their `source` is `"curve+pool"`.
+- **A v2 Moment's coin** (WP-51; its page is `GET /v1/markets/<coin>`: `kind: "moment"`, `badges: ["moment"]`, its
+  Moment beside the row, `priceSource` its Soroswap pool's price read live once the Moment graduated, `{kind: "none"}`
+  before; a ticker that reads as a reserved one is `verified: false` with `lookAlike`, as a launch's) uses the prices the
+  indexer records from its pool (`lite.moment_pool_prices`: each sync, deposit and withdraw), each one when the range
+  holds at most 300 of them, else the last per bucket, × `lite.ref_usd_at("USDC", t)`, then the live price now.
+  Its `source` is `"pool"`; `complete` once the pool was read from its graduation. Its row's `change24h` (null in its
+  first day, `isNew`) is in USD against the last price recorded a day before. The Moments board's graduated rows
+  carry the coin's `fdvUsd` (its 100M coins at the pool's latest recorded price).
 
 **`GET /v1/assets?q=`** (viewer: `held` from the token's address, or in the public view from `?address=`; without
 either, `held` is `false`) →
@@ -1598,6 +1606,7 @@ functions and grants `lite_api`. Storage changes are guarded with `to_regclass('
 | `20261014000011_lite_bridge.sql` | WP-17 | `bridge_transfers.relay_day` and an index for the relay cap. |
 | `20261014000012_lite_auth_refresh.sql` | WP-02b | `lite.auth_refresh` (`id uuid`, `family uuid`, `address`, `token_hash text unique` (sha256 hex), `created_at`, `expires_at`, `used_at`, `revoked_at`, `replaced_by`), indexes on `family` and `address`, the RLS loop, `lite_api` grants. No raw token is ever stored. |
 | `20261014000013_lite_wallet_history.sql` | WP-63 (M4) | `lite.external_trades` (renumbered from 12 so the M0 migration sorts first). |
+| `20261018000014_lite_moment_pools.sql` | WP-51 | `watch_v2_contracts` role `pool`; `moment_pool_prices` (one row per pool reserve change: price in USDC a coin, reserves); `moments.pool_price`, `pool_event`. The indexer watches each graduated Moment's pool from its coin's first ledger. |
 
 Hosted order (owner, O-2): 20261011000001, 0004, 0003, 0002 (the cron, last), then 0005 to 0012 in order, before the
 cron is switched on. 0013 comes with M4.
@@ -2632,9 +2641,9 @@ terms are read; there is no blocker; no upload is running.
    - Button "Collect %lld Editions" (key; plural variant for 1).
    - "Sign in to collect." (key) when the session can't sign.
    - Footer: "Paid in %@: %@ to the creator, %@ DyorHQ. Your editions show in My Moments as soon as it settles."
-4. **Your Position** (key): "Editions" `#12, #13 +4`. For the first 3: "View #%@ in Freighter" (`wallet.bifold`) →
-   `StellarFreighterSheet`. Footer: "Each edition is an NFT in your Stellar account. Freighter can show it once you
-   add it."
+4. **Your Position** (key): "Editions" `#12, #13 +4`. Footer: "Each edition is an NFT in your Stellar account.
+   Freighter can show it once you add it." No Freighter row here (owner, build 31: Freighter is at most one secondary
+   row on the Moment page, and no other screen opens it).
 5. **You Created This** (key): "Earned" per quote. Footer: "%@ of every collect is paid straight to your account as it
    happens; there is nothing to withdraw."
 6. **Collectors:** "Collectors" count and "Largest collector" `short · %lld editions`. Empty: "No collects yet."
@@ -2642,7 +2651,9 @@ terms are read; there is no blocker; no upload is running.
    - `StellarAddressRow` "Creator"; "Published"; "Collect window" "until %@" (keys);
    - "Split" "%@ creator · %@ DyorHQ"; "NFT royalty" (key); "Edition size" (max, or "Open edition");
    - "Open video" / "Open media" (keys; URL through the media policy);
-   - `StellarAddressRow` "Collection"; "View on StellarExpert".
+   - `StellarAddressRow` "Collection"; "View on StellarExpert";
+   - for an account holding editions, one row "View #%@ in Freighter" (`wallet.bifold`, its first edition) →
+     `StellarFreighterSheet`: the app's only way into Freighter.
    - Footer: "Fixed at publish; nothing about a live Moment can be changed." (key)
 
 #### 8.11.3 Collect review (MC)
@@ -2695,10 +2706,9 @@ A sheet, `List(.insetGrouped)`, "My Moments" (key), Done.
   - "Moments" / "collected";
   - "Spent" / "collecting editions" (per quote);
   - "Earned" / "from your Moments" (per quote).
-- **Your Editions:** `StellarEditionRow` (copy :281-320) showing art 44, title, "Edition #%@" and price. Swipe and
-  context menu offer "View in Freighter".
+- **Your Editions:** `StellarEditionRow` (copy :281-320) showing art 44, title, "Edition #%@" and price; a tap opens
+  the Moment's page. No swipe or menu action, and no Freighter (it is only the Moment page's About row).
 - **Published by You:** art, title, "%lld of %lld collected" or "%lld collected", and earned.
-- **Footer:** "Collected on Stellar. OpenSea doesn't list Stellar; add an edition to Freighter to see it there."
 - **States:**
   - loading: "Reading your Moments…" (key);
   - error: InlineError + Retry;

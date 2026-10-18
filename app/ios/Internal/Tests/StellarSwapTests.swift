@@ -590,6 +590,54 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(source.quoted.count, 1)
     }
 
+    /// Owner bug: nobody could buy or sell a Moment's coin. Its market answered 404, so Swap showed the coin by its short id
+    /// with no price, and the account's balances didn't list it, so Swap read a balance of 0 and said "Insufficient" for
+    /// any amount. The API now answers both (a "moment" market row, a balance row of kind "moment"): Swap names and prices
+    /// the coin, quotes it on its pool, and its whole balance can be sold.
+    func testAMomentsCoinIsNamedPricedAndItsWholeBalanceCanBeSold() async throws {
+        let held: Int64 = 308_571_430_114_285
+        let source = FakeSwapSource()
+        source.account = try decode(AccountView.self, """
+            {"address": "GCLJGH5ZEKQ4G5FLKD6Z5667CUAWQZCNZRMDZLSZKARC6GMOTN46BNYH", "exists": true, "network": "testnet", "activation": "friendbot",
+             "sponsor": "", "balances": [{"asset": "XLM", "code": "XLM", "name": "Stellar Lumens", "contract": "\(xlmContract)", "classic": "native",
+             "decimals": 7, "balance": "100000000000", "enabled": true, "kind": "native", "verified": true},
+             {"asset": "\(coin)", "code": "SGDD", "name": "Stellar Ghana Demo Day", "contract": "\(coin)", "classic": null, "decimals": 7,
+              "balance": "\(held)", "enabled": true, "kind": "moment", "verified": true, "logo": null}],
+             "xlm": {"balance": "100000000000", "minBalance": "10000000", "sellingLiabilities": "0", "spendable": "99990000000",
+                     "baseReserve": "5000000", "reserves": {"base": 2, "subentries": 0, "sponsoring": 0, "sponsored": 0}}}
+            """)
+        source.fees = try fees()
+        source.quotes = [try quote([("soroswap", 89_000_000, 88_110_000)], paths: ["soroswap": [coin, usdcContract]], sell: coin, buy: "USDC", amountIn: held)]
+        let model = StellarSwapModel(defaults: try temporaryDefaults())
+        let market = try decode(StellarMarketRow.self, """
+            {"id": "\(coin)", "kind": "moment", "contract": "\(coin)", "classic": null, "code": "SGDD", "name": "Stellar Ghana Demo Day", "decimals": 7,
+             "logo": null, "image": null, "verified": true, "badges": ["moment"], "note": null, "priceUsd": 2.59233e-7, "change24h": null, "isNew": true,
+             "volume24hUsd": null, "marketCapUsd": 18.52, "priceSource": {"kind": "pool", "quote": "USDC", "quotePrice": "0.000000259259260987"},
+             "stale": false, "launch": null}
+            """)
+        var lookedUp: [String] = []
+        model.attach(source) { id in
+            lookedUp.append(id)
+            return market
+        }
+        model.markets = try markets()
+        model.apply(StellarSwapRequest(sell: coin, buy: "USDC"))
+        await model.learnSides()
+        XCTAssertEqual(lookedUp, [coin], "looked up although the balances name it: only its market prices it")
+        XCTAssertEqual(model.tokenIn.code, "SGDD", "named by its market, never its short id")
+        XCTAssertEqual(model.tokenIn.priceUsd, 2.59233e-7)
+        XCTAssertNil(model.curveToken, "a Moment's coin trades on Swap")
+        XCTAssertEqual(StellarTokenBadge.kind(badges: model.tokenIn.badges, verified: model.tokenIn.verified, code: "SGDD"), .moment)
+        XCTAssertEqual(model.balance(coin), held)
+        model.applyMax()
+        XCTAssertEqual(model.amountIn, held, "Max is the whole balance")
+        XCTAssertFalse(model.insufficient)
+        XCTAssertEqual(model.actionTitle, "Review Swap")
+        await quoteOnce(model)
+        XCTAssertEqual(source.quoted.map(\.sell), [coin])
+        XCTAssertNotNil(model.review, "the sale reaches its review")
+    }
+
     func testTheRoutesAssetsReadByCode() async throws {
         let source = FakeSwapSource()
         source.quotes = [try quote([("sdex", 2, 1), ("soroswap", 2, 1)])]

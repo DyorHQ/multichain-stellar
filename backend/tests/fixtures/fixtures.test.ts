@@ -59,6 +59,7 @@ const fixtures: Record<string, string> = {
   "launches.legacy": "C.LaunchBoard",
   "launchpad-me": "C.MyLaunchpad",
   "market": "C.MarketDetail",
+  "market.moment": "C.MarketDetail",
   "market-history": "C.PriceHistory",
   "markets": "C.Markets",
   "media-upload-url": "C.UploadTicket",

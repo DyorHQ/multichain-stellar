@@ -18,7 +18,8 @@ enum StellarMomentOpening {
 
 /// My Moments: the account's totals across both generations (editions, Moments, spent and earned per quote), its coins
 /// across every v2 Moment (promised, claimable now, still vesting, claimed) with one Claim All for what has vested, its
-/// editions with their way into Freighter and the Moments it published; then the retired v1 Moments as legacy editions.
+/// editions and the Moments it published; then the retired v1 Moments as legacy editions. A tap on an edition opens its
+/// Moment's page, as on Monad; Freighter is only that page's About row.
 /// Coins and editions are viewer reads, shown with or without a session; the totals, the Moments published and the
 /// retired history are DyorHQ's (decision 6): a passkey account with no session gets "Sign in with your passkey" instead
 /// of an error, and nothing prompts until it is tapped.
@@ -28,7 +29,6 @@ struct StellarMomentsPortfolioView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model = StellarMyMomentsModel()
     @State private var showClaimAll = false
-    @State private var freighter: StellarFreighterEdition?
 
     private var claimAll: [StellarMyMomentsModel.Coins] { model.claimAllBatch }
 
@@ -62,7 +62,6 @@ struct StellarMomentsPortfolioView: View {
             .refreshable { await load() }
             // Read on opening, and again once a passkey account signs in from the sign-in row (the history needs it).
             .task(id: session?.access == .session) { await load() }
-            .sheet(item: $freighter) { StellarFreighterSheet(edition: $0) }
             .sheet(isPresented: $showClaimAll) { claimAllSheet }
         }
     }
@@ -168,27 +167,10 @@ struct StellarMomentsPortfolioView: View {
                                           price: StellarMomentText.amount(edition.moment.price, code: edition.moment.quoteCode))
                     }
                     .buttonStyle(.plain)
-                    .swipeActions(edge: .trailing) { freighterButton(edition.freighter) }
-                    .contextMenu { freighterButton(edition.freighter) }
                 }
             } header: {
                 Text("Your Editions", tableName: "StellarMomentsBoard", comment: "A section of My Moments on Stellar: the Moment editions (NFTs) the account holds")
-            } footer: {
-                Paragraph(LocalizedStringResource("Collected on Stellar. OpenSea doesn't list Stellar; add an edition to Freighter to see it there.", table: "StellarMomentsBoard", comment: "Under the editions of My Moments on Stellar. OpenSea, Stellar and Freighter are never translated"))
             }
-        }
-    }
-
-    /// View in Freighter, for a swipe and a context menu; nothing when the edition's contract isn't a contract address.
-    @ViewBuilder private func freighterButton(_ edition: StellarFreighterEdition?) -> some View {
-        if let edition {
-            Button {
-                Haptics.tap()
-                freighter = edition
-            } label: {
-                Label { Text("View in Freighter", tableName: "StellarMomentsBoard", comment: "A swipe and menu action on a Moment edition in My Moments on Stellar: how to see it in Freighter. Freighter is never translated") } icon: { Image(systemName: "wallet.bifold") }
-            }
-            .tint(.brand)
         }
     }
 
@@ -223,8 +205,6 @@ struct StellarMomentsPortfolioView: View {
                                           price: StellarMomentText.amount(edition.moment.price, code: StellarMyMomentsModel.code(edition.moment)))
                     }
                     .buttonStyle(.plain)
-                    .swipeActions(edge: .trailing) { freighterButton(StellarMyMomentsModel.freighter(edition)) }
-                    .contextMenu { freighterButton(StellarMyMomentsModel.freighter(edition)) }
                 }
                 ForEach(mine.created) { published in
                     let m = published.moment
@@ -240,7 +220,7 @@ struct StellarMomentsPortfolioView: View {
             } header: {
                 Text("Retired", tableName: "StellarMomentsBoard")
             } footer: {
-                Paragraph(LocalizedStringResource("Legacy editions from DyorHQ's first Stellar Moments contract: view them and add them to Freighter. Collecting is closed.", table: "StellarMomentsBoard", comment: "Under the Retired section of My Moments on Stellar. DyorHQ, Stellar and Freighter are never translated"))
+                Paragraph(LocalizedStringResource("Legacy editions from DyorHQ's first Stellar Moments contract. Collecting is closed.", table: "StellarMomentsBoard", comment: "Under the Retired section of My Moments on Stellar. DyorHQ and Stellar are never translated"))
             }
         }
     }
@@ -336,11 +316,6 @@ final class StellarMyMomentsModel {
         let tokenId: Int
         var id: String { "\(moment.nft)#\(tokenId)" }
         var name: String { StellarMomentBoard.title(moment) ?? moment.name }
-
-        /// The edition as Freighter adds it: the Moment's own NFT contract and its edition number.
-        var freighter: StellarFreighterEdition? {
-            StellarAccountID(moment.nft).map { StellarFreighterEdition(contract: $0, tokenId: tokenId, name: name, image: moment.image, isVideo: moment.isVideo) }
-        }
     }
 
     /// The account's coins in one Moment, in the coin's base units.
@@ -595,14 +570,6 @@ final class StellarMyMomentsModel {
     /// A retired Moment's quote asset's code: the API's, else its contract shortened.
     static func code(_ moment: StellarMoment) -> String {
         moment.quoteCode ?? StellarAccountID(moment.quote)?.short ?? moment.quote
-    }
-
-    /// A retired edition as Freighter adds it: the v1 Moments contract that minted it and its token id.
-    static func freighter(_ edition: StellarMomentsMine.Collected) -> StellarFreighterEdition? {
-        StellarAccountID(edition.contract).map {
-            StellarFreighterEdition(contract: $0, tokenId: edition.tokenId, name: StellarMomentBoard.title(edition.moment), image: edition.moment.posterUrl ?? edition.moment.mediaUrl,
-                                    isVideo: edition.moment.mediaType == "video")
-        }
     }
 }
 #endif

@@ -275,9 +275,13 @@ final class StellarSwapModel {
         }
     }
 
+    /// A side to look up: a coin (a contract) no market row describes, even one the account's balances name, since only
+    /// its market says its price, its badge and where it trades (a Moment's coin, a launch's coin on its curve); or a
+    /// classic asset nothing names.
     private func isUnknown(_ id: String) -> Bool {
+        if StrKey.isValid(.contract, id) { return found[id] == nil && !markets.contains { $0.id == id || $0.contract == id } }
         let known = token(id)
-        return known.name == nil && known.code == Self.shortCode(id) && (StrKey.isValid(.contract, id) || id.contains(":"))
+        return known.name == nil && known.code == Self.shortCode(id) && id.contains(":")
     }
 
     func isXLM(_ id: String) -> Bool {
