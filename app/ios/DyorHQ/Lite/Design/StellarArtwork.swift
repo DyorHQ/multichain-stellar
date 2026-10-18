@@ -41,7 +41,17 @@ struct StellarArtwork: View {
         .accessibilityIgnoresInvertColors()
     }
 
-    private var placeholder: some View {
+    /// The monogram once the coin's ticker is known; a neutral plate while a page that opened by token alone hasn't read
+    /// its coin yet, rather than the colour an empty ticker would seed.
+    @ViewBuilder private var placeholder: some View {
+        if symbol.isEmpty {
+            Color(.tertiarySystemFill)
+        } else {
+            monogram
+        }
+    }
+
+    private var monogram: some View {
         ZStack {
             StellarLogoMonogram.ground(symbol)
             // Sized to the frame: a fixed 40 pt shows only "…" in the 34–44 pt rows. Cards and headers keep 40. The letters
