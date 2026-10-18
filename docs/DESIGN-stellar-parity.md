@@ -1345,6 +1345,10 @@ and a send to an account without the asset's trustline (`recipient_missing`, `re
 - **No pipelining:** the API's pool (`_shared/db.ts`) gives each query a connection of its own. postgres.js would
   write a query behind one without parameters on a busy connection, and the hosted transaction pooler never answers
   a query written so: any route's read could hang until the gateway's 150 s limit.
+- **Slow simulations (WP-50):** Stellar's public RPC answers a call in about 0.3 s but now and then holds one for 10 s
+  or more, and a launch's ticket waits on a dozen (its state, its quote, its trade's build). `view()` and `prepare()`
+  simulate through `simulate()` (`_shared/stellar.ts`): a simulation unanswered after 2 s is sent again and the first
+  answer wins; an error counts only once neither can still answer. Nothing else is sent twice.
 - **Viewer routes** (§6.0): the board and the detail answer without a session. In the public view, `you` is
   `{balance, isCreator, costBasisQuote: null, pnlQuote: null}` for `?address=` (indexed balance), or `null` without
   it. `GET /v1/economics` is public.
