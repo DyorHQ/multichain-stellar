@@ -112,7 +112,7 @@ final class StellarMomentsTests: XCTestCase {
                     let position = try XCTUnwrap(text.range(of: page), page)
                     let body = text[position.upperBound...]
                     let end = try XCTUnwrap(body.range(of: "\n    }\n"), page)
-                    XCTAssertFalse(body[..<end.lowerBound].contains("freighter"), "\(page): Your Position opens no Freighter")
+                    XCTAssertFalse(body[..<end.lowerBound].lowercased().contains("freighter"), "\(page): Your Position neither opens nor names Freighter")
                 }
             } else {
                 XCTAssertEqual(sheets, 0, file.lastPathComponent)

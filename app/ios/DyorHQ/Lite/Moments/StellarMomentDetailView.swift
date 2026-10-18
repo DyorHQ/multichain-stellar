@@ -436,12 +436,7 @@ private struct StellarMomentPage: View {
             } header: {
                 Text("Your Position")
             } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if phase != .graduated, phase != .expired { Paragraph("Coins are minted to you as they vest once the Moment graduates.") }
-                    if !editions.isEmpty {
-                        Paragraph(LocalizedStringResource("Each edition is an NFT in your Stellar account. Freighter can show it once you add it.", table: "StellarMoments", comment: "Under a Stellar Moment's position. Stellar and Freighter are never translated"))
-                    }
-                }
+                if phase != .graduated, phase != .expired { Paragraph("Coins are minted to you as they vest once the Moment graduates.") }
             }
         }
     }
@@ -965,8 +960,6 @@ private struct StellarRetiredMomentPage: View {
                 LabeledContent("Editions", value: StellarMomentText.editions(editions))
             } header: {
                 Text("Your Position")
-            } footer: {
-                Paragraph(LocalizedStringResource("Each edition is an NFT in your Stellar account. Freighter can show it once you add it.", table: "StellarMoments"))
             }
         }
     }
