@@ -120,7 +120,7 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(model.momentsValue, 0, "a retired v1 Moment's editions have no coin: nothing to count")
         XCTAssertEqual(model.change24hPercent, -1.3, "the server's fraction as a percent (R24)")
         XCTAssertEqual(model.changeAmount, -0.42)
-        XCTAssertEqual(model.holdings.map(\.id), ["XLM"], "a zero balance isn't a holding")
+        XCTAssertEqual(model.holdings.map(\.id), ["spot-XLM", "coin-\(coin)"], "a zero balance isn't a holding; the launch coin is listed in Spot too")
         XCTAssertNotNil(model.updatedAt)
         XCTAssertNil(model.error(statuses: Self.allRead, marketsFailure: nil))
     }
@@ -395,6 +395,36 @@ final class StellarHomeTests: XCTestCase {
         let relaunched = self.model(saved)
         XCTAssertEqual(relaunched.momentRows(board: [], now: Date()), rows)
         XCTAssertEqual(relaunched.momentsValue, 50)
+    }
+
+    /// Monad's Spot lists every token in the wallet, a DyorHQ coin with its badge, and counts that coin once, under Launch
+    /// or Moments (`HomeTotals`): Stellar's Spot lists the launch coins and the Moments' coins in the account beside the
+    /// assets, each opening its own page, while Spot's figure stays the server's, which leaves them out.
+    func testSpotListsTheDyorHQCoinsInTheAccountAndCountsThemOnce() throws {
+        let model = model(temporarySaved())
+        let read = try holdings()
+        model.take(read, statuses: [.spot: .unread, .earn: .read, .launch: .read, .moments: .read])
+        XCTAssertTrue(model.holdings.isEmpty, "Spot unread: the tab says it is reading, never a list of coins alone")
+
+        model.take(read, statuses: Self.allRead)
+        XCTAssertEqual(model.holdings.map(\.id), ["spot-XLM", "coin-\(coin)"], "the most valuable first: XLM ($12.30), then ECAT ($0.37)")
+        XCTAssertEqual(model.holdings.map(StellarHomeModel.page), [StellarAssetPage(asset: "XLM"), StellarAssetPage(asset: coin)])
+        XCTAssertEqual(model.spotValue, 12.3, "the launch coin counts under Launch only")
+        XCTAssertEqual(model.launchValue, 0.37)
+        XCTAssertEqual(try XCTUnwrap(model.total), 31.68, accuracy: 1e-9, "counted once")
+
+        // A graduated Moment's 30M coins in the account, at its pool's $0.000001: $30 in Spot's list, beside the 20M owed
+        // in the Moments tab. The collecting Moment has no coin yet: not in Spot.
+        let moments = self.model(temporarySaved())
+        moments.take(try momentsHoldings(), statuses: Self.allRead)
+        let row = try XCTUnwrap(moments.holdings.first)
+        XCTAssertEqual(moments.holdings.map(\.id), ["moment-\(coin)"])
+        XCTAssertEqual(row.code, "HRBR")
+        XCTAssertEqual(row.valueUsd, 30, "the coins in the account; those owed aren't in it")
+        XCTAssertEqual(StellarHomeModel.page(row), StellarAssetPage(asset: coin), "its coin page, by the coin's contract")
+        XCTAssertEqual(moments.spotValue, 0, "the Moment's coins count under Moments only")
+        XCTAssertEqual(moments.momentsValue, 50)
+        XCTAssertEqual(moments.total, 50, "never 80: the coins in Spot's list aren't counted again")
     }
 
     // MARK: - The add-funds card

@@ -249,9 +249,14 @@ final class StellarPortfolioModel {
     /// then the launch coins and the Moments' coins in the account, as one list, as Monad's lists every token it holds.
     static func assets(_ holdings: StellarHoldings?) -> [Asset] {
         guard let holdings else { return [] }
-        let spot = holdings.spot.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.spot)
-        let coins = holdings.launch.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.coin)
-        let momentCoins = (holdings.moments.holdings ?? []).filter { $0.coin != nil && (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.momentCoin)
+        return assets(spot: holdings.spot, launch: holdings.launch, moments: holdings.moments.holdings ?? [])
+    }
+
+    /// `assets(_:)` from each part's rows, as Home holds them: the list Home's Spot tab shows too.
+    static func assets(spot: [StellarHoldings.SpotHolding], launch: [StellarHoldings.LaunchHolding], moments: [StellarHoldings.MomentHolding]) -> [Asset] {
+        let spot = spot.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.spot)
+        let coins = launch.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.coin)
+        let momentCoins = moments.filter { $0.coin != nil && (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.momentCoin)
         return (spot + coins + momentCoins).enumerated().sorted { a, b in
             let (x, y) = (a.element.valueUsd ?? 0, b.element.valueUsd ?? 0)
             return x != y ? x > y : a.offset < b.offset

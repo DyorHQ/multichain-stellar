@@ -152,35 +152,92 @@ struct StellarChangeBadge: View {
     }
 }
 
-/// A Spot holding: logo, code with its badge (Blend's test USDC, an Unverified classic asset) and the amount; its value,
-/// price and 24h change.
+/// A Spot holding, as Monad's Spot rows show every token in the wallet: logo, code with its badge (a DyorHQ coin's
+/// DyorHQ Launch or DyorHQ Moment, Blend's test USDC, an Unverified classic asset) and the amount; its value, price and
+/// 24h change. A Moment's coin is the coins in the account, at its pool's price, with no 24h change (the server has
+/// none).
 struct StellarHoldingRow: View {
-    let row: StellarHoldings.SpotHolding
+    let asset: StellarPortfolioModel.Asset
 
     var body: some View {
         HStack(spacing: 12) {
-            stellarLogo(code: row.code, classic: row.classic, image: nil, size: 34)
+            stellarLogo(code: asset.code, classic: classic, image: image, size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(verbatim: row.code).font(.subheadline.weight(.semibold))
-                    if let badge = StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code) { StellarTokenBadge(badge) }
+                    Text(verbatim: asset.code).font(.subheadline.weight(.semibold))
+                    badge
                 }
                 // An amount with its code, nothing to translate: shown as it is, never the key "%@ %@".
-                Text(verbatim: "\(StellarFormat.units(row.balance, decimals: row.decimals, compact: true)) \(row.code)")
+                Text(verbatim: "\(StellarFormat.units(balance, decimals: decimals, compact: true)) \(asset.code)")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 1) {
-                USDText(value: row.valueUsd, font: .subheadline.weight(.medium))
+                USDText(value: asset.valueUsd, font: .subheadline.weight(.medium))
                 // Always the per-unit price next to the 24h change, even for a small balance.
                 HStack(spacing: 5) {
-                    USDText(price: row.priceUsd, font: .caption2).foregroundStyle(.secondary)
-                    ChangeText(value: row.change24hPercent, style: .caption2)
+                    USDText(price: price, font: .caption2).foregroundStyle(.secondary)
+                    ChangeText(value: change, style: .caption2)
                 }
             }
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())
+    }
+
+    /// A DyorHQ coin's badge as Monad's rows show it, or what the server says of an asset.
+    @ViewBuilder private var badge: some View {
+        switch asset {
+        case .spot(let row):
+            if let badge = StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code) { StellarTokenBadge(badge) }
+        case .coin:
+            StellarTokenBadge(.launch)
+        case .momentCoin:
+            TokenBadgeView(.dyorMoment)
+        }
+    }
+
+    private var classic: String? {
+        if case .spot(let row) = asset { return row.classic }
+        return nil
+    }
+
+    /// A DyorHQ coin's art: a launch's, a Moment's picture.
+    private var image: String? {
+        switch asset {
+        case .spot: return nil
+        case .coin(let coin): return coin.image
+        case .momentCoin(let moment): return moment.image
+        }
+    }
+
+    private var balance: String {
+        switch asset {
+        case .spot(let row): return row.balance
+        case .coin(let coin): return coin.balance
+        case .momentCoin(let moment): return moment.balance
+        }
+    }
+
+    private var decimals: Int {
+        if case .spot(let row) = asset { return row.decimals }
+        return StellarFormat.decimals
+    }
+
+    private var price: Double? {
+        switch asset {
+        case .spot(let row): return row.priceUsd
+        case .coin(let coin): return coin.priceUsd
+        case .momentCoin(let moment): return moment.priceUsd
+        }
+    }
+
+    private var change: Double? {
+        switch asset {
+        case .spot(let row): return row.change24hPercent
+        case .coin(let coin): return coin.change24hPercent
+        case .momentCoin: return nil
+        }
     }
 }
 

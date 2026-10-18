@@ -1,7 +1,6 @@
 // Stellar Home's figures: the account's four parts, Total Volume, Top Tokens, and what Home saved when it last read
 // them (docs/DESIGN-stellar-parity.md §8.2, §8.2.7, §3.9). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
-import BigInt
 import DyorKit
 import DyorLite
 import Foundation
@@ -129,13 +128,25 @@ final class StellarHomeModel {
 
     // MARK: Figures
 
-    /// Spot's rows: what the account holds, the most valuable first (ties in the server's order).
-    var holdings: [StellarHoldings.SpotHolding] {
-        let held = spot.filter { (BigUInt($0.balance) ?? 0) > 0 }
-        return held.enumerated().sorted { a, b in
-            let (x, y) = (a.element.valueUsd ?? 0, b.element.valueUsd ?? 0)
-            return x != y ? x > y : a.offset < b.offset
-        }.map(\.element)
+    /// Spot's rows, as Monad's Spot lists every token in the wallet: the account's assets and, badged, the DyorHQ coins in
+    /// it (its launch coins, and its Moments' coins in the account), the most valuable first (ties in the server's order),
+    /// as Portfolio's Assets lists them. A DyorHQ coin counts under Launch or Moments, never under Spot as well: Spot's
+    /// figure is the server's, which leaves them out (`HomeTotals` on Monad). Listed once Spot has figures for the
+    /// account: before, the tab says it is reading, or couldn't read, its balances.
+    var holdings: [StellarPortfolioModel.Asset] {
+        guard reads.hasFigures(.spot) else { return [] }
+        return StellarPortfolioModel.assets(spot: spot, launch: launch, moments: moments)
+    }
+
+    /// The page a Spot row opens, as Monad's Spot rows open the token's page: an asset by its id, a DyorHQ coin by its
+    /// contract (a launch coin's page leads to its Launch page, a Moment coin's is its coin page). Nil for a Moment with no
+    /// coin, which Spot never lists.
+    static func page(_ asset: StellarPortfolioModel.Asset) -> StellarAssetPage? {
+        switch asset {
+        case .spot(let row): return StellarAssetPage(asset: row.id)
+        case .coin(let coin): return StellarAssetPage(asset: coin.token)
+        case .momentCoin(let moment): return moment.coin.map { StellarAssetPage(asset: $0) }
+        }
     }
 
     /// Each part's figure, nil until it can be told for the account (`HomeReadState.showsValue`).

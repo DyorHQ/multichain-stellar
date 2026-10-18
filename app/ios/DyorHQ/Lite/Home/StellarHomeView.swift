@@ -451,9 +451,12 @@ struct StellarHomeView: View {
                     else { holdingsUnreadRow(.spot, reading: "Reading your balances…") }
                 } else {
                     VStack(spacing: 0) {
+                        // Every token opens its page in DyorHQ, as Monad's Spot rows do: a DyorHQ coin's by its contract.
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            NavigationLink(value: StellarAssetPage(asset: row.id)) { StellarHoldingRow(row: row) }.buttonStyle(.plain)
-                            if index < rows.count - 1 { Divider().padding(.leading, 44) }
+                            if let page = StellarHomeModel.page(row) {
+                                NavigationLink(value: page) { StellarHoldingRow(asset: row) }.buttonStyle(.plain)
+                                if index < rows.count - 1 { Divider().padding(.leading, 44) }
+                            }
                         }
                     }
                 }
