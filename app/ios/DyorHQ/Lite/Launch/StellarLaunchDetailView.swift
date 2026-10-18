@@ -19,11 +19,14 @@ import SwiftUI
 /// launchpad v2 doesn't know is on the retired v1 launchpad: it can be viewed, sold on its curve and its fees claimed,
 /// and nothing else, as on Monad's retired stacks.
 ///
-/// Each part's read keeps its last good figures when a later one fails, and says so with Retry (`reloads`).
+/// Each part's read keeps its last good figures when a later one fails, and says so with Retry (`reloads`). While the
+/// page is on screen and the app is active it reads them again every `refresh`, so anyone's trade moves its price, its
+/// chart and its recent trades without a pull, and the user's own the moment it settles.
 struct StellarLaunchDetailView: View {
     let token: String
     @Environment(\.stellarSession) private var session
     @Environment(Router.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
     @State private var launches: LaunchV2Store?
     /// The coin's board row until its page is read, then the page's own.
     @State private var row: StellarLaunch?
@@ -57,10 +60,12 @@ struct StellarLaunchDetailView: View {
 
     private enum Side: Hashable { case buy, sell }
 
-    /// What reads the page again: Retry, a settled action or a pull to refresh (`reloads`), and the session's store.
+    /// What reads the page again: Retry, a settled action or a pull to refresh (`reloads`), the session's store, and the
+    /// app coming back to the foreground.
     private struct Reading: Equatable {
         let reloads: Int
         let store: ObjectIdentifier?
+        let active: Bool
     }
 
     /// Where the coin stands, from launchpad v2's state (or, for a retired launch, its row).
@@ -231,8 +236,11 @@ struct StellarLaunchDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { reloads += 1 }
         // The store too: a page opened before the session has one (a Stellar destination at a cold start) reads once it
-        // does.
-        .task(id: Reading(reloads: reloads, store: store.map(ObjectIdentifier.init))) { await load() }
+        // does. Then again every `refresh` while the app is active (`follow`).
+        .task(id: Reading(reloads: reloads, store: store.map(ObjectIdentifier.init), active: scenePhase == .active)) {
+            guard scenePhase == .active else { return }
+            await Self.follow(every: Self.refresh) { await load() }
+        }
         // A new coin's page reads it again until its row exists (`awaitingRow`).
         .task(id: "\(awaitingRow)-\(reloads)") { await waitForRow() }
         // The launch's state too: an amount typed before it was read is quoted once it is.
@@ -1039,7 +1047,8 @@ struct StellarLaunchDetailView: View {
         let launches = self.launches.flatMap { $0.store === store ? $0 : nil } ?? LaunchV2Store(store: store)
         self.launches = launches
         async let account: Void = store.refreshAccount()
-        async let page = store.launchDetail(token)
+        // The chart is drawn from the page's price points: no candles.
+        async let page = store.launchDetail(token, candles: nil)
         async let live = launches.state(token)
         let justLaunched = Self.justLaunched.contains(token)
         do {
@@ -1067,6 +1076,21 @@ struct StellarLaunchDetailView: View {
             if !Task.isCancelled { stateUnread = true }
         }
         _ = await account
+    }
+
+    /// How often the page reads its coin again while it is on screen and the app is active: as often as Monad's launch
+    /// board reads its coins (`LaunchpadModel.poll`).
+    static let refresh: Duration = .seconds(20)
+
+    /// Runs `read` at once, then every `interval`, until the task is cancelled: by the page closing, the app leaving the
+    /// foreground, or another read asked for (Retry, a settled action, a pull to refresh).
+    static func follow(every interval: Duration, _ read: () async -> Void) async {
+        await read()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return }
+            await read()
+        }
     }
 
     /// How many times a coin with no row yet is read again, `rowWait` apart (about two minutes in all).
