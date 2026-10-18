@@ -442,6 +442,93 @@
         }
       }
     },
+    "No markets to show just now." : {
+      "comment" : "Stellar Home, Top Tokens' Popular or Hot tab when the markets were read but none has a price to list",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay mercados que mostrar en este momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun marché à afficher pour le moment."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 표시할 마켓이 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时没有可显示的市场。"
+          }
+        }
+      }
+    },
+    "No token has fallen in the past 24 hours." : {
+      "comment" : "Stellar Home, Top Tokens' Losers tab when no market's price fell over the last day",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún token ha bajado en las últimas 24 horas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun jeton n'a baissé au cours des dernières 24 heures."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지난 24시간 동안 내린 토큰이 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过去24小时内没有下跌的代币。"
+          }
+        }
+      }
+    },
+    "No token has risen in the past 24 hours." : {
+      "comment" : "Stellar Home, Top Tokens' Gainers tab when no market's price rose over the last day",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún token ha subido en las últimas 24 horas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun jeton n'a monté au cours des dernières 24 heures."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지난 24시간 동안 오른 토큰이 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过去24小时内没有上涨的代币。"
+          }
+        }
+      }
+    },
     "Open" : {
       "comment" : "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window is open, so editions can still be collected (an adjective)",
       "localizations" : {

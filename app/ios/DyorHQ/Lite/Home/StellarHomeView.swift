@@ -407,12 +407,17 @@ struct StellarHomeView: View {
             }
             .pickerStyle(.segmented)
 
-            let tokens = StellarHomeModel.topTokens(session?.publicReads.markets ?? [], tab: tokenTab)
+            let markets = session?.publicReads.markets ?? []
+            let tokens = StellarHomeModel.topTokens(markets, tab: tokenTab)
             if tokens.isEmpty {
-                if session?.publicReads.markets.isEmpty ?? true, session?.publicReads.marketsError != nil {
+                switch Self.topTokensState(markets: markets, failure: session?.publicReads.marketsError) {
+                case .failed:
                     retryRow(LocalizedStringResource("Markets couldn't be loaded just now.", table: "StellarHome", comment: "Stellar Home, Top Tokens: Stellar's markets couldn't be read. A Retry button follows. Stellar is never translated"))
-                } else {
+                case .loading:
                     Text("Loading markets…").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
+                case .none:
+                    Paragraph(Self.noTopTokens(tokenTab)).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -426,6 +431,31 @@ struct StellarHomeView: View {
         }
         .padding(16)
         .cardBackground()
+    }
+
+    /// What Top Tokens shows when its tab has no row.
+    enum TopTokensState: Equatable {
+        /// No market read, and the last read failed: Retry.
+        case failed
+        /// No market read yet: "Loading markets…".
+        case loading
+        /// The markets are read and the tab has none of them: say so, never "Loading markets…" for good. Stellar has few
+        /// markets, and a launch moves with the asset it is priced in, so a day with no gainer or no loser is common.
+        case none
+    }
+
+    static func topTokensState(markets: [StellarMarketRow], failure: String?) -> TopTokensState {
+        guard markets.isEmpty else { return .none }
+        return failure == nil ? .loading : .failed
+    }
+
+    /// What a tab with no row says once the markets are read.
+    static func noTopTokens(_ tab: HomeTokenTab) -> LocalizedStringResource {
+        switch tab {
+        case .gainers: LocalizedStringResource("No token has risen in the past 24 hours.", table: "StellarHome", comment: "Stellar Home, Top Tokens' Gainers tab when no market's price rose over the last day")
+        case .losers: LocalizedStringResource("No token has fallen in the past 24 hours.", table: "StellarHome", comment: "Stellar Home, Top Tokens' Losers tab when no market's price fell over the last day")
+        case .popular, .hot: LocalizedStringResource("No markets to show just now.", table: "StellarHome", comment: "Stellar Home, Top Tokens' Popular or Hot tab when the markets were read but none has a price to list")
+        }
     }
 
     // MARK: Holdings

@@ -1,5 +1,5 @@
-// Stellar Home's rows at every text size (docs/DESIGN-stellar-parity.md §8.2.5, §11): a Top Tokens row never grows past
-// its card, and its code stays whole beside its badge.
+// Stellar Home's Top Tokens (docs/DESIGN-stellar-parity.md §8.2.5, §11): a row never grows past its card at any text
+// size, its code stays whole beside its badge, and a tab with no row says why.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -9,7 +9,7 @@ import UIKit
 import XCTest
 
 @MainActor
-final class StellarHomeLayoutTests: XCTestCase {
+final class StellarTopTokensTests: XCTestCase {
     private let xlmContract = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
     /// The card's inner width on a 402 pt wide iPhone: 16 pt page margins and 16 pt card padding on each side.
     private let card: CGFloat = 402 - 64
@@ -66,5 +66,24 @@ final class StellarHomeLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(warned, code + 30.5)
         XCTAssertTrue(StellarCodeLine.isWarning(.imitation("USDC")))
         XCTAssertFalse(StellarCodeLine.isWarning(.moment))
+    }
+
+    /// A tab with no row says why: Retry when no market could be read, "Loading markets…" until one is, and once they
+    /// are, that the tab has none. On 2026-10-18 the hosted markets had no gainer (XLM and every launch priced in it down,
+    /// USDC −0.01%), and Gainers said "Loading markets…" for good.
+    func testATabWithNoRowSaysWhy() throws {
+        let falling = [
+            try market("XLM", code: "XLM", price: 0.1744, change: -0.0143, badges: [], kind: "registry"),
+            try market("USDC", code: "USDC", price: 0.9998, change: -0.0001, badges: [], kind: "registry"),
+        ]
+        XCTAssertTrue(StellarHomeModel.topTokens(falling, tab: .gainers).isEmpty)
+        XCTAssertEqual(StellarHomeView.topTokensState(markets: falling, failure: nil), .none, "read: the tab has none")
+        XCTAssertEqual(StellarHomeView.topTokensState(markets: falling, failure: "offline"), .none, "markets read before stay read")
+        XCTAssertEqual(StellarHomeView.topTokensState(markets: [], failure: nil), .loading)
+        XCTAssertEqual(StellarHomeView.topTokensState(markets: [], failure: "offline"), .failed)
+        XCTAssertEqual(StellarHomeView.noTopTokens(.gainers).key, "No token has risen in the past 24 hours.")
+        XCTAssertEqual(StellarHomeView.noTopTokens(.losers).key, "No token has fallen in the past 24 hours.")
+        XCTAssertEqual(StellarHomeView.noTopTokens(.popular).key, "No markets to show just now.")
+        XCTAssertEqual(StellarHomeView.noTopTokens(.hot).key, "No markets to show just now.")
     }
 }
