@@ -34,7 +34,7 @@ struct StellarSearchEntry: Identifiable, Hashable {
     let contract: String?
     /// The classic asset, for its logo by issuer: "native", "USDC:G…".
     let classic: String?
-    /// A launch's art.
+    /// A launch's art, or a Moment's coin's picture (its Moment's).
     let image: String?
     let verified: Bool
     /// The server's words about it ("launch", "moment", "lookAlike", "unverified", "testAsset").
@@ -198,19 +198,20 @@ enum StellarSearchList {
     }
 
     /// The server's words about a search result, as a market row's badges say them: a registry asset's own (Blend's test
-    /// USDC's "testAsset"), a launch, a look-alike launch (the search marks it unverified), a Moment's coin, or an asset
-    /// DyorHQ doesn't list.
+    /// USDC's "testAsset"), a launch or a Moment's coin, a look-alike of either (the search marks it unverified), or an
+    /// asset DyorHQ doesn't list.
     static func badges(of result: StellarAssetResult) -> [String] {
         switch result.kind {
         case "registry": return result.badges ?? []
         case "launch": return result.verified ? ["launch"] : ["launch", "lookAlike"]
-        case "moment": return result.verified ? ["moment"] : ["unverified"]
+        case "moment": return result.verified ? ["moment"] : ["moment", "lookAlike"]
         default: return ["unverified"]
         }
     }
 
-    /// A search result's row. A launch is on its curve by its phase: the server's, else `phases` (what Top Tokens and
-    /// the board read), else not known, and then never marked so (Swap says it has no route).
+    /// A search result's row, with the picture the server gave it (a Moment's coin wears its Moment's). A launch is on its
+    /// curve by its phase: the server's, else `phases` (what Top Tokens and the board read), else not known, and then
+    /// never marked so (Swap says it has no route).
     static func entry(_ result: StellarAssetResult, phases: [String: String] = [:]) -> StellarSearchEntry {
         let kind: StellarSearchEntry.Kind
         switch result.kind {
@@ -222,7 +223,7 @@ enum StellarSearchList {
         }
         let phase = kind == .launch ? result.phase ?? phases[result.id] : nil
         return StellarSearchEntry(id: result.id, kind: kind, code: result.code, name: result.name, contract: result.contract,
-                                  classic: result.classic, image: nil, verified: result.verified, badges: badges(of: result),
+                                  classic: result.classic, image: result.image, verified: result.verified, badges: badges(of: result),
                                   units: 0, decimals: StellarFormat.decimals, onCurve: phase.map { $0 != "graduated" } ?? false)
     }
 

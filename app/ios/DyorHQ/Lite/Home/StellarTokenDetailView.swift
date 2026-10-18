@@ -187,7 +187,7 @@ struct StellarTokenDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 10) {
-                    StellarTokenLogo.init(symbol: code, classic: classic, image: row?.image, size: 44)
+                    StellarTokenLogo.init(symbol: code, classic: classic, image: Self.image(row: row, found: found), size: 44)
                     if unlisted {
                         Text("No market", tableName: "StellarToken", comment: "[tight] A Stellar token's page, in place of its price: DyorHQ lists no market for this token, so it has no price")
                             .font(.system(.title2, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
@@ -223,6 +223,12 @@ struct StellarTokenDetailView: View {
                 Paragraph(LocalizedStringResource("Dollar values use mainnet market prices. Testnet assets have no value.", table: "StellarToken", comment: "Under a Stellar token's price on its page: its dollar figures come from real mainnet prices, while testnet assets themselves are worth nothing"))
             }
         }
+    }
+
+    /// The picture the asset's logo wears: its market row's, else what the search found (a Moment's coin's Moment's
+    /// picture), shown only through the media policy (`StellarTokenLogo`).
+    static func image(row: StellarMarketRow?, found: StellarAssetResult?) -> String? {
+        row?.image ?? found?.image
     }
 
     /// Where the asset's dollar price comes from (§8.3): a registry asset's reference market (on testnet, mainnet's,

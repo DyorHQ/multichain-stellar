@@ -3,8 +3,9 @@
 // warnings, XLM's locked and available parts, Swap's pair and the Earn tab it lands on, StellarExpert's pages, the
 // search's lists (held first, unverified only when searched, a pasted contract as unverified, Blend's test USDC with its
 // badge, a coin on its curve never offered to Swap), every form a search takes (a name or code, a contract, an issuer or
-// CODE:G…, in any case; a Moment's coin), a failed search said as one with Retry and one not answered yet as searching,
-// never as no match, a page the search opened knowing its asset at once, and the source rules both files keep.
+// CODE:G…, in any case; a Moment's coin, wearing its Moment's picture, a look-alike's warned of), a failed search said as
+// one with Retry and one not answered yet as searching, never as no match, a page the search opened knowing its asset at
+// once, and the source rules both files keep.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -112,10 +113,11 @@ final class StellarTokenTests: XCTestCase {
 
     private func result(_ id: String, kind: String, code: String, contract: String, classic: String? = nil, verified: Bool,
                         phase: String? = nil, nft: String? = nil, decimals: Int? = nil, creator: String? = nil, generation: Int? = nil,
-                        badges: [String]? = nil) throws -> StellarAssetResult {
+                        badges: [String]? = nil, image: String? = nil) throws -> StellarAssetResult {
         let badges = badges.map { "[\($0.map { "\"\($0)\"" }.joined(separator: ", "))]" } ?? "null"
         return try decode(StellarAssetResult.self, """
             {"id": "\(id)", "kind": "\(kind)", "code": "\(code)", "name": "\(code) name", "contract": "\(contract)", "classic": \(text(classic)),
+             "image": \(text(image)),
              "verified": \(verified), "held": false, "phase": \(text(phase)), "nft": \(text(nft)), "decimals": \(decimals.map(String.init) ?? "null"),
              "creator": \(text(creator)), "generation": \(generation.map(String.init) ?? "null"), "badges": \(badges)}
             """)
@@ -463,6 +465,38 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(StellarSearchList.byAddress(pasted, results: [moment], shown: []), [], "the NFT isn't the coin's own address")
         XCTAssertEqual(StellarSearchList.moments([moment], shown: []).map(\.id), [graduated], "its coin, under DyorHQ Moments")
         XCTAssertEqual(StellarSearchList.launches([moment, launch], query: "", shown: []).map(\.id), [coin], "never among the launches")
+    }
+
+    func testAMomentsCoinWithALookAlikeTickerSaysItIsntTheRealOneAsALaunchDoes() throws {
+        // The Moments contract takes any ticker of 2 to 10 letters or digits; the search marks a look-alike unverified.
+        let fake = try result(graduated, kind: "moment", code: "USDC", contract: graduated, verified: false, nft: pasted, creator: issuer)
+        XCTAssertEqual(StellarSearchList.badges(of: fake), ["moment", "lookAlike"])
+        let rows = StellarSearchList.moments([fake], shown: [])
+        XCTAssertEqual(rows.map(\.badge), [.imitation("USDC")], "under DyorHQ Moments, saying it isn't the real USDC")
+        XCTAssertEqual(StellarSearchList.byAddress(graduated, results: [fake], shown: []).map(\.badge), [.imitation("USDC")], "pasted")
+        XCTAssertEqual(Page.warning(row: nil, found: fake, holding: nil, unlisted: true, classic: false), .imitation("USDC"),
+                       "its page warns, in place of where it was made, as Monad's does")
+        XCTAssertEqual(Page.warning(row: nil, found: fake, holding: nil, unlisted: false, classic: false), .imitation("USDC"),
+                       "and while its market is read")
+        let source = try Self.source("StellarTokenDetailView.swift")
+        XCTAssertTrue(source.contains("$0.kind == \"moment\" && $0.verified ? $0 : nil"), "only a verified Moment coin says it was made on DyorHQ")
+        XCTAssertTrue(source.contains("if let warning {\n                warningSection(warning)\n            } else if launch.isLaunch {"),
+                      "the warning comes first")
+    }
+
+    func testAMomentsCoinWearsItsMomentsPictureInTheSearchAndOnItsPage() throws {
+        let picture = "https://example.supabase.co/storage/v1/object/public/lite-media/moments/dusk.jpg"
+        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted, image: picture)
+        let fake = try result(coin, kind: "moment", code: "USDC", contract: coin, verified: false, nft: eurcContract, image: picture)
+        XCTAssertEqual(StellarSearchList.moments([moment, fake], shown: []).map(\.image), [picture, picture], "each row, a look-alike's too")
+        XCTAssertEqual(StellarSearchList.byAddress(graduated, results: [moment], shown: []).map(\.image), [picture], "pasted")
+        let none = try result(pasted, kind: "contract", code: "WAVE", contract: pasted, verified: false)
+        XCTAssertNil(StellarSearchList.entry(none).image, "a server that gives none: letters")
+        XCTAssertEqual(Page.image(row: nil, found: moment), picture, "its page, opened from the search")
+        XCTAssertNil(Page.image(row: try market("XLM", code: "XLM", classic: "native"), found: nil), "XLM: its bundled logo")
+        let source = try Self.source("StellarTokenDetailView.swift")
+        XCTAssertTrue(source.contains("StellarTokenLogo.init(symbol: code, classic: classic, image: Self.image(row: row, found: found), size: 44)"),
+                      "the page's logo")
     }
 
     func testALaunchTheSearchFoundIsOnItsCurveByItsPhase() throws {
