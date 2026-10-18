@@ -1230,7 +1230,7 @@ either, `held` is `false`) →
                  "verified", "held" } ] }
 ```
 
-- At most 30 results, matched with `ilike` on code and name, or exactly on a C… id or a `CODE:G…`.
+- At most 30 results of each kind, matched with `ilike` on code and name, or exactly on a C… id or a `CODE:G…`.
 - A pasted C… id that isn't a launch is looked up live (`symbol()`, `name()`, `decimals()` through the server's RPC)
   and returned as `kind: "contract", verified: false`.
 

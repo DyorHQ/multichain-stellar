@@ -424,16 +424,20 @@ complete, points: [{t, usd}]}`, oldest first. Registry assets: reference candles
 creation, `source: "curve+pool"`.
 
 **`GET /v1/assets?q=`** (viewer, so `held` can be set, *added*) → `{results: [{id, kind, code, name, contract, classic,
-verified, held}]}`. `kind`: `registry | launch | moment | classic | contract`. At most 30, matched on code and name, or
-exactly on a C… id, an issuer's G… or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`, `name()`,
-`decimals()`) and answered as `kind: contract, verified: false`. Outside the account's own trustlines, a classic asset is
-answered only when its issuer put some in circulation (Horizon's supply on trustlines, in claimable balances, pools or
-contracts): a code only trustlines name is never listed. An issuer's G… reads Horizon's list of its assets, at most 600
-by code; past a list that long, also the assets the issuer names itself (its stellar.toml's `[[CURRENCIES]]`, and those
-its first 200 and latest 200 operations name: payments, offers, claimable balances, SAC mints), which codes nobody
-issued never hide. A graduated Moment's coin is also found by its Moment's NFT address. Optional fields: a launch's `phase`, `creator`
-and `generation` (1 for the retired launchpad, 2 for launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a
-contract's `decimals`; and `badges: ["testAsset"]` on a registry asset DyorHQ doesn't list.
+verified, held}]}`. `kind`: `registry | launch | moment | classic | contract`. At most 30 of each kind, matched on code
+and name, or exactly on a C… id, an issuer's G… or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`,
+`name()`, `decimals()`) and answered as `kind: contract, verified: false`. Outside the account's own trustlines, a classic
+asset is answered only when its issuer put some in circulation (Horizon's supply on trustlines, in claimable balances,
+pools or contracts): a code only trustlines name is never listed. An issuer's G… reads Horizon's list of its assets, at
+most 600 by code; past a list that long, also up to 30 assets the issuer names itself (its stellar.toml's
+`[[CURRENCIES]]`, then those its first 200 and latest 200 operations name: payments, offers, claimable balances, SAC
+mints), however many codes nobody issued come first. An asset past those 600 codes that none of these name (no
+stellar.toml lists it, and only operations between the first and latest 200 name it, others' payments to the issuer
+counting among those) isn't answered for the issuer's G…; its `CODE:G…` or its contract finds it. A graduated Moment's
+coin is also found by its Moment's NFT address; one whose ticker reads as a reserved one is `verified: false`, as a
+look-alike launch is. Optional fields: a launch's `phase`, `creator` and `generation` (1 for the retired launchpad, 2 for
+launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a contract's `decimals`; and `badges: ["testAsset"]` on a
+registry asset DyorHQ doesn't list.
 
 **`GET /v1/prices`** (public) → `{usd: {id: number}, reference, at}`, kept for older clients. Values come from the
 reference cache (BUSDC as USDC); an unknown price is left out, never 1.

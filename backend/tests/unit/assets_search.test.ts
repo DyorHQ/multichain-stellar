@@ -6,14 +6,16 @@
 //   circulation, the largest supply first, unverified, never a code only trustlines name (anyone can open one to any
 //   code under any issuer): what Horizon lists it as issuing, read page by page, and what it names itself, its
 //   stellar.toml's assets and those its first and latest operations name (a payment, a path payment, a claimable
-//   balance, a SAC's mint), found however many codes nobody issued come first; the search still answers when Horizon
-//   can't list them; an exact CODE:G…, or a classic asset's SAC, by the same rule;
+//   balance, a SAC's mint), as many as the search lists, found however many codes nobody issued come first; an asset
+//   named only between its first and latest operations isn't (others' payments to the issuer count among them), and
+//   its CODE:G… finds it; the search still answers when Horizon can't list them; an exact CODE:G…, or a classic
+//   asset's SAC, by the same rule;
 // - a registry asset DyorHQ doesn't list (Blend's test USDC) says so, as its market row does;
 // - a launch with its phase, its creator and its launchpad (a coin on its curve trades on its Launch page, never in
 //   Swap);
 // - a graduated Moment's coin, by its ticker, its Moment's name or title, its address or its Moment's, with its Moment,
-//   its decimals, its creator and whether the account holds it; never a Moment still collecting (its coin doesn't exist
-//   yet), and only the main stack's.
+//   its decimals, its creator and whether the account holds it, a look-alike ticker unverified; never a Moment still
+//   collecting (its coin doesn't exist yet), and only the main stack's; found however many launches match too.
 import { Address, Asset, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -21,7 +23,7 @@ import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.
 setTestEnv();
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { env } = await import("../../supabase/functions/_shared/env.ts");
-const { ownAssets, searchText, ISSUED_PAGE, ISSUED_PAGES } = await import("../../supabase/functions/lite/routes/assets.ts");
+const { ownAssets, searchText, ISSUED_PAGE, ISSUED_PAGES, MAX_RESULTS } = await import("../../supabase/functions/lite/routes/assets.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");
 
 const net = env.network;
@@ -47,9 +49,15 @@ const PROLIFIC = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(29) as any).
 const CLAIMED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(30) as any).publicKey();
 const MINTED = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(35) as any).publicKey();
 const LATE = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(36) as any).publicKey();
+/** An issuer whose stellar.toml publishes as many assets as the search lists, all past more codes nobody issued than
+ *  the search reads. */
+const ANCHOR = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(37) as any).publicKey();
 /** Where PUBLISHED's and PROLIFIC's stellar.toml are served, as their accounts' home domains say. */
 const TOML_HOST = "issuer.example.com";
 const PROLIFIC_HOST = "prolific.example.com";
+const ANCHOR_HOST = "anchor.example.com";
+/** ANCHOR's assets, M00 to M29, M29 the most in circulation. */
+const ANCHOR_ASSETS = Array.from({ length: MAX_RESULTS }, (_, i) => `M${String(i).padStart(2, "0")}`);
 /** PROLIFIC's ten assets its first pages list, B0 to B9, B9 the most in circulation. */
 const PROLIFIC_LISTED = Array.from({ length: 10 }, (_, i) => `B${i}`);
 const FOO = `FOO:${ISSUER}`;
@@ -70,6 +78,10 @@ const BLEND = net.assets.find((a) => a.id === "BUSDC")!;
 const STACK = net.contracts.momentsV2!;
 const NFT = C(41);
 const COIN = C(42);
+/** A graduated Moment's coin whose ticker is the registry's USDC (the contract takes any 2 to 10 letters or digits), and
+ *  the owner's SGDD. */
+const FAKE_USDC = C(49);
+const SGDD = C(51);
 /** The account that published the Moments. */
 const ARTIST = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(24) as any).publicKey();
 
@@ -88,6 +100,8 @@ const world = {
   wrongRequests: [] as string[],
   /** The SQL of the last Moment coin search, and its parameters. */
   momentQuery: null as [string, unknown[]] | null,
+  /** Launches listed beside LAUNCHES, for one test. */
+  moreLaunches: [] as Row[],
 };
 
 /** A launch on its curve, a graduated one, and one of the retired v1 launchpad's (no generation recorded). */
@@ -104,6 +118,8 @@ const MOMENTS: Row[] = [
   { contract: STACK, state: "collecting", coin: null, symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
   { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true, creator: ARTIST },
   { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false, creator: ARTIST },
+  { contract: STACK, state: "graduated", coin: FAKE_USDC, symbol: "USDC", name: "Circle Dollar", title: "Not Circle's", nft: C(50), listed: true, creator: ARTIST },
+  { contract: STACK, state: "graduated", coin: SGDD, symbol: "SGDD", name: "Ghana Moment", title: "Accra market", nft: C(52), listed: true, creator: ARTIST },
 ];
 
 /** What a `%text%` ilike pattern matches, as Postgres reads it (no escapes in these tests). */
@@ -114,7 +130,8 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("insert into lite.asset_directory")) return [];
   if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
     const [token, symbol, name] = ps as string[];
-    return LAUNCHES.filter((l) => l.token === token || ilike(l.symbol, symbol) || ilike(l.name, name));
+    // At most 30, as the query's limit says.
+    return [...LAUNCHES, ...world.moreLaunches].filter((l) => l.token === token || ilike(l.symbol, symbol) || ilike(l.name, name)).slice(0, 30);
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return ps[0] === ME ? [{ token: CAT }] : [];
   if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator from lite.moments m")) {
@@ -191,6 +208,7 @@ const ISSUED: Record<string, Issued[]> = {
   [CLAIMED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, claimable: "10.0000000" }],
   [MINTED]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 0, contracts: "10.0000000" }],
   [LATE]: [...junk(ISSUED_PAGE * ISSUED_PAGES), { code: "SRT", holders: 2, balance: "10.0000000" }],
+  [ANCHOR]: [...junk(ISSUED_PAGE * ISSUED_PAGES), ...ANCHOR_ASSETS.map((code, i) => ({ code, holders: 1, balance: `${i + 1}.0000000` }))],
   [PROLIFIC]: [
     ...junk(ISSUED_PAGE * ISSUED_PAGES - PROLIFIC_LISTED.length),
     ...PROLIFIC_LISTED.map((code, i) => ({ code, holders: 1, balance: `${i + 1}.0000000` })),
@@ -250,6 +268,7 @@ const ACCOUNTS: Record<string, { home_domain?: string }> = {
   [ODD]: { home_domain: `${TOML_HOST}/elsewhere?` },
   [HIDDEN]: {},
   [PROLIFIC]: { home_domain: PROLIFIC_HOST },
+  [ANCHOR]: { home_domain: ANCHOR_HOST },
 };
 
 /** The stellar.toml each host serves. PUBLISHED's: its SRT, a FAKE it never put in circulation, and an asset of another
@@ -269,6 +288,7 @@ code = "USDC"
 issuer = "${CIRCLE}"
 `,
   [PROLIFIC_HOST]: [...PROLIFIC_LISTED, "SRT"].map((code) => `[[CURRENCIES]]\ncode = "${code}"\nissuer = "${PROLIFIC}"\n`).join("\n"),
+  [ANCHOR_HOST]: ANCHOR_ASSETS.map((code) => `[[CURRENCIES]]\ncode = "${code}"\nissuer = "${ANCHOR}"\n`).join("\n"),
 };
 
 const answer = (v: xdr.ScVal) => ({
@@ -411,7 +431,7 @@ Deno.test("a registry asset DyorHQ doesn't list says so, by its contract, its is
   for (const q of [BLEND.contract, issuer, BLEND.classic!]) {
     assertEquals((await search(q)).map((r) => [r.id, r.kind, r.verified, r.badges]), [["BUSDC", "registry", true, ["testAsset"]]], q);
   }
-  const usdc = await search("USDC");
+  const usdc = (await search("USDC")).filter((r) => r.kind === "registry");
   assertEquals(usdc.map((r) => [r.id, r.badges]), [["USDC", undefined], ["BUSDC", ["testAsset"]]], "Circle's USDC has no badge");
 });
 
@@ -483,11 +503,19 @@ Deno.test("codes nobody issued never push out an asset its issuer issued after i
   assertEquals(world.issuerPages[LATE], ISSUED_PAGES);
 });
 
-Deno.test("an issuer whose only word of its asset lies between its first and latest operations, with no stellar.toml: past the pages read, knowingly not", async () => {
+Deno.test("an issuer search reads no further than its pages: an asset named only between the issuer's first and latest operations, which others' payments to it count among, isn't listed; its CODE:G… finds it", async () => {
   world.issuerPages = {};
   assertEquals(ids(await search(HIDDEN)), [], `after ${ISSUED_PAGE * ISSUED_PAGES} codes nobody issued: not read`);
   assertEquals(world.issuerPages[HIDDEN], ISSUED_PAGES);
   assertEquals(ids(await search(`SRT:${HIDDEN}`)), [`SRT:${HIDDEN}`], "its CODE:G… finds it all the same");
+});
+
+Deno.test("codes nobody issued never push out an asset its issuer's stellar.toml publishes, as many as the search lists", async () => {
+  world.issuerPages = {};
+  const found = await search(ANCHOR);
+  assertEquals(ids(found), ANCHOR_ASSETS.map((code) => `${code}:${ANCHOR}`).reverse(),
+    `all ${MAX_RESULTS} past ${ISSUED_PAGE * ISSUED_PAGES} codes nobody issued, the largest supply first`);
+  assertEquals(world.issuerPages[ANCHOR], ISSUED_PAGES);
 });
 
 Deno.test("the assets an operation names as the issuer's own: every way Horizon writes one, never another issuer's or XLM", () => {
@@ -557,6 +585,32 @@ Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, 
   assert(q.includes("m.generation = 2 and m.contract = ? and m.listed and m.title is not null and m.state = 'graduated' and m.coin is not null"), q);
   assert(q.includes("m.coin = ? or m.nft = ?"), "its Moment's address finds it: search() checks no contract call reads the NFT as a token");
   assertEquals(ps[0], STACK);
+});
+
+Deno.test("a Moment's coin whose ticker reads as a listed asset's is a look-alike, as a launch's is: never verified", async () => {
+  for (const q of ["USDC", "usdc", "Circle Dollar", FAKE_USDC]) {
+    const coin = (await search(q)).find((r) => r.kind === "moment");
+    assertEquals([coin?.id, coin?.code, coin?.verified], [FAKE_USDC, "USDC", false], q);
+  }
+  assertEquals((await search("USDC")).filter((r) => r.kind === "registry").map((r) => [r.id, r.verified]), [["USDC", true], ["BUSDC", true]],
+    "the registry's own stay verified");
+  assertEquals((await search("SGDD")).map((r) => [r.id, r.verified]), [[SGDD, true]], "any other ticker is verified");
+});
+
+Deno.test("a Moment's coin is found however many launches match too: each kind lists up to the search's most", async () => {
+  world.moreLaunches = Array.from({ length: MAX_RESULTS }, (_, i) => ({
+    token: C(100 + i), symbol: `GH${i}`, name: `SGDD Ghana Coin ${i}`, look_alike: false, generation: 2, phase: "curve", completed: false,
+    graduated: false, creator: LAUNCHER,
+  }));
+  try {
+    for (const q of ["SGDD", "sgdd", "Ghana"]) {
+      const found = await search(q);
+      assertEquals(found.filter((r) => r.kind === "launch").length, MAX_RESULTS, `${q}: every launch the search lists`);
+      assertEquals(found.filter((r) => r.kind === "moment").map((r) => r.id), [SGDD], `${q}: and the Moment's coin`);
+    }
+  } finally {
+    world.moreLaunches = [];
+  }
 });
 
 Deno.test("never a Moment still collecting (no coin yet), another stack's, or one without DyorHQ's metadata", async () => {

@@ -1,19 +1,22 @@
 // Asset search: GET /v1/assets?q= (§6.6), for the token picker and Home's search. A viewer route: `held` is about the
 // token's account, in the public view about ?address=, and false with neither, or when Horizon can't read the account
 // (the search still answers). q is read as `searchText` reads it: an address in capitals, whatever case it was typed in.
-// At most 30 results, each found once:
+// At most 30 results of each kind, so that no kind's matches leave another's out, each found once:
 // - registry assets whose code or name contains q (case-insensitively), or whose id, contract, CODE:G… or issuer is q;
 //   one DyorHQ doesn't list (Blend's test USDC) says so (`badges`, as its market row does);
 // - listed DyorHQ launches (launchpad.ts launchSearch): the token id exactly, or the ticker or name containing q, each
 //   with its phase, its creator and its launchpad's generation;
 // - graduated Moments' coins (`momentCoins`): the coin or its Moment (the NFT's address) exactly, or its ticker or the
-//   Moment's name or title containing q, each with its Moment;
+//   Moment's name or title containing q, each with its Moment; one whose ticker reads as a reserved one is not verified,
+//   as a launch's isn't;
 // - the account's other trustlines whose code, or name as their issuer publishes it (directory.ts), contains q, or
 //   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues (`issuedBy`): unverified, named as
 //   their issuers publish them or not at all. Outside the account's own trustlines, a classic asset is found only once
 //   its issuer put some in circulation (`issuedSupply`): any account can open a trustline to any code under any issuer,
-//   so a code nobody issued, a real issuer's name on it, is never shown, and an asset the issuer names itself (its
-//   stellar.toml, its first and latest operations) is found however many such codes Horizon lists before it;
+//   so a code nobody issued, a real issuer's name on it, is never shown. An issuer's assets are those among the first
+//   600 codes Horizon lists for it and, past those, up to 30 it names itself (its stellar.toml's, then those its first
+//   and latest 200 operations name), however many codes nobody issued come first; an asset named nowhere the search
+//   reads is found by its CODE:G… or its contract;
 // - an exact C… that is none of those: the token's own symbol(), name() and decimals(), read live, unverified (a
 //   classic asset's SAC as that asset, by the same rule). A launch the launchpad lists no more (a deployment's smoke
 //   launch) is never found (§9).
@@ -28,6 +31,7 @@ import { bad, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
 import { launchSearch } from "../../_shared/launchpad.ts";
 import { AssetInfo } from "../../_shared/networks.ts";
 import { ClassicAccount, classicBalances, horizon, isAccountId, isContractId, sv, toStroops, view } from "../../_shared/stellar.ts";
+import { symbolLooksReserved } from "../../_shared/symbols.ts";
 import { viewer } from "./auth.ts";
 
 export const MAX_RESULTS = 30;
@@ -94,9 +98,10 @@ export function issuedSupply(r: Horizon.ServerApi.AssetRecord): bigint {
 
 /** The classic assets `issuer` issues ("CODE:G…"), each with some in circulation (`issuedSupply`), the largest supply
  *  first: those Horizon lists it as issuing, from at most ISSUED_PAGES pages of ISSUED_PAGE, and, when those pages
- *  didn't reach the list's end, those it names itself (`namedBy`). Horizon lists them by code, and anyone can add a code
- *  to that list with a trustline, so the pages read can be codes nobody issued: an asset the issuer names is found past
- *  them all the same. What was read before a read failed, or none when Horizon can't say (logged). */
+ *  didn't reach the list's end, up to NAMED_MAX more it names itself (`namedBy`). Horizon lists them by code, and anyone
+ *  can add a code to that list with a trustline, so the pages read can be codes nobody issued: an asset the issuer names
+ *  is found past them all the same. An asset past those pages that `namedBy` doesn't name isn't found. What was read
+ *  before a read failed, or none when Horizon can't say (logged). */
 export async function issuedBy(issuer: string): Promise<string[]> {
   const listed = await listedBy(issuer);
   const supply = new Map(
@@ -135,16 +140,17 @@ async function listedBy(issuer: string): Promise<{ records: Horizon.ServerApi.As
 }
 
 /** The most assets an issuer's own word (`namedBy`) brings to its search beside those its pages read, each read on its
- *  own. */
-const NAMED_MAX = 10;
+ *  own: as many as the search lists, so that codes nobody issued, which fill the pages, never leave one out. */
+const NAMED_MAX = MAX_RESULTS;
 
 /** The classic assets ("CODE:G…") `issuer` names as its own where nobody else can add a code, in that order: those
  *  its stellar.toml publishes (directory.ts `publishedBy`), then those of its own that its first ISSUED_PAGE operations
  *  and its latest ISSUED_PAGE name (`ownAssets`: an account's first operations stay its first, however many come after).
  *  Another account can make an operation the issuer takes part in (a payment to it), but never one that names a code
  *  of the issuer's that nobody issued: only an issued asset moves, and only the issuer offers, claws back or puts its
- *  own asset in a claimable balance. Whether each is in circulation is read after; none from a read that failed
- *  (logged). */
+ *  own asset in a claimable balance. Others' operations count among its latest, though, so an asset that only an
+ *  operation between its first and latest pages names isn't among these. Whether each is in circulation is read after;
+ *  none from a read that failed (logged). */
 async function namedBy(issuer: string): Promise<string[]> {
   const operations = async (order: "asc" | "desc"): Promise<string[]> => {
     try {
@@ -204,8 +210,10 @@ const MOMENT_COIN_DECIMALS = 7;
 /** The coins of graduated Moments (the main Moments v2 stack's, with DyorHQ's metadata: the feed's) whose coin or
  *  Moment (its NFT's address, the Moment page's Collection) is q, or whose ticker or Moment's name or title contains it:
  *  at most 30, an exact ticker first, then the newest graduation, each with its Moment, its decimals and its creator. A
- *  Moment's coin exists on chain only once it graduated. None before Moments v2 is deployed; a read that fails finds
- *  none, logged. */
+ *  Moment's coin exists on chain only once it graduated. One whose ticker reads as a reserved one (symbols.ts) is not
+ *  verified, as a launch's isn't (launchpad.ts launchSearch): the contract takes any ticker of 2 to 10 letters or
+ *  digits, so a Moment published on it directly can be called USDC. None before Moments v2 is deployed; a read that
+ *  fails finds none, logged. */
 export async function momentCoins(q: string): Promise<AssetResult[]> {
   const contract = env.network.contracts.momentsV2;
   if (!q || !contract || !env.network.deploymentV2) return [];
@@ -219,7 +227,8 @@ export async function momentCoins(q: string): Promise<AssetResult[]> {
        order by upper(m.symbol) = upper(${q}) desc, m.graduated_at desc nulls last limit 30`;
     return rows.map((r) => ({
       id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
-      verified: true, held: false, nft: String(r.nft), decimals: MOMENT_COIN_DECIMALS, creator: String(r.creator),
+      verified: !symbolLooksReserved(String(r.symbol)), held: false, nft: String(r.nft), decimals: MOMENT_COIN_DECIMALS,
+      creator: String(r.creator),
     }));
   } catch (err) {
     console.warn("assets: no Moment coins found", String((err as Error)?.message ?? err).slice(0, 200));
@@ -256,8 +265,10 @@ export async function searchAssets(raw: string, account: string | null): Promise
   ]);
   const balance = (classic: string | null) => BigInt(acct?.balances.find((b) => b.asset === classic)?.balance ?? "0");
   const out: AssetResult[] = [];
+  // Each kind up to MAX_RESULTS of its own: a launch the search matches by part of its name never takes a Moment coin's
+  // place, whose ticker may be exactly q.
   const add = (r: AssetResult) => {
-    if (out.length < MAX_RESULTS && !out.some((x) => x.id === r.id)) out.push(r);
+    if (out.filter((x) => x.kind === r.kind).length < MAX_RESULTS && !out.some((x) => x.id === r.id)) out.push(r);
   };
 
   for (const a of net.assets) {
