@@ -250,6 +250,11 @@ final class V2ModelTests: XCTestCase {
         XCTAssertEqual(graduated.pendingTakeover?.state, "open")
         XCTAssertEqual(graduated.you?.creatorOwed, "1200000")
         XCTAssertEqual(graduated.you?.isRecipient, false)
+        // The coin's name and ticker and the viewer's coins: the ticket needs no other read.
+        XCTAssertEqual([graduated.name, graduated.symbol, graduated.you?.balance], ["E2E Cat", "ECAT", "41000000000000"])
+        // A server that doesn't say them yet.
+        let older = try decode(StellarLaunchStateV2.self, V2Fixtures.launchStateStuck)
+        XCTAssertEqual([older.name, older.symbol], [nil, nil])
         let buy = try decode(StellarTradeQuoteV2.self, V2Fixtures.launchQuoteBuy)
         XCTAssertEqual(Int64(buy.fees), [buy.baseFee, buy.creatorFee, buy.snipeFee].compactMap { $0.flatMap { Int64($0) } }.reduce(0, +))
     }
@@ -1714,6 +1719,8 @@ enum V2Fixtures {
     /// Graduated, with rewards in both assets, an open takeover and owed fees.
     static let launchStateGraduated = #"""
         {
+          "name": "E2E Cat",
+          "symbol": "ECAT",
           "status": {
             "token": "CAKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBJRD5",
             "phase": "graduated",
@@ -1781,7 +1788,7 @@ enum V2Fixtures {
             "pendingQuote": "250000",
             "pendingToken": "7000000000"
           },
-          "you": {"isRecipient": false, "creatorOwed": "1200000"}
+          "you": {"isRecipient": false, "creatorOwed": "1200000", "balance": "41000000000000"}
         }
         """#
 
