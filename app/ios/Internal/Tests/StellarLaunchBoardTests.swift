@@ -491,6 +491,23 @@ final class StellarLaunchBoardTests: XCTestCase {
         XCTAssertNil(more.total.last?.usd)
     }
 
+    /// The Claimable tile counts creator fees, owed ones included; holder rewards are claims of their own. With only a
+    /// coin's holder rewards waiting, it read "0 XLM" in the brand colour, as a tile with something to claim.
+    func testTheClaimableTileIsInTheBrandColourOnlyWhileItCountsSomething() throws {
+        let mine = try mine(held: [("CV2HELD", "HELD", 2)], created: [("CV2MINE", "MINE", 2, "0")],
+                            byQuote: #"[{"quote": "XLM", "received": "0", "claimable": "0", "receivedUsd": 0, "claimableUsd": 0}]"#)
+        let rewardsOnly = ["CV2HELD": try state("CV2HELD", pendingQuote: "3750000"), "CV2MINE": try state("CV2MINE")]
+        let claims = StellarLaunchClaim.claims(mine, states: rewardsOnly, fresh: Set(rewardsOnly.keys), mineCurrent: true, code: { $0 })
+        XCTAssertEqual(claims.map(\.id), ["rewards-CV2HELD"])
+        XCTAssertEqual(StellarLaunchFeeLines(fees: mine.fees, claims: claims, code: { $0 }).claimable.map(\.amount), [StellarFormat.amount(0, code: "XLM")])
+        XCTAssertFalse(StellarLaunchFeeLines.hasClaimable(claims), "0 XLM is nothing to claim in the tile")
+        XCTAssertFalse(StellarLaunchFeeLines.hasClaimable([]))
+        let withFees = ["CV2HELD": try state("CV2HELD", pendingQuote: "3750000"), "CV2MINE": try state("CV2MINE", creatorFees: "1200000")]
+        let both = StellarLaunchClaim.claims(mine, states: withFees, fresh: Set(withFees.keys), mineCurrent: true, code: { $0 })
+        XCTAssertEqual(both.map(\.id), ["creator-CV2MINE", "rewards-CV2HELD"])
+        XCTAssertTrue(StellarLaunchFeeLines.hasClaimable(both))
+    }
+
     /// A claim settled here counts as Received until the server's figure has it. The server counts a claim once its index
     /// records it (within about a minute on testnet), so My Launchpad read just after one found the fees neither claimable
     /// (the coin's state, read live: 0) nor received (the server's: still 0), and Total fell to 0 under the payout.

@@ -189,7 +189,7 @@ struct StellarLaunchpadProfileView: View {
                 feeTile(Text("Total fees"), fees?.total, loading: model.reading)
                 HStack(alignment: .top, spacing: 10) {
                     feeTile(Text("Received"), fees?.received, loading: model.reading)
-                    feeTile(Text("Claimable"), fees?.claimable, loading: model.reading, tint: claims.isEmpty ? .primary : .brand)
+                    feeTile(Text("Claimable"), fees?.claimable, loading: model.reading, tint: StellarLaunchFeeLines.hasClaimable(claims) ? .brand : .primary)
                 }
                 // Side by side, the two tiles share the taller one's height.
                 .fixedSize(horizontal: false, vertical: true)
@@ -766,6 +766,13 @@ struct StellarLaunchFeeLines: Equatable {
             return rate
         }
         return claims.lazy.compactMap { per($0.usd, $0.fee?.units) }.first
+    }
+
+    /// The Claimable tile is in the brand colour, as Monad's is with something to claim, only while it counts something:
+    /// creator fees, owed ones included. A holder reward claim alone leaves it at 0 (holder rewards are claims of their
+    /// own), so it stays in the primary colour.
+    static func hasClaimable(_ claims: [StellarLaunchClaim]) -> Bool {
+        claims.contains { ($0.fee?.units ?? 0) > 0 }
     }
 
     /// The tile's dollar value: the sum of the lines that have one; nil when none has.

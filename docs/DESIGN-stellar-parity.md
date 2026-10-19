@@ -2564,7 +2564,8 @@ terms are read; there is no blocker; no upload is running.
   `SavedLine`; three stats ("Portfolio", "Launched", "Holdings", keys).
 - **Fees** (key): `feeTile`s (copy :248-271), one line per quote asset with a USD caption:
   - "Total fees" spans the width;
-  - "Received" and "Claimable" sit side by side.
+  - "Received" and "Claimable" sit side by side; Claimable is in the brand colour, as Monad's with something to claim,
+    only while it counts something (creator fees, owed ones included): holder rewards are claims of their own.
 - **Claim rows:** `claimRow` (copy :274-288), "Creator fees · %@" (key) with Claim. "Claim All" (key) when more than
   one is claimable; it runs one transaction per coin, in sequence, in one sheet. The footer explains it.
 - **Picker** Holdings · Launches · Activity (keys):
