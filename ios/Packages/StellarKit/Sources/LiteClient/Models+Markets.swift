@@ -58,6 +58,9 @@ public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
     public let verified: Bool
     /// "launch", …
     public let badges: [String]
+    /// A look-alike's (`badges` has "lookAlike"): the reserved ticker its code reads as ("U5DC" reads as "USDC"), which
+    /// its warning names; nil on every other row, and from a server that doesn't say.
+    public let imitates: String?
     public let note: String?
     public let priceUsd: Double?
     public let change24h: Double?
@@ -116,18 +119,39 @@ public struct StellarPriceHistory: Codable, Equatable, Sendable {
 /// `GET /v1/assets?q=`: a search result.
 public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let id: String
-    /// "registry", "launch", "classic" or "contract".
+    /// "registry", "launch", "moment" (a graduated Moment's coin), "classic" or "contract".
     public let kind: String
     public let code: String
     public let name: String?
     public let contract: String
     public let classic: String?
-    /// A launch's image on DyorHQ's media storage, as its board row carries it; nil without one, for every other kind,
-    /// and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
+    /// The picture a launch or a Moment's coin wears for a logo, on DyorHQ's media storage: a launch's image, as its board
+    /// row carries it; a Moment's coin's, its Moment's (the photo, or the video's poster). nil without one, for every
+    /// other kind, and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
     public let image: String?
     public let verified: Bool
+    /// A look-alike launch's or Moment coin's (`verified` false): the reserved ticker its code reads as, as a market
+    /// row's `imitates`; nil for anything else, and from a server that doesn't say.
+    public let imitates: String?
     /// The user holds it.
     public let held: Bool
+    /// A launch's phase ("curve", "completed", "graduated", "rescued"); nil for anything else, and from a server that
+    /// doesn't say.
+    public let phase: String?
+    /// A Moment coin's Moment, by its NFT's address; nil for anything else.
+    public let nft: String?
+    /// A token found by its contract ("contract"): its own decimals, read live; a Moment's coin's (7); nil for anything
+    /// else, and from a server that doesn't say.
+    public let decimals: Int?
+    /// A launch's creator, or a Moment coin's (its Moment's), a G…; nil for anything else, and from a server that doesn't
+    /// say.
+    public let creator: String?
+    /// A launch's launchpad: 1 (the retired v1 launchpad) or 2 (launchpad-v2); nil for anything else, and from a server
+    /// that doesn't say.
+    public let generation: Int?
+    /// A registry asset DyorHQ doesn't list (Blend's test USDC): ["testAsset"], as its market row says it; nil for
+    /// anything else.
+    public let badges: [String]?
 }
 
 /// One venue's answer to a swap quote.

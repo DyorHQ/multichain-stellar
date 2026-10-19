@@ -1238,7 +1238,7 @@ either, `held` is `false`) →
                  "verified", "held" } ] }
 ```
 
-- At most 30 results, matched with `ilike` on code and name, or exactly on a C… id or a `CODE:G…`.
+- At most 30 results of each kind, matched with `ilike` on code and name, or exactly on a C… id or a `CODE:G…`.
 - A pasted C… id that isn't a launch is looked up live (`symbol()`, `name()`, `decimals()` through the server's RPC)
   and returned as `kind: "contract", verified: false`.
 
@@ -2088,7 +2088,7 @@ or a spinner while it reloads (Monad :482-525).
 
    | Case | Content |
    |---|---|
-   | Look-alike (`lookAlike` or `badges` contains it) | `StellarTokenBadge(.imitation)` "Not the real %@" + Paragraph "This token carries the name of another token. Check its contract before you trade it." |
+   | Look-alike (`lookAlike` or `badges` contains it) | `StellarTokenBadge(.imitation)` "Not the real %@", naming the code it reads as (the server's `imitates`: "U5DC" reads as USDC; its own code from a server that doesn't say) + Paragraph "This token carries the name of another token. Check its contract before you trade it." A launch coin the account holds is a look-alike when its holding (`lookAlike`), the search or the board says so: it lists with the unverified assets, never in the search's main list. |
    | DyorHQ launch | "Launched on DyorHQ" (key). Rows: "Made on" = "The DyorHQ launchpad on Stellar"; "Phase" = "On its curve" / "Graduated to Soroswap"; `StellarAddressRow` "Creator"; button "Open the Launch Page" (key) → launch page. Footer: the key "Anyone can launch a coin or publish a Moment on DyorHQ…". |
    | Unverified classic or contract | "Unverified token" (key) + Paragraph "DyorHQ didn't list this asset. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer below before you trade it." |
 3. **Your Balance** (key), when the balance is above 0: "Amount", "Value" (keys). For XLM also:

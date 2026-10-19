@@ -6,7 +6,7 @@ import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import { setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
-const { foldSymbol, reservedSymbols, symbolLooksReserved } = await import("../../supabase/functions/_shared/symbols.ts");
+const { foldSymbol, imitatedSymbol, imitates, reservedSymbols, symbolLooksReserved } = await import("../../supabase/functions/_shared/symbols.ts");
 const { launchName, launchSymbol } = await import("../../supabase/functions/_shared/launch_metadata.ts");
 const { MAINNET, TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
 const { ApiError } = await import("../../supabase/functions/_shared/http.ts");
@@ -43,6 +43,21 @@ Deno.test("a ticker looks reserved when it folds to a reserved one's fold", () =
     assert(symbolLooksReserved(s, TESTNET), s);
   }
   for (const s of ["ECAT", "CHECK", "XLMM", "USD", "MOON", "DYORX", "GRAD", "FULL", ""]) assert(!symbolLooksReserved(s, TESTNET), s);
+});
+
+Deno.test("a look-alike names the reserved ticker it reads as, never its own: what its warning says it isn't", () => {
+  const cases: [string, string | null][] = [
+    ["U5DC", "USDC"], ["USDĆ", "USDC"], ["USD\u0421", "USDC"], ["usdc", "USDC"], ["USDC", "USDC"], ["X1M", "XLM"], ["XIM", "XLM"],
+    ["8TC", "BTC"], ["M0N", "MON"], ["DY0R", "DYOR"], ["ECAT", null], ["XLMM", null], ["", null],
+  ];
+  for (const [symbol, code] of cases) {
+    assertEquals(imitatedSymbol(symbol, TESTNET), code, symbol);
+    assertEquals(symbolLooksReserved(symbol, TESTNET), code !== null, symbol);
+  }
+  // A row says it only when it is a look-alike: the indexer's verdict for a launch, the fold for a Moment's coin.
+  assertEquals(imitates("U5DC", true, TESTNET), { imitates: "USDC" });
+  assertEquals(imitates("U5DC", false, TESTNET), {}, "a row that isn't a look-alike says nothing");
+  assertEquals(imitates("ECAT", true, TESTNET), {}, "flagged under a reserved list that no longer has it: its own code stands");
 });
 
 Deno.test("create and metadata: tickers of 2–10 of A–Z and 0–9, refused when they look reserved; names of at most 32 bytes", () => {

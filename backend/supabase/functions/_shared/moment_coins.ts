@@ -1,10 +1,11 @@
 // A v2 Moment's coin where the app names a token (docs/DESIGN-stellar-parity.md §6.4, §6.6; docs/DESIGN-stellar-
-// contracts-v2.md §21 "Swap"): the asset lookup names it (assets.ts resolveAsset), search finds it (routes/assets.ts),
-// and an account's balances list it (account.ts), so Swap names it and knows what can be sold. Its page and price are
-// moments_v2_feed.ts's (momentCoinMarket). Only the deployment's main Moments stack's coins, read from what the indexer
-// recorded (lite.moments, lite.moment_coin_balances, lite.moment_positions), and the owner's balances live. This
-// module imports nothing that registers plan builders: plans.ts reads assets.ts, which reads this.
-import type { AssetResult, BalanceRow } from "./contract.ts";
+// contracts-v2.md §21 "Swap"): the asset lookup names it (assets.ts resolveAsset), search finds a graduated one
+// (routes/assets.ts momentCoins, with `momentCoinsHeld`), and an account's balances list it (account.ts), so Swap names
+// it and knows what can be sold. Its page and price are moments_v2_feed.ts's (momentCoinMarket). Only the deployment's
+// main Moments stack's coins, read from what the indexer recorded (lite.moments, lite.moment_coin_balances,
+// lite.moment_positions), and the owner's balances live. This module imports nothing that registers plan builders:
+// plans.ts reads assets.ts, which reads this.
+import type { BalanceRow } from "./contract.ts";
 import { num, sql } from "./db.ts";
 import { env } from "./env.ts";
 import { NetworkConfig } from "./networks.ts";
@@ -54,30 +55,6 @@ export async function momentCoinNamed(coin: string, net: NetworkConfig = env.net
 export async function momentCoinsHeld(address: string): Promise<Set<string>> {
   const rows = await besides("the coins held", () => sql()`select coin from lite.moment_coin_balances where address = ${address} and balance > 0`);
   return new Set(rows.map((r) => String(r.coin)));
-}
-
-/** Search (§6.6): the main stack's v2 Moments whose coin is `q` exactly, or whose ticker or name holds it, listed
- *  Moments only, the exact ticker first; graduated Moments' coins and those still to graduate alike. A coin whose
- *  ticker reads as a reserved one is not verified, as a launch's isn't (launchpad.ts launchSearch). */
-export async function momentCoinSearch(q: string, net: NetworkConfig = env.network): Promise<Omit<AssetResult, "held">[]> {
-  const text = q.trim();
-  const contract = stackOf(net);
-  if (!text || !contract) return [];
-  try {
-    const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const rows = await sql()`
-      select m.coin, m.symbol, m.name from lite.moments m
-       where ${ofTheStack(contract)} and m.listed and m.coin is not null
-         and (m.coin = ${text} or m.symbol ilike ${like} or m.name ilike ${like})
-       order by upper(m.symbol) = upper(${text}) desc, m.created_at desc limit 30`;
-    return rows.map((r) => ({
-      id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
-      verified: !symbolLooksReserved(String(r.symbol), net),
-    }));
-  } catch (err) {
-    console.warn("momentCoinSearch: none found", String((err as Error).message ?? err).slice(0, 200));
-    return [];
-  }
 }
 
 /** The v2 Moment coins `address` holds, as balance rows (§6.4): those its indexed balances list, and in the owner view

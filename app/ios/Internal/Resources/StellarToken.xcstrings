@@ -1,0 +1,737 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Buy on its Launch Page" : {
+      "comment" : "A Stellar launch coin's page: opens its launch page, where a coin still on its bonding curve is bought",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprar en su página del lanzamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acheter sur sa page du lancement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "런칭 페이지에서 구매"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在发射页面购买"
+          }
+        }
+      }
+    },
+    "Code" : {
+      "comment" : "[tight] A Stellar token's page, About: the asset's code, its ticker (XLM, USDC)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Código"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码"
+          }
+        }
+      }
+    },
+    "Dollar values use mainnet market prices. Testnet assets have no value." : {
+      "comment" : "Under a Stellar token's price on its page: its dollar figures come from real mainnet prices, while testnet assets themselves are worth nothing",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los valores en dólares usan precios de mercado de mainnet. Los activos de testnet no tienen valor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les valeurs en dollars utilisent les prix du marché du mainnet. Les actifs du testnet n'ont aucune valeur."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "달러 가치는 메인넷 시장 가격을 사용해요. 테스트넷 자산은 가치가 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "美元价值采用主网市场价格。测试网资产没有价值。"
+          }
+        }
+      }
+    },
+    "DyorHQ didn't list this asset. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer below before you trade it." : {
+      "comment" : "A Stellar token's page, under “Unverified token”, for a classic Stellar asset DyorHQ doesn't list. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no ha listado este activo. Cualquiera puede emitir un activo de Stellar con cualquier código, incluso el de uno real. Revisa el emisor de abajo antes de operarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ n'a pas listé cet actif. N'importe qui peut émettre un actif Stellar avec n'importe quel code, y compris celui d'un vrai. Vérifiez l'émetteur ci-dessous avant de le trader."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 등록하지 않은 자산이에요. 누구나 어떤 코드로든 Stellar 자산을 발행할 수 있고, 실제 자산의 코드도 쓸 수 있어요. 거래하기 전에 아래 발행자를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 未收录此资产。任何人都能以任意代码发行 Stellar 资产，包括真实资产的代码。交易前先检查下方的发行方。"
+          }
+        }
+      }
+    },
+    "DyorHQ didn't list this token. Anyone can make a Stellar token with any name, including a real one's. Check the contract below before you trade it." : {
+      "comment" : "A Stellar token's page, under “Unverified token”, for a token contract DyorHQ doesn't list. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no ha listado este token. Cualquiera puede crear un token de Stellar con cualquier nombre, incluso el de uno real. Revisa el contrato de abajo antes de operarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ n'a pas listé ce jeton. N'importe qui peut créer un jeton Stellar avec n'importe quel nom, y compris celui d'un vrai. Vérifiez le contrat ci-dessous avant de le trader."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 등록하지 않은 토큰이에요. 누구나 어떤 이름으로든 Stellar 토큰을 만들 수 있고, 실제 토큰의 이름도 쓸 수 있어요. 거래하기 전에 아래 컨트랙트를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 未收录此代币。任何人都能以任意名称创建 Stellar 代币，包括真实代币的名称。交易前先检查下方的合约。"
+          }
+        }
+      }
+    },
+    "DyorHQ doesn't list these. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer before you trade." : {
+      "comment" : "The Stellar token search, under the account's unverified assets. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no los lista. Cualquiera puede emitir un activo de Stellar con cualquier código, incluso el de uno real. Revisa el emisor antes de operar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ne les liste pas. N'importe qui peut émettre un actif Stellar avec n'importe quel code, y compris celui d'un vrai. Vérifiez l'émetteur avant de trader."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 등록하지 않은 자산이에요. 누구나 어떤 코드로든 Stellar 자산을 발행할 수 있고, 실제 자산의 코드도 쓸 수 있어요. 거래하기 전에 발행자를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 未收录这些资产。任何人都能以任意代码发行 Stellar 资产，包括真实资产的代码。交易前先检查发行方。"
+          }
+        }
+      }
+    },
+    "DyorHQ launches" : {
+      "comment" : "The Stellar token search, a section header: coins launched on the DyorHQ launchpad that match the search. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lanzamientos de DyorHQ"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lancements DyorHQ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 런칭"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 发射"
+          }
+        }
+      }
+    },
+    "DyorHQ lists no market for this token, so it has no price or chart here." : {
+      "comment" : "A Stellar token's page, under “No market”: an asset DyorHQ doesn't list (any Stellar asset or token can be added by its address) has no price and no chart. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no lista ningún mercado para este token, así que aquí no tiene precio ni gráfico."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ne liste aucun marché pour ce jeton : il n'a donc ni prix ni graphique ici."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ에 이 토큰의 시장이 없어서 여기에는 가격과 차트가 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 未列出此代币的市场，因此这里没有价格和图表。"
+          }
+        }
+      }
+    },
+    "Graduated to Soroswap" : {
+      "comment" : "[tight] A Stellar launch coin's page, its phase in “Launched on DyorHQ”: the coin left its bonding curve and trades in its Soroswap pool. Soroswap is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Graduado a Soroswap"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gradué vers Soroswap"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soroswap으로 졸업"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已毕业至 Soroswap"
+          }
+        }
+      }
+    },
+    "Issuer" : {
+      "comment" : "[tight] A Stellar token's page, About: the Stellar account that issues this classic asset, a G… address",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emisor"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Émetteur"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "발행자"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发行方"
+          }
+        }
+      }
+    },
+    "Locked" : {
+      "comment" : "[tight] The XLM balance on its page, a row label (an adjective): the XLM the Stellar network keeps as the account's minimum balance and for open offers, which can't be spent",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqueado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqué"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠김"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "锁定"
+          }
+        }
+      }
+    },
+    "Mainnet market price (%@). Testnet %@ has no value." : {
+      "comment" : "A Stellar token's page, under its price on testnet: the dollar price is a real mainnet market's, while the testnet asset is worth nothing. The values are the market (Kraken XLM/USD) and the asset's code (XLM), never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mainnet market price (%1$@). Testnet %2$@ has no value."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precio de mercado de mainnet (%1$@). El %2$@ de testnet no tiene valor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prix du marché du mainnet (%1$@). Le %2$@ du testnet n'a aucune valeur."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메인넷 시장 가격(%1$@)이에요. 테스트넷 %2$@는 가치가 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主网市场价格（%1$@）。测试网 %2$@ 没有价值。"
+          }
+        }
+      }
+    },
+    "Market price (%@)." : {
+      "comment" : "A Stellar token's page, under its price on mainnet: where the dollar price comes from. The value is the market (Kraken XLM/USD), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precio de mercado (%@)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prix du marché (%@)."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시장 가격(%@)이에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "市场价格（%@）。"
+          }
+        }
+      }
+    },
+    "No market" : {
+      "comment" : "[tight] A Stellar token's page, in place of its price: DyorHQ lists no market for this token, so it has no price",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin mercado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas de marché"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시장 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无市场"
+          }
+        }
+      }
+    },
+    "No token matches. Paste a contract address to add any Stellar token." : {
+      "comment" : "The Stellar token search, when nothing matches what was typed: any Stellar token can be found by pasting its contract address. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún token coincide. Pega una dirección de contrato para añadir cualquier token de Stellar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun jeton ne correspond. Collez l'adresse d'un contrat pour ajouter n'importe quel jeton Stellar."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일치하는 토큰이 없어요. 컨트랙트 주소를 붙여넣으면 어떤 Stellar 토큰이든 추가할 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配的代币。粘贴合约地址即可添加任意 Stellar 代币。"
+          }
+        }
+      }
+    },
+    "On its curve" : {
+      "comment" : "[tight] A Stellar launch coin's page, its phase in “Launched on DyorHQ”: the coin still trades on its bonding curve",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En su curva"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur sa courbe"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커브 거래 중"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲线交易中"
+          }
+        }
+      }
+    },
+    "Only Blend's testnet pool uses this test USDC. It isn't Circle's USDC." : {
+      "comment" : "A Stellar token's page, under “Blend test”, for Blend's test USDC: a test token the Blend lending protocol's testnet pool lends, which is not Circle's USDC. Blend, USDC and Circle are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo el pool de testnet de Blend usa este USDC de prueba. No es el USDC de Circle."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seul le pool du testnet de Blend utilise cet USDC de test. Ce n'est pas l'USDC de Circle."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 테스트 USDC는 Blend의 테스트넷 풀에서만 써요. Circle의 USDC가 아니에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有 Blend 的测试网资金池使用这种测试 USDC。它不是 Circle 的 USDC。"
+          }
+        }
+      }
+    },
+    "Price on Soroswap, in %@." : {
+      "comment" : "A graduated Stellar launch coin's page, under its price: the price is its Soroswap pool's. The value is the asset it is priced in (XLM, USDC), never translated. Soroswap is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precio en Soroswap, en %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prix sur Soroswap, en %@."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 기준 Soroswap 가격이에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soroswap 上的价格，以 %@ 计。"
+          }
+        }
+      }
+    },
+    "Price on its DyorHQ curve, in %@." : {
+      "comment" : "A Stellar launch coin's page, under its price: the price is set by its bonding curve on the DyorHQ launchpad. The value is the asset it is priced in (XLM, USDC), never translated. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precio en su curva de DyorHQ, en %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prix sur sa courbe DyorHQ, en %@."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 기준 DyorHQ 커브 가격이에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其 DyorHQ 曲线上的价格，以 %@ 计。"
+          }
+        }
+      }
+    },
+    "Searching…" : {
+      "comment" : "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches and Moment coins by name or ticker): nothing is found yet, which isn't the same as no match",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索…"
+          }
+        }
+      }
+    },
+    "Stellar keeps %@ XLM of your balance as your account's minimum balance and for open offers. It's returned when you remove an asset or close an offer." : {
+      "comment" : "Under the XLM balance on its page: the part of it the Stellar network keeps (its minimum balance, and XLM held by open offers). The value is an amount (1.5). Stellar and XLM are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar retiene %@ XLM de tu saldo como saldo mínimo de tu cuenta y para ofertas abiertas. Se te devuelve cuando quitas un activo o cierras una oferta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar garde %@ XLM de votre solde comme solde minimum de votre compte et pour les offres ouvertes. Ils vous sont rendus quand vous retirez un actif ou fermez une offre."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar는 잔액 중 %@ XLM을 계정 최소 잔액과 열린 주문용으로 보관해요. 자산을 제거하거나 주문을 닫으면 돌려받아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 会保留你余额中的 %@ XLM，作为账户最低余额并用于未完成的挂单。移除资产或关闭挂单后即退还。"
+          }
+        }
+      }
+    },
+    "The DyorHQ launchpad on Stellar" : {
+      "comment" : "A Stellar launch coin's page, “Made on” in “Launched on DyorHQ”: the coin was launched on DyorHQ's live launchpad on the Stellar network. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El launchpad de DyorHQ en Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le launchpad DyorHQ sur Stellar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar의 DyorHQ 런치패드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 上的 DyorHQ Launchpad"
+          }
+        }
+      }
+    },
+    "This token carries the name of another token. Check its contract before you trade it." : {
+      "comment" : "A Stellar token's page, under “Not the real USDC”: a look-alike token named like a listed one",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este token lleva el nombre de otro token. Revisa su contrato antes de operarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce jeton porte le nom d'un autre jeton. Vérifiez son contrat avant de le trader."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 토큰은 다른 토큰의 이름을 쓰고 있어요. 거래하기 전에 컨트랙트를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此代币使用了其他代币的名称。交易前先检查它的合约。"
+          }
+        }
+      }
+    },
+    "Trades on its Launch page" : {
+      "comment" : "The Stellar token search in Swap, under a coin still on its bonding curve: it can't be swapped, it is bought and sold on its Launch page",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se opera en su página del lanzamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S'échange sur sa page du lancement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "런칭 페이지에서 거래돼요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在其发射页面交易"
+          }
+        }
+      }
+    },
+    "Unverified: in your wallet" : {
+      "comment" : "The Stellar token search, a section header: assets the account holds that DyorHQ doesn't list, shown only when the search matches them",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No verificado: en tu billetera"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non vérifiés : dans votre portefeuille"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미검증: 지갑에 있음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未验证：在你的钱包中"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -225,8 +225,11 @@ final class StellarSwapModel {
                                     image: nil, badges: spot.badges, verified: spot.verified, phase: nil, priceUsd: spot.priceUsd)
         }
         if let coin = source?.holdings?.launch.first(where: { matches($0.token, $0.token, nil) }) {
+            // A look-alike someone sent the account keeps the server's warning.
+            let lookAlike = coin.lookAlike == true
             return StellarSwapToken(id: id, code: coin.symbol, name: coin.name, decimals: StellarFormat.decimals, classic: nil, contract: coin.token,
-                                    image: coin.image, badges: ["launch"], verified: true, phase: coin.phase, priceUsd: coin.priceUsd)
+                                    image: coin.image, badges: lookAlike ? ["launch", "lookAlike"] : ["launch"], verified: !lookAlike,
+                                    phase: coin.phase, priceUsd: coin.priceUsd)
         }
         if let row = source?.account?.balances.first(where: { matches($0.asset, $0.contract, $0.classic) }) {
             return StellarSwapToken(id: id, code: row.code, name: row.name, decimals: row.decimals, classic: row.classic, contract: row.contract,

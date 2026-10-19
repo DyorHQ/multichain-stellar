@@ -557,6 +557,32 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(StellarSwapRoute.name("soroswap"), "Soroswap")
     }
 
+    /// A graduated look-alike launch coin someone sent the account (called U5DC, it reads as USDC), named by its holding
+    /// while its market isn't read: Swap keeps the server's warning, as it does any other held coin's label.
+    func testAHeldLookAlikeLaunchKeepsItsWarningInSwap() throws {
+        let source = FakeSwapSource()
+        func holdings(lookAlike: Bool) throws -> StellarHoldings {
+            try decode(StellarHoldings.self, """
+                {"address": "\(source.address)", "exists": true, "asOf": "2026-10-16T09:41:00.000Z",
+                 "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": null, "spot": [], "earn": [],
+                 "launch": [{"token": "\(coin)", "symbol": "U5DC", "name": "USD Coin", "image": null, "balance": "9000000000", "priceUsd": 0.001,
+                             "valueUsd": 0.9, "change24h": null, "phase": "graduated", "progress": 1, "lookAlike": \(lookAlike),
+                             "costBasisUsd": null, "pnlUsd": null, "stale": false}],
+                 "moments": {"count": 0, "editions": []}, "totals": {"spot": 0, "earn": 0, "launch": 0.9, "moments": 0, "total": 0.9, "complete": true},
+                 "change24h": {"usd": null, "pct": null, "complete": false}, "parts": {"spot": "ok", "earn": "ok", "launch": "ok", "moments": "ok"}}
+                """)
+        }
+        source.holdings = try holdings(lookAlike: true)
+        let model = try model(source)
+        let fake = model.token(coin)
+        XCTAssertEqual(fake.badges, ["launch", "lookAlike"])
+        XCTAssertFalse(fake.verified)
+        XCTAssertEqual(StellarTokenBadge.kind(badges: fake.badges, verified: fake.verified, code: fake.code), .imitation("U5DC"))
+        source.holdings = try holdings(lookAlike: false)
+        let held = model.token(coin)
+        XCTAssertEqual(StellarTokenBadge.kind(badges: held.badges, verified: held.verified, code: held.code), .launch, "any other coin: DyorHQ Launch")
+    }
+
     /// A side Top Tokens doesn't list (a coin pasted into the search) is looked up once, then read again on Top Tokens'
     /// cadence: its price follows its pool, and a coin that graduates while Swap is on screen is quoted from then on.
     func testASideLookedUpIsReadAgainSoItsPriceAndPhaseFollowTheMarket() async throws {
