@@ -275,10 +275,11 @@ Deno.test("recording a launch: listed on its own metadata unless the deployment 
   // An older app put the uploaded image itself in the URI: that is the image, when the creator uploaded it.
   const image = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/c1.jpg`;
   respond = () => [];
-  assertEquals(await meta.metadataFor(image, ecat), { image, description: null, links: null });
-  assertEquals(await meta.metadataFor(image, { ...ecat, creator: ME }), none);
-  assertEquals(await meta.metadataFor(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/../${CREATOR}/c1.jpg`, { ...ecat, creator: ME }), none);
-  assertEquals(await meta.metadataFor("https://elsewhere.example/cat.png", ecat), none);
+  const notOwn = { own: false, ...none };
+  assertEquals(await meta.metadataFor(image, ecat), { own: true, image, description: null, links: null });
+  assertEquals(await meta.metadataFor(image, { ...ecat, creator: ME }), notOwn);
+  assertEquals(await meta.metadataFor(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/../${CREATOR}/c1.jpg`, { ...ecat, creator: ME }), notOwn);
+  assertEquals(await meta.metadataFor("https://elsewhere.example/cat.png", ecat), notOwn);
 
   // The handler: the row (terms from get_launch), then the token watched from the launch's ledger.
   answer = (contract, fn) => (contract === PAD && fn === "get_launch" ? struct({ fee_bps: u32(100), protocol_share_bps: u32(5000) }) : { error: "HostError: Error(Contract, #1)" });
@@ -300,14 +301,19 @@ Deno.test("recording a launch: listed on its own metadata unless the deployment 
 
 Deno.test("listed only on DyorHQ's own metadata: a launch whose URI is another stack's, elsewhere or empty never is", async () => {
   const own = `${STORAGE}/storage/v1/object/public/lite-media/launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
+  const local = `http://127.0.0.1:7550/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`;
   const ecat = { token: ECAT, creator: CREATOR, name: "E2E Cat", symbol: "ECAT", uri: own };
-  respond = () => [];
+  // The metadata the API recorded: the bucket's, and a local stack's in that stack's own database.
+  respond = (q, p) =>
+    q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && (p[0] === own || p[0] === local)
+      ? [{ address: CREATOR, name: "E2E Cat", symbol: "ECAT", image: null, description: null, links: {} }]
+      : [];
   const listed = async (uri: string) => (await h.launchFacts({ ...ecat, uri }, TESTNET)).listed;
   assertEquals(await listed(own), true, "the metadata the API wrote, on this deployment's bucket");
   assertEquals(await listed(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/c1.jpg`), true, "an older app's image, uploaded here");
   // The test coins on the live board (2026-10-19): launched from agents' local stacks against the shared testnet
-  // contracts, their metadata and picture on 127.0.0.1, or none at all.
-  assertEquals(await listed(`http://127.0.0.1:7550/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), false);
+  // contracts, their metadata and picture on 127.0.0.1, or none at all (even with the metadata recorded, off the base).
+  assertEquals(await listed(local), false);
   assertEquals(await listed(`http://127.0.0.1:21409/storage/v1/object/public/lite-media/launches/${CREATOR}/x.json`), false);
   assertEquals(await listed(""), false);
   assertEquals(await listed("https://elsewhere.example/storage/v1/object/public/lite-media/launches/x.json"), false);
@@ -317,7 +323,7 @@ Deno.test("listed only on DyorHQ's own metadata: a launch whose URI is another s
   Deno.env.set("LITE_LOCAL_STORAGE_DIR", dir);
   Deno.env.set("LITE_PUBLIC_BASE", "http://127.0.0.1:7550/lite");
   try {
-    assertEquals(await listed(`http://127.0.0.1:7550/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), true);
+    assertEquals(await listed(local), true);
     assertEquals(await listed(`http://127.0.0.1:7540/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), false, "another stack's");
     assertEquals(await listed(own), false, "the bucket isn't a local stack's media");
   } finally {
@@ -332,6 +338,32 @@ Deno.test("listed only on DyorHQ's own metadata: a launch whose URI is another s
   } finally {
     Deno.env.set("SUPABASE_URL", STORAGE);
   }
+});
+
+Deno.test("listed only on its creator's own metadata for its name and ticker: a launch with another's DyorHQ metadata or picture never is", async () => {
+  const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
+  const vhv = `${base}launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
+  const picture = `${base}uploads/${CREATOR}/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  respond = (q, p) =>
+    q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && p[0] === vhv
+      ? [{ address: CREATOR, name: "Gig", symbol: "VHV", image: picture, description: null, links: {} }]
+      : [];
+  const shown = async (launch: { creator: string; name: string; symbol: string; uri: string }) => {
+    const f = await h.launchFacts({ token: ECAT, ...launch }, TESTNET);
+    return { listed: f.listed, image: f.image };
+  };
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: vhv }), { listed: true, image: picture }, "the creator's own");
+  // A launch made on the shared launchpad directly, carrying a URI the board serves (GET /v1/launches): the row with no
+  // picture the owner saw, were it listed.
+  assertEquals(await shown({ creator: ME, name: "Not VHV", symbol: "NOTVHV", uri: vhv }), { listed: false, image: null }, "a stranger's");
+  assertEquals(await shown({ creator: ME, name: "Gig", symbol: "VHV", uri: vhv }), { listed: false, image: null }, "a stranger's, same name and ticker");
+  assertEquals(await shown({ creator: CREATOR, name: "Gig 2", symbol: "VHV", uri: vhv }), { listed: false, image: null }, "the creator's, another name");
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV2", uri: vhv }), { listed: false, image: null }, "the creator's, another ticker");
+  // Someone else's uploaded picture as the URI, and a file on the bucket the API recorded no metadata for.
+  assertEquals(await shown({ creator: ME, name: "Not VHV", symbol: "NOTVHV", uri: picture }), { listed: false, image: null });
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: `${base}launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json` }), { listed: false, image: null });
+  // The creator's own picture as the URI (an older app's launch): listed, with it.
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: picture }), { listed: true, image: picture });
 });
 
 Deno.test("recording a trade, a graduation and a claim: each once, by event id", async () => {

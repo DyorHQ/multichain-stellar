@@ -367,7 +367,7 @@ function groupRows(groups: { id: number; start: number; cursor?: string; members
 function watchDatabase(rows: Row[]) {
   const writes: [string, unknown[]][] = [];
   replaceSql(fakeSql((q, p) => {
-    if (q.startsWith("select l.token, l.creator")) return [];
+    if (q.startsWith("select l.token, l.creator") || q.startsWith("select token, creator, name, symbol, uri from lite.launches")) return [];
     if (q.startsWith("select contract, from_ledger from lite.watch_contracts")) return [];
     if (q.startsWith("select g.id, g.start_ledger")) return rows;
     if (q.startsWith("select lite.record_token_event(")) {
@@ -500,6 +500,7 @@ Deno.test("take-up: launches indexed before migration 07 get their terms, facts 
     if (q.startsWith("select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?")) {
       return p[0] === uri ? [{ address: creator, name: "E2E Cat", symbol: "ECAT", image, description: "A cat.", links: {} }] : [];
     }
+    if (q.startsWith("select token, creator, name, symbol, uri from lite.launches l where listed and not exists")) return [];
     if (/^(update|insert)/.test(q)) {
       writes.push([q, p]);
       return [];
@@ -537,6 +538,50 @@ Deno.test("take-up: launches indexed before migration 07 get their terms, facts 
   const watches = writes.filter(([q]) => q.startsWith("insert into lite.watch_contracts")).map(([, p]) => p);
   assertEquals(watches, [[CURVE, "token", CURVE, 100], [GRADUATED, "token", GRADUATED, 100], [GRAD_PAIR, "pair", GRADUATED, 300]]);
   assert(!writes.some(([, p]) => p.includes(UNREADABLE) && !Array.isArray(p[0])), "the launch whose terms can't be read waits");
+});
+
+Deno.test("take-up: a launch listed on its media base with no metadata of its creator's for its name and ticker is unlisted; its creator's own stays listed", async () => {
+  const creator = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(5) as any).publicKey();
+  const stranger = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(6) as any).publicKey();
+  const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
+  const vhv = `${base}launches/${creator}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
+  const picture = `${base}uploads/${creator}/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  const [COPY, PICTURE_COPY, OLDER_APP] = [token(31), token(32), token(33)];
+  const writes: [string, unknown[]][] = [];
+  let checked: string | null = null;
+  replaceSql(fakeSql((q, p) => {
+    // What the database answers for the launches still listed whose URI is no metadata their creator wrote for their
+    // name and ticker: a stranger's launch on VHV's URI, one on the creator's picture, and an older app's launch whose
+    // URI is its creator's own picture.
+    if (q.startsWith("select token, creator, name, symbol, uri from lite.launches l where listed and not exists")) {
+      checked = q;
+      return [
+        { token: COPY, creator: stranger, name: "Not VHV", symbol: "NOTVHV", uri: vhv },
+        { token: PICTURE_COPY, creator: stranger, name: "Not VHV", symbol: "NOTVHV", uri: picture },
+        { token: OLDER_APP, creator, name: "Gig", symbol: "VHV", uri: picture },
+      ];
+    }
+    if (q.startsWith("select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?")) {
+      return p[0] === vhv ? [{ address: creator, name: "Gig", symbol: "VHV", image: picture, description: null, links: {} }] : [];
+    }
+    if (q.startsWith("select l.token, l.creator")) return [];
+    if (/^(update|insert)/.test(q)) {
+      writes.push([q, p]);
+      return [];
+    }
+    throw new Error(`unexpected query: ${q}`);
+  }));
+  const noSmoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [], moments: [] } } };
+  assertEquals(await w.takeUp(noSmoke), 0);
+  assertEquals(
+    checked,
+    "select token, creator, name, symbol, uri from lite.launches l where listed and not exists (select 1 from lite.launch_metadata m where m.uri = l.uri and m.address = l.creator and m.name = l.name and m.symbol = l.symbol)",
+  );
+  // Off the media base first, as before; then the two launches that carry what isn't theirs, never the older app's.
+  assertEquals(writes.map(([q, p]) => [q, p]), [
+    ["update lite.launches set listed = false where listed and not starts_with(coalesce(uri, ''), ?)", [base]],
+    ["update lite.launches set listed = false where listed and token = any(?::text[])", [[COPY, PICTURE_COPY]]],
+  ]);
 });
 
 // ------------------------------------------------------------------------------------------------ reconcile

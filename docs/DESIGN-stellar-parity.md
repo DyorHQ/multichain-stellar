@@ -1507,7 +1507,7 @@ returns `{uri, posterUrl}`.
 
 | Event | New behaviour |
 |---|---|
-| launchpad `launch` | `listed = uri on this deployment's media base ∧ token ∉ deployment.smoke.launches` (WP-58: a launch another stack made against the same contracts, with its metadata on 127.0.0.1 or none, is never listed; the watch job unlists the rows recorded before, and nothing lists a row again); `look_alike = symbolLooksReserved(symbol)`; metadata joined from `lite.launch_metadata` by uri (an image uri on our storage counts as the image); watches the token (`watch_contracts`, role `token`). |
+| launchpad `launch` | `listed = uri is the creator's own metadata for this name and ticker, or their own uploaded image ∧ uri on this deployment's media base ∧ token ∉ deployment.smoke.launches` (WP-58: a launch another stack made against the same contracts, with its metadata on 127.0.0.1 or none, is never listed, nor one made on the launchpad directly with another launch's uri, as Moments list only what their creator wrote; the watch job unlists the rows recorded before, and nothing lists a row again); `look_alike = symbolLooksReserved(symbol)`; metadata joined from `lite.launch_metadata` by uri (an image uri on our storage counts as the image); watches the token (`watch_contracts`, role `token`). |
 | `trade` | as today, plus `last_trade_at`. |
 | `graduate` | Records `burned`, `pool_token`, `pool_quote`, `graduated_ledger`, `graduated_at` and `pair_token0_is_launch` (read once with `token_0`). Watches the pair (role `pair`). |
 | `claim_creator` | Inserts into `creator_claims`; adds to `launches.creator_fees_claimed`. |

@@ -1,10 +1,10 @@
 // The launchpad's events (docs/DESIGN-stellar-parity.md §6.11): launch, trade, complete, graduate and claim_creator.
 // Decoding is pure (decode*); recording is idempotent (by event id, or as the state the event describes), so a page
 // read twice changes nothing.
-// - launch: the row, with the launch's fee terms (get_launch, read once), listed only when its metadata is on this
-//   deployment's own media base and the deployment didn't make it as a smoke test, look_alike when its ticker imitates
-//   a reserved one, and the metadata joined by its URI when the creator wrote it for this name and ticker; its token
-//   is watched from the launch's ledger (jobs/watch.ts). A row once unlisted is never listed again.
+// - launch: the row, with the launch's fee terms (get_launch, read once), listed only when its URI is its creator's own
+//   metadata for this name and ticker (or picture), on this deployment's own media base, and the deployment didn't make
+//   it as a smoke test, look_alike when its ticker imitates a reserved one, and that metadata joined by its URI; its
+//   token is watched from the launch's ledger (jobs/watch.ts). A row once unlisted is never listed again.
 // - trade: the trade and the curve's new state, as before, plus the time of the last trade.
 // - graduate: the burn, the pool's opening reserves and price, which side of the pair the launch token is (the pair's
 //   token_0, read once) and when; the pair is watched from then on.
@@ -126,14 +126,16 @@ export function decodeClaim({ topics, data }: Decodable): Claimed {
 
 // ------------------------------------------------------------------------------------------------ what the indexer adds
 
-/** What a launch shows besides its event: listed (only on DyorHQ's own metadata, onOwnMedia, and never a smoke launch
- *  of the deployment), look_alike, and the metadata joined by its URI, only when its creator wrote it for this name and
- *  ticker (metadataFor). */
+/** What a launch shows besides its event: listed, look_alike, and the metadata joined by its URI, only when its creator
+ *  wrote it for this name and ticker (metadataFor). Listed only on its creator's own metadata or picture (metadataFor's
+ *  `own`), as Moments' feeds list only what their creator wrote (v2_events.ts listedV2): a launch made on the shared
+ *  launchpad directly with another launch's URI (the board serves them) is never listed; nor is one off this
+ *  deployment's media base (onOwnMedia), or a smoke launch of the deployment. */
 export async function launchFacts(l: Pick<Launched, "token" | "creator" | "name" | "symbol" | "uri">, net: NetworkConfig = env.network) {
   const smoke = net.deployment?.smoke?.launches ?? [];
   const meta = await metadataFor(l.uri, l);
   return {
-    listed: onOwnMedia(l.uri) && !smoke.includes(l.token),
+    listed: meta.own && onOwnMedia(l.uri) && !smoke.includes(l.token),
     lookAlike: symbolLooksReserved(l.symbol, net),
     image: meta.image,
     description: meta.description,
