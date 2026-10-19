@@ -270,7 +270,7 @@ media base, the RPC and explorer links).
 | Field | Notes |
 |---|---|
 | `address`, `exists`, `network`, `activation`, `sponsor` | |
-| `balances[]` | `BalanceRow`: `{asset, code, name, contract, classic, decimals, balance, enabled, note?}`. Every registry asset, every other Horizon trustline (no pool shares) and held launch tokens. *Added:* `kind` (`native \| classic \| sac \| launch`), `verified`, `logo`. Real codes only: a launch token carries its own symbol. |
+| `balances[]` | `BalanceRow`: `{asset, code, name, contract, classic, decimals, balance, enabled, note?}`. Every registry asset, every other Horizon trustline (no pool shares) and held launch tokens. *Added:* `kind` (`native \| classic \| sac \| launch \| moment`), `verified` (false for an asset DyorHQ doesn't list, and for a launch's or Moment's coin whose ticker reads as a reserved one), `logo`, and on such a look-alike only `imitates`, the reserved ticker it reads as (as a market row's). Real codes only: a launch token carries its own symbol. |
 | `reserves` | `{subentries, sponsoredByDyorHQ}`, or null without an account. |
 | `xlm` *added* | `{balance, minBalance, sellingLiabilities, spendable, baseReserve, reserves: {base, subentries, sponsoring, sponsored}}`, stroops; null without an account. |
 | `firstFunding` *added* | `{needsXlm, suggestXlm, starterSwap, faucet}`: the add-funds card. |

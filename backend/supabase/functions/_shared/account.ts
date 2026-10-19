@@ -14,6 +14,7 @@ import { AssetInfo, assetById } from "./networks.ts";
 import { createPlan, registerBuilder } from "./plans.ts";
 import { momentCoinBalances } from "./moment_coins.ts";
 import { assertSponsorAvailable, starterUsed } from "./sponsor.ts";
+import { imitates } from "./symbols.ts";
 import {
   classicAsset,
   ClassicAccount,
@@ -393,13 +394,14 @@ function classicRows(acct: ClassicAccount | null): BalanceRow[] {
 
 /** Launch tokens the account holds: those it traded on a curve (lite.launch_trades). The owner's balances are read
  *  live with balance() (the indexed one when that read fails); the public view's are the indexed ones (net of its
- *  trades), with no RPC call (§6.4). */
+ *  trades), with no RPC call (§6.4). A look-alike (the indexer's verdict: its ticker reads as a reserved one) is not
+ *  verified and names the ticker it reads as, as its market row and its holding do. */
 async function launchRows(address: string, live: boolean): Promise<BalanceRow[]> {
   const tokens = await sql()`
-    select l.token, l.symbol, l.name, sum(case when t.side = 'buy' then t.token_amount else -t.token_amount end) as net
+    select l.token, l.symbol, l.name, l.look_alike, sum(case when t.side = 'buy' then t.token_amount else -t.token_amount end) as net
       from lite.launch_trades t join lite.launches l on l.token = t.token
      where t.trader = ${address}
-     group by l.token, l.symbol, l.name order by l.token limit 50`;
+     group by l.token, l.symbol, l.name, l.look_alike order by l.token limit 50`;
   const indexed = tokens.map((t) => BigInt(String(t.net ?? "0").split(".")[0]));
   const balances = live
     ? await Promise.all(tokens.map((t, i) => view(String(t.token), "balance", [sv.addr(address)]).then((b) => BigInt(b ?? 0n)).catch(() => indexed[i])))
@@ -409,8 +411,9 @@ async function launchRows(address: string, live: boolean): Promise<BalanceRow[]>
     const balance = balances[i];
     if (balance <= 0n) return;
     const token = String(t.token);
-    const asset: ResolvedAsset = { id: token, code: String(t.symbol), name: String(t.name), decimals: 7, contract: token, classic: null, kind: "launch", verified: true, logo: null };
-    rows.push(balanceRow(asset, balance.toString(), true));
+    const lookAlike = t.look_alike === true;
+    const asset: ResolvedAsset = { id: token, code: String(t.symbol), name: String(t.name), decimals: 7, contract: token, classic: null, kind: "launch", verified: !lookAlike, logo: null };
+    rows.push({ ...balanceRow(asset, balance.toString(), true), ...imitates(String(t.symbol), lookAlike) });
   });
   return rows;
 }

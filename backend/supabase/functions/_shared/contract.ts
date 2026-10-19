@@ -409,10 +409,13 @@ export interface BalanceRow {
   note?: string;
   /** Added; "moment" (added): a v2 Moment's coin. */
   kind?: "native" | "classic" | "sac" | "launch" | "moment";
-  /** Added. */
+  /** Added. False for an asset DyorHQ doesn't list, and for a launch's or a Moment's coin whose ticker reads as a
+   *  reserved one (a look-alike). */
   verified?: boolean;
   /** Added. */
   logo?: string | null;
+  /** Added. On a look-alike launch's or Moment's coin, the reserved ticker it reads as, as MarketRow.imitates says it. */
+  imitates?: string;
 }
 
 export interface XlmPosition {

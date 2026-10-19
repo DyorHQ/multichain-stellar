@@ -2,7 +2,8 @@
 // contract, or a registry asset's CODE:ISSUER), then a DyorHQ launch, then a token contract's own symbol() and name()
 // (a classic asset's SAC resolves as that asset), then a classic CODE:ISSUER; anything else is 400 unsupported_asset.
 // And no payload ever stands in "Token"/TOKEN for a token's name: the account view (owner and public), a send's plan and
-// a swap's refusal all carry the token's real code.
+// a swap's refusal all carry the token's real code. The account view never vouches for a look-alike launch the account
+// traded: it is unverified and names the ticker it reads as.
 import { Address, Asset, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { fakeSql, OTHER, setTestEnv, TOKEN, USER, XLM_SAC } from "../fixtures/routes/harness.ts";
@@ -108,11 +109,13 @@ horizonAccounts.set(USER.publicKey(), {
 });
 
 const LAUNCH_ROW = { token: TOKEN, symbol: "ECAT", name: "E2E Cat" };
+/** The launch the account traded, as lite.launches has it: ECAT, unless a test sets a look-alike. */
+let tradedLaunch: Record<string, unknown> = LAUNCH_ROW;
 
 replaceSql(fakeSql((q, ps) => {
   if (q === "select token, symbol, name from lite.launches where token = ?") return ps[0] === TOKEN ? [LAUNCH_ROW] : [];
   if (q.startsWith("select token from lite.launches where token = any(")) return (ps[0] as string[]).includes(TOKEN) ? [{ token: TOKEN }] : [];
-  if (q.includes("from lite.launch_trades t join lite.launches l")) return [{ ...LAUNCH_ROW, net: "12000000000000" }];
+  if (q.includes("from lite.launch_trades t join lite.launches l")) return [{ ...tradedLaunch, net: "12000000000000" }];
   if (q.startsWith("select 1 from lite.tx_log where address = ? and kind = 'faucet'")) return [];
   if (q.startsWith("insert into lite.plans")) return [{ id: "647e7a41-adef-4b9d-a81a-c96fcd55b14f", expires_at: new Date(Date.now() + 1_800_000) }];
   throw new Error(`unexpected query: ${q}`);
@@ -166,6 +169,24 @@ Deno.test("the account view, owner's and public, names the launch token and the 
     assertEquals([launch.code, launch.name, launch.kind, launch.balance], ["ECAT", "E2E Cat", "launch", "12000000000000"], scope);
     const eurc = v.balances.find((b) => b.asset === EURC)!;
     assertEquals([eurc.code, eurc.kind, eurc.verified, eurc.balance], ["EURC", "classic", false, "30000000"], scope);
+  }
+});
+
+Deno.test("the account view: a look-alike launch the account traded is not verified and names what it reads as, in both views", async () => {
+  // The indexer's verdict (look_alike): U5DC reads as USDC. Swap names a side by these rows while the holdings are unread.
+  tradedLaunch = { token: TOKEN, symbol: "U5DC", name: "USD Coin", look_alike: true };
+  try {
+    for (const scope of ["owner", "public"] as const) {
+      const launch = (await accountView(USER.publicKey(), scope)).balances.find((b) => b.asset === TOKEN)!;
+      assertEquals([launch.code, launch.kind, launch.verified, launch.imitates, launch.balance], ["U5DC", "launch", false, "USDC", "12000000000000"], scope);
+    }
+  } finally {
+    tradedLaunch = LAUNCH_ROW;
+  }
+  for (const scope of ["owner", "public"] as const) {
+    const launch = (await accountView(USER.publicKey(), scope)).balances.find((b) => b.asset === TOKEN)!;
+    assertEquals([launch.code, launch.verified], ["ECAT", true], scope);
+    assert(!("imitates" in launch), `${scope}: any other launch names nothing`);
   }
 });
 
