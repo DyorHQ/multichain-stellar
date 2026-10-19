@@ -1507,7 +1507,7 @@ returns `{uri, posterUrl}`.
 
 | Event | New behaviour |
 |---|---|
-| launchpad `launch` | `listed = token ∉ deployment.smoke.launches`; `look_alike = symbolLooksReserved(symbol)`; metadata joined from `lite.launch_metadata` by uri (an image uri on our storage counts as the image); watches the token (`watch_contracts`, role `token`). |
+| launchpad `launch` | `listed = uri on this deployment's media base ∧ token ∉ deployment.smoke.launches` (WP-58: a launch another stack made against the same contracts, with its metadata on 127.0.0.1 or none, is never listed; the watch job unlists the rows recorded before, and nothing lists a row again); `look_alike = symbolLooksReserved(symbol)`; metadata joined from `lite.launch_metadata` by uri (an image uri on our storage counts as the image); watches the token (`watch_contracts`, role `token`). |
 | `trade` | as today, plus `last_trade_at`. |
 | `graduate` | Records `burned`, `pool_token`, `pool_quote`, `graduated_ledger`, `graduated_at` and `pair_token0_is_launch` (read once with `token_0`). Watches the pair (role `pair`). |
 | `claim_creator` | Inserts into `creator_claims`; adds to `launches.creator_fees_claimed`. |
@@ -1540,6 +1540,7 @@ returns `{uri, posterUrl}`.
 | `swap_aquarius` | the returned `u128` |
 | `launch_buy` | `tokens_out` |
 | `launch_sell` | `quote_out` |
+| `blend_submit_withdraw` | the `tokens_out` of the Blend pool's `withdraw` event in the settled transaction (WP-58): a withdrawal of everything is paid its interest until it lands, more than it declared; Earn's record, Portfolio and the activity item count it |
 | others | `returnValue` |
 
 **Section** (`sectionOf(intent)`):
@@ -1649,6 +1650,9 @@ cron is switched on. 0013 comes with M4.
   from `networks.ts`.
 - **`testnet-qa`** has throwaway keys (`.secrets/testnet-qa-deployer.env`) and small economics. It exists only if the
   owner allows it (Q3). Debug builds select it with `LITE_PINNED=testnet-qa`; Release ignores the setting.
+- **Test coins and Moments are made on `testnet-qa` only** (WP-58): every live test that launches a coin or publishes a
+  Moment (the internal tests through `StellarLiveQA`, the e2e `launch` and `moments` phases through `qa_only.ts`) runs
+  against a stack started with `--deployment testnet-qa`, from a build that pins it, and is skipped anywhere else.
 
 ### 6.17 Local stack (WP-04)
 

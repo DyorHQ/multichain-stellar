@@ -552,8 +552,10 @@ final class StellarEarnTests: XCTestCase {
     /// (`LiteStore.earnPlan`, run as the review runs it), takes 40 of it back from the ticket, then the whole position from
     /// the Position card (`all`: what it earned until then comes too, and nothing stays in the pool). Each is verified,
     /// signed and settled, its fee paid by the account. Earn's figures follow each: Supplied, Earned (DyorHQ's record, at the
-    /// market's price), the History tab's rows and Portfolio's "Earned so far". It spends Friendbot's test XLM on an account
-    /// it makes itself.
+    /// market's price), the History tab's rows and Portfolio's "Earned so far". What the whole withdrawal paid is checked to
+    /// the stroop: the settled transaction's record of it is what reached the wallet, at least what Withdraw showed, and the
+    /// History tab's row says the same; what the position earned, in stroops, is Earned so far at the market's price. It
+    /// spends Friendbot's test XLM on an account it makes itself.
     func testEarnSettlesOnTestnet() async throws {
         let variables = ProcessInfo.processInfo.environment
         guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
@@ -572,7 +574,7 @@ final class StellarEarnTests: XCTestCase {
         let available = store.maxAmount(asset: market.asset, stepKind: StellarEarnModel.depositStepKind)
         XCTAssertNil(StellarEarnModel.problem(.deposit, amount: 100 * one, available: available, supplied: 0))
         let deposit = try await settle(try await store.earnPlan(deposit: true, market: market, amount: 100 * one), store: store, address: address,
-                                       horizon: horizon)
+                                       horizon: horizon).hash
         var held = try await position(market, store: store, model: model) { $0.deposited == "\(100 * one)" }
         XCTAssertGreaterThanOrEqual(StellarEarnModel.units(held.supplied), 100 * one, "Supplied: the deposit")
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(StellarEarnModel.earned(held)), 0, "Earned: what Blend holds now, less the deposit")
@@ -583,7 +585,7 @@ final class StellarEarnTests: XCTestCase {
         XCTAssertNil(StellarEarnModel.problem(.withdraw, amount: 40 * one, available: available, supplied: supplied))
         XCTAssertFalse(StellarEarnModel.takesEverything(.withdraw, amount: 40 * one, supplied: supplied))
         let partial = try await settle(try await store.earnPlan(deposit: false, market: market, amount: 40 * one), store: store, address: address,
-                                       horizon: horizon)
+                                       horizon: horizon).hash
         held = try await position(market, store: store, model: model) { $0.withdrawn == "\(40 * one)" }
         supplied = StellarEarnModel.units(held.supplied)
         XCTAssertGreaterThanOrEqual(supplied, 60 * one, "Supplied: what is left")
@@ -601,36 +603,55 @@ final class StellarEarnTests: XCTestCase {
 
         // Withdraw from the Position card: the whole position, with what it earns until then; nothing stays in the pool.
         let before = try XCTUnwrap(store.account).balance("XLM")
-        let everything = try await settle(try await store.earnPlan(deposit: false, market: market, amount: supplied, all: true), store: store,
-                                          address: address, horizon: horizon)
+        let all = try await settle(try await store.earnPlan(deposit: false, market: market, amount: supplied, all: true), store: store,
+                                   address: address, horizon: horizon)
+        let everything = all.hash
         await model.load(store: store)
         XCTAssertNil(StellarEarnModel.position(in: store.holdings?.earn ?? [], for: market), "nothing left in the pool")
+        // What Blend paid, as the settled transaction records it: at least what Withdraw showed, the interest earned while the
+        // transaction landed included, and exactly what reached the wallet once the network fee is added back.
+        let paid = try XCTUnwrap(all.result?.amountOut.flatMap { Int64($0) }, "the whole withdrawal's payment, recorded")
+        let fee = try XCTUnwrap(all.feeCharged.flatMap { Int64($0) })
+        XCTAssertGreaterThanOrEqual(paid, supplied, "at least the \(supplied) stroops shown")
         var after = before
-        for _ in 0..<15 where after <= before { // Horizon, which /v1/account reads, can trail the settled transaction
+        for _ in 0..<15 where after - before != paid - fee { // Horizon, which /v1/account reads, can trail the settled transaction
             await store.refreshAccount()
             after = try XCTUnwrap(store.account).balance("XLM")
-            if after <= before { try await Task.sleep(for: .seconds(1)) }
+            if after - before != paid - fee { try await Task.sleep(for: .seconds(1)) }
         }
-        XCTAssertGreaterThan(after, before + supplied - one, "the position back in the wallet, less the network fee")
+        XCTAssertEqual(after - before, paid - fee, "the position back in the wallet: what Blend paid, less the network fee")
+        await model.loadActivity(store: store, market: market)
+        let row = model.activity(for: market).items.first { $0.hash == everything }
+        XCTAssertEqual(row?.result?.amountOut, String(paid), "the History tab's row of it")
 
-        // Portfolio's "Earned so far": the all-time Earn P&L, the market withdrawn in full counted.
+        // Portfolio's "Earned so far": the all-time Earn P&L, the market withdrawn in full counted. In stroops, unrounded,
+        // the position earned what Blend paid back over what was supplied; the figure is that at the market's price, to the
+        // server's four decimals.
+        let earned = paid + 40 * one - 100 * one
+        XCTAssertGreaterThanOrEqual(earned, 0, "what it earned, never less than nothing")
+        // The market's price as read just now, with the withdrawal: the one Portfolio values it at.
+        let price = store.earnMarkets.first { $0.pool == market.pool && $0.asset == market.asset }?.priceUsd
         await store.refreshPortfolio(.all)
         let lifetime = try XCTUnwrap(store.portfolio[.all]?.sections.earn)
         XCTAssertTrue(lifetime.pnlComplete, "every deposit recorded")
-        XCTAssertGreaterThanOrEqual(lifetime.pnl, 0, "what it earned, never less than nothing")
-        print("WP55-EVIDENCE earn account \(address) deposit \(deposit) partial \(partial) all \(everything) earnedUsd \(lifetime.pnl)")
+        if let price {
+            XCTAssertEqual(lifetime.pnl, (Double(earned) / 1e7 * price * 10_000).rounded() / 10_000, accuracy: 1e-9,
+                           "the \(earned) stroops earned at $\(price)")
+        }
+        print("WP58-EVIDENCE earn account \(address) deposit \(deposit) partial \(partial) all \(everything) shown \(supplied) paid \(paid) "
+              + "fee \(fee) earned \(earned) stroops, earnedUsd \(lifetime.pnl)")
     }
 
-    /// Runs `action` as the review runs it and answers its transaction's hash, settled and paid for by `address` (Horizon's
+    /// Runs `action` as the review runs it and answers its transaction, settled and paid for by `address` (Horizon's
     /// fee_account).
-    private func settle(_ action: PreparedAction, store: LiteStore, address: String, horizon: String) async throws -> String {
+    private func settle(_ action: PreparedAction, store: LiteStore, address: String, horizon: String) async throws -> TxStatus {
         let results = try await store.run(action, reason: "Confirm")
         let settled = try XCTUnwrap(results.last)
         XCTAssertEqual([settled.status, settled.feePayer], ["success", "user"])
         let (data, _) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "\(horizon)/transactions/\(settled.hash)")))
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(body["fee_account"] as? String, address, "Horizon's fee_account")
-        return settled.hash
+        return settled
     }
 
     /// The account's position in `market` once `ready` holds for it and its earnings are at least 0 (Blend rounds a deposit's

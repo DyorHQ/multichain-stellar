@@ -634,8 +634,9 @@ final class StellarLaunchTests: XCTestCase {
 
     // MARK: - Against a Lite server on testnet
 
-    /// Owner bug A end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack whose
-    /// indexer runs): a first account launches four coins, quoted in XLM and in USDC, each with holder fee sharing on
+    /// Owner bug A end to end, against testnet-qa's Lite server (StellarLiveQA: TEST_RUNNER_LITE_API, a local stack started
+    /// with --deployment testnet-qa whose indexer runs, from a build that pins testnet-qa; skipped anywhere else, so no test
+    /// coin reaches the live board): a first account launches four coins, quoted in XLM and in USDC, each with holder fee sharing on
     /// (Create's default) and off (as the owner's two were), and a second account, set up as the app sets one up (USDC got
     /// on Swap's route), buys each and sells it back as the page's ticket and review do: launchpad v2's state read first
     /// (it names the coin), the quote for the amount, its plan with the quote's minimum bound, verified, signed, sent and
@@ -645,11 +646,10 @@ final class StellarLaunchTests: XCTestCase {
     /// and every trade lands in the account's Activity. It spends Friendbot's test XLM on accounts it makes itself, and
     /// prints each transaction's hash.
     func testASecondAccountBuysAndSellsLaunchCoinsOnTestnet() async throws {
-        let variables = ProcessInfo.processInfo.environment
-        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let (base, pinned) = try await StellarLiveQA.server()
         // The sessions are kept for the whole test: each store reaches its session weakly, as on the phone.
-        let (creatorSession, creatorStore, creatorAddress) = try await liveAccount(base: base)
-        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base)
+        let (creatorSession, creatorStore, creatorAddress) = try await liveAccount(base: base, pinned: pinned)
+        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base, pinned: pinned)
         defer { withExtendedLifetime((creatorSession, buyerSession)) {} }
         let creator = LaunchV2Store(store: creatorStore)
         let launches = LaunchV2Store(store: buyerStore)
@@ -672,7 +672,7 @@ final class StellarLaunchTests: XCTestCase {
 
         // USDC for the USDC coins: 30 XLM's worth on Swap's best route, as Swap buys it.
         let usdcQuote = try await buyerStore.swapQuote(sell: "XLM", buy: "USDC", amount: 300_000_000, slippageBps: 300)
-        let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: PinnedContracts.testnet.allContracts).first)
+        let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: pinned.allContracts).first)
         let usdcRun = try await buyerStore.run(try await buyerStore.swapPlan(usdcQuote, venue: route.venue), reason: "Confirm Swap")
         XCTAssertEqual(usdcRun.last?.status, "success")
         await buyerStore.refreshAccount()
@@ -749,7 +749,8 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertTrue(Set(hashes).isSubset(of: listed), "Activity lists \(listed.intersection(hashes).count) of \(hashes.count) trades")
     }
 
-    /// Create end to end for a fresh account, against a Lite server on testnet whose index is kept (TEST_RUNNER_LITE_API):
+    /// Create end to end for a fresh account, against testnet-qa's Lite server whose index is kept (StellarLiveQA; skipped
+    /// anywhere else, so no test coin reaches the live board):
     /// a new account (Friendbot's test XLM) launches a coin as Create launches it, from the launch preview's terms: its
     /// picture cut to Create's square and uploaded, a description, links typed as Monad's Create takes them, a 2% creator
     /// tax with fee sharing off, and a 20 XLM developer buy at its minimum, paying the 10 XLM launch fee. The new coin is
@@ -757,10 +758,9 @@ final class StellarLaunchTests: XCTestCase {
     /// Launchpad lists it among its launches with the creator fees both buys earned to claim, its claim pays them to the
     /// creator, and the Fees tiles count them as received. It prints each transaction's hash.
     func testAFreshAccountLaunchesFromCreateAndClaimsItsCreatorFeesOnTestnet() async throws {
-        let variables = ProcessInfo.processInfo.environment
-        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
-        let (creatorSession, creatorStore, creator) = try await liveAccount(base: base)
-        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base)
+        let (base, pinned) = try await StellarLiveQA.server()
+        let (creatorSession, creatorStore, creator) = try await liveAccount(base: base, pinned: pinned)
+        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base, pinned: pinned)
         defer { withExtendedLifetime((creatorSession, buyerSession)) {} }
         print("WP-54 creator \(creator), buyer \(buyer)")
         let launches = LaunchV2Store(store: creatorStore)
@@ -922,9 +922,10 @@ final class StellarLaunchTests: XCTestCase {
         return row
     }
 
-    /// A fresh account on the Lite server at `base`, set up as the app sets one up: a silent sign-in, the account (Friendbot
-    /// on testnet) and Enable USDC, then its figures read. Removed from this iPhone when the test ends.
-    private func liveAccount(base: URL) async throws -> (LiteSession, LiteStore, String) {
+    /// A fresh account on the Lite server at `base`, which serves the deployment `pinned` names, set up as the app sets one
+    /// up: a silent sign-in, the account (Friendbot on testnet) and Enable USDC, then its figures read. Removed from this
+    /// iPhone when the test ends.
+    private func liveAccount(base: URL, pinned: PinnedContracts) async throws -> (LiteSession, LiteStore, String) {
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         let activated = LiteSession.activatedKey(address)
@@ -936,7 +937,7 @@ final class StellarLaunchTests: XCTestCase {
         }
         let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
                                         seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: pinned, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
                                   keys: keys)
         await session.run()
         XCTAssertEqual(session.state, .waiting(.setUp))
