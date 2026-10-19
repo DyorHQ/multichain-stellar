@@ -95,7 +95,7 @@ struct StellarMomentCoinView: View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 10) {
-                    StellarTokenLogo(symbol: row.code, image: row.image, size: 44)
+                    StellarTokenLogo.init(symbol: row.code, image: row.image, size: 44)
                     if neverMade {
                         Text("Expired").font(.system(.title2, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
                     } else if notTradingYet {

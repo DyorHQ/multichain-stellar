@@ -35,6 +35,9 @@ struct StellarSwapToken: Equatable {
     /// The asset's code or the coin's symbol: never translated.
     let code: String
     let name: String?
+    /// What a row shows under the code: the asset's name, or no line when it has none (a Stellar asset's name is the
+    /// server's, never DyorKit's "Token with no name").
+    var shownName: String? { name }
     let decimals: Int
     /// "native" or "CODE:ISSUER" for a classic asset: what picks a bundled logo (`StellarTokenLogo`), and what says the
     /// asset is held through a trustline. Nil for a token that lives only on Soroban (a DyorHQ coin).
