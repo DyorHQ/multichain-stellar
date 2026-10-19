@@ -2052,7 +2052,8 @@ under it) only in the passkey public-view case of §8.
 holdings). Segments: Spot, Earn (Earn label, `allocationPerps`), Launchpad (key) and Moments (key). Monad's 128 pt ring
 beside its legend where every label and share fits there on one line; else (the accessibility text sizes) the legend
 goes under a ring grown with the text (`@ScaledMetric` 128, at most 240 pt), each share beside its label or under it.
-Labels and shares never break; the total stays in the ring's hole (shrunk to half its size at most) (WP-53).
+Labels and shares never break; the total stays in the ring's hole, shrunk to half its size at most and kept clear of
+its round edge by a margin grown with the text (`@ScaledMetric` caption2, 8 pt at the default size) (WP-53).
 
 #### 8.2.5 Top Tokens (copy of `TokenListRow` as `StellarTokenListRow`)
 

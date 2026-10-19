@@ -87,6 +87,8 @@ struct StellarAllocationDonut: View {
     let total: Double
     /// The ring's size over the legend: Monad's, grown with the text up to `largestRing`.
     @ScaledMetric(relativeTo: .subheadline) private var grownRing: CGFloat = Self.ring
+    /// What the total keeps clear of the hole's edge, grown with the text: a taller total meets the round edge sooner.
+    @ScaledMetric(relativeTo: .caption2) private var totalMargin: CGFloat = Self.totalMargin
 
     /// The ring's size beside the legend, Monad's.
     static let ring: CGFloat = 128
@@ -96,9 +98,11 @@ struct StellarAllocationDonut: View {
     static let hole: CGFloat = 0.66
     /// The smallest the total is drawn before it is cut, as a part of its size.
     static let totalMinimumScale: CGFloat = 0.5
+    /// `totalMargin` at the default text size, where the total fits the 128 pt ring's hole as Monad's does.
+    static let totalMargin: CGFloat = 8
 
-    /// The width the total has in the hole of a ring `ring` wide.
-    static func totalWidth(ring: CGFloat) -> CGFloat { ring * hole - 8 }
+    /// The width the total has in the hole of a ring `ring` wide, `margin` clear of its edge.
+    static func totalWidth(ring: CGFloat, margin: CGFloat) -> CGFloat { ring * hole - margin }
 
     private var hasValue: Bool { total > 0 && segments.contains { $0.value > 0 } }
 
@@ -129,7 +133,7 @@ struct StellarAllocationDonut: View {
                 Text(PriceFormat.usdValue(total)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     .minimumScaleFactor(Self.totalMinimumScale).lineLimit(1)
             }
-            .frame(width: Self.totalWidth(ring: size))
+            .frame(width: Self.totalWidth(ring: size, margin: totalMargin))
         }
     }
 

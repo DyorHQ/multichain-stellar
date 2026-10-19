@@ -168,13 +168,21 @@ final class StellarTopTokensTests: XCTestCase {
                 XCTAssertLessThanOrEqual(17 + label + (beside ? 8 + share : 0), legend + 0.5, "\(size): \(segment.label) whole")
             }
             XCTAssertLessThanOrEqual(17 + share, legend + 0.5, "\(size): the share whole")
-            // The total in the ring's hole, shrunk at most to its smallest.
+            // The total in the ring's hole, shrunk at most to its smallest: its width fits the hole where the bottom of its
+            // line meets the round edge, under "Total". On 2026-10-19, before the margin grew with the text, "$2,096.97"
+            // touched the edge at AX-XL.
             let ring = beside ? StellarAllocationDonut.ring : grown
-            let amount = width(Text(PriceFormat.usdValue(total)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                .environment(\.dynamicTypeSize, size))
-            XCTAssertLessThanOrEqual(amount * StellarAllocationDonut.totalMinimumScale, StellarAllocationDonut.totalWidth(ring: ring),
-                                     "\(size): the total fits the hole")
-            XCTAssertLessThan(StellarAllocationDonut.totalWidth(ring: ring), ring * StellarAllocationDonut.hole, "inside the hole")
+            let margin = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: StellarAllocationDonut.totalMargin, compatibleWith: traits)
+            let room = StellarAllocationDonut.totalWidth(ring: ring, margin: margin)
+            let amountText = Text(PriceFormat.usdValue(total)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                .environment(\.dynamicTypeSize, size)
+            let amount = width(amountText)
+            XCTAssertLessThanOrEqual(amount * StellarAllocationDonut.totalMinimumScale, room, "\(size): the total fits the hole")
+            let scale = min(1, room / amount)
+            let block = height(Text("Total").font(.caption2).environment(\.dynamicTypeSize, size)) + 1 + height(amountText) * scale
+            let radius = ring * StellarAllocationDonut.hole / 2
+            let chord = 2 * (radius * radius - block * block / 4).squareRoot()
+            XCTAssertLessThanOrEqual(room, chord + 0.5, "\(size): the total's line inside the round hole")
         }
     }
 
