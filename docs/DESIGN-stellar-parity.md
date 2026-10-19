@@ -1345,9 +1345,18 @@ and a send to an account without the asset's trustline (`recipient_missing`, `re
   goes back past a trade the indexer has recorded. Where those reserves moved since the indexer recorded them,
   `launch` and `stats` are priced from them, with the market cap and progress: a trade the indexer hasn't read yet
   already moves the page, and the user's own the moment it settles.
+- **Launch state (WP-50):** `GET /v1/launches/:token/state` also names the coin (`name`, `symbol`, as the launchpad holds
+  them) and, with a viewer, the coins it holds now (`you.balance`, read live), so the page's ticket needs no other read.
+  A curve trade on a coin that shares fees and has never released rewards is simulated once rewards queued in the
+  latest ledger are releasable (at most 12 s): the trade releases them too, and its footprint has the holder entries
+  that release writes.
 - **No pipelining:** the API's pool (`_shared/db.ts`) gives each query a connection of its own. postgres.js would
   write a query behind one without parameters on a busy connection, and the hosted transaction pooler never answers
   a query written so: any route's read could hang until the gateway's 150 s limit.
+- **Slow simulations (WP-50):** Stellar's public RPC answers a call in about 0.3 s but now and then holds one for 10 s
+  or more, and a launch's ticket waits on a dozen (its state, its quote, its trade's build). `view()` and `prepare()`
+  simulate through `simulate()` (`_shared/stellar.ts`): a simulation unanswered after 2 s is sent again and the first
+  answer wins; an error counts only once neither can still answer. Nothing else is sent twice.
 - **Viewer routes** (§6.0): the board and the detail answer without a session. In the public view, `you` is
   `{balance, isCreator, costBasisQuote: null, pnlQuote: null}` for `?address=` (indexed balance), or `null` without
   it. `GET /v1/economics` is public.
@@ -2503,6 +2512,14 @@ stats within one read (in the public view, a read under 5 s after the trade may 
 one has it), and joins the chart and Recent Trades as its own point once indexed. The chart has one span, as
 Monad's launch page has (no period picker): every indexed trade of the coin from its launch, at most 300 points, ending
 on the live price. The page asks for no candles.
+
+**The ticket's reads (WP-50).** The coin's page, launchpad v2's state and the account are read side by side, each
+landing on its own. The ticket needs only the state (`GET /v1/launches/:token/state`, which names the coin and, read
+live, the coins the viewer holds) and its quote, so a slow or failed read of the page never holds a trade: after 10 s
+without an answer the page says it couldn't be read, with Retry, and its read goes on. A buy with a quote asset other
+than XLM of more than the account holds shows the shortfall and "Get %@", which opens Swap set to buy it (enabling it
+first when needed). The amount reads a decimal comma as Monad's fields do ("0,5" is a half). Home's search, Top Tokens
+and holdings open a coin on this page, as the Launch tab, Portfolio and Activity do.
 
 #### 8.10.3 Create: `StellarCreateLaunchView` (WP-36; copy of CreateLaunchView :1228-1498)
 

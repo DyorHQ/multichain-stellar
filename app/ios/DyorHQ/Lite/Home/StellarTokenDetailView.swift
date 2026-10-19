@@ -7,8 +7,9 @@ import StellarKit
 import SwiftUI
 
 /// The page of `asset` (a registry id, or a coin's contract), pushed. A DyorHQ Moment's coin has its own page
-/// (`StellarMomentCoinView`), told apart by its market's answer; until the port lands, any other coin opens its launch
-/// page, and any other asset Swap buying it, the closest of today's screens.
+/// (`StellarMomentCoinView`), told apart by its market's answer; until the port lands, any other coin opens its own
+/// launch page (the one the Launch tab, Portfolio and Activity open), and any other asset Swap buying it, the closest of
+/// today's screens.
 struct StellarTokenDetailView: View {
     let asset: String
     @Environment(\.stellarSession) private var session
@@ -27,7 +28,7 @@ struct StellarTokenDetailView: View {
                 if let market, market.isMomentCoin {
                     StellarMomentCoinView(coin: asset, detail: market)
                 } else if checked {
-                    LiteLegacyScreens.launch(token: asset, session: session, chrome: chrome)
+                    StellarLaunchDetailView(token: asset)
                 } else {
                     ProgressView().task(id: asset) {
                         market = try? await session.publicReads.market(asset)

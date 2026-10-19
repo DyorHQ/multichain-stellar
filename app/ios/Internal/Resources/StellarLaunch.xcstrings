@@ -471,6 +471,35 @@
         }
       }
     },
+    "Get %@" : {
+      "comment" : "Button under a Stellar coin's curve ticket when the account holds less of the coin's quote asset than the buy: opens Swap to buy it. The value is the asset's code (USDC), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obtener %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obtenir des %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 받기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取 %@"
+          }
+        }
+      }
+    },
     "Graduate %@" : {
       "comment" : "Title of the review that graduates a Stellar coin into its pool. The value is the coin's ticker",
       "localizations" : {
