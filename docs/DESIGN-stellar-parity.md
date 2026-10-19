@@ -2817,6 +2817,13 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `launch_buy` / `launch_sell` | `arrow.down` / `arrow.up` | "Bought %@" / "Sold %@" (keys) | "%@ %@ for %@ %@" (key) |
 | `launch_claim` | `dollarsign.circle.fill` | "Collected %@ creator fees" (key) | amount + code |
 | `launch_graduate` | `checkmark.seal.fill` | "%@ graduated" (key) | Soroswap |
+| `launch_graduate_fallback` | `checkmark.seal.fill` | "%@ graduated" (key) | its venue |
+| `launch_claim_rewards` | `arrow.down.circle.fill` | "Claimed %@ holder rewards" (LaunchV2) | quote + coin amounts |
+| `launch_claim_owed` | `dollarsign.circle.fill` | "Collected creator fees owed to you" (LaunchV2) | amount + code |
+| `launch_refund` | `arrow.up` | "Refunded %@" (LaunchV2) | "%@ %@ for %@ %@" (key) |
+| `launch_mark_stuck` / `launch_rescue` | `checkmark.seal.fill` | "%@'s graduation marked delayed" / "Refunds opened for %@" (LaunchV2) | |
+| `launch_harvest` | `dollarsign.circle.fill` | "Collected $%@ pool fees" (key) | |
+| `launch_recipient_transfer` / `_execute` / `_cancel` | `dollarsign.circle.fill` | "Changed %@'s fee recipient" / "Vetoed the change of %@'s fee recipient" (LaunchV2) | the new recipient |
 | `moment_publish` | `camera.aperture` | "Published %@" (key) | "%@ per edition" |
 | `moment_collect` | `camera.aperture` | "Collected %@" (key) | "%lld editions · %@" (key) |
 | `swap` | `arrow.left.arrow.right` | "Swapped" | "%@ → %@" |

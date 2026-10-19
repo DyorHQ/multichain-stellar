@@ -191,7 +191,9 @@ final class LiteHelpersTests: XCTestCase {
 
         // Whatever an item holds, no word of the presentation is an old server's stand-in, and no name is empty.
         let kinds = ["launch_buy", "launch_sell", "launch_create", "launch_claim", "launch_graduate", "moment_publish", "moment_collect", "swap",
-                     "payment", "trust", "earn_deposit", "earn_withdraw", "blend_borrow"]
+                     "payment", "trust", "earn_deposit", "earn_withdraw", "blend_borrow", "launch_claim_rewards", "launch_claim_owed", "launch_refund",
+                     "launch_graduate_fallback", "launch_mark_stuck", "launch_rescue", "launch_harvest", "launch_recipient_transfer",
+                     "launch_recipient_execute", "launch_recipient_cancel"]
         for raw in LiteFormat.standIns.sorted() + [""] {
             for kind in kinds {
                 let shown = StellarActivityPresenter.present(try item(#"{"type":"tx","id":"t","kind":"\#(kind)","summary":"Buy \#(raw) with 2 XLM","status":"success","at":"2026-10-14T09:41:00.000Z","title":"Bought \#(raw)","subtitle":"\#(raw)","symbol":"\#(raw)","name":"\#(raw)","display":{"symbol":"\#(raw)","asset":"\#(raw)","sell":"\#(raw)","buy":"\#(raw)","quote":"\#(raw)","amount":"1","amountIn":"1","price":"1","total":"1","name":"\#(raw)","title":"\#(raw)"},"result":{"amountOut":"3"}}"#))
@@ -200,6 +202,61 @@ final class LiteHelpersTests: XCTestCase {
                 XCTAssertFalse(words.contains("\"\""), "an empty name: \(kind): \(shown)")
             }
         }
+    }
+
+    /// Reviewer: the phone worded five launch kinds and showed the server's English for launchpad v2's own (a server that
+    /// took them for swaps said "Swapped"). Each is worded as the phone titles it when it settles (LaunchV2Store's
+    /// translated LaunchV2 table), or with Monad's own words for a graduation and a pool fee collection, with the symbol
+    /// Monad's activity gives its kind of action.
+    func testActivityWordsLaunchpadV2sOwnKinds() throws {
+        func shown(_ fields: String) throws -> StellarActivityPresentation {
+            StellarActivityPresenter.present(try item(#"{"type":"tx","id":"x","summary":"Swap","title":"Swapped","status":"success","at":"2026-10-14T09:41:00.000Z",\#(fields)}"#))
+        }
+        let saved = LiteL10n.locale
+        defer { LiteL10n.locale = saved }
+        LiteL10n.locale = Locale(identifier: "en_US")
+        let xlm = { (units: Int64) in StellarActivityAmount(units: units, code: "XLM") }
+        let ecat = { (units: Int64) in StellarActivityAmount(units: units, code: "ECAT") }
+        let recipient = "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG"
+        let cases: [(String, String, StellarActivityPresentation.Title, StellarActivityPresentation.Subtitle?)] = [
+            (#""kind":"launch_claim_rewards","display":{"symbol":"ECAT","quote":"XLM","pendingQuote":"3000000","pendingToken":"0"}"#,
+             "arrow.down.circle.fill", .launchV2("Claimed ECAT holder rewards"), .amounts([xlm(3_000_000)])),
+            (#""kind":"launch_claim_rewards","display":{"symbol":"ECAT","quote":"XLM","pendingQuote":"3000000","pendingToken":"12000000000"}"#,
+             "arrow.down.circle.fill", .launchV2("Claimed ECAT holder rewards"), .amounts([xlm(3_000_000), ecat(12_000_000_000)])),
+            (#""kind":"launch_claim_owed","display":{"asset":"USDC","amount":"25000000"}"#,
+             "dollarsign.circle.fill", .launchV2("Collected creator fees owed to you"), .amount(StellarActivityAmount(units: 25_000_000, code: "USDC"))),
+            (#""kind":"launch_refund","display":{"symbol":"ECAT","quote":"XLM","amount":"1000000000000","quoteOut":"100000"}"#,
+             "arrow.up", .launchV2("Refunded ECAT"), .trade(ecat(1_000_000_000_000), for: xlm(100_000))),
+            (#""kind":"launch_refund","display":{"symbol":"ECAT","quote":"XLM","amount":"1000000000000","quoteOut":"100000"},"result":{"amountOut":"100001"}"#,
+             "arrow.up", .launchV2("Refunded ECAT"), .trade(ecat(1_000_000_000_000), for: xlm(100_001))),
+            (#""kind":"launch_graduate_fallback","display":{"symbol":"ECAT","venue":"Soroswap"}"#, "checkmark.seal.fill", .graduated(symbol: "ECAT"), .venue("Soroswap")),
+            (#""kind":"launch_mark_stuck","display":{"symbol":"ECAT"}"#, "checkmark.seal.fill", .launchV2("ECAT's graduation marked delayed"), nil),
+            (#""kind":"launch_rescue","display":{"symbol":"ECAT"}"#, "checkmark.seal.fill", .launchV2("Refunds opened for ECAT"), nil),
+            (#""kind":"launch_harvest","display":{"symbol":"ECAT","quote":"XLM"}"#, "dollarsign.circle.fill", .collectedPoolFees(symbol: "ECAT"), nil),
+            (#""kind":"launch_recipient_transfer","display":{"symbol":"ECAT","newRecipient":"\#(recipient)"}"#,
+             "dollarsign.circle.fill", .launchV2("Changed ECAT's fee recipient"), .to(address: recipient, amount: nil)),
+            (#""kind":"launch_recipient_execute","display":{"symbol":"ECAT","newRecipient":"\#(recipient)"}"#,
+             "dollarsign.circle.fill", .launchV2("Changed ECAT's fee recipient"), .to(address: recipient, amount: nil)),
+            (#""kind":"launch_recipient_cancel","display":{"symbol":"ECAT","proposed":"\#(recipient)"}"#,
+             "dollarsign.circle.fill", .launchV2("Vetoed the change of ECAT's fee recipient"), nil),
+        ]
+        for (fields, symbol, title, subtitle) in cases {
+            let presented = try shown(fields)
+            XCTAssertEqual(presented.symbol, symbol, fields)
+            XCTAssertEqual(presented.title, title, fields)
+            XCTAssertEqual(presented.subtitle, subtitle, fields)
+        }
+        // One that names no coin has the server's words, never a title with an empty name.
+        XCTAssertEqual(try shown(#""kind":"launch_rescue","summary":"Open refunds""#).title, .other("Swapped"))
+
+        // In the app's language, as the notification that settled it was.
+        guard LiteL10n.bundle.url(forResource: "LaunchV2", withExtension: "strings", subdirectory: nil, localization: "fr") != nil else {
+            throw XCTSkip("the catalog is compiled into the bundle by Xcode's build (xcodebuild), not by swift build")
+        }
+        LiteL10n.locale = Locale(identifier: "fr_FR")
+        XCTAssertEqual(try shown(#""kind":"launch_claim_rewards","display":{"symbol":"ECAT"}"#).title, .launchV2("Récompenses de détenteur ECAT récupérées"))
+        XCTAssertEqual(try shown(#""kind":"launch_refund","display":{"symbol":"ECAT"}"#).title, .launchV2("ECAT remboursé"))
+        XCTAssertEqual(try shown(#""kind":"launch_claim_owed","display":{}"#).title, .launchV2("Frais de créateur dus récupérés"))
     }
 
     /// An item a newer server words in a way this build doesn't know, or one that doesn't name what its words need: the

@@ -50,6 +50,12 @@ public struct StellarActivityPresentation: Equatable, Sendable {
         /// "Funded with Friendbot": Friendbot's one grant of test XLM (decision 7), whether it created the account or came
         /// later through the faucet.
         case fundedWithFriendbot
+        /// One of launchpad v2's own kinds (holder rewards or owed fees claimed, a refund, a delay, refunds opened, a fee
+        /// recipient changed or vetoed), worded as the phone titles it when it settles (`LaunchV2Store`): the package's
+        /// LaunchV2 table, already in the current language ("Claimed ECAT holder rewards").
+        case launchV2(String)
+        /// "Collected $%@ pool fees" (key): a graduated coin's pool fees collected, Monad's words for it.
+        case collectedPoolFees(symbol: String)
         /// A kind this build has no words for, or an item that doesn't name what its words need: the server's own
         /// title or summary when none of its words is a stand-in, else "Transaction", in the current language.
         case other(String)
@@ -61,6 +67,8 @@ public struct StellarActivityPresentation: Equatable, Sendable {
         /// "%@ %@ for %@ %@" (key): what a curve trade brought, for what it cost.
         case trade(StellarActivityAmount, for: StellarActivityAmount)
         case amount(StellarActivityAmount)
+        /// Amounts of more than one asset, "0.3 XLM + 1.2K ECAT": a coin's holder rewards, in its quote and in the coin.
+        case amounts([StellarActivityAmount])
         /// The venue a coin graduated to ("Soroswap").
         case venue(String)
         /// "%@ per edition"
@@ -121,6 +129,14 @@ public enum StellarActivityPresenter {
         case "launch_create", "launch_buy", "launch_sell", "launch_claim", "launch_graduate":
             guard let symbol = coin(item, d) else { return fallback(item) }
             return launch(item, d, symbol: symbol)
+        case "launch_claim_owed":
+            // Fees owed in one asset from before a coin's fee recipient changed: about no coin of its own.
+            return ("dollarsign.circle.fill", .launchV2(launchV2Words("Collected creator fees owed to you")),
+                    amount(d["amount"], code: asset(d["asset"], item: item)).map { .amount($0) })
+        case "launch_claim_rewards", "launch_refund", "launch_graduate_fallback", "launch_mark_stuck", "launch_rescue", "launch_harvest",
+             "launch_recipient_transfer", "launch_recipient_execute", "launch_recipient_cancel":
+            guard let symbol = coin(item, d) else { return fallback(item) }
+            return launchV2(item, d, symbol: symbol)
         case "moment_publish", "moment_collect":
             guard let title = momentTitle(item, d) else { return fallback(item) }
             if item.kind == "moment_publish" {
@@ -174,6 +190,41 @@ public enum StellarActivityPresenter {
         default:
             return ("checkmark.seal.fill", .graduated(symbol: symbol), .venue("Soroswap"))
         }
+    }
+
+    /// One of launchpad v2's own kinds, about the coin `symbol`: the title the phone gives it when it settles
+    /// (`LaunchV2Store`), or Monad's own for a graduation and a pool fee collection, with the symbol Monad's activity gives
+    /// its kind of action (`ActivityRecord.Kind`): a claim's, fees' (a fee recipient's change too), a sale's for a refund,
+    /// which sells coins back, and a coin's lifecycle event's for a delay and refunds opened.
+    private static func launchV2(_ item: StellarActivityItem, _ d: [String: StellarJSON], symbol: String) -> Wording {
+        switch item.kind {
+        case "launch_claim_rewards":
+            // In the coin's quote asset, and after graduation in the coin itself.
+            let rewards = [amount(d["pendingQuote"], code: quote(item, d)), amount(d["pendingToken"], code: symbol)].compactMap { $0 }.filter { $0.units > 0 }
+            return ("arrow.down.circle.fill", .launchV2(launchV2Words("Claimed \(symbol) holder rewards")), rewards.isEmpty ? nil : .amounts(rewards))
+        case "launch_refund":
+            let got = item.result?.amountOut.map(StellarJSON.string) ?? d["quoteOut"]
+            return ("arrow.up", .launchV2(launchV2Words("Refunded \(symbol)")), trade(amount(d["amount"], code: symbol), for: amount(got, code: quote(item, d))))
+        case "launch_graduate_fallback":
+            return ("checkmark.seal.fill", .graduated(symbol: symbol), .venue(clean(text(d["venue"])) ?? "Soroswap"))
+        case "launch_mark_stuck":
+            return ("checkmark.seal.fill", .launchV2(launchV2Words("\(symbol)'s graduation marked delayed")), nil)
+        case "launch_rescue":
+            return ("checkmark.seal.fill", .launchV2(launchV2Words("Refunds opened for \(symbol)")), nil)
+        case "launch_harvest":
+            return ("dollarsign.circle.fill", .collectedPoolFees(symbol: symbol), nil)
+        case "launch_recipient_cancel":
+            return ("dollarsign.circle.fill", .launchV2(launchV2Words("Vetoed the change of \(symbol)'s fee recipient")), nil)
+        default:
+            // A transfer by the coin's fee recipient, or a takeover applied: to the new recipient.
+            return ("dollarsign.circle.fill", .launchV2(launchV2Words("Changed \(symbol)'s fee recipient")),
+                    text(d["newRecipient"]).map { .to(address: $0, amount: nil) })
+        }
+    }
+
+    /// Launchpad v2's words, from the package's own table (Resources/LaunchV2.xcstrings), in the current language.
+    private static func launchV2Words(_ value: String.LocalizationValue) -> String {
+        LiteL10n.string(LocalizedStringResource(value, table: "LaunchV2", bundle: LiteL10n.lite))
     }
 
     /// An item this build has no words for, or one that doesn't name what its words need: the server's own title or
