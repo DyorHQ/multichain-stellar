@@ -217,7 +217,7 @@ final class StellarTokenTests: XCTestCase {
 
     /// A coin not in its pool yet opens its launch page as Monad's token page does: on its curve, "Trade … on its Launch
     /// page", where it is bought and sold, never "Buy" alone; sold only on the retired launchpad; with its curve full,
-    /// nothing until it graduates; each with Monad's line under it.
+    /// nothing until it graduates; each with Monad's line under it; in refund mode, refunded there, with Stellar's line.
     func testACoinNotInItsPoolOpensItsLaunchPageAsMonadsSaysIt() throws {
         let saved = L10n.locale
         L10n.locale = Locale(identifier: "en")
@@ -231,12 +231,18 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(Page.launchAction(phase: "completed", retired: false, code: "ECAT"),
                        Page.LaunchAction(title: "Open ECAT's Launch page", notice: LaunchpadCurve.graduationPending), "full: nothing trades until it graduates")
         XCTAssertEqual(Page.launchAction(phase: "completed", retired: true, code: "OLD").notice, RetiredLaunchpad.graduationPending)
-        XCTAssertEqual(Page.launchAction(phase: "rescued", retired: false, code: "ECAT"), Page.LaunchAction(title: "Open ECAT's Launch page", notice: nil),
-                       "refund mode redeems pro rata on its launch page, which is no curve sale")
+        // Refund mode, as Monad's page names the way out of it with a line under it, in Stellar's words: a refund at one
+        // fixed rate per coin is no sale back into a curve at its price. On 2026-10-19 the page had no line at all.
+        let refund = Page.launchAction(phase: "rescued", retired: false, code: "ECAT")
+        XCTAssertEqual(refund.title, "Refund ECAT on its Launch page")
+        let line = try XCTUnwrap(refund.notice, "a holder in refund mode is told what to do")
+        XCTAssertEqual(line, "This coin's launch is in refund mode: refund it on its Launch page, at one fixed rate per coin for every holder and with no fees.")
+        XCTAssertNotEqual(line, LaunchpadCurve.refundOnLaunchPage, "no curve sale on Stellar")
         XCTAssertEqual(Page.launchAction(phase: nil, retired: nil, code: "ECAT"), Page.LaunchAction(title: "Open ECAT's Launch page", notice: nil))
         // Monad's own translations, in the page's table.
         L10n.locale = Locale(identifier: "ko")
         XCTAssertEqual(Page.launchAction(phase: "curve", retired: false, code: "ECAT").title, "런칭 페이지에서 ECAT 거래")
+        XCTAssertEqual(Page.launchAction(phase: "rescued", retired: false, code: "ECAT").title, "런칭 페이지에서 ECAT 환불")
         L10n.locale = Locale(identifier: "fr")
         XCTAssertEqual(Page.launchAction(phase: "curve", retired: true, code: "OLD").title, "Vendre OLD sur sa page de lancement")
         let page = try Self.source("StellarTokenDetailView.swift")

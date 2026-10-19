@@ -486,10 +486,15 @@ struct StellarTokenDetailView: View {
 
     /// Where a launch's coin trades until it is in its pool, as Monad's token page says it (`CurveRoute.actionTitle` and
     /// `notice`): on its curve, bought and sold on its launch page, or sold only there on the retired v1 launchpad; with
-    /// its curve full, nothing until it graduates. In refund mode (holders redeem their coins pro rata there, which is no
-    /// curve sale), and in a phase nothing says, its launch page, which serves every phase, and no line.
+    /// its curve full, nothing until it graduates. In refund mode (a v2 launch's), refunded there, at one fixed rate per
+    /// coin for every holder: Monad's line ("sell it back into its curve… at the curve's price") doesn't fit a refund that
+    /// is no curve sale, so it is Stellar's own. In a phase nothing says, its launch page, which serves every phase, and
+    /// no line.
     static func launchAction(phase: String?, retired: Bool?, code: String) -> LaunchAction {
         switch phase {
+        case "rescued":
+            return LaunchAction(title: liteTr(LocalizedStringResource("Refund \(code) on its Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin whose launch is in refund mode: opens its launch page, where holders give their coins back at a fixed rate. The value is the coin's ticker, never translated")),
+                                notice: liteTr(LocalizedStringResource("This coin's launch is in refund mode: refund it on its Launch page, at one fixed rate per coin for every holder and with no fees.", table: "StellarToken", comment: "Under the button on a Stellar launch coin's page when its launch is in refund mode: its graduation failed, so every holder can give coins back on its launch page for the same fixed amount per coin, with no fees")))
         case "curve" where retired == true:
             return LaunchAction(title: liteTr(LocalizedStringResource("Sell \(code) on its Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin on the retired launchpad's bonding curve: opens its launch page, where it can be sold but not bought. The value is the coin's ticker, never translated")),
                                 notice: RetiredLaunchpad.sellOnLaunchPage)
@@ -504,7 +509,7 @@ struct StellarTokenDetailView: View {
     }
 
     private static func openLaunchPageTitle(_ code: String) -> String {
-        liteTr(LocalizedStringResource("Open \(code)'s Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin that can't be traded on its curve just now (its curve is full and waits to graduate, or it is in refund mode): opens its launch page. The value is the coin's ticker, never translated"))
+        liteTr(LocalizedStringResource("Open \(code)'s Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin that can't be traded on its curve just now (its curve is full and waits to graduate): opens its launch page. The value is the coin's ticker, never translated"))
     }
 
     /// What Swap opens with for an asset: bought with USDC, or USDC bought with XLM.

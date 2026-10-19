@@ -472,7 +472,7 @@
       }
     },
     "Open %@'s Launch page" : {
-      "comment" : "A Stellar launch coin's page, for a coin that can't be traded on its curve just now (its curve is full and waits to graduate, or it is in refund mode): opens its launch page. The value is the coin's ticker, never translated",
+      "comment" : "A Stellar launch coin's page, for a coin that can't be traded on its curve just now (its curve is full and waits to graduate): opens its launch page. The value is the coin's ticker, never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -554,6 +554,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其 DyorHQ 曲线上的价格，以 %@ 计。"
+          }
+        }
+      }
+    },
+    "Refund %@ on its Launch page" : {
+      "comment" : "A Stellar launch coin's page, for a coin whose launch is in refund mode: opens its launch page, where holders give their coins back at a fixed rate. The value is the coin's ticker, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reembolsar %@ en su página de lanzamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rembourser %@ sur sa page de lancement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "런칭 페이지에서 %@ 환불"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在其发射页面上退还 %@"
           }
         }
       }
@@ -670,6 +699,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stellar 上的 DyorHQ Launchpad"
+          }
+        }
+      }
+    },
+    "This coin's launch is in refund mode: refund it on its Launch page, at one fixed rate per coin for every holder and with no fees." : {
+      "comment" : "Under the button on a Stellar launch coin's page when its launch is in refund mode: its graduation failed, so every holder can give coins back on its launch page for the same fixed amount per coin, with no fees",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El lanzamiento de esta moneda está en modo de reembolso: reembólsala en su página de lanzamiento, a una misma tasa fija por moneda para todos los titulares y sin comisiones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le lancement de ce jeton est en mode remboursement : faites-le rembourser depuis sa page de lancement, à un même taux fixe par jeton pour tous les détenteurs et sans frais."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 코인의 런칭은 환불 모드입니다. 런칭 페이지에서 모든 보유자에게 같은 코인당 고정 금액으로 수수료 없이 환불받으세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此币的发射处于退款模式：在其发射页面上退还，所有持有者每枚币按同一固定价格退款，无手续费。"
           }
         }
       }
