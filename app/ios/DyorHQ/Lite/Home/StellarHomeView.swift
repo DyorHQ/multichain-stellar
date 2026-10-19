@@ -30,6 +30,7 @@ struct StellarHomeView: View {
     @Environment(Router.self) private var router
     @Environment(\.stellarActions) private var actions
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var model = StellarHomeModel()
     /// The add-funds card for an account short of funds (§8.2.3).
     @State private var funding = StellarFundingWatch()
@@ -39,7 +40,14 @@ struct StellarHomeView: View {
     @State private var showSend = false
     @State private var showTransfer = false
     @State private var showSearch = false
-    @State private var searchTarget: StellarAssetPage?
+    /// What the search picked, pushed once it has closed.
+    @State private var picked: String?
+    /// Home's stack: the token pages, whatever opened them (a Top Tokens or My Holdings row by value, or the search's pick,
+    /// `open`), and whatever a page pushes in turn. One destination for the pages: on iOS 26 an item destination of the
+    /// same type beside the value one hides it, and every row's link went nowhere ("no matching navigationDestination
+    /// declaration visible"). Type-erased, as a stack without a path is: a page that pushes a value of another type onto a
+    /// typed path stops the app (`AnyNavigationPath.Error.comparisonTypeMismatch`).
+    @State private var pages = NavigationPath()
     /// The Top Tokens rank column: 16 pt at the default text size, grown with the rank's footnote text so a digit never
     /// shows as "…" at the accessibility sizes. The dividers are inset by it too (`StellarTokenListRow.textInset`).
     @ScaledMetric(relativeTo: .footnote) private var rankWidth: CGFloat = 16
@@ -50,7 +58,7 @@ struct StellarHomeView: View {
     private var canSign: Bool { session?.canSign ?? false }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $pages) {
             ScrollView {
                 VStack(spacing: 16) {
                     if isReady, funding.phase.isVisible, let store, let address = StellarAccountID(store.address) {
@@ -76,7 +84,6 @@ struct StellarHomeView: View {
                            updatedAt: model.updatedAt)
             }
             .navigationDestination(for: StellarAssetPage.self) { page in StellarTokenDetailView(asset: page.asset) }
-            .navigationDestination(item: $searchTarget) { page in StellarTokenDetailView(asset: page.asset) }
             // A pull awaits Home's own reads and Total Volume's, side by side, in a task of their own: SwiftUI cancels a
             // pull's action when the list redraws under it. A paused or idle session is looked at again first, without a
             // prompt.
@@ -135,10 +142,15 @@ struct StellarHomeView: View {
             .sheet(isPresented: $showReceive) { StellarReceiveSheet() }
             .sheet(isPresented: $showSend) { StellarSendSheet() }
             .sheet(isPresented: $showTransfer) { StellarTransferSheet(direction: .toEarn, market: nil) }
-            .sheet(isPresented: $showSearch) {
+            // The pick's page is pushed once the search has closed: a push asked for while the sheet is still going down
+            // is dropped.
+            .sheet(isPresented: $showSearch, onDismiss: {
+                if let picked { pages = Self.open(picked, on: pages) }
+                picked = nil
+            }) {
                 StellarSearchSheet(purpose: .browse) { asset in
+                    picked = asset
                     showSearch = false
-                    searchTarget = StellarAssetPage(asset: asset)
                 }
             }
         }
@@ -161,6 +173,13 @@ struct StellarHomeView: View {
         let period: VolumePeriod
         let ready: Bool
         let access: LiteSession.Access?
+    }
+
+    /// Home's stack once the search picked `asset`: its token page pushed over what is there, as Monad's search opens one.
+    static func open(_ asset: String, on pages: NavigationPath) -> NavigationPath {
+        var pages = pages
+        pages.append(StellarAssetPage(asset: asset))
+        return pages
     }
 
     /// The store's last reads, taken in (a store kept across network switches has them already).
@@ -208,28 +227,19 @@ struct StellarHomeView: View {
     }
 
     @ViewBuilder private var figures: some View {
-        HStack(alignment: .top, spacing: 12) {
-            // The total and the day's move in it wait for every part of the account (`StellarHomeModel.total`).
-            let unread = model.total == nil
-            VStack(alignment: .leading, spacing: 4) {
-                Text(PriceFormat.usdValue(model.total ?? 0))
-                    .font(.system(size: 40, weight: .semibold, design: .serif))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .contentTransition(.numericText(value: model.total ?? 0))
-                    .unreadFigure(unread)
-                HStack(spacing: 8) {
-                    Text(PriceFormat.usdValue(model.changeAmount, signed: true))
-                        .font(.subheadline.weight(.medium)).monospacedDigit()
-                        .foregroundStyle(unread ? Color.secondary : model.changeAmount < 0 ? Color.negative : Color.positive)
-                    ChangeBadge(value: unread ? 0 : model.change24hPercent ?? 0)
-                }
-                .unreadFigure(unread)
-                if let savedAt = model.savedAt { SavedLine(date: savedAt, reading: reading) }
+        // Total Volume beside the total, as Monad's; under it at the accessibility sizes, where beside it the day's move
+        // was cut ("−0.7…").
+        if Self.splitsInTwoRows(typeSize) {
+            VStack(alignment: .leading, spacing: 12) {
+                total
+                totalVolume(alignment: .leading)
             }
-            Spacer(minLength: 8)
-            totalVolume
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                total
+                Spacer(minLength: 8)
+                totalVolume(alignment: .trailing)
+            }
         }
         // DyorHQ's history with no session (a passkey account whose session is gone): Total Volume waits for a sign-in
         // the user asks for. Nothing prompts until the button is tapped.
@@ -245,17 +255,54 @@ struct StellarHomeView: View {
 
         Divider()
 
-        HStack(spacing: 10) {
-            splitStat(.spot, model.spotValue, .allocationSpot)
-            splitStat(.earn, model.earnValue, .allocationPerps)
-            splitStat(.launch, model.launchValue, .allocationLaunchpad)
-            splitStat(.moments, model.momentsValue, .allocationMoments)
+        // Four across, as Monad's; two rows of two at the accessibility sizes, where four cut every figure ("$2,0…").
+        if Self.splitsInTwoRows(typeSize) {
+            VStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    splitStat(.spot, model.spotValue, .allocationSpot)
+                    splitStat(.earn, model.earnValue, .allocationPerps)
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    splitStat(.launch, model.launchValue, .allocationLaunchpad)
+                    splitStat(.moments, model.momentsValue, .allocationMoments)
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                splitStat(.spot, model.spotValue, .allocationSpot)
+                splitStat(.earn, model.earnValue, .allocationPerps)
+                splitStat(.launch, model.launchValue, .allocationLaunchpad)
+                splitStat(.moments, model.momentsValue, .allocationMoments)
+            }
         }
 
         if AppNetwork.stellar.isTestnet {
             Paragraph(LocalizedStringResource("Dollar values use mainnet market prices. Testnet assets have no value.", table: "StellarHome", comment: "Stellar Home, under the balance card on Stellar's test network: the dollar figures value test XLM and USDC at the real (mainnet) market's prices, though test assets are worth nothing"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The total, and the day's move in it, which wait for every part of the account (`StellarHomeModel.total`).
+    private var total: some View {
+        let unread = model.total == nil
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(PriceFormat.usdValue(model.total ?? 0))
+                .font(.system(size: 40, weight: .semibold, design: .serif))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.numericText(value: model.total ?? 0))
+                .unreadFigure(unread)
+            HStack(spacing: 8) {
+                Text(PriceFormat.usdValue(model.changeAmount, signed: true))
+                    .font(.subheadline.weight(.medium)).monospacedDigit()
+                    .foregroundStyle(unread ? Color.secondary : model.changeAmount < 0 ? Color.negative : Color.positive)
+                ChangeBadge(value: unread ? 0 : model.change24hPercent ?? 0)
+            }
+            .figureLine()
+            .unreadFigure(unread)
+            if let savedAt = model.savedAt { SavedLine(date: savedAt, reading: reading) }
         }
     }
 
@@ -279,19 +326,21 @@ struct StellarHomeView: View {
             ? tr("Part of your history couldn't be read just now, so some figures may be missing. Pull to refresh.") : nil
     }
 
-    /// Total Volume for the period, right-aligned, with the period menu (24h · 7 days · 30 days · All) under it: the same
-    /// figure the Portfolio breaks down by section. Tapping the number opens the Portfolio. Until the period is read in
-    /// this session, the figure saved when the account was last read, said to be; else a placeholder, never "$0.00"
-    /// ahead of it. With no session to read it (`needsSignIn`), a placeholder.
-    private var totalVolume: some View {
+    /// Total Volume for the period, right-aligned (left-aligned under the total at the accessibility sizes), with the
+    /// period menu (24h · 7 days · 30 days · All) under it: the same figure the Portfolio breaks down by section. Tapping
+    /// the number opens the Portfolio. Until the period is read in this session, the figure saved when the account was
+    /// last read, said to be; else a placeholder, never "$0.00" ahead of it. With no session to read it (`needsSignIn`),
+    /// a placeholder.
+    private func totalVolume(alignment: HorizontalAlignment) -> some View {
         @Bindable var router = router
         let volume = shownVolume
-        return VStack(alignment: .trailing, spacing: 4) {
+        return VStack(alignment: alignment, spacing: 4) {
             Button { Haptics.tap(); router.presented = .portfolio } label: {
-                VStack(alignment: .trailing, spacing: 2) {
+                VStack(alignment: alignment, spacing: 2) {
                     Text("Total Volume").font(.subheadline).foregroundStyle(.secondary)
                     Text(PriceFormat.usdValue(volume ?? 0))
                         .font(.headline).monospacedDigit().foregroundStyle(.primary)
+                        .figureLine()
                         .contentTransition(.numericText(value: volume ?? 0))
                         .unreadFigure(volume == nil)
                 }
@@ -340,6 +389,7 @@ struct StellarHomeView: View {
         VStack(alignment: alignment, spacing: 2) {
             Text(title).font(.footnote).foregroundStyle(.secondary)
             Text(PriceFormat.usdValue(value ?? 0)).font(.headline).monospacedDigit().foregroundStyle(tint)
+                .figureLine()
                 .unreadFigure(value == nil)
         }
     }
@@ -350,15 +400,22 @@ struct StellarHomeView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Circle().fill(dot).frame(width: 7, height: 7)
-                Text(verbatim: category.label).font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: category.label).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
             }
             Text(PriceFormat.usdValue(value ?? 0))
-                .font(.subheadline.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+                .font(.subheadline.weight(.medium)).monospacedDigit()
+                .figureLine()
                 .unreadFigure(value == nil)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
+
+    /// The smallest a balance card figure is drawn before it is cut, as a part of its size (`figureLine`).
+    static let figureMinimumScale: CGFloat = 0.5
+
+    /// Whether the balance card's split is two rows of two, at `typeSize`: at the accessibility sizes.
+    static func splitsInTwoRows(_ typeSize: DynamicTypeSize) -> Bool { typeSize.isAccessibilitySize }
 
     // MARK: Quick actions
 
@@ -382,7 +439,7 @@ struct StellarHomeView: View {
     private func allocationCard(_ split: StellarHomeModel.Split) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Allocation").font(.headline)
-            AllocationDonut(
+            StellarAllocationDonut(
                 segments: [
                     .init(label: tr("Spot"), value: split.spot, color: .allocationSpot),
                     .init(label: MenuItem.earnTitle, value: split.earn, color: .allocationPerps),
@@ -407,12 +464,17 @@ struct StellarHomeView: View {
             }
             .pickerStyle(.segmented)
 
-            let tokens = StellarHomeModel.topTokens(session?.publicReads.markets ?? [], tab: tokenTab)
+            let markets = session?.publicReads.markets ?? []
+            let tokens = StellarHomeModel.topTokens(markets, tab: tokenTab)
             if tokens.isEmpty {
-                if session?.publicReads.markets.isEmpty ?? true, session?.publicReads.marketsError != nil {
+                switch Self.topTokensState(markets: markets, failure: session?.publicReads.marketsError) {
+                case .failed:
                     retryRow(LocalizedStringResource("Markets couldn't be loaded just now.", table: "StellarHome", comment: "Stellar Home, Top Tokens: Stellar's markets couldn't be read. A Retry button follows. Stellar is never translated"))
-                } else {
+                case .loading:
                     Text("Loading markets…").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
+                case .none:
+                    Paragraph(Self.noTopTokens(tokenTab)).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -426,6 +488,31 @@ struct StellarHomeView: View {
         }
         .padding(16)
         .cardBackground()
+    }
+
+    /// What Top Tokens shows when its tab has no row.
+    enum TopTokensState: Equatable {
+        /// No market read, and the last read failed: Retry.
+        case failed
+        /// No market read yet: "Loading markets…".
+        case loading
+        /// The markets are read and the tab has none of them: say so, never "Loading markets…" for good. Stellar has few
+        /// markets, and a launch moves with the asset it is priced in, so a day with no gainer or no loser is common.
+        case none
+    }
+
+    static func topTokensState(markets: [StellarMarketRow], failure: String?) -> TopTokensState {
+        guard markets.isEmpty else { return .none }
+        return failure == nil ? .loading : .failed
+    }
+
+    /// What a tab with no row says once the markets are read.
+    static func noTopTokens(_ tab: HomeTokenTab) -> LocalizedStringResource {
+        switch tab {
+        case .gainers: LocalizedStringResource("No token has risen in the past 24 hours.", table: "StellarHome", comment: "Stellar Home, Top Tokens' Gainers tab when no market's price rose over the last day")
+        case .losers: LocalizedStringResource("No token has fallen in the past 24 hours.", table: "StellarHome", comment: "Stellar Home, Top Tokens' Losers tab when no market's price fell over the last day")
+        case .popular, .hot: LocalizedStringResource("No markets to show just now.", table: "StellarHome", comment: "Stellar Home, Top Tokens' Popular or Hot tab when the markets were read but none has a price to list")
+        }
     }
 
     // MARK: Holdings
@@ -573,6 +660,14 @@ struct StellarHomeView: View {
             }
         }
         .padding(.vertical, 12)
+    }
+}
+
+fileprivate extension View {
+    /// A dollar figure on the balance card kept on one line, shrunk to half its size before it is cut: at the
+    /// accessibility sizes Monad's card breaks one inside its digits ("$139.2" over "8").
+    func figureLine() -> some View {
+        lineLimit(1).minimumScaleFactor(StellarHomeView.figureMinimumScale)
     }
 }
 #endif

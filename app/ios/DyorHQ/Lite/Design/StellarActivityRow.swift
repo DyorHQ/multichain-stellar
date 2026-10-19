@@ -103,7 +103,8 @@ struct StellarActivityRow: View {
             Text("Restored data", tableName: "StellarCommon", comment: "A row of Stellar activity: the account paid to bring back data the Stellar network had archived")
         case .fundedWithFriendbot:
             Text("Funded with Friendbot", tableName: "StellarCommon", comment: "A row of Stellar activity: the account got its one grant of free test XLM from Friendbot, the Stellar test network's faucet. Friendbot is a name, never translated")
-        case .other(let words): Text(verbatim: words)
+        case .collectedPoolFees(let symbol): Text("Collected $\(symbol) pool fees")
+        case .launchV2(let words), .other(let words): Text(verbatim: words)
         }
     }
 
@@ -113,6 +114,7 @@ struct StellarActivityRow: View {
         case .trade(let got, let paid):
             Text("\(amount(got)) \(got.code) for \(amount(paid)) \(paid.code)")
         case .amount(let value): Text(verbatim: written(value))
+        case .amounts(let values): Text(verbatim: values.map(written).joined(separator: " + "))
         case .perEdition(let price):
             Text("\(written(price)) per edition", tableName: "StellarCommon", comment: "A row of Stellar activity, under a published Moment: what one edition costs. The value is an amount with its code (1.5 USDC)")
         case .editions(let count, let total?): Text("\(count) editions · \(written(total))")

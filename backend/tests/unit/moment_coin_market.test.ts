@@ -428,7 +428,7 @@ Deno.test("a Moment's coin whose ticker reads as a listed asset's is not verifie
   assertEquals([page.row.code, page.row.verified, page.row.badges], ["USDC", false, ["moment", "lookAlike"]]);
   // The account's balances: its creator holds some.
   const held = await mc.momentCoinBalances(ME, true, net, chain({ balances: { [IMPOSTOR.coin]: 5_0000000n } }).read);
-  assertEquals(held.map((b) => [b.code, b.kind, b.verified]), [["USDC", "moment", false]]);
+  assertEquals(held.map((b) => [b.code, b.kind, b.verified, b.imitates]), [["USDC", "moment", false, "USDC"]]);
   // The asset lookup Swap and the plans name it by.
   const resolved = await resolveAsset(IMPOSTOR.coin);
   assertEquals([resolved.code, resolved.kind, resolved.verified], ["USDC", "moment", false]);

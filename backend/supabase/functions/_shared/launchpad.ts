@@ -1148,15 +1148,19 @@ export async function launchSearch(q: string): Promise<Record<string, unknown>[]
 
 /** GET /v1/launchpad/me (§6.9): launches held (indexed balances, cost basis and P&L over curve trades and pool swaps),
  *  launches created with their creator fees (unclaimed read live, from each launch's own launchpad), fees by quote
- *  asset, and the launch activity. Both generations, each launch with its own. */
+ *  asset, and the launch activity. Both generations, each launch with its own. A quote asset's `received` counts the
+ *  creator fees claimed on the launches created and the fees launchpad-v2 owed the user from before a recipient change
+ *  and paid it (owed_claim): both are creator fees the user claimed, as the app's Claimable counted the owed ones. */
 export async function myLaunchpad(user: string, now: number = Date.now()): Promise<MyLaunchpad> {
   const net = env.network;
   const dayAgo = new Date(now - DAY);
   const order = sql()`order by l.created_at desc, l.token`;
-  const [held, created, balances] = await Promise.all([
+  const padV2 = net.contracts.launchpadV2;
+  const [held, created, balances, owedPaid] = await Promise.all([
     launchQuery(sql()`where l.token in (select tb.token from lite.token_balances tb where tb.address = ${user} and tb.balance > 0)`, order, 200, 0, dayAgo),
     launchQuery(sql()`where l.creator = ${user}`, order, 200, 0, dayAgo),
     sql()`select token, balance from lite.token_balances where address = ${user} and balance > 0`,
+    padV2 ? sql()`select asset, paid from lite.creator_owed where contract = ${padV2} and account = ${user} and paid > 0 order by asset` : [],
   ]);
   const p = await priceContext([...held, ...created], net, now);
   const balance = new Map(balances.map((b) => [String(b.token), big(b.balance)]));
@@ -1196,6 +1200,12 @@ export async function myLaunchpad(user: string, now: number = Date.now()): Promi
     totals.set(key, { asset: quote, received: t.received + claimed, claimable: t.claimable + unclaimed });
     return { launch, creatorFees: creatorFeesOf(quote, launch.quote, unclaimed, claimed, quoteUsd(quote, p).now) };
   });
+  for (const r of owedPaid) {
+    const quote = assetById(net, String(r.asset));
+    const key = quote?.id ?? String(r.asset);
+    const t = totals.get(key) ?? { asset: quote, received: 0n, claimable: 0n };
+    totals.set(key, { ...t, received: t.received + big(r.paid) });
+  }
   const rank = (id: string) => (QUOTES.includes(id) ? QUOTES.indexOf(id) : QUOTES.length);
   const byQuote = [...totals].sort(([a], [b]) => rank(a) - rank(b)).map(([id, t]) => {
     const fees = creatorFeesOf(t.asset, id, t.claimable, t.received, quoteUsd(t.asset, p).now);
@@ -1233,7 +1243,7 @@ function activityItem(r: Row, launches: Map<string, Row>, p: PriceContext): Acti
   const launch = token ? launches.get(token)! : null;
   const result = (r.result ?? null) as { amountOut?: unknown } | null;
   const out = typeof result?.amountOut === "string" ? result.amountOut : null;
-  const words = activityWords(String(r.kind), d, launch, out !== null && /^[0-9]+$/.test(out) ? BigInt(out) : null, p);
+  const words = activityWords(String(r.kind), d, launch, out !== null && /^[0-9]+$/.test(out) ? BigInt(out) : null, p, String(intent.summary ?? ""));
   return {
     type: "tx",
     id: String(r.hash),
@@ -1254,9 +1264,62 @@ function activityItem(r: Row, launches: Map<string, Row>, p: PriceContext): Acti
   };
 }
 
+/** What one of launchpad v2's own kinds did (docs/DESIGN-stellar-contracts-v2.md §21), beside a launch, a trade, a
+ *  graduation and a creator fee claim: its title, past tense, as the phone titles it when it settles (LaunchV2Store),
+ *  its subtitle, and the amount it is worth in dollars (`worth`: its asset's registry id, and its base units). `symbol`
+ *  is the coin's ticker, `code` its quote asset's; `out` what the transaction returned. Null for any other kind. */
+export function launchV2Words(kind: string, d: Record<string, DisplayValue>, symbol: string, code: string, out: bigint | null): {
+  title: string;
+  subtitle: string | null;
+  worth: { asset: string; units: bigint } | null;
+} | null {
+  const units = (v: DisplayValue | undefined) => (typeof v === "string" && /^[0-9]+$/.test(v) ? BigInt(v) : null);
+  const text = (v: DisplayValue | undefined) => (typeof v === "string" && v !== "" ? v : null);
+  switch (kind) {
+    case "launch_refund": {
+      const amount = units(d.amount);
+      const got = out ?? units(d.quoteOut);
+      return {
+        title: `Refunded ${symbol}`,
+        subtitle: amount === null ? null : got !== null ? `${amountText(amount)} ${symbol} for ${amountText(got)} ${code}` : `${amountText(amount)} ${symbol}`,
+        worth: got !== null ? { asset: code, units: got } : null,
+      };
+    }
+    case "launch_graduate_fallback":
+      return { title: `Graduated ${symbol}`, subtitle: `Moved to ${text(d.venue) ?? "Soroswap"}`, worth: null };
+    case "launch_mark_stuck":
+      return { title: `${symbol}'s graduation marked delayed`, subtitle: null, worth: null };
+    case "launch_rescue":
+      return { title: `Refunds opened for ${symbol}`, subtitle: null, worth: null };
+    case "launch_claim_rewards": {
+      // Holder rewards in the quote asset, and after graduation in the coin itself.
+      const [inQuote, inCoin] = [units(d.pendingQuote) ?? 0n, units(d.pendingToken) ?? 0n];
+      const parts = [inQuote > 0n ? `${amountText(inQuote)} ${code}` : null, inCoin > 0n ? `${amountText(inCoin)} ${symbol}` : null].filter((p) => p !== null);
+      return { title: `Claimed ${symbol} holder rewards`, subtitle: parts.length ? parts.join(" + ") : null, worth: inQuote > 0n ? { asset: code, units: inQuote } : null };
+    }
+    case "launch_claim_owed": {
+      // Owed in an asset, from before a coin's fee recipient changed: no coin of its own.
+      const amount = units(d.amount);
+      const asset = text(d.asset) ?? code;
+      return { title: "Collected creator fees owed to you", subtitle: amount !== null ? `${amountText(amount)} ${asset}` : null, worth: amount !== null ? { asset, units: amount } : null };
+    }
+    case "launch_harvest":
+      return { title: `Collected ${symbol}'s pool fees`, subtitle: null, worth: null };
+    case "launch_recipient_transfer":
+    case "launch_recipient_execute": {
+      const to = text(d.newRecipient);
+      return { title: `Changed ${symbol}'s fee recipient`, subtitle: to ? `To ${to.slice(0, 4)}…${to.slice(-4)}` : null, worth: null };
+    }
+    case "launch_recipient_cancel":
+      return { title: `Vetoed the change of ${symbol}'s fee recipient`, subtitle: null, worth: null };
+    default:
+      return null;
+  }
+}
+
 /** The server's English words for a launch item and its USD value at today's price (the phone words known kinds
- *  itself). */
-function activityWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, amountOut: bigint | null, p: PriceContext): { title: string; subtitle: string | null; usd: Usd } {
+ *  itself): a launch kind this server has no words for is its intent's `summary`, never a swap. */
+function activityWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, amountOut: bigint | null, p: PriceContext, summary = ""): { title: string; subtitle: string | null; usd: Usd } {
   const symbol = launch ? String(launch.symbol) : typeof d.symbol === "string" ? d.symbol : "a coin";
   const quote = launch ? assetById(p.net, String(launch.quote)) : typeof d.quote === "string" ? assetById(p.net, d.quote) : undefined;
   const code = quote?.code ?? (typeof d.quote === "string" ? d.quote : "");
@@ -1289,6 +1352,9 @@ function activityWords(kind: string, d: Record<string, DisplayValue>, launch: Ro
     case "launch_claim":
       return { title: "Claimed creator fees", subtitle: amountOut !== null ? `${amountText(amountOut)} ${code} from ${symbol}` : symbol, usd: inUsd(amountOut) };
     default: {
+      const v2 = launchV2Words(kind, d, symbol, code, amountOut);
+      if (v2) return { title: v2.title, subtitle: v2.subtitle, usd: v2.worth ? inUsd(v2.worth.units, assetById(p.net, v2.worth.asset)) : null };
+      if (kind.startsWith("launch_")) return { title: summary || kind, subtitle: null, usd: null };
       // A swap in or out of a launch token.
       const side = (id: string) => (id === launch?.token ? symbol : assetById(p.net, id)?.code ?? id);
       const sell = typeof d.sell === "string" ? assetById(p.net, d.sell) : undefined;

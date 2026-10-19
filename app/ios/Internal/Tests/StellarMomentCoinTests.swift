@@ -69,6 +69,17 @@ final class StellarMomentCoinTests: XCTestCase {
         XCTAssertFalse(StellarMomentCoinText.notTradingYet(nil), "nothing read yet: no verdict")
     }
 
+    /// Reviewer: the coin page of a Moment that expired said it "trades once the Moment graduates", though it never will:
+    /// its coin was never made. The page says so (`neverMade`), and lists no contract for it.
+    func testAnExpiredMomentsCoinWasNeverMade() throws {
+        XCTAssertTrue(StellarMomentCoinText.neverMade(try market(state: "expired", priceUsd: nil)))
+        XCTAssertTrue(StellarMomentCoinText.notTradingYet(try market(state: "expired", priceUsd: nil)), "no market, no Buy or Sell")
+        XCTAssertFalse(StellarMomentCoinText.neverMade(try market()))
+        XCTAssertFalse(StellarMomentCoinText.neverMade(try market(state: "collecting", priceUsd: nil)), "still to graduate: it trades once it does")
+        XCTAssertFalse(StellarMomentCoinText.neverMade(try market(state: "graduation_pending", priceUsd: nil)))
+        XCTAssertFalse(StellarMomentCoinText.neverMade(nil), "nothing read yet: no verdict")
+    }
+
     /// Reviewer: with USDC's reference price unknown, the server sends the pool's price in USDC with no USD price, and the
     /// page called the coin "Not trading yet" and hid Buy and Sell though its pool trades. It trades: the price shows in
     /// USDC.

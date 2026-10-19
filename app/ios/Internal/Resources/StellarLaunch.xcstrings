@@ -1759,6 +1759,64 @@
         }
       }
     },
+    "This coin's price and trades couldn't be read just now." : {
+      "comment" : "On a Stellar coin's page, with Retry: its price, chart and recent trades couldn't be read (its name and ticker are shown)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer el precio ni las operaciones de esta moneda en este momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le prix et les transactions de ce jeton n'ont pas pu être lus pour le moment."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 이 코인의 가격과 거래를 읽을 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法读取此币的价格和交易。"
+          }
+        }
+      }
+    },
+    "This ticker looks like %@, a widely traded token this coin isn't. Choose another ticker." : {
+      "comment" : "Under the ticker field of Stellar's Launch a Coin screen: the ticker reads as a widely traded token's (XLM, USDC, AQUA…), which DyorHQ refuses. The value is that token's ticker, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este ticker se parece a %@, un token muy negociado que esta moneda no es. Elige otro ticker."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce ticker ressemble à %@, un jeton largement échangé que ce jeton n'est pas. Choisissez un autre ticker."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 티커는 널리 거래되는 토큰(%@)과 비슷하지만, 이 코인은 그 토큰이 아닙니다. 다른 티커를 선택하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此代码看起来像 %@（一种被广泛交易的代币，而此币并不是它）。换一个代码。"
+          }
+        }
+      }
+    },
     "This version of DyorHQ can't launch on Stellar's new launchpad yet. Update DyorHQ." : {
       "comment" : "On Stellar's Launch a Coin screen: this build of the app can't sign for the new launchpad. DyorHQ and Stellar are never translated",
       "localizations" : {

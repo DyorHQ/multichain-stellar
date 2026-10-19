@@ -166,6 +166,24 @@ final class LiteStoreTests: XCTestCase {
         XCTAssertFalse(store.isLaunchToken(momentCoin))
     }
 
+    /// Reviewer: a curve trade of a coin the store hadn't read asked for its page with its candles, the page's slowest
+    /// read on the hosted API, only to learn the coin's quote asset. It asks for the page alone.
+    func testATradeReadsItsCoinsQuoteAssetFromThePageWithoutItsCandles() async throws {
+        let (_, store) = try await readySession(keys: TestAccount.seedKeys(appLock: false, tally: tally))
+        let token = "CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V"
+        let fake: FakeLite = server
+        StubServer.handle(host: fake.host) { request in
+            switch (request.method, request.path) {
+            case ("GET", "/v1/launches/\(token)"): return (200, FakeLite.fixture("launch"))
+            case ("POST", "/v1/launches/build"): return (200, Data(FakeLite.plan(id: "sell", steps: [("s1", "launch_sell", "Sell", 400_000)]).utf8))
+            default: return fake.answer(request)
+            }
+        }
+        let action = try await store.launchTradePlan(token: token, buy: false, amount: 1_000_000_000, minOut: 1)
+        XCTAssertEqual(fake.seen.filter { $0.path == "/v1/launches/\(token)" }.map(\.route), ["/v1/launches/\(token)"], "the page alone, once")
+        XCTAssertEqual(action.bindings, PlanBindings(minimums: ["CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC": 1]), "its quote asset, XLM, from the page")
+    }
+
     // MARK: - An asset as the screen named it
 
     /// Blend's testnet pool's market for `asset`.

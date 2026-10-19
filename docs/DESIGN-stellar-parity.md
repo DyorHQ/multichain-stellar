@@ -354,7 +354,8 @@ internal names (scratchpad intersection):
 **Reuse as they are.** These are internal, value-driven, and need no edit:
 
 - **Layout and figures:** `HomeHeader(showSearch:error:updatedAt:)`, `View.cardBackground()`,
-  `View.unreadFigure(_:)`, `AllocationDonut`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`.
+  `View.unreadFigure(_:)`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`. (`AllocationDonut`
+  is copied as `StellarAllocationDonut`, §8.2.4.)
 - **Controls and text:** `InlineError`, `PrimaryButton`, `DetailRows`/`DetailRow`, `Paragraph`/`ParagraphLabel`,
   `Haptics`, `RemoteImage`, `ImageLoadingSpinner`, `Avatar`, `SettingsRow`, `SheetHeader`.
 - **Network marks:** `NetworkChip`/`NetworkChipRow`/`NetworkMark`, `TestnetBadge` (Lite/NetworkChip.swift:40).
@@ -1118,7 +1119,9 @@ These fields are added:
   "reserves": { "subentries": 1, "sponsoredByDyorHQ": 0 } }
 ```
 
-- **Balances.** Every Horizon trustline, except liquidity-pool shares, plus held launch tokens.
+- **Balances.** Every Horizon trustline, except liquidity-pool shares, plus held launch tokens, as `/v1/holdings`
+  counts them (§6.5): those `lite.token_balances` holds and, for the owner, those it traded, read live (the indexed
+  balance when the read fails).
 - **`BalanceRow`** gains `kind` (`native|classic|sac|launch`), `verified` and `logo`.
 - **Viewer route** (§6.0). The public view (`?address=`) has the same shape with `"view": "public"`;
   `firstFunding.starterSwap` and `firstFunding.faucet.usedToday` are `null` (server state, not on-chain facts), and
@@ -1417,7 +1420,8 @@ The admin is never exposed. `treasury` is shown only in the publish review.
   "activity": [ StellarActivityItem ] }
 ```
 
-`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s.
+`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s. A quote asset's `received` counts the creator
+fees claimed on the launches created and the owed fees launchpad-v2 paid the user (`owed_claim`).
 
 **Moments** (WP-16):
 
@@ -2009,7 +2013,7 @@ Every one of these hangs off `AppNetwork.stellar.isTestnet`, so pinning mainnet 
 | Saved line | `SavedLine(date:reading:)` | §3.9 |
 | Total Volume (right column) | Copy of `totalVolume` (:217-259): button "Total Volume" (key) with the figure, which sets `router.presented = .portfolio` (AppCovers shows the Stellar Portfolio); its own SavedLine; the period `Menu` chip bound to `router.period`. There is no "Reading your history… %" line, because the figure is one server call. | `store.portfolio[period].totals.volume` |
 | Avail. Balance / In Use | `statColumn` "Avail. Balance" (key) = `totals.spot`; "In Use" (key) = `totals.earn`, tinted positive when above 0 | §6.5 (R23) |
-| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key) | totals |
+| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key); two rows of two at the accessibility text sizes, where Total Volume also goes under the total and every dollar figure stays on one line (WP-53) | totals |
 | Testnet caption | Paragraph, footnote, secondary (§8.1) | |
 
 **Variants.** The chip row always stays. The rest of the card is replaced only when **paused** (maintenance, an update
@@ -2047,8 +2051,12 @@ under it) only in the passkey public-view case of §8.
 
 #### 8.2.4 Allocation
 
-`AllocationDonut` (reuse), shown when every part is read and (total > 0 or there are holdings). Segments: Spot, Earn
-(Earn label, `allocationPerps`), Launchpad (key) and Moments (key).
+`StellarAllocationDonut` (copy of `AllocationDonut`), shown when every part is read and (total > 0 or there are
+holdings). Segments: Spot, Earn (Earn label, `allocationPerps`), Launchpad (key) and Moments (key). Monad's 128 pt ring
+beside its legend where every label and share fits there on one line; else (the accessibility text sizes) the legend
+goes under a ring grown with the text (`@ScaledMetric` 128, at most 240 pt), each share beside its label or under it.
+Labels and shares never break; the total stays in the ring's hole, shrunk to half its size at most and kept clear of
+its round edge by a margin grown with the text (`@ScaledMetric` caption2, 8 pt at the default size) (WP-53).
 
 #### 8.2.5 Top Tokens (copy of `TokenListRow` as `StellarTokenListRow`)
 
@@ -2056,9 +2064,15 @@ under it) only in the passkey public-view case of §8.
 - **Rows.** Six ranked rows. Dividers are inset by the text inset; `@ScaledMetric(relativeTo: .footnote) rankWidth = 16`.
   Each row: rank, `StellarTokenLogo` 34, code (subheadline semibold) plus badge, name (caption, one line),
   `USDText(price:)` and `ChangeBadge` (or `StellarNewBadge` under 24 h). A row pushes `StellarTokenDetailView(asset:)`.
+  The code is always whole; its badge takes the room left beside it, cut down to "Dyor…", and where not even that
+  fits it goes under the code, the row a line taller: never left out (a warning is never cut beside the code; it goes
+  under it whole). At the accessibility text sizes the price and its change go under the code and name (WP-53).
 - **Data.** `session.publicReads.markets`, so the card shows with or without a session, as Monad's always does.
   Tabs are sorted with `StellarMarketRanking`.
-- **States.** Empty: "Loading markets…" (key). Failed: `InlineError("Markets couldn't be loaded just now.")` + Retry (key).
+- **States.** No market read yet: "Loading markets…" (key). Failed with none read: "Markets couldn't be loaded just
+  now." (key) + Retry (key). Read, with no row for the tab (Stellar has few markets, and a launch moves with the asset
+  it is priced in): Gainers "No token has risen in the past 24 hours.", Losers "No token has fallen in the past 24
+  hours.", Popular and Hot "No markets to show just now." (keys) (WP-53).
 
 #### 8.2.6 My Holdings (copy of `holdingsCard`)
 
@@ -2080,7 +2094,9 @@ or a spinner while it reloads (Monad :482-525).
   first read.
 - **Pull to refresh.** `.refreshable { await Task { async let h = model.load(force: true); async let p = portfolio
   .load(force: true); _ = await (h, p) }.value }`. It never calls `env.history.kick`.
-- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session).
+- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session). Back
+  on screen, the first read waits only for what is left of the 30 s since Home's own last read: after them, at once,
+  as Monad's Home (WP-53).
 - **After any settled action:** the store refreshes the account, holdings, Earn and portfolio.
 
 ### 8.3 Token page: `StellarTokenDetailView(asset:)` (WP-30; copy of TokenDetailView, HomeView.swift:1273-1455)
@@ -2106,14 +2122,22 @@ or a spinner while it reloads (Monad :482-525).
    | Look-alike (`lookAlike` or `badges` contains it) | `StellarTokenBadge(.imitation)` "Not the real %@", naming the code it reads as (the server's `imitates`: "U5DC" reads as USDC; its own code from a server that doesn't say) + Paragraph "This token carries the name of another token. Check its contract before you trade it." A launch coin the account holds is a look-alike when its holding (`lookAlike`), the search or the board says so: it lists with the unverified assets, never in the search's main list. |
    | DyorHQ launch | "Launched on DyorHQ" (key). Rows: "Made on" = "The DyorHQ launchpad on Stellar"; "Phase" = "On its curve" / "Graduated to Soroswap"; `StellarAddressRow` "Creator"; button "Open the Launch Page" (key) → launch page. Footer: the key "Anyone can launch a coin or publish a Moment on DyorHQ…". |
    | Unverified classic or contract | "Unverified token" (key) + Paragraph "DyorHQ didn't list this asset. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer below before you trade it." |
-3. **Your Balance** (key), when the balance is above 0: "Amount", "Value" (keys). For XLM also:
+3. **Your Balance** (key), when the balance is above 0, as Monad's shows it for any balance: "Amount", "Value" (keys).
+   A DyorHQ coin's balance is its holding's (the launch's, or the Moment coin's in the account), as My Holdings and the
+   search show it, else the account's row; any other asset's is the account's row, else its holdings'. For XLM also:
    - "Locked" = `minBalance + sellingLiabilities`, with the footer "Stellar keeps %@ XLM of your balance as your
      account's minimum balance and for open offers. It's returned when you remove an asset or close an offer.";
    - "Available" (key) = `spendable`.
 4. **About** (key): "Name"; "Code"; "Issuer" (`StellarAddressRow`, classic only); "Contract" (key; `StellarAddressRow`);
    "Decimals" (key).
 5. **Actions.**
-   - A launch on its curve: "Buy on its Launch Page" → launch page. Never Swap.
+   - A launch not in its pool, as Monad's token page (`CurveRoute.actionTitle`, `notice`) → launch page, never Swap: on
+     its curve "Trade %@ on its Launch page" (the retired v1 launchpad's: "Sell %@ on its Launch page"), with Monad's
+     line under it; its curve full, "Open %@'s Launch page" and "…its graduation is pending…"; in refund mode (a v2
+     launch's), "Refund %@ on its Launch page" with Stellar's line (key) "This coin's launch is in refund mode: refund it
+     on its Launch page, at one fixed rate per coin for every holder and with no fees." (Monad's speaks of a sale back
+     into the curve at its price, which a Stellar refund is not); in a phase nothing says, "Open %@'s Launch page"
+     (WP-53).
    - Otherwise: "Swap %@" (key) → `router.openStellarSwap(sell: id == "USDC" ? "XLM" : "USDC", buy: id)`, which
      dismisses the page and opens the Earn tab in Swap mode.
    - "View on StellarExpert" (`safari` symbol) → `StellarExplorer.asset/contract`.
@@ -2130,10 +2154,14 @@ or a spinner while it reloads (Monad :482-525).
   text through `Text`), title "Choose a Token" (key) via `tr(...)`, and Cancel.
 - **Sections.**
   1. "By address" (key): a pasted C… or `CODE:G…`, looked up with `searchAssets`.
-  2. Registry assets, then held assets, then launches held. Held rows float up, keeping curated order within each
-     group.
-  3. While searching: "DyorHQ launches" (server results).
-  4. "Unverified: in your wallet" (Stellar key) for held classic assets with `verified: false`.
+  2. Registry assets, then held assets, then launches and Moment coins held. Held rows float up, keeping curated
+     order within each group.
+  3. While searching: "DyorHQ launches" and "DyorHQ Moments" (server results; a coin the account holds shows what it
+     holds).
+  4. "Unverified: in your wallet" (Stellar key), only when a search matches them: held assets DyorHQ doesn't list
+     (classic assets and tokens with `verified: false`) and held look-alikes (a launch or Moment coin someone sent the
+     account included). Its footer says what to check before a trade: a classic asset's issuer, a token's contract (as
+     Monad's "Check the contract before you trade."; a DyorHQ coin has no issuer), or both while it lists both.
 - **Rows.** `StellarTokenLogo` 32, code (headline) + badge, name (footnote), compact balance, and a checkmark on the
   selected row. For `pay`/`receive`, a launch still on its curve is shown disabled, with "Trades on its Launch page".
 - **No match:** "No token matches. Paste a contract address to add any Stellar token."
@@ -2550,9 +2578,12 @@ Review (keys). Sections in Monad's order:
 3. **Your Coin preview:** `StellarLaunchPreviewCard` (copy of :1501-1533), with "New" (key) and "Pairs with %@" (key).
 4. **Coin.**
    - "Name" (key): at most 32 UTF-8 bytes, with `SymbolSafety.createRefusal(name:symbol:maxName: 32)` shown inline.
-   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters.
+   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters. One that reads as a reserved ticker or a
+     registry code (§6.9's fold, `reservedLookAlike`) is refused under the field, as the metadata write would refuse it.
    - "Description" (key): `axis: .vertical`, `lineLimit(2...5)`, at most 500 characters.
-5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard.
+5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard. A site typed without its scheme ("dyorhq.fun",
+   "x.com/dyorhq") is sent as https, as Monad's Create takes one; a link the metadata write would refuse is refused under
+   its field.
 6. **Pairing** (key):
    - `Picker("Paired with")` (key) over the enabled `economics.launchpad.quotes`;
    - "Graduates on" = "Soroswap", read-only;
@@ -2576,7 +2607,8 @@ terms are read; there is no blocker; no upload is running.
   `SavedLine`; three stats ("Portfolio", "Launched", "Holdings", keys).
 - **Fees** (key): `feeTile`s (copy :248-271), one line per quote asset with a USD caption:
   - "Total fees" spans the width;
-  - "Received" and "Claimable" sit side by side.
+  - "Received" and "Claimable" sit side by side; Claimable is in the brand colour, as Monad's with something to claim,
+    only while it counts something (creator fees, owed ones included): holder rewards are claims of their own.
 - **Claim rows:** `claimRow` (copy :274-288), "Creator fees · %@" (key) with Claim. "Claim All" (key) when more than
   one is claimable; it runs one transaction per coin, in sequence, in one sheet. The footer explains it.
 - **Picker** Holdings · Launches · Activity (keys):
@@ -2817,6 +2849,13 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `launch_buy` / `launch_sell` | `arrow.down` / `arrow.up` | "Bought %@" / "Sold %@" (keys) | "%@ %@ for %@ %@" (key) |
 | `launch_claim` | `dollarsign.circle.fill` | "Collected %@ creator fees" (key) | amount + code |
 | `launch_graduate` | `checkmark.seal.fill` | "%@ graduated" (key) | Soroswap |
+| `launch_graduate_fallback` | `checkmark.seal.fill` | "%@ graduated" (key) | its venue |
+| `launch_claim_rewards` | `arrow.down.circle.fill` | "Claimed %@ holder rewards" (LaunchV2) | quote + coin amounts |
+| `launch_claim_owed` | `dollarsign.circle.fill` | "Collected creator fees owed to you" (LaunchV2) | amount + code |
+| `launch_refund` | `arrow.up` | "Refunded %@" (LaunchV2) | "%@ %@ for %@ %@" (key) |
+| `launch_mark_stuck` / `launch_rescue` | `checkmark.seal.fill` | "%@'s graduation marked delayed" / "Refunds opened for %@" (LaunchV2) | |
+| `launch_harvest` | `dollarsign.circle.fill` | "Collected $%@ pool fees" (key) | |
+| `launch_recipient_transfer` / `_execute` / `_cancel` | `dollarsign.circle.fill` | "Changed %@'s fee recipient" / "Vetoed the change of %@'s fee recipient" (LaunchV2) | the new recipient |
 | `moment_publish` | `camera.aperture` | "Published %@" (key) | "%@ per edition" |
 | `moment_collect` | `camera.aperture` | "Collected %@" (key) | "%lld editions · %@" (key) |
 | `swap` | `arrow.left.arrow.right` | "Swapped" | "%@ → %@" |
@@ -2824,6 +2863,12 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `earn_deposit` / `earn_withdraw` | `leaf` | "Supplied %@" / "Withdrew %@" | Blend · pool |
 | `bridge_out` / `bridge_in` | `point.3.connected.trianglepath.dotted` | "Bridged %@" | from → to |
 | `trust` / `activate` / `restore` / `faucet` | `checkmark.circle` | "Enabled %@" / "Set up your account" / "Restored data" / "Got %@ test XLM" | |
+
+Launchpad v2's own kinds (`launch_claim_rewards`, `launch_claim_owed`, `launch_refund`, `launch_graduate_fallback`,
+`launch_mark_stuck`, `launch_rescue`, `launch_harvest`, `launch_recipient_*`) show the server's words, which both
+`/v1/activity` and My Launchpad's activity take from `launchV2Words` (launchpad.ts): the titles the phone gives them
+when they settle (LaunchV2Store), "Claimed %@ holder rewards" for instance, never "Swapped" or "Claimed creator fees". A
+launch kind the server has no words for is its intent's summary.
 
 **Other states.**
 - Footer: "Open full history on StellarExpert" → the account page.
@@ -2845,9 +2890,8 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
 | Spot | "Swap across Stellar's venues" |
 | Earn | "Lend XLM and USDC on Blend" (existing) |
 | Launch | "Launch and trade coins on Stellar" (existing) |
-| Moments | "Collect editions on Stellar" (existing) |
 | Portfolio | "Volume, fees and P&L on Stellar" |
-| News, Get Help | Monad's |
+| Moments, News, Get Help | Monad's (a v2 Moment graduates into its coin, as on Monad: "Collect moments, graduate coins") |
 
 ### 8.14 Network sheet setup (WP-22; `Lite/NetworkSheet.swift`)
 

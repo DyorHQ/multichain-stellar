@@ -140,6 +140,78 @@ final class StellarLaunchTests: XCTestCase {
         await reading.value
     }
 
+    /// Reviewer: while the coin's page read hung, the page stopped reading launchpad v2's state, since its 20-second
+    /// follow read every part together and waited for them all. Each part now follows on its own: a read that hangs holds
+    /// no other part's next read.
+    func testAHungPageReadHoldsNoOtherPartsNextRead() async throws {
+        let state = Reads()
+        let page = Gate()
+        let following = Task { @MainActor in
+            await StellarLaunchDetailView.followSideBySide(every: .milliseconds(40), [{ await page.wait() }, { state.count += 1 }])
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertGreaterThanOrEqual(state.count, 3, "the state read at once, then again every interval, while the page's read hangs")
+        following.cancel()
+        page.open()
+        await following.value
+        let read = state.count
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(state.count, read, "nothing read once the task ends")
+    }
+
+    /// Reviewer: Retry or a settled action cancels the page's read, but its request runs on (LiteAPI lets a request it
+    /// sent answer), and the read's 10-second deadline, a task of its own, then said "This coin's trades couldn't be read
+    /// just now" over the figures the next read brought. The deadline ends with its read.
+    func testAPageReadCutShortNeverSaysItIsLate() async throws {
+        let late = Reads()
+        let request = Gate() // ignores the cancel, as LiteAPI's request does
+        let reading = Task { @MainActor in
+            await StellarLaunchDetailView.read(within: .milliseconds(100), late: { late.count += 1 }) { await request.wait() }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        reading.cancel()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(late.count, 0, "past the deadline of a read cut short: nothing said")
+        request.open()
+        await reading.value
+        XCTAssertEqual(late.count, 0)
+
+        // A read still running at its deadline says so once, and goes on to land.
+        let slow = Gate()
+        let landed = Reads()
+        let running = Task { @MainActor in
+            await StellarLaunchDetailView.read(within: .milliseconds(50), late: { late.count += 1 }) {
+                await slow.wait()
+                landed.count += 1
+            }
+        }
+        for _ in 0..<100 where late.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(late.count, 1)
+        slow.open()
+        await running.value
+        XCTAssertEqual(landed.count, 1)
+
+        // One that answers in time says nothing.
+        await StellarLaunchDetailView.read(within: .milliseconds(100), late: { late.count += 1 }) {}
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(late.count, 1)
+    }
+
+    /// Reviewer: with no board row and the page's read slow, the stats said the coin couldn't be read while the header named
+    /// it from launchpad v2's state. With the state read, what is missing is the page's price, chart and trades.
+    func testAnUnreadPageSaysWhatIsMissing() throws {
+        let state = try decode(StellarLaunchStateV2.self, """
+            {"name": "Gig", "symbol": "VHV", "status": \(Self.statusJSON("curve")), "quote": {"id": "XLM", "code": "XLM", "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"},
+             "recipient": "GBMH746BTRG2GBEC6KAKDE4NZLXTGLF5553ECYPRYELGTSUSUKBB6MZW", "pendingTakeover": null, "creatorFees": "0",
+             "rewards": {"sharing": false, "eligible": null, "queuedQuote": "0", "queuedToken": "0", "releasableFromLedger": null, "pendingQuote": "0", "pendingToken": "0"},
+             "you": null}
+            """)
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: nil, state: nil), .coin, "nothing names the coin")
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: nil, state: state), .figures, "the header names it from the state")
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: try row(), state: nil), .trades)
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: try row(), state: state), .trades)
+    }
+
     /// What a sale may take is launchpad v2's live balance, so a buy that just settled sells at once and the ticket needs
     /// no page read; the page's (the indexer's, in the public view) only while the state doesn't say.
     func testTheCoinsHeldAreTheStatesLiveBalance() throws {
@@ -309,7 +381,7 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertTrue(Create.linkAccepted("", .x), "a link is optional")
         XCTAssertTrue(Create.linkAccepted(" https://dyorhq.fun ", .website))
         XCTAssertFalse(Create.linkAccepted("http://dyorhq.fun", .website), "https only")
-        XCTAssertFalse(Create.linkAccepted("dyorhq.fun", .website))
+        XCTAssertFalse(Create.linkAccepted("ftp://dyorhq.fun", .website))
         XCTAssertFalse(Create.linkAccepted("https://user:secret@dyorhq.fun", .website))
         XCTAssertFalse(Create.linkAccepted("https://dyorhq.fun/" + String(repeating: "a", count: 200), .website), "at most 200 characters")
         XCTAssertTrue(Create.linkAccepted("https://x.com/dyorhq", .x))
@@ -321,12 +393,89 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertFalse(Create.linkAccepted("https://telegram.me/dyorhq", .telegram))
     }
 
+    /// Monad's Create takes a site typed without its scheme; Stellar's took it for an error ("Website: an https link") and
+    /// kept Review off. A site typed bare is sent as https, and checked as it is sent.
+    func testALinkTypedWithoutItsSchemeIsSentAsHttps() {
+        typealias Create = StellarCreateLaunchView
+        XCTAssertEqual(Create.link(" dyorhq.fun "), "https://dyorhq.fun")
+        XCTAssertEqual(Create.link("x.com/dyorhq"), "https://x.com/dyorhq")
+        XCTAssertEqual(Create.link("https://t.me/dyorhq"), "https://t.me/dyorhq", "one with its scheme is sent as typed")
+        XCTAssertEqual(Create.link("http://dyorhq.fun"), "http://dyorhq.fun", "never made https behind the user's back: refused instead")
+        XCTAssertNil(Create.link("  "), "no link")
+        XCTAssertTrue(Create.linkAccepted("dyorhq.fun", .website))
+        XCTAssertTrue(Create.linkAccepted("x.com/dyorhq", .x))
+        XCTAssertTrue(Create.linkAccepted("t.me/dyorhq", .telegram))
+        XCTAssertFalse(Create.linkAccepted("x.com", .x), "a profile, not the site")
+        XCTAssertFalse(Create.linkAccepted("@dyorhq", .x), "a handle isn't a link")
+        XCTAssertFalse(Create.linkAccepted("dyorhq.fun/" + String(repeating: "a", count: 182), .website), "200 characters with its https")
+        XCTAssertTrue(Create.linkAccepted("dyorhq.fun/" + String(repeating: "a", count: 181), .website))
+    }
+
+    /// Only a site's name gets https in front of it. A mistyped scheme became "https://https:/dyorhq.fun" and a bare word
+    /// "https://dyorhq", links to hosts named "https" and "dyorhq" that the form and the server took, and the coin's page
+    /// then showed as links to nowhere (Monad's page shows neither: they aren't links).
+    func testOnlyASiteTypedWithoutItsSchemeGetsHttps() {
+        typealias Create = StellarCreateLaunchView
+        for typed in ["https:/dyorhq.fun", "https:dyorhq.fun", "http:/dyorhq.fun", "dyorhq", "dyorhq.", ".fun", "dyorhq .fun", "mailto:team@dyorhq.fun",
+                      "@dyorhq", "localhost:8080"] {
+            XCTAssertEqual(Create.link(typed), typed, "\(typed): sent as typed")
+            XCTAssertFalse(Create.linkAccepted(typed, .website), "\(typed): refused under the field")
+        }
+        XCTAssertFalse(Create.linkAccepted("https:/x.com/dyorhq", .x))
+        XCTAssertFalse(Create.linkAccepted("t.me", .telegram), "a group, not the site")
+        XCTAssertEqual(Create.link("dyorhq.fun:8443/coin?ref=1#top"), "https://dyorhq.fun:8443/coin?ref=1#top")
+        XCTAssertEqual(Create.link("www.dyorhq.fun"), "https://www.dyorhq.fun")
+        XCTAssertEqual(Create.link("Twitter.com/dyorhq"), "https://Twitter.com/dyorhq")
+        XCTAssertTrue(Create.linkAccepted("Twitter.com/dyorhq", .x))
+    }
+
     func testTickersAreTwoToTenASCIILettersOrDigits() {
         XCTAssertEqual(StellarTickerV2.normalized("ecat"), "ECAT")
         XCTAssertNil(StellarTickerV2.normalized("É"))
         XCTAssertNil(StellarTickerV2.normalized("ÉCAT"), "refused on the phone before any review")
         XCTAssertNil(StellarTickerV2.normalized("A"))
         XCTAssertNil(StellarTickerV2.normalized("ABCDEFGHIJK"))
+    }
+
+    /// A ticker that reads as a widely traded token's is refused under the field, before any review, as the API refuses it
+    /// (the coin's metadata answers 400 look_alike_symbol once Review builds the launch): Monad's own guard
+    /// (`SymbolSafety`) doesn't know Stellar's tokens, so it let AQUA, YXLM, BLND and X1M through to the review.
+    func testATickerThatReadsAsAWidelyTradedTokensIsRefusedOnTheForm() {
+        typealias Create = StellarCreateLaunchView
+        let registry = ["XLM", "USDC", "USDC"]
+        for ticker in ["XLM", "AQUA", "YXLM", "BLND", "EURC"] {
+            XCTAssertNil(SymbolSafety.createRefusal(name: "My Coin", symbol: ticker, maxName: Create.maxNameBytes), "\(ticker): Monad's guard lets it through")
+        }
+        for ticker in ["XLM", "USDC", "AQUA", "YXLM", "BLND", "EURC", "PYUSD", "BTC", "DYOR", "DYORHQ"] {
+            XCTAssertEqual(Create.reservedLookAlike(ticker, registry: registry), ticker)
+        }
+        // Read as the API reads them: 0→O, 1→I, L→I, 5→S, 8→B.
+        XCTAssertEqual(Create.reservedLookAlike("X1M", registry: registry), "XLM")
+        XCTAssertEqual(Create.reservedLookAlike("XIM", registry: registry), "XLM")
+        XCTAssertEqual(Create.reservedLookAlike("U5DC", registry: registry), "USDC")
+        XCTAssertEqual(Create.reservedLookAlike("8LND", registry: registry), "BLND")
+        XCTAssertEqual(Create.reservedLookAlike("DY0RHQ", registry: registry), "DYORHQ")
+        // The registry's codes count too, whatever the list holds.
+        XCTAssertEqual(Create.reservedLookAlike("QA", registry: ["QA"]), "QA")
+        XCTAssertNil(Create.reservedLookAlike("QA", registry: registry))
+        // Only the whole ticker: a coin may carry a token's name inside its own.
+        for ticker in ["XLMDOG", "AQUAMAN", "WPLTN", "ECAT", "HARBOR", "QALNCH"] {
+            XCTAssertNil(Create.reservedLookAlike(ticker, registry: registry), ticker)
+        }
+        XCTAssertEqual(Create.reservedTickerMessage("AQUA").key, "This ticker looks like %@, a widely traded token this coin isn't. Choose another ticker.")
+    }
+
+    /// A developer buy that fills the curve says what comes back, as the launch page says it of a buy: the launch takes only
+    /// what reaches the threshold. On testnet a 4,500 XLM developer buy (creator tax 1%) took 4,412.8115511 XLM and brought
+    /// 6,837,722,339,663,241 base units of WPSMT; Max offers all the XLM the launch leaves, often more than the curve holds.
+    func testADeveloperBuyThatFillsTheCurveSaysWhatIsRefunded() throws {
+        let terms = try decode(StellarLaunchTermsV2.self, Self.terms())
+        let full = try XCTUnwrap(LaunchV2Store.firstBuy(45_000_000_000, terms: terms, creatorFeeBps: 100))
+        XCTAssertEqual(full.used, 44_128_115_511)
+        XCTAssertEqual(full.tokensOut, 6_837_722_339_663_241)
+        XCTAssertEqual(StellarCreateLaunchView.curveRefund(initialBuy: 45_000_000_000, firstBuy: full), 871_884_489)
+        let part = try XCTUnwrap(LaunchV2Store.firstBuy(250_000_000, terms: terms, creatorFeeBps: 100))
+        XCTAssertNil(StellarCreateLaunchView.curveRefund(initialBuy: 250_000_000, firstBuy: part), "the curve takes all of it")
     }
 
     /// The launch preview of an XLM launch on Soroswap (venue 0) for an account that can spend `spendable` on its first buy.
@@ -598,6 +747,108 @@ final class StellarLaunchTests: XCTestCase {
             try await Task.sleep(for: .seconds(3))
         }
         XCTAssertTrue(Set(hashes).isSubset(of: listed), "Activity lists \(listed.intersection(hashes).count) of \(hashes.count) trades")
+    }
+
+    /// Create end to end for a fresh account, against a Lite server on testnet whose index is kept (TEST_RUNNER_LITE_API):
+    /// a new account (Friendbot's test XLM) launches a coin as Create launches it, from the launch preview's terms: its
+    /// picture cut to Create's square and uploaded, a description, links typed as Monad's Create takes them, a 2% creator
+    /// tax with fee sharing off, and a 20 XLM developer buy at its minimum, paying the 10 XLM launch fee. The new coin is
+    /// listed on the board, with its picture and links, for another fresh account, which buys it; the creator's My
+    /// Launchpad lists it among its launches with the creator fees both buys earned to claim, its claim pays them to the
+    /// creator, and the Fees tiles count them as received. It prints each transaction's hash.
+    func testAFreshAccountLaunchesFromCreateAndClaimsItsCreatorFeesOnTestnet() async throws {
+        let variables = ProcessInfo.processInfo.environment
+        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let (creatorSession, creatorStore, creator) = try await liveAccount(base: base)
+        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base)
+        defer { withExtendedLifetime((creatorSession, buyerSession)) {} }
+        print("WP-54 creator \(creator), buyer \(buyer)")
+        let launches = LaunchV2Store(store: creatorStore)
+        await launches.refreshEconomics()
+        let economics = try XCTUnwrap(launches.economics, "the launchpad's terms")
+        XCTAssertEqual(economics.launchFee.amount, "100000000", "the 10 XLM launch fee")
+        XCTAssertTrue(launches.isPinned)
+
+        // The form, as Create fills it in.
+        typealias Create = StellarCreateLaunchView
+        let symbol = "WC\(Int.random(in: 10_000...99_999))"
+        XCTAssertNil(Create.reservedLookAlike(symbol, registry: creatorStore.config?.assets.map(\.code) ?? []))
+        var form = LaunchV2Form(name: "WP54 Create \(symbol)", symbol: symbol, description: "Launched by WP-54's test through Create's path.",
+                                website: Create.link("dyorhq.fun"), x: Create.link("x.com/dyorhq"), quote: "XLM", creatorFeeBps: 200, holderSharing: false)
+        XCTAssertEqual([form.website, form.x], ["https://dyorhq.fun", "https://x.com/dyorhq"])
+        let preview = try await launches.preview(form)
+        XCTAssertNil(Create.shortage(preview, initialBuy: 200_000_000, quoteIsXLM: true), "a fresh account can launch with a 20 XLM buy")
+        let firstBuy = try XCTUnwrap(LaunchV2Store.firstBuy(200_000_000, terms: preview.terms, creatorFeeBps: 200))
+        XCTAssertNil(Create.curveRefund(initialBuy: 200_000_000, firstBuy: firstBuy), "20 XLM doesn't fill the curve")
+        (form.developerBuy, form.minOut) = (200_000_000, firstBuy.minOut)
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 500)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 900, height: 500))
+        }
+        let jpeg = try XCTUnwrap(picture.launchJPEG(), "Create's square")
+        let plan = try await launches.createPlan(form, terms: preview.terms, image: jpeg)
+        XCTAssertEqual(plan.bindings.minimums[PlanBindings.anyAsset], firstBuy.minOut, "the developer buy's minimum shown is the one bound")
+        let created = try await creatorStore.run(plan, reason: "Launch")
+        XCTAssertEqual(created.last?.status, "success")
+        let token = try XCTUnwrap(Create.launchedToken(created), "the new coin's contract")
+        print("WP-54 launched \(symbol) \(token) in \(created.map(\.hash))")
+        XCTAssertEqual(Create.destination(afterLaunching: token), .launch(token: token), "Done opens its page")
+
+        // Another account's board lists it, with its picture and links, once the index records it.
+        var row: StellarLaunch?
+        for _ in 0..<36 where row == nil {
+            let board = try await buyerStore.launchBoard(section: "explore", sort: "newest", query: symbol)
+            row = StellarLaunchBoardModel.row(token, in: [StellarLaunchBoardModel.Lists(explore: board.launches)])
+            if row == nil { try await Task.sleep(for: .seconds(5)) }
+        }
+        let listed = try XCTUnwrap(row, "\(symbol) on the board")
+        XCTAssertEqual([listed.name, listed.symbol, listed.creator], [form.name, symbol, creator])
+        XCTAssertNotNil(listed.image, "its picture")
+        XCTAssertEqual(listed.description, form.description)
+        XCTAssertEqual(listed.links?.website, "https://dyorhq.fun/", "the site typed bare, sent as https (the metadata writes it as a URL)")
+
+        // The other account buys it on the curve.
+        let buyerLaunches = LaunchV2Store(store: buyerStore)
+        let read = try await buyerLaunches.state(token)
+        let state = try XCTUnwrap(read, "a v2 launch")
+        let buyQuote = try await buyerLaunches.quote(token: token, side: .buy, amount: 500_000_000)
+        let buy = try await buyerLaunches.tradePlan(buyQuote, token: token, symbol: symbol, asset: state.quote)
+        let bought = try await buyerStore.run(buy, reason: "Buy")
+        XCTAssertEqual(bought.last?.status, "success")
+        print("WP-54 bought \(symbol) with 50 XLM: \(bought.map(\.hash))")
+
+        // The creator's My Launchpad: the coin among its launches, its creator fees to claim.
+        let model = StellarLaunchpadProfileModel()
+        var claim: StellarLaunchClaim?
+        for _ in 0..<36 where claim == nil {
+            await model.load(store: creatorStore, owner: nil)
+            if let mine = model.mine, mine.created.contains(where: { $0.launch.token == token }) {
+                claim = StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh, mineCurrent: model.mineCurrent, code: { $0 })
+                    .first { $0.id == "creator-\(token)" && ($0.fee?.units ?? 0) > 0 }
+            }
+            if claim == nil { try await Task.sleep(for: .seconds(5)) }
+        }
+        let fees = try XCTUnwrap(claim, "\(symbol)'s creator fees in My Launchpad")
+        XCTAssertTrue(StellarLaunchFeeLines.hasClaimable([fees]), "the Claimable tile counts them")
+        let feeUnits = try XCTUnwrap(fees.fee?.units)
+        print("WP-54 \(symbol) creator fees to claim: \(feeUnits)")
+
+        // Its claim pays them to the creator, and Received counts them.
+        let profileLaunches = try XCTUnwrap(model.launches)
+        let claimPlan = try await fees.plan(store: creatorStore, launches: profileLaunches)
+        let paid = fees.paid(in: claimPlan.plan.steps.compactMap(\.intent).last?.display)
+        XCTAssertEqual(fees.payee(in: claimPlan.plan.steps.compactMap(\.intent).last?.display, account: creator), creator)
+        let claimed = try await creatorStore.run(claimPlan, reason: "Claim")
+        XCTAssertEqual(claimed.last?.status, "success")
+        print("WP-54 claimed \(symbol)'s creator fees: \(claimed.map(\.hash))")
+        model.claimed(paid, by: creator)
+        await model.load(store: creatorStore, owner: nil)
+        let mine = try XCTUnwrap(model.mine)
+        let lines = StellarLaunchFeeLines(fees: mine.fees, claims: StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh,
+                                                                                               mineCurrent: model.mineCurrent, code: { $0 }),
+                                          code: { $0 }, unindexed: model.unindexed, rates: model.unindexedRates)
+        let received = try XCTUnwrap(lines.received.first { $0.id == "XLM" })
+        XCTAssertEqual(received.amount, StellarFormat.amount(paid?.units ?? feeUnits, code: "XLM"), "what the claim paid, received")
     }
 
     /// A coin the test launched: its contract and ticker, its quote asset, how much of it a buy spends, and whether it

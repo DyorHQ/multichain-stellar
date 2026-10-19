@@ -339,7 +339,7 @@ struct StellarSwapView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(verbatim: token.code).font(.headline)
-                        if let badge = StellarTokenBadge.kind(badges: token.badges, verified: token.verified, code: token.code) { StellarTokenBadge(badge) }
+                        if let badge = token.badge { StellarTokenBadge(badge) }
                     }
                     if let name = token.name { Text(verbatim: name).font(.footnote).foregroundStyle(.secondary) }
                 }

@@ -124,6 +124,7 @@ const MOMENTS: Row[] = [
     creator: ARTIST, media_type: "image", media_url: `${MEDIA}/dusk.jpg`, poster_url: `${MEDIA}/dusk.jpg`,
   },
   { contract: STACK, state: "collecting", coin: C(58), symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
+  { contract: STACK, state: "expired", coin: C(59), symbol: "GONE", name: "Ended Early", title: "Never graduated", nft: C(60), listed: true, creator: ARTIST },
   { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true, creator: ARTIST },
   { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false, creator: ARTIST },
   {
@@ -151,8 +152,10 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator, m.poster_url, m.media_url, m.media_type from lite.moments m")) {
     world.momentQuery = [q, ps];
     const [contract, coin, nft, symbol, name, title] = ps;
+    // As the query reads: a search that doesn't keep to graduated Moments finds the others too.
+    const graduatedOnly = q.includes("m.state = 'graduated'");
     return MOMENTS.filter((m) =>
-      m.contract === contract && m.listed && m.title !== null && m.state === "graduated" && m.coin !== null &&
+      m.contract === contract && m.listed && m.title !== null && (!graduatedOnly || m.state === "graduated") && m.coin !== null &&
       (m.coin === coin || m.nft === nft || ilike(m.symbol, symbol) || ilike(m.name, name) || ilike(m.title, title))
     ).map((m) => ({ poster_url: null, media_url: null, media_type: null, ...m }));
   }
@@ -667,4 +670,10 @@ Deno.test("a Moment's coin is found however many launches match too: each kind l
 Deno.test("never a Moment still collecting (its coin's address is only predicted), another stack's, or one without DyorHQ's metadata", async () => {
   for (const q of ["WAIT", "Still Collecting", "OLDSTK", "BARE"]) assertEquals(await search(q), [], q);
   assertEquals(await search(C(58)), [], "the predicted address of a coin that doesn't exist yet, pasted");
+});
+
+Deno.test("never the coin of a Moment that expired: it was never made, and its address names no contract", async () => {
+  for (const q of ["GONE", "Ended Early", "Never graduated", C(59), C(60)]) assertEquals(await search(q), [], q);
+  const [q] = world.momentQuery!;
+  assert(q.includes("m.state = 'graduated'"), q);
 });

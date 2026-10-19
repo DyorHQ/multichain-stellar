@@ -60,9 +60,10 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(MenuItem.spot.subtitle(on: .stellar), "Swap across Stellar's venues")
         XCTAssertEqual(MenuItem.earn.subtitle(on: .stellar), "Lend XLM and USDC on Blend")
         XCTAssertEqual(MenuItem.launch.subtitle(on: .stellar), "Launch and trade coins on Stellar")
-        XCTAssertEqual(MenuItem.moments.subtitle(on: .stellar), "Collect editions on Stellar")
         XCTAssertEqual(MenuItem.portfolio.subtitle(on: .stellar), "Volume, fees and P&L on Stellar")
-        for item in [MenuItem.news, .help] { XCTAssertEqual(item.subtitle(on: .stellar), item.subtitle, "\(item) is both networks'") }
+        // A Stellar Moment graduates into its coin, as a Monad one does: Monad's line, never "Collect editions".
+        for item in [MenuItem.moments, .news, .help] { XCTAssertEqual(item.subtitle(on: .stellar), item.subtitle, "\(item) is both networks'") }
+        XCTAssertEqual(MenuItem.moments.subtitle(on: .stellar), "Collect moments, graduate coins")
         for item in MenuItem.items(for: .monad) { XCTAssertEqual(item.subtitle(on: .monad), item.subtitle, "\(item) on Monad") }
         XCTAssertEqual(AppNetwork.stellar.summary, "Launch, swap, earn and collect")
     }

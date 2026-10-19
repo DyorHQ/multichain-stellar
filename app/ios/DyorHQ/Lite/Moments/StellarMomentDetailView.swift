@@ -95,7 +95,8 @@ private struct StellarMomentPage: View {
     @State private var failures: [Part: String] = [:]
     @State private var action: Action?
     @State private var freighter: StellarFreighterEdition?
-    /// The coin's market once the Moment graduated (its price from its pool), read with the pool section.
+    /// The coin's market once the Moment graduated (its price from its pool): read with the page, whatever part of it is
+    /// on screen, for the strip, the pool's row and the value of the coins the account holds.
     @State private var coinMarket: StellarMarketRow?
     /// The coin page opened from the pool section (`StellarMomentCoinView`), by the coin's contract.
     @State private var coinPage: String?
@@ -151,9 +152,16 @@ private struct StellarMomentPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { StellarMomentShareButton(nft: nft, name: name, symbol: shown.symbol, image: shown.image) }
         }
-        .refreshable { await load() }
+        .refreshable {
+            async let page: Void = load()
+            async let market: Void = readCoinMarket(once: true)
+            _ = await (page, market)
+        }
         .task { await clock.run(showing: { face(at: $0) }) }
         .task(id: reloads) { await load() }
+        // Once graduated, the coin's price: read here, not by the pool's row, so the strip at the top has it without the
+        // pool on screen.
+        .task(id: "\(status?.coin ?? "")-\(phase == .graduated)-\(reloads)") { await readCoinMarket() }
         // While it waits to graduate, the page follows it: the keeper usually finishes within a minute.
         .task(id: "\(phase?.rawValue ?? "")-\(reloads)") { await follow() }
         .sheet(item: $action) { sheet(for: $0) }
@@ -406,12 +414,16 @@ private struct StellarMomentPage: View {
 
     // MARK: Position, creator, pool
 
+    /// Monad's Your Position: the account's editions, the coins it is still owed, as they vest once graduated, and the
+    /// coins it holds with their value.
     @ViewBuilder
     private func positionSection(_ status: StellarMomentStatusV2, phase: StellarMomentPhaseV2) -> some View {
         // An expired Moment's coins never exist: no coins are owed (the vesting read says it doesn't vest).
         let owed = StellarMomentText.owedCoins(vesting: vesting, you: detail?.you, phase: phase)
-        let side = vesting?.collector
-        if !editions.isEmpty || owed != nil {
+        let side = phase == .graduated ? vesting?.collector : nil
+        // The coins in the account's wallet, as its balances list them (a Moment's coin is listed by its contract).
+        let held = StellarMomentCoinText.balance(of: status.coin, in: session?.store?.account)
+        if !editions.isEmpty || owed != nil || side != nil || held > 0 {
             Section {
                 if !editions.isEmpty { LabeledContent("Editions", value: StellarMomentText.editions(editions)) }
                 if let owed {
@@ -430,9 +442,13 @@ private struct StellarMomentPage: View {
                         }
                     }
                     .foregroundStyle(.primary)
-                    if phase == .graduated, let side { vestingRows(side, claimable: vesting?.claimable.collector ?? "0") }
                 }
+                if let side { vestingRows(side, claimable: vesting?.claimable.collector ?? "0") }
                 claimButton(status, phase: phase)
+                if held > 0 {
+                    LabeledContent("In wallet") { Text(verbatim: StellarMomentText.coins(String(held), symbol: shown.symbol)).monospacedDigit() }
+                    LabeledContent("Value") { USDText(value: StellarMomentCoinText.value(held, priceUsd: coinMarket?.priceUsd)) }
+                }
             } header: {
                 Text("Your Position")
             } footer: {
@@ -517,7 +533,6 @@ private struct StellarMomentPage: View {
                 }
             }
             .foregroundStyle(.primary)
-            .task(id: "\(status.coin)-\(reloads)") { await readCoinMarket(status.coin) }
             if let coin = StellarAccountID(status.coin) { StellarAddressRow(title: "Coin", address: coin) }
             if let pool = status.pool.flatMap(StellarAccountID.init) { StellarAddressRow(title: "Pool", address: pool) }
             if let graduated = status.graduatedAt.flatMap(StellarFormat.date) { LabeledContent("Graduated", value: MomentsFormat.date(graduated)) }
@@ -691,14 +706,19 @@ private struct StellarMomentPage: View {
     // MARK: Loading
 
     /// The page's reads, side by side, each part shown as its read lands; a part whose read fails keeps what it showed
-    /// and says so (`failures`).
+    /// and says so (`failures`). The account's balances too: the coins it holds are listed there.
     private func load() async {
         guard let moments else { return }
         async let s: Void = read(.status) { status = try await moments.status(nft) }
         async let e: Void = read(.economics) { economics = try await moments.economics() }
         async let v: Void = read(.vesting) { vesting = try await moments.vesting(nft) }
         async let d: Void = read(.detail) { detail = try await moments.detail(nft) }
-        _ = await (s, e, v, d)
+        async let a: Void = refreshAccount()
+        _ = await (s, e, v, d, a)
+    }
+
+    private func refreshAccount() async {
+        await session?.store?.refreshAccount()
     }
 
     private func read(_ part: Part, _ body: () async throws -> Void) async {
@@ -716,14 +736,14 @@ private struct StellarMomentPage: View {
         }
     }
 
-    /// The coin's market, for its price: again every 20 seconds while it has none, a minute at most. The market is the
-    /// API's indexer's, which records a graduation up to a minute after the page has read it from the contract.
-    private func readCoinMarket(_ coin: String) async {
-        for attempt in 0..<4 {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(20)) }
-            guard !Task.isCancelled else { return }
+    /// The graduated Moment's coin's market, for its price: at once, then again every 20 seconds while it has none, until
+    /// the page closes (`once`: one read, for a pull). The market is the API's indexer's, which records a graduation a
+    /// minute or more after the page has read it from the contract. Nothing before graduation: the coin has no market.
+    private func readCoinMarket(once: Bool = false) async {
+        guard phase == .graduated, let coin = status?.coin else { return }
+        await StellarMomentText.read(every: once ? nil : .seconds(20)) {
             if let row = (try? await session?.publicReads.market(coin))?.row { coinMarket = row }
-            if StellarMomentText.usdcPerCoin(coinMarket) != nil { return }
+            return StellarMomentText.usdcPerCoin(coinMarket) != nil
         }
     }
 
@@ -1260,13 +1280,27 @@ enum StellarMomentText {
         return min(requested, needed)
     }
 
-    /// The coins the account is owed in a Moment, in coin base units: as its collector, from the vesting read (else the
-    /// page's own read); nil when it is owed none, and for an expired Moment, whose coins never exist.
+    /// Runs `read` at once, then again every `interval` until it says it has what it needs (true) or its task ends; once
+    /// only without an interval.
+    @MainActor
+    static func read(every interval: Duration?, _ read: @MainActor () async -> Bool) async {
+        while !Task.isCancelled {
+            if await read() { return }
+            guard let interval else { return }
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    /// The coins the account is still owed in a Moment, in coin base units: as its collector, what it was promised less
+    /// what it has claimed, from the vesting read (else the page's own read); nil when it is owed none (nothing promised,
+    /// or all claimed), and for an expired Moment, whose coins never exist.
     static func owedCoins(vesting: StellarMomentVestingV2?, you: StellarMomentDetailV2.You?, phase: StellarMomentPhaseV2) -> String? {
         guard phase != .expired, vesting?.vests != false else { return nil }
-        let owed: String? = if let vesting { vesting.collector?.total } else { you?.entitlement }
-        guard let owed, (Int64(owed) ?? 0) > 0 else { return nil }
-        return owed
+        let side: (promised: String, claimed: String)? = if let vesting { vesting.collector.map { ($0.total, $0.claimed) } } else { you.map { ($0.entitlement, $0.claimed) } }
+        guard let side, let promised = BigUInt(side.promised) else { return nil }
+        let claimed = BigUInt(side.claimed) ?? 0
+        guard promised > claimed else { return nil }
+        return String(promised - claimed)
     }
 
     /// When a Moment waiting to graduate can expire once an attempt now records its first failure: the later of its

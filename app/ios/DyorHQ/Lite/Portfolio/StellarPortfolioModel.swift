@@ -443,15 +443,16 @@ final class StellarPortfolioModel {
 
     /// Which held coins are of the retired v1 launchpad: once per session, and again on a pull. My Launchpad says it for
     /// the account's launches in one read; a coin it doesn't list, and every coin while it needs the sign-in (a passkey
-    /// account in the public view), is read from its own launch page, a viewer read. A coin whose read failed keeps what
-    /// was known of it, and is read again with the next load.
+    /// account in the public view), is read from its own launch page, a viewer read, without its candles (only its
+    /// generation is needed, and the candles are the page's slowest read). A coin whose read failed keeps what was known
+    /// of it, and is read again with the next load.
     private func readRetired(_ store: LiteStore, force: Bool) async {
         guard let held = store.holdings?.launch.map(\.token), !held.isEmpty, force || !retiredRead else { return }
         var read = (try? await store.myLaunchpad()).map(Self.retiredByToken) ?? [:]
         let unlisted = held.filter { read[$0] == nil }
         let pages = await withTaskGroup(of: (token: String, retired: Bool)?.self) { group in
             for token in unlisted {
-                group.addTask { @MainActor in (try? await store.launchDetail(token)).map { (token: token, retired: $0.launch.generation == 1) } }
+                group.addTask { @MainActor in (try? await store.launchDetail(token, candles: nil)).map { (token: token, retired: $0.launch.generation == 1) } }
             }
             var pages: [String: Bool] = [:]
             for await page in group {

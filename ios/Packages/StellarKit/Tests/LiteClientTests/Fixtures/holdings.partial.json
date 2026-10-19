@@ -141,6 +141,7 @@
         "number": 5,
         "title": "Harbour lights",
         "symbol": "HRBR",
+        "lookAlike": false,
         "image": "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/a53e0437-986e-4b08-a84d-d8be3933e242.jpg",
         "mediaType": "image",
         "state": "graduated",

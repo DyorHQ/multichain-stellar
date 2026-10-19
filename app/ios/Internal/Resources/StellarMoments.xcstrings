@@ -1899,6 +1899,35 @@
           }
         }
       }
+    },
+    "Its Moment expired before graduating, so this coin was never made and never trades. Collectors keep their editions." : {
+      "comment" : "On the coin page of a Stellar Moment that expired before graduating: its coin was never created",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su Moment expiró antes de graduarse, así que esta moneda nunca se creó y nunca se negocia. Los coleccionistas conservan sus ediciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son Moment a expiré avant son diplôme : ce coin n'a donc jamais été créé et ne s'échange jamais. Les collecteurs gardent leurs éditions."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Moment가 졸업 전에 만료되어 이 코인은 발행되지 않았고 거래되지 않습니다. 수집가는 에디션을 보유합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其 Moment 在毕业前已过期，因此此代币从未创建，也不会交易。收藏者保留其版本。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

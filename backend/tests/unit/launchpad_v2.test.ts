@@ -146,7 +146,13 @@ interface World {
   account: { xlm: string; selling?: string; subentries?: number; sponsoring?: number; sponsored?: number; usdc?: string };
   /** RPC answers nothing. */
   down: boolean;
+  /** How RPC answers getHealth: at once, with an error, or only after `HEALTH_HOLD_MS` (`healthHeld` settles then). */
+  health: "answers" | "fails" | "holds";
+  healthHeld: Promise<void>;
 }
+
+/** How long RPC holds a getHealth call when `World.health` says it holds. */
+const HEALTH_HOLD_MS = 3_000;
 
 const SIM_FEE = 4_000_000;
 /** What prepare() makes of SIM_FEE: the margin (stellar.ts withResourceMargin) plus the 100-stroop inclusion bid. */
@@ -179,6 +185,8 @@ function fresh(): World {
     launchFee_: () => SIM_FEE,
     account: { xlm: "100.0000000" },
     down: false,
+    health: "answers",
+    healthHeld: Promise.resolve(),
   };
 }
 
@@ -527,6 +535,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (url.host === "soroban-testnet.stellar.org") {
     if (world.down) return new Response("unavailable", { status: 503 });
     const body = await req.json();
+    if (body.method === "getHealth" && world.health === "fails") return new Response("unavailable", { status: 503 });
+    if (body.method === "getHealth" && world.health === "holds") await (world.healthHeld = new Promise((r) => setTimeout(r, HEALTH_HOLD_MS)));
     const result = body.method === "simulateTransaction"
       ? simulate(body.params.transaction)
       : body.method === "getLedgerEntries"
@@ -981,6 +991,33 @@ Deno.test("a trade right after a sharing coin's first buy is simulated once the 
     w.latest = 5_300_001;
   });
   await v2.awaitQueuedRelease(TOKEN, poll);
+  assertEquals(polls, 0);
+});
+
+Deno.test("the wait for queued rewards leaves it to the simulation when RPC can't name the latest ledger: a failed getHealth, or one held past the wait", async () => {
+  // getHealth refused: no wait, and the sale is built (its simulation decides), never an error the API answers with 500.
+  let polls = 0;
+  const poll = async () => polls++;
+  reset((w) => {
+    FIRST_BUY_QUEUED(w);
+    w.health = "fails";
+  });
+  await v2.awaitQueuedRelease(TOKEN, poll);
+  assertEquals(polls, 0);
+  const sell = await v2.launchSellStepV2(ME, { kind: v2.LAUNCH_V2_STEPS.sell, token: TOKEN, amount: "1000000000000", minOut: "49000000" });
+  assertStep(sell, PAD, "sell");
+
+  // getHealth held by RPC: the wait ends at its limit, not when the call answers (a ledger later, releasable then).
+  reset((w) => {
+    FIRST_BUY_QUEUED(w);
+    w.health = "holds";
+    w.ledgersPerRead = 1;
+  });
+  const started = Date.now();
+  await v2.awaitQueuedRelease(TOKEN, poll, 300);
+  const waited = Date.now() - started;
+  await world.healthHeld;
+  assert(waited < HEALTH_HOLD_MS - 1_000, `waited ${waited} ms for a call held ${HEALTH_HOLD_MS} ms`);
   assertEquals(polls, 0);
 });
 
