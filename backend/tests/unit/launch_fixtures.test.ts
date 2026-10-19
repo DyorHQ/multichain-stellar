@@ -156,6 +156,9 @@ const MY_FILLS = [
 
 const BUY_HASH = "e8c10a640996c1bfdf8c8c69989b344dce8daeefdfd356454c630f4357999225";
 
+/** The viewer's logged launch transactions My Launchpad's activity reads; null: the fixture's one buy. */
+let activityRows: Row[] | null = null;
+
 function database(board: Row[] = [FULL_ROW, ECAT_ROW, GRAD_ROW]): void {
   forgetReferencePrices();
   lp.forgetLaunchReads();
@@ -192,7 +195,10 @@ function database(board: Row[] = [FULL_ROW, ECAT_ROW, GRAD_ROW]): void {
     if (q.startsWith("select token, side, quote_amount, token_amount from (")) return MY_FILLS;
     if (q === "select balance from lite.token_balances where token = ? and address = ?") return [{ balance: "12000000000000" }];
     if (q === "select token, balance from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT, balance: "12000000000000" }];
+    // No owed fees paid to me: Received is my launches' creator fees claimed.
+    if (q === "select asset, paid from lite.creator_owed where contract = ? and account = ? and paid > 0 order by asset") return [];
     if (q.startsWith("select t.hash, t.kind, t.intent, t.status, t.fee_charged, t.created_at")) {
+      if (activityRows) return activityRows;
       return [{
         hash: BUY_HASH,
         kind: "launch_buy",
@@ -382,6 +388,55 @@ Deno.test("GET /v1/launchpad/me equals launchpad-me.json", async () => {
     ["created.0.launch.marketCapQuote", "43925"],
     ["created.0.launch.marketCapUsd", 8350.14],
   ]));
+});
+
+/** A logged launchpad v2 transaction of the viewer's, as the step builders (launchpad_v2.ts) log them. */
+function logged(n: number, kind: string, summary: string, display: Row, result: Row | null = null): Row {
+  return {
+    hash: String(n).repeat(64),
+    kind,
+    intent: { kind, summary, display: { generation: 2, ...display } },
+    status: "success",
+    fee_charged: "100000",
+    created_at: at(`2026-10-14T09:${String(50 - n).padStart(2, "0")}:00.000Z`),
+    fee_payer: "user",
+    result,
+  };
+}
+
+Deno.test("My Launchpad's activity words each of launchpad v2's own kinds by what it did: a holder reward or owed fee claim is never 'Swapped'", async () => {
+  database();
+  activityRows = [
+    logged(1, "launch_claim_rewards", "Claim 0.375 XLM and 1200 ECAT of ECAT holder rewards", { token: ECAT, symbol: "ECAT", quote: "XLM", pendingQuote: "3750000", pendingToken: "12000000000" }),
+    logged(2, "launch_claim_owed", "Claim 10 XLM of creator fees owed to you", { asset: "XLM", assetContract: XLM, amount: "100000000", to: ME }),
+    logged(3, "launch_refund", "Refund: 48 XLM for 1200000 ECAT, no fees", { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "12000000000000", quoteOut: "480000000", burned: true, fees: "0" }, { amountOut: "480000000" }),
+    logged(4, "launch_graduate_fallback", "Graduate ECAT to Soroswap, its fallback venue", { token: ECAT, symbol: "ECAT", venue: "Soroswap", venueId: 0 }),
+    logged(5, "launch_mark_stuck", "Mark ECAT's graduation delayed", { token: ECAT, symbol: "ECAT", venue: "Soroswap" }),
+    logged(6, "launch_rescue", "Open refunds for ECAT", { token: ECAT, symbol: "ECAT", venue: "Soroswap" }),
+    logged(7, "launch_harvest", "Collect ECAT's pool fees before its fee recipient changes", { token: ECAT, symbol: "ECAT", quote: "XLM" }),
+    logged(8, "launch_recipient_transfer", `Hand ECAT's creator fees to GDFI…RITR`, { token: ECAT, symbol: "ECAT", quote: "XLM", currentRecipient: ME, newRecipient: SELLER }),
+    logged(9, "launch_recipient_cancel", "Veto the change of ECAT's fee recipient to GDFI…RITR", { token: ECAT, symbol: "ECAT", proposed: SELLER }),
+    logged(10, "launch_unheard_of", "Do something new with ECAT", { token: ECAT, symbol: "ECAT" }),
+    { ...logged(11, "swap", "Swap 10 XLM for at least 240000 ECAT", { venue: "soroswap", sell: "XLM", buy: ECAT, amountIn: "100000000" }), section: "launch" },
+  ];
+  try {
+    const { activity } = await lp.myLaunchpad(ME, NOW);
+    assertEquals(activity.map((i) => [i.kind, i.title, i.subtitle, i.usd, i.ref?.token ?? null]), [
+      ["launch_claim_rewards", "Claimed ECAT holder rewards", "0.375 XLM + 1,200 ECAT", 0.07, ECAT],
+      ["launch_claim_owed", "Collected creator fees owed to you", "10 XLM", 1.9, null],
+      ["launch_refund", "Refunded ECAT", "1,200,000 ECAT for 48 XLM", 9.12, ECAT],
+      ["launch_graduate_fallback", "Graduated ECAT", "Moved to Soroswap", null, ECAT],
+      ["launch_mark_stuck", "ECAT's graduation marked delayed", null, null, ECAT],
+      ["launch_rescue", "Refunds opened for ECAT", null, null, ECAT],
+      ["launch_harvest", "Collected ECAT's pool fees", null, null, ECAT],
+      ["launch_recipient_transfer", "Changed ECAT's fee recipient", "To GDFI…RITR", null, ECAT],
+      ["launch_recipient_cancel", "Vetoed the change of ECAT's fee recipient", null, null, ECAT],
+      ["launch_unheard_of", "Do something new with ECAT", null, null, ECAT],
+      ["swap", "Swapped", "XLM → ECAT", 1.9, ECAT],
+    ]);
+  } finally {
+    activityRows = null;
+  }
 });
 
 // ------------------------------------------------------------------------------------------------ the rest

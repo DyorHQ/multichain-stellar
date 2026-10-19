@@ -1419,7 +1419,8 @@ The admin is never exposed. `treasury` is shown only in the publish review.
   "activity": [ StellarActivityItem ] }
 ```
 
-`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s.
+`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s. A quote asset's `received` counts the creator
+fees claimed on the launches created and the owed fees launchpad-v2 paid the user (`owed_claim`).
 
 **Moments** (WP-16):
 
@@ -2558,9 +2559,12 @@ Review (keys). Sections in Monad's order:
 3. **Your Coin preview:** `StellarLaunchPreviewCard` (copy of :1501-1533), with "New" (key) and "Pairs with %@" (key).
 4. **Coin.**
    - "Name" (key): at most 32 UTF-8 bytes, with `SymbolSafety.createRefusal(name:symbol:maxName: 32)` shown inline.
-   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters.
+   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters. One that reads as a reserved ticker or a
+     registry code (§6.9's fold, `reservedLookAlike`) is refused under the field, as the metadata write would refuse it.
    - "Description" (key): `axis: .vertical`, `lineLimit(2...5)`, at most 500 characters.
-5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard.
+5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard. A site typed without its scheme ("dyorhq.fun",
+   "x.com/dyorhq") is sent as https, as Monad's Create takes one; a link the metadata write would refuse is refused under
+   its field.
 6. **Pairing** (key):
    - `Picker("Paired with")` (key) over the enabled `economics.launchpad.quotes`;
    - "Graduates on" = "Soroswap", read-only;
@@ -2584,7 +2588,8 @@ terms are read; there is no blocker; no upload is running.
   `SavedLine`; three stats ("Portfolio", "Launched", "Holdings", keys).
 - **Fees** (key): `feeTile`s (copy :248-271), one line per quote asset with a USD caption:
   - "Total fees" spans the width;
-  - "Received" and "Claimable" sit side by side.
+  - "Received" and "Claimable" sit side by side; Claimable is in the brand colour, as Monad's with something to claim,
+    only while it counts something (creator fees, owed ones included): holder rewards are claims of their own.
 - **Claim rows:** `claimRow` (copy :274-288), "Creator fees · %@" (key) with Claim. "Claim All" (key) when more than
   one is claimable; it runs one transaction per coin, in sequence, in one sheet. The footer explains it.
 - **Picker** Holdings · Launches · Activity (keys):
@@ -2839,6 +2844,12 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `earn_deposit` / `earn_withdraw` | `leaf` | "Supplied %@" / "Withdrew %@" | Blend · pool |
 | `bridge_out` / `bridge_in` | `point.3.connected.trianglepath.dotted` | "Bridged %@" | from → to |
 | `trust` / `activate` / `restore` / `faucet` | `checkmark.circle` | "Enabled %@" / "Set up your account" / "Restored data" / "Got %@ test XLM" | |
+
+Launchpad v2's own kinds (`launch_claim_rewards`, `launch_claim_owed`, `launch_refund`, `launch_graduate_fallback`,
+`launch_mark_stuck`, `launch_rescue`, `launch_harvest`, `launch_recipient_*`) show the server's words, which both
+`/v1/activity` and My Launchpad's activity take from `launchV2Words` (launchpad.ts): the titles the phone gives them
+when they settle (LaunchV2Store), "Claimed %@ holder rewards" for instance, never "Swapped" or "Claimed creator fees". A
+launch kind the server has no words for is its intent's summary.
 
 **Other states.**
 - Footer: "Open full history on StellarExpert" → the account page.

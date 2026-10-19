@@ -566,7 +566,8 @@ when not deployed. The admin is never exposed.
   "activity": [ ActivityItem ] }        // the launch kinds
 ```
 
-`unclaimed` is the curve's `creator_fees`, read live and cached 30 s.
+`unclaimed` is the curve's `creator_fees`, read live and cached 30 s. A quote asset's `received` counts the creator fees
+claimed on the launches created and the fees launchpad-v2 owed the user from before a recipient change and paid it.
 
 ---
 
