@@ -152,8 +152,10 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator, m.poster_url, m.media_url, m.media_type from lite.moments m")) {
     world.momentQuery = [q, ps];
     const [contract, coin, nft, symbol, name, title] = ps;
+    // As the query reads: a search that doesn't keep to graduated Moments finds the others too.
+    const graduatedOnly = q.includes("m.state = 'graduated'");
     return MOMENTS.filter((m) =>
-      m.contract === contract && m.listed && m.title !== null && m.state === "graduated" && m.coin !== null &&
+      m.contract === contract && m.listed && m.title !== null && (!graduatedOnly || m.state === "graduated") && m.coin !== null &&
       (m.coin === coin || m.nft === nft || ilike(m.symbol, symbol) || ilike(m.name, name) || ilike(m.title, title))
     ).map((m) => ({ poster_url: null, media_url: null, media_type: null, ...m }));
   }
