@@ -378,12 +378,12 @@ struct StellarCreateLaunchView: View {
         }
     }
 
-    /// Whether the server takes `text` as a `kind` link (launch_metadata.ts `launchLink`): empty, or https with a host, at
-    /// most `maxLink` characters and no user name or password; an X or Telegram link a page on that service's own site.
+    /// Whether the server takes `text`, as the launch sends it (`link`), as a `kind` link (launch_metadata.ts
+    /// `launchLink`): empty, or https with a host, at most `maxLink` characters and no user name or password; an X or
+    /// Telegram link a page on that service's own site.
     static func linkAccepted(_ text: String, _ kind: LinkKind) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        guard trimmed.utf16.count <= maxLink, let url = URL(string: trimmed), url.scheme?.lowercased() == "https",
+        guard let link = link(text) else { return true }
+        guard link.utf16.count <= maxLink, let url = URL(string: link), url.scheme?.lowercased() == "https",
               let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil else { return false }
         guard let hosts = kind.hosts else { return true }
         return hosts.contains(host) && url.path(percentEncoded: true).count >= 2
@@ -627,9 +627,13 @@ struct StellarCreateLaunchView: View {
                      developerBuy: firstBuy == nil ? 0 : initialBuy, minOut: firstBuy?.minOut ?? 0)
     }
 
-    private static func link(_ text: String) -> String? {
+    /// A link as the launch sends it: trimmed, and https in front of a site typed without its scheme ("dyorhq.fun",
+    /// "x.com/dyorhq"), as Monad's Create takes one; nil when empty. A link typed with another scheme is sent as typed,
+    /// and refused on the form (`linkAccepted`).
+    static func link(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.contains("://") ? trimmed : "https://" + trimmed
     }
 
     /// `text` cut to at most `bytes` UTF-8 bytes, whole characters only.

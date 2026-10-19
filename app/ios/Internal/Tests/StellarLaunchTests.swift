@@ -309,7 +309,7 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertTrue(Create.linkAccepted("", .x), "a link is optional")
         XCTAssertTrue(Create.linkAccepted(" https://dyorhq.fun ", .website))
         XCTAssertFalse(Create.linkAccepted("http://dyorhq.fun", .website), "https only")
-        XCTAssertFalse(Create.linkAccepted("dyorhq.fun", .website))
+        XCTAssertFalse(Create.linkAccepted("ftp://dyorhq.fun", .website))
         XCTAssertFalse(Create.linkAccepted("https://user:secret@dyorhq.fun", .website))
         XCTAssertFalse(Create.linkAccepted("https://dyorhq.fun/" + String(repeating: "a", count: 200), .website), "at most 200 characters")
         XCTAssertTrue(Create.linkAccepted("https://x.com/dyorhq", .x))
@@ -319,6 +319,24 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertFalse(Create.linkAccepted("https://example.com/x.com", .x))
         XCTAssertTrue(Create.linkAccepted("https://t.me/dyorhq", .telegram))
         XCTAssertFalse(Create.linkAccepted("https://telegram.me/dyorhq", .telegram))
+    }
+
+    /// Monad's Create takes a site typed without its scheme; Stellar's took it for an error ("Website: an https link") and
+    /// kept Review off. A site typed bare is sent as https, and checked as it is sent.
+    func testALinkTypedWithoutItsSchemeIsSentAsHttps() {
+        typealias Create = StellarCreateLaunchView
+        XCTAssertEqual(Create.link(" dyorhq.fun "), "https://dyorhq.fun")
+        XCTAssertEqual(Create.link("x.com/dyorhq"), "https://x.com/dyorhq")
+        XCTAssertEqual(Create.link("https://t.me/dyorhq"), "https://t.me/dyorhq", "one with its scheme is sent as typed")
+        XCTAssertEqual(Create.link("http://dyorhq.fun"), "http://dyorhq.fun", "never made https behind the user's back: refused instead")
+        XCTAssertNil(Create.link("  "), "no link")
+        XCTAssertTrue(Create.linkAccepted("dyorhq.fun", .website))
+        XCTAssertTrue(Create.linkAccepted("x.com/dyorhq", .x))
+        XCTAssertTrue(Create.linkAccepted("t.me/dyorhq", .telegram))
+        XCTAssertFalse(Create.linkAccepted("x.com", .x), "a profile, not the site")
+        XCTAssertFalse(Create.linkAccepted("@dyorhq", .x), "a handle isn't a link")
+        XCTAssertFalse(Create.linkAccepted("dyorhq.fun/" + String(repeating: "a", count: 182), .website), "200 characters with its https")
+        XCTAssertTrue(Create.linkAccepted("dyorhq.fun/" + String(repeating: "a", count: 181), .website))
     }
 
     func testTickersAreTwoToTenASCIILettersOrDigits() {
@@ -638,6 +656,108 @@ final class StellarLaunchTests: XCTestCase {
             try await Task.sleep(for: .seconds(3))
         }
         XCTAssertTrue(Set(hashes).isSubset(of: listed), "Activity lists \(listed.intersection(hashes).count) of \(hashes.count) trades")
+    }
+
+    /// Create end to end for a fresh account, against a Lite server on testnet whose index is kept (TEST_RUNNER_LITE_API):
+    /// a new account (Friendbot's test XLM) launches a coin as Create launches it, from the launch preview's terms: its
+    /// picture cut to Create's square and uploaded, a description, links typed as Monad's Create takes them, a 2% creator
+    /// tax with fee sharing off, and a 20 XLM developer buy at its minimum, paying the 10 XLM launch fee. The new coin is
+    /// listed on the board, with its picture and links, for another fresh account, which buys it; the creator's My
+    /// Launchpad lists it among its launches with the creator fees both buys earned to claim, its claim pays them to the
+    /// creator, and the Fees tiles count them as received. It prints each transaction's hash.
+    func testAFreshAccountLaunchesFromCreateAndClaimsItsCreatorFeesOnTestnet() async throws {
+        let variables = ProcessInfo.processInfo.environment
+        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let (creatorSession, creatorStore, creator) = try await liveAccount(base: base)
+        let (buyerSession, buyerStore, buyer) = try await liveAccount(base: base)
+        defer { withExtendedLifetime((creatorSession, buyerSession)) {} }
+        print("WP-54 creator \(creator), buyer \(buyer)")
+        let launches = LaunchV2Store(store: creatorStore)
+        await launches.refreshEconomics()
+        let economics = try XCTUnwrap(launches.economics, "the launchpad's terms")
+        XCTAssertEqual(economics.launchFee.amount, "100000000", "the 10 XLM launch fee")
+        XCTAssertTrue(launches.isPinned)
+
+        // The form, as Create fills it in.
+        typealias Create = StellarCreateLaunchView
+        let symbol = "WC\(Int.random(in: 10_000...99_999))"
+        XCTAssertNil(Create.reservedLookAlike(symbol, registry: creatorStore.config?.assets.map(\.code) ?? []))
+        var form = LaunchV2Form(name: "WP54 Create \(symbol)", symbol: symbol, description: "Launched by WP-54's test through Create's path.",
+                                website: Create.link("dyorhq.fun"), x: Create.link("x.com/dyorhq"), quote: "XLM", creatorFeeBps: 200, holderSharing: false)
+        XCTAssertEqual([form.website, form.x], ["https://dyorhq.fun", "https://x.com/dyorhq"])
+        let preview = try await launches.preview(form)
+        XCTAssertNil(Create.shortage(preview, initialBuy: 200_000_000, quoteIsXLM: true), "a fresh account can launch with a 20 XLM buy")
+        let firstBuy = try XCTUnwrap(LaunchV2Store.firstBuy(200_000_000, terms: preview.terms, creatorFeeBps: 200))
+        XCTAssertNil(Create.curveRefund(initialBuy: 200_000_000, firstBuy: firstBuy), "20 XLM doesn't fill the curve")
+        (form.developerBuy, form.minOut) = (200_000_000, firstBuy.minOut)
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 500)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 900, height: 500))
+        }
+        let jpeg = try XCTUnwrap(picture.launchJPEG(), "Create's square")
+        let plan = try await launches.createPlan(form, terms: preview.terms, image: jpeg)
+        XCTAssertEqual(plan.bindings.minimums[PlanBindings.anyAsset], firstBuy.minOut, "the developer buy's minimum shown is the one bound")
+        let created = try await creatorStore.run(plan, reason: "Launch")
+        XCTAssertEqual(created.last?.status, "success")
+        let token = try XCTUnwrap(Create.launchedToken(created), "the new coin's contract")
+        print("WP-54 launched \(symbol) \(token) in \(created.map(\.hash))")
+        XCTAssertEqual(Create.destination(afterLaunching: token), .launch(token: token), "Done opens its page")
+
+        // Another account's board lists it, with its picture and links, once the index records it.
+        var row: StellarLaunch?
+        for _ in 0..<36 where row == nil {
+            let board = try await buyerStore.launchBoard(section: "explore", sort: "newest", query: symbol)
+            row = StellarLaunchBoardModel.row(token, in: [StellarLaunchBoardModel.Lists(explore: board.launches)])
+            if row == nil { try await Task.sleep(for: .seconds(5)) }
+        }
+        let listed = try XCTUnwrap(row, "\(symbol) on the board")
+        XCTAssertEqual([listed.name, listed.symbol, listed.creator], [form.name, symbol, creator])
+        XCTAssertNotNil(listed.image, "its picture")
+        XCTAssertEqual(listed.description, form.description)
+        XCTAssertEqual(listed.links?.website, "https://dyorhq.fun/", "the site typed bare, sent as https (the metadata writes it as a URL)")
+
+        // The other account buys it on the curve.
+        let buyerLaunches = LaunchV2Store(store: buyerStore)
+        let read = try await buyerLaunches.state(token)
+        let state = try XCTUnwrap(read, "a v2 launch")
+        let buyQuote = try await buyerLaunches.quote(token: token, side: .buy, amount: 500_000_000)
+        let buy = try await buyerLaunches.tradePlan(buyQuote, token: token, symbol: symbol, asset: state.quote)
+        let bought = try await buyerStore.run(buy, reason: "Buy")
+        XCTAssertEqual(bought.last?.status, "success")
+        print("WP-54 bought \(symbol) with 50 XLM: \(bought.map(\.hash))")
+
+        // The creator's My Launchpad: the coin among its launches, its creator fees to claim.
+        let model = StellarLaunchpadProfileModel()
+        var claim: StellarLaunchClaim?
+        for _ in 0..<36 where claim == nil {
+            await model.load(store: creatorStore, owner: nil)
+            if let mine = model.mine, mine.created.contains(where: { $0.launch.token == token }) {
+                claim = StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh, mineCurrent: model.mineCurrent, code: { $0 })
+                    .first { $0.id == "creator-\(token)" && ($0.fee?.units ?? 0) > 0 }
+            }
+            if claim == nil { try await Task.sleep(for: .seconds(5)) }
+        }
+        let fees = try XCTUnwrap(claim, "\(symbol)'s creator fees in My Launchpad")
+        XCTAssertTrue(StellarLaunchFeeLines.hasClaimable([fees]), "the Claimable tile counts them")
+        let feeUnits = try XCTUnwrap(fees.fee?.units)
+        print("WP-54 \(symbol) creator fees to claim: \(feeUnits)")
+
+        // Its claim pays them to the creator, and Received counts them.
+        let profileLaunches = try XCTUnwrap(model.launches)
+        let claimPlan = try await fees.plan(store: creatorStore, launches: profileLaunches)
+        let paid = fees.paid(in: claimPlan.plan.steps.compactMap(\.intent).last?.display)
+        XCTAssertEqual(fees.payee(in: claimPlan.plan.steps.compactMap(\.intent).last?.display, account: creator), creator)
+        let claimed = try await creatorStore.run(claimPlan, reason: "Claim")
+        XCTAssertEqual(claimed.last?.status, "success")
+        print("WP-54 claimed \(symbol)'s creator fees: \(claimed.map(\.hash))")
+        model.claimed(paid, by: creator)
+        await model.load(store: creatorStore, owner: nil)
+        let mine = try XCTUnwrap(model.mine)
+        let lines = StellarLaunchFeeLines(fees: mine.fees, claims: StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh,
+                                                                                               mineCurrent: model.mineCurrent, code: { $0 }),
+                                          code: { $0 }, unindexed: model.unindexed)
+        let received = try XCTUnwrap(lines.received.first { $0.id == "XLM" })
+        XCTAssertEqual(received.amount, StellarFormat.amount(paid?.units ?? feeUnits, code: "XLM"), "what the claim paid, received")
     }
 
     /// A coin the test launched: its contract and ticker, its quote asset, how much of it a buy spends, and whether it

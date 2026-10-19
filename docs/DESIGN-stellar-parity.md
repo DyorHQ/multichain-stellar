@@ -2538,7 +2538,9 @@ Review (keys). Sections in Monad's order:
    - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters. One that reads as a reserved ticker or a
      registry code (§6.9's fold, `reservedLookAlike`) is refused under the field, as the metadata write would refuse it.
    - "Description" (key): `axis: .vertical`, `lineLimit(2...5)`, at most 500 characters.
-5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard.
+5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard. A site typed without its scheme ("dyorhq.fun",
+   "x.com/dyorhq") is sent as https, as Monad's Create takes one; a link the metadata write would refuse is refused under
+   its field.
 6. **Pairing** (key):
    - `Picker("Paired with")` (key) over the enabled `economics.launchpad.quotes`;
    - "Graduates on" = "Soroswap", read-only;
