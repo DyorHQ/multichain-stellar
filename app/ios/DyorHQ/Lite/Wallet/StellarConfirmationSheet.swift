@@ -245,7 +245,7 @@ struct StellarConfirmationSheet<Details: View>: View {
             let reserve = baseReserve.map { StellarFormat.units($0) }
             Section {
                 ForEach(enables) { step in
-                    let code = Self.code(of: step)
+                    let code = Self.code(of: step, in: action)
                     DetailRow(Text("Enable", tableName: "StellarReview", comment: "The Stellar review: a row for an asset this transaction enables (a Stellar trustline), so the account can hold it. The value is the asset's code (USDC)"),
                               Text(verbatim: code))
                         .accessibilityElement(children: .ignore)
@@ -259,7 +259,7 @@ struct StellarConfirmationSheet<Details: View>: View {
                         if case .dyorHQ(.setup)? = action.fees.step(step.id)?.payer {
                             Paragraph(LocalizedStringResource("DyorHQ pays this reserve.", table: "StellarReview", comment: "The Stellar review on mainnet, under the asset the account's setup enables: DyorHQ pays the XLM Stellar holds for it. DyorHQ is never translated"))
                         } else if let reserve {
-                            Paragraph(LocalizedStringResource("Stellar holds \(reserve) XLM of your balance while \(Self.code(of: step)) is enabled. It's returned if you remove it.", table: "StellarReview", comment: "The Stellar review, under an asset this transaction enables: the minimum balance Stellar keeps for it. The first value is an amount of XLM (0.5), the second the asset's code (USDC)"))
+                            Paragraph(LocalizedStringResource("Stellar holds \(reserve) XLM of your balance while \(Self.code(of: step, in: action)) is enabled. It's returned if you remove it.", table: "StellarReview", comment: "The Stellar review, under an asset this transaction enables: the minimum balance Stellar keeps for it. The first value is an amount of XLM (0.5), the second the asset's code (USDC)"))
                         }
                     }
                 }
@@ -388,6 +388,13 @@ struct StellarConfirmationSheet<Details: View>: View {
         case "activate": !(step.intent?.trust ?? []).isEmpty
         default: false
         }
+    }
+
+    /// The asset a trust step enables, as `action` names it: the name its screen gave an asset the registry doesn't list
+    /// (`PreparedAction.names`: Blend's test USDC), else its code.
+    static func code(of step: PlanStep, in action: PreparedAction) -> String {
+        let code = code(of: step)
+        return action.names[code] ?? code
     }
 
     /// The code of the asset a trust step enables.

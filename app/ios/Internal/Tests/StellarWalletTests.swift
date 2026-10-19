@@ -4,9 +4,10 @@
 // missing account takes XLM only, 1 XLM at least; an account without the trustline is blocked; a contract needs its
 // acknowledgement and must exist), the memo and the amount (VoiceOver hears Available first), ranks the assets as Monad's
 // list does, and titles its review as Monad's; Transfer's frozen, over-supplied and not-free problems, its shortfall,
-// Blend's test USDC (one name, from the amount to the review's rows; its swap once a quote answers), a whole position
-// withdrawn in full and Blend's pool named as Earn names it; each send, transfer and claim goes through the route that
-// logs it once; Profile opens these sheets; and the sources hold no seam, no legacy screen, no lock, no cash and no bridge.
+// Blend's test USDC (one name, from the amount to the review's rows and its steps' titles; its swap once a quote answers),
+// a whole position withdrawn in full as Max decided it, whatever a later read says, and Blend's pool named as Earn names
+// it; each send, transfer and claim goes through the route that logs it once; Profile opens these sheets; and the sources
+// hold no seam, no legacy screen, no lock, no cash and no bridge.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -400,7 +401,11 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertTrue(transfer.contains("code: market.map { name(of: $0) }"), "the amount field names it as the sheet does")
         XCTAssertTrue(transfer.contains("let shown = StellarBoundRows.Name(code: name(of: market), decimals: market.decimals)"))
         XCTAssertTrue(transfer.contains("named: [market.asset: shown]"), "the plan's rows, by the contract its limits and minimums are bound to")
-        XCTAssertTrue(transfer.contains("StellarFormat.amount(amount, code: shown.code, decimals: shown.decimals)"), "the review's Amount")
+        XCTAssertTrue(transfer.contains("StellarFormat.amount(review.amount, code: shown.code, decimals: shown.decimals)"), "the review's Amount")
+        XCTAssertTrue(transfer.contains("all: review.all, name: shown.code)"), "its steps' titles, the passkey prompt and the notification")
+
+        let review = try String(contentsOf: walletFolder().appendingPathComponent("StellarConfirmationSheet.swift"), encoding: .utf8)
+        XCTAssertEqual(review.components(separatedBy: "Self.code(of: step, in: action)").count - 1, 2, "the Enable row and its footer")
     }
 
     /// The route check believes only an answer: a quote whose best route brings something is a route, `no_route` or a
@@ -447,10 +452,57 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertFalse(StellarTransferCheck.takesEverything(.toSpot, amount: 0, supplied: 0), "no position")
 
         let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
-        XCTAssertTrue(transfer.contains("let all = StellarTransferCheck.takesEverything(direction, amount: amount, supplied: supplied)"))
-        XCTAssertTrue(transfer.contains("store.earnPlan(deposit: deposit, market: market, amount: amount, all: all)"))
+        XCTAssertTrue(transfer.contains("store.earnPlan(deposit: deposit, market: market, amount: review.amount, all: review.all, name: shown.code)"))
         XCTAssertTrue(transfer.contains(#"Text("Your whole position, with what it earns until the withdrawal goes through.", tableName: "StellarEarn""#),
                       "the review says so, in Earn's words")
+    }
+
+    /// Max of a withdrawal decides when it is tapped: the whole position as read then takes everything, even once a later
+    /// read has raised it (Earn and Home read it every 30 s, with the interest earned to that moment), and Review fixes
+    /// that decision with the amount, as Earn's Review does, so neither a read before Review nor one while it is open (or
+    /// after it settles) changes what it shows and the plan does. An edit of the amount, another market, a Max held to
+    /// what is free and a deposit never take everything; an amount typed up to the position as last read still does.
+    func testMaxOfTheWholePositionStillTakesItAllAfterAReadRaisesIt() throws {
+        let market = try market(supplied: 1_000, utilization: 0.6) // 400 USDC free
+        let atMax: Int64 = 200_000_000
+        let units = StellarTransferCheck.maximum(.toSpot, market: market, wallet: 0, supplied: atMax)
+        let text = StellarFormat.plain(units: units, decimals: market.decimals)
+        let max = try XCTUnwrap(StellarTransferCheck.wholePosition(.toSpot, market: market, units: units, text: text, supplied: atMax),
+                                "Max: the whole position")
+        let later = atMax + 450 // a poll 30 s later, at the interest testnet's XLM market earned (about 4.8e-6 a minute)
+        XCTAssertFalse(StellarTransferCheck.takesEverything(.toSpot, amount: units, supplied: later), "the rule asked again of the later read: a part")
+        let review = StellarTransferCheck.review(.toSpot, market: market, amount: units, text: text, supplied: later, max: max)
+        XCTAssertTrue(review.all, "Max decided it")
+        XCTAssertEqual(review.amount, units, "the least it receives: Max, as shown")
+        XCTAssertEqual(review.direction, .toSpot)
+        XCTAssertEqual(review.market, market)
+
+        let edited = StellarFormat.plain(units: units - 1, decimals: market.decimals)
+        XCTAssertFalse(StellarTransferCheck.review(.toSpot, market: market, amount: units - 1, text: edited, supplied: later, max: max).all, "an edit")
+        let other = try self.market(asset: xlmContract, code: "XLM")
+        XCTAssertFalse(StellarTransferCheck.review(.toSpot, market: other, amount: units, text: text, supplied: later, max: max).all, "another market")
+        XCTAssertFalse(StellarTransferCheck.review(.toEarn, market: market, amount: units, text: text, supplied: later, max: max).all, "a deposit")
+        XCTAssertNil(StellarTransferCheck.wholePosition(.toSpot, market: market, units: 4_000_000_000, text: "400", supplied: 9_000_000_000),
+                     "Max held to what is free")
+        XCTAssertNil(StellarTransferCheck.wholePosition(.toEarn, market: market, units: atMax, text: text, supplied: atMax), "a deposit")
+        XCTAssertTrue(StellarTransferCheck.review(.toSpot, market: market, amount: later, text: StellarFormat.plain(units: later, decimals: market.decimals),
+                                                  supplied: later, max: nil).all, "typed up to the position as last read")
+
+        let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
+        XCTAssertTrue(transfer.contains("wholePosition = StellarTransferCheck.wholePosition(direction, market: market, units: units, text: amountText, supplied: supplied)"),
+                      "decided when Max is tapped")
+        XCTAssertTrue(transfer.contains("if wholePosition?.amount != text { wholePosition = nil }"), "an edit clears it")
+        XCTAssertTrue(transfer.contains(".onChange(of: direction) { _, _ in wholePosition = nil }"))
+        XCTAssertTrue(transfer.contains(".onChange(of: marketID) { _, _ in wholePosition = nil }"))
+        XCTAssertTrue(transfer.contains("review = StellarTransferCheck.review(direction, market: market, amount: raw, text: amountText, supplied: supplied, max: wholePosition)"),
+                      "fixed when Review is tapped")
+        XCTAssertTrue(transfer.contains(".sheet(item: $review) { review in reviewSheet(review) }"))
+        XCTAssertTrue(transfer.contains("if review.all {"), "the review's line, from the decision fixed at the tap")
+        let sheet = try XCTUnwrap(transfer.range(of: "private func reviewSheet(_ review: Review)").map { transfer[$0.lowerBound...] })
+        let reviewBody = try XCTUnwrap(sheet.range(of: "// MARK: Reading").map { sheet[..<$0.lowerBound] })
+        for live in ["takesEverything", "supplied:", "amount: raw", "amountText", "market(", " direction =="] {
+            XCTAssertFalse(reviewBody.contains(live), "never asked again of what is read or typed as the review renders: \(live)")
+        }
     }
 
     /// Transfer names Blend's pool as Earn does ("Blend · TestnetV2"), in the market row and in the review: never the
@@ -468,8 +520,8 @@ final class StellarWalletTests: XCTestCase {
     /// on an account it makes itself, as an imported wallet's (Friendbot made it outside DyorHQ): Deposit offers the one
     /// Friendbot claim and then never again; Send binds the address and memo typed, its review's To is the whole typed
     /// address, and it creates the fresh account it pays; Transfer supplies 20 XLM to Earn, then Max of Earn → Spot takes
-    /// the whole position (its minimum, Max, bound), and nothing stays in Earn. Every one of them is one activity item with
-    /// its transaction's hash.
+    /// the whole position (its minimum, Max, bound) though a read of the position, with its interest, lands before Review,
+    /// and nothing stays in Earn. Every one of them is one activity item with its transaction's hash.
     func testTheWalletsActionsSettleOnTestnetWithOneActivityItemEach() async throws {
         guard let base = ProcessInfo.processInfo.environment["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
         let (session, store, _) = try await liveAccount(base: base, friendbot: true)
@@ -509,11 +561,19 @@ final class StellarWalletTests: XCTestCase {
         let now = try XCTUnwrap(store.earnMarkets.first { $0.id == market.id })
         let max = StellarTransferCheck.maximum(.toSpot, market: now, wallet: 0, supplied: whole)
         XCTAssertEqual(max, whole, "the pool has it free")
-        // The review's own rule, as the sheet asks it.
-        let all = StellarTransferCheck.takesEverything(.toSpot, amount: max, supplied: whole)
-        XCTAssertTrue(all, "Max: the whole position")
-        try await Task.sleep(for: .seconds(15)) // interest accrues while the review is read
-        let withdraw = try await store.earnPlan(deposit: false, market: now, amount: max, all: all)
+        // Max, as the sheet taps it; then a read of the position lands before Review, as Earn's and Home's polls do.
+        let text = StellarFormat.plain(units: max, decimals: now.decimals)
+        let tapped = StellarTransferCheck.wholePosition(.toSpot, market: now, units: max, text: text, supplied: whole)
+        XCTAssertNotNil(tapped, "Max: the whole position")
+        try await Task.sleep(for: .seconds(15))
+        await store.refreshHoldings()
+        let later = try XCTUnwrap(position().flatMap { Int64($0.supplied) })
+        print("WP-32 live: supplied at Max \(whole), at Review \(later)") // the interest one read accrued, for the run's log
+        XCTAssertGreaterThanOrEqual(later, whole)
+        // Review, as the sheet fixes it.
+        let review = StellarTransferCheck.review(.toSpot, market: now, amount: max, text: text, supplied: later, max: tapped)
+        XCTAssertTrue(review.all, "Max's decision holds")
+        let withdraw = try await store.earnPlan(deposit: false, market: review.market, amount: review.amount, all: review.all)
         XCTAssertEqual(withdraw.bindings.minimums, [xlm: max], "the least it brings: Max")
         let withdrawals = try await store.run(withdraw, reason: "Confirm Withdraw")
         let withdrawn = try XCTUnwrap(withdrawals.last)
@@ -618,7 +678,8 @@ final class StellarWalletTests: XCTestCase {
         func count(_ text: String, _ needle: String) -> Int { text.components(separatedBy: needle).count - 1 }
         XCTAssertEqual(count(send, "store.sendPlan("), 1)
         XCTAssertEqual(count(send, "StellarConfirmationSheet("), 1)
-        XCTAssertEqual(count(transfer, "store.earnPlan(deposit: deposit, market: market, amount: amount, all: all)"), 1)
+        XCTAssertEqual(count(transfer, "store.earnPlan("), 1)
+        XCTAssertEqual(count(transfer, "store.earnPlan(deposit: deposit, market: market, amount: review.amount, all: review.all, name: shown.code)"), 1)
         XCTAssertEqual(count(transfer, "StellarConfirmationSheet("), 1)
         for text in [send, transfer, deposit] { XCTAssertFalse(text.contains("store.run("), "the review sheet runs the plan, once") }
         XCTAssertEqual(count(deposit, "store.faucet()"), 1)

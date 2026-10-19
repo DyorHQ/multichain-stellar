@@ -103,6 +103,33 @@ enum StellarTransferCheck {
         StellarEarnModel.takesEverything(direction == .toEarn ? .deposit : .withdraw, amount: amount, supplied: supplied)
     }
 
+    /// Max of a withdrawal that took the whole position: the market, and the amount it wrote in the field.
+    struct WholePosition: Equatable {
+        /// The market's id (`EarnMarket.id`).
+        let market: String
+        let amount: String
+    }
+
+    /// Max of a withdrawal, decided as it is tapped: the whole position (`supplied`, as read then) when the pool has it
+    /// all free (`units`, what Max wrote as `text`); nil for a deposit or a Max held to what the pool has free. A later
+    /// read raises the position by what it earned meanwhile (Earn and Home read it every 30 s) and never undoes this;
+    /// an edit of the amount, another market or the other direction does (the sheet clears it).
+    @MainActor static func wholePosition(_ direction: StellarTransferDirection, market: EarnMarket, units: Int64, text: String,
+                                         supplied: Int64) -> WholePosition? {
+        takesEverything(direction, amount: units, supplied: supplied) ? WholePosition(market: market.id, amount: text) : nil
+    }
+
+    /// The review, as Review is tapped: the direction, the market and the amount then, and whether it takes the whole
+    /// position: Max decided so for this market and this amount (`max`), or the amount reaches the position as last read.
+    /// Fixed then, as Earn's Review is, so a read that lands while it is open, or after it settles, changes neither what
+    /// it shows nor what it plans.
+    @MainActor static func review(_ direction: StellarTransferDirection, market: EarnMarket, amount: Int64, text: String, supplied: Int64,
+                                  max: WholePosition?) -> StellarTransferSheet.Review {
+        let atMax = direction == .toSpot && max == WholePosition(market: market.id, amount: text)
+        return StellarTransferSheet.Review(direction: direction, market: market, amount: amount,
+                                           all: atMax || takesEverything(direction, amount: amount, supplied: supplied))
+    }
+
     /// What the route check's answer says of a swap from the wallet's USDC into a pool's own test asset, as Earn's ticket
     /// reads it (`StellarEarnModel.checkRoute`): a route when the best one brings something; none when no venue can
     /// fill it (`no_route`) or the best brings nothing; nil when the quote couldn't be had (a timeout, a session that
@@ -122,11 +149,23 @@ enum StellarTransferCheck {
 /// Moves an asset between Spot (the wallet) and Earn (Blend's lending markets), as Monad's Transfer moves AUSD between Spot
 /// and Perps: Spot → Earn supplies it to the market, Earn → Spot withdraws it back. The market is picked from Earn's
 /// (its logo, code and supply APY). A frozen pool takes no deposits; a withdrawal is held to what was supplied and to what
-/// the pool has free, and one of the whole position takes it all, as Earn's does. A deposit short of the asset offers
-/// "Swap for %@" (Swap, on the Earn tab). Blend's testnet pool lends its own test USDC: its market is "Blend test USDC",
-/// where the amount is typed and in every row of the review too, says it isn't the USDC in the wallet, and offers the
-/// swap for it only once a quote from the wallet's USDC found a route (§8.6.3). The pool is named as Earn names it.
+/// the pool has free, and Max of the whole position takes it all, as Earn's Withdraw does, however much a later read
+/// says it earned meanwhile. A deposit short of the asset offers "Swap for %@" (Swap, on the Earn tab). Blend's testnet
+/// pool lends its own test USDC: its market is "Blend test USDC", where the amount is typed, in every row of the review
+/// and in its steps' titles (and so the passkey prompt) too, says it isn't the USDC in the wallet, and offers the swap
+/// for it only once a quote from the wallet's USDC found a route (§8.6.3). The pool is named as Earn names it.
 struct StellarTransferSheet: View {
+    /// A transfer under review: its direction, market and amount are fixed at the tap, as Earn's Review fixes them, so a
+    /// read that lands meanwhile can't change what the review shows and the plan does. `all`: a withdrawal of the whole
+    /// position, `amount` (what Max showed) the least it receives, with the interest earned until it goes through.
+    struct Review: Identifiable {
+        let id = UUID()
+        let direction: StellarTransferDirection
+        let market: EarnMarket
+        let amount: Int64
+        let all: Bool
+    }
+
     @Environment(\.stellarSession) private var session
     @Environment(\.stellarActions) private var actions
     @Environment(\.dismiss) private var dismiss
@@ -137,7 +176,9 @@ struct StellarTransferSheet: View {
     @State private var loaded = false
     /// A read that failed: nothing is planned on figures that couldn't be read.
     @State private var loadError: String?
-    @State private var showConfirm = false
+    /// Max of a withdrawal that took the whole position, until the amount, the market or the direction changes.
+    @State private var wholePosition: StellarTransferCheck.WholePosition?
+    @State private var review: Review?
     /// Whether a swap from the wallet's USDC reaches a test asset's market, by the market's id, once a quote said so.
     @State private var routes: [String: Bool] = [:]
 
@@ -245,8 +286,9 @@ struct StellarTransferSheet: View {
                         let wallet = direction == .toEarn
                             ? store.maxAmount(asset: market.asset, stepKind: "blend_submit_deposit")
                             : supplied
-                        amountText = StellarFormat.plain(units: StellarTransferCheck.maximum(direction, market: market, wallet: wallet, supplied: supplied),
-                                                         decimals: market.decimals)
+                        let units = StellarTransferCheck.maximum(direction, market: market, wallet: wallet, supplied: supplied)
+                        amountText = StellarFormat.plain(units: units, decimals: market.decimals)
+                        wholePosition = StellarTransferCheck.wholePosition(direction, market: market, units: units, text: amountText, supplied: supplied)
                     }
                     .disabled(market == nil)
                 } header: {
@@ -264,13 +306,22 @@ struct StellarTransferSheet: View {
             .keyboardDoneButton()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Review") { showConfirm = true }.disabled(!ready) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Review") {
+                        guard let market else { return }
+                        review = StellarTransferCheck.review(direction, market: market, amount: raw, text: amountText, supplied: supplied, max: wholePosition)
+                    }
+                    .disabled(!ready)
+                }
             }
+            .onChange(of: amountText) { _, text in
+                if wholePosition?.amount != text { wholePosition = nil }
+            }
+            .onChange(of: direction) { _, _ in wholePosition = nil }
+            .onChange(of: marketID) { _, _ in wholePosition = nil }
             .task { await load() }
             .task(id: routeCheck) { await checkRoute() }
-            .sheet(isPresented: $showConfirm) {
-                if let market { review(market) }
-            }
+            .sheet(item: $review) { review in reviewSheet(review) }
         }
         .presentationDetents([.medium, .large])
     }
@@ -367,15 +418,15 @@ struct StellarTransferSheet: View {
 
     // MARK: Review
 
-    /// Supply to Earn or Withdraw to Spot: the plan the server builds (Blend's submit, from and to this account, which the
-    /// phone checks), with the market and its rate, in Earn's review rows. A withdrawal of the whole position asks for
-    /// everything, as Earn's does. The plan's own rows (You pay, Minimum) name the asset as this sheet does: Blend's test
-    /// USDC by that name, never as the wallet's USDC.
-    private func review(_ market: EarnMarket) -> some View {
+    /// Supply to Earn or Withdraw to Spot, as `review` fixed it at the tap: the plan the server builds (Blend's submit,
+    /// from and to this account, which the phone checks), with the market and its rate, in Earn's review rows. A
+    /// withdrawal of the whole position asks for everything, as Earn's does. The plan's own rows (You pay, Minimum), its
+    /// steps' titles (the Progress rows, the passkey prompt) and its notification name the asset as this sheet does:
+    /// Blend's test USDC by that name, never as the wallet's USDC.
+    private func reviewSheet(_ review: Review) -> some View {
         let store = store
-        let deposit = direction == .toEarn
-        let amount = raw
-        let all = StellarTransferCheck.takesEverything(direction, amount: amount, supplied: supplied)
+        let deposit = review.direction == .toEarn
+        let market = review.market
         let shown = StellarBoundRows.Name(code: name(of: market), decimals: market.decimals)
         return StellarConfirmationSheet(
             title: deposit
@@ -384,13 +435,13 @@ struct StellarTransferSheet: View {
             confirmTitle: deposit ? "Deposit" : "Withdraw",
             build: {
                 guard let store else { throw LiteAPIError.notSignedIn }
-                return try await store.earnPlan(deposit: deposit, market: market, amount: amount, all: all)
+                return try await store.earnPlan(deposit: deposit, market: market, amount: review.amount, all: review.all, name: shown.code)
             },
             onDone: { dismiss() },
             named: [market.asset: shown]
         ) {
-            DetailRow("Amount", verbatim: StellarFormat.amount(amount, code: shown.code, decimals: shown.decimals))
-            if all {
+            DetailRow("Amount", verbatim: StellarFormat.amount(review.amount, code: shown.code, decimals: shown.decimals))
+            if review.all {
                 Text("Your whole position, with what it earns until the withdrawal goes through.", tableName: "StellarEarn", comment: "Stellar Earn's withdrawal review, under the amount, when the whole position is withdrawn: the amount shown is the least that arrives, and the interest earned in the meantime comes too")
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
