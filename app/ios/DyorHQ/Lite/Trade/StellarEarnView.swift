@@ -323,7 +323,7 @@ struct StellarEarnMarketView: View {
                     Haptics.selection(); showSelect = true
                 } label: {
                     HStack(spacing: 10) {
-                        StellarTokenLogo(symbol: market.code, classic: assetInfo?.classic, size: 34)
+                        StellarTokenLogo.init(symbol: market.code, classic: assetInfo?.classic, size: 34)
                         HStack(spacing: 5) {
                             Text(verbatim: market.code).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.6)
                             Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -982,7 +982,7 @@ struct StellarEarnPositionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                StellarTokenLogo(symbol: market.code, classic: classic, size: 28)
+                StellarTokenLogo.init(symbol: market.code, classic: classic, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: market.code).font(.subheadline.weight(.semibold))
                     Text(verbatim: market.poolName).font(.caption).foregroundStyle(.secondary)

@@ -38,7 +38,9 @@ struct ProfileView: View {
     /// key exists nowhere else unless the user saved it, so it must never read as "your wallet stays with your account".
     private var signOutMessage: String {
         #if STELLAR_LITE
-        if router.network == .stellar, let message = Self.stellarSignOutMessage(session.account?.method) { return message }
+        // Whichever network is on screen: signing out erases the account's Stellar wallet too.
+        if let account = session.account, DyorHQLiteKeys.stellarAddress(for: account.address) != nil,
+           let message = Self.stellarSignOutMessage(account.method) { return message }
         #endif
         switch session.account?.method {
         case .watchOnly?, nil:

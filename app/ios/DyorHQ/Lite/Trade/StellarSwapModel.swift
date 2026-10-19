@@ -35,6 +35,9 @@ struct StellarSwapToken: Equatable {
     /// The asset's code or the coin's symbol: never translated.
     let code: String
     let name: String?
+    /// What a row shows under the code: the asset's name, or no line when it has none (a Stellar asset's name is the
+    /// server's, never DyorKit's "Token with no name").
+    var shownName: String? { name }
     let decimals: Int
     /// "native" or "CODE:ISSUER" for a classic asset: what picks a bundled logo (`StellarTokenLogo`), and what says the
     /// asset is held through a trustline. Nil for a token that lives only on Soroban (a DyorHQ coin).
@@ -216,8 +219,11 @@ final class StellarSwapModel {
     /// no badge of trust while nothing is known about it.
     func token(_ id: String) -> StellarSwapToken {
         let config = source?.config
-        let registry = config?.asset(id)
-        let contract = registry?.contract ?? (StrKey.isValid(.contract, id) ? id : nil)
+        // A classic asset (CODE:ISSUER) is also its asset contract, which the registry lists, as it lists its id: never by
+        // its classic form.
+        let derived = Self.isClassic(id) ? assetContract(id) : nil
+        let registry = config?.asset(id) ?? derived.flatMap { config?.asset($0) }
+        let contract = registry?.contract ?? (StrKey.isValid(.contract, id) ? id : derived)
         func matches(_ rowID: String, _ rowContract: String, _ rowClassic: String?) -> Bool {
             rowID == id || rowContract == id || rowClassic == id || (contract != nil && rowContract == contract)
         }
@@ -252,8 +258,18 @@ final class StellarSwapModel {
                                     contract: registry.contract, image: nil, badges: registry.listed == false ? ["testAsset"] : [], verified: true,
                                     imitates: nil, phase: nil, priceUsd: nil)
         }
-        return StellarSwapToken(id: id, code: Self.shortCode(id), name: nil, decimals: StellarFormat.decimals, classic: nil, contract: contract,
-                                image: nil, badges: [], verified: false, imitates: nil, phase: nil, priceUsd: nil)
+        // A classic asset nothing names (its CODE:ISSUER pasted into the search) is that classic asset, with its asset
+        // contract: its logo, whether it must be enabled first, and so Max, are known before any quote.
+        return StellarSwapToken(id: id, code: Self.shortCode(id), name: nil, decimals: StellarFormat.decimals, classic: derived == nil ? nil : id,
+                                contract: contract, image: nil, badges: [], verified: false, imitates: nil, phase: nil, priceUsd: nil)
+    }
+
+    /// Whether `id` is a classic asset written "CODE:ISSUER": a code of 1 to 12 ASCII letters and digits, as Stellar's are,
+    /// and an issuer's G…. Nothing else is given a Stellar Asset Contract (`assetContract`).
+    static func isClassic(_ id: String) -> Bool {
+        let parts = id.split(separator: ":", omittingEmptySubsequences: false)
+        return parts.count == 2 && (1...12).contains(parts[0].count) && parts[0].allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            && StrKey.isValid(.accountID, String(parts[1]))
     }
 
     /// What an asset nothing else names is called: XLM for "native", the code of a CODE:ISSUER, else its short id.
@@ -270,8 +286,8 @@ final class StellarSwapModel {
         [tokenOut, tokenIn].first { coin in coin.phase.map { $0 != "graduated" } ?? false }
     }
 
-    /// Looks up each side that nothing read so far names (a coin or an asset pasted into the search), once: its code,
-    /// logo and price, and for a coin whether it still trades on its launchpad.
+    /// Looks up each coin that nothing read so far describes (one pasted into the search, or held), once: its code, logo
+    /// and price, and whether it still trades on its launchpad.
     func learnSides() async {
         guard let lookUp else { return }
         for id in [sell, buy] where !asked.contains(id) && isUnknown(id) {
@@ -290,12 +306,11 @@ final class StellarSwapModel {
     }
 
     /// A side to look up: a coin (a contract) no market row describes, even one the account's balances name, since only
-    /// its market says its price, its badge and where it trades (a Moment's coin, a launch's coin on its curve); or a
-    /// classic asset nothing names.
+    /// its market says its price, its badge and where it trades (a Moment's coin, a launch's coin on its curve). Never a
+    /// classic asset: `/v1/markets/:id` names the registry's by their ids and contracts and lists no other (it answers a
+    /// CODE:ISSUER 404), and its CODE:ISSUER says what it is (`token`).
     private func isUnknown(_ id: String) -> Bool {
-        if StrKey.isValid(.contract, id) { return found[id] == nil && !markets.contains { $0.id == id || $0.contract == id } }
-        let known = token(id)
-        return known.name == nil && known.code == Self.shortCode(id) && id.contains(":")
+        StrKey.isValid(.contract, id) && found[id] == nil && !markets.contains { $0.id == id || $0.contract == id }
     }
 
     func isXLM(_ id: String) -> Bool {
@@ -563,8 +578,8 @@ final class StellarSwapModel {
         if let registry = source?.config?.asset(id) { return registry.contract }
         if StrKey.isValid(.contract, id) { return id }
         if id == "native" { return AssetContract.id(.native, network: network) }
-        let parts = id.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2, (1...12).contains(parts[0].count), StrKey.isValid(.accountID, parts[1]) else { return nil }
+        guard Self.isClassic(id) else { return nil }
+        let parts = id.split(separator: ":").map(String.init)
         return AssetContract.id(.credit(code: parts[0], issuer: parts[1]), network: network)
     }
 

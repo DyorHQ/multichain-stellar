@@ -623,13 +623,19 @@ struct StellarBoundRows: View {
         }
     }
 
-    /// The least each asset must bring back, from the last step that names it (`intent.receive`).
     private var minimums: [Line] {
-        var found: [String: Int64] = [:]
+        Self.minimums(action.bindings, intents: intents).sorted { $0.key < $1.key }.map { Line(asset: $0.key, units: $0.value) }
+    }
+
+    /// The least each asset must bring back: from the last step that names it (`intent.receive`), else the least the run
+    /// holds it to (`PlanBindings.minimums`, what the screen showed), for a step that is built only once the ones before
+    /// it confirm (a swap after the Enable step it needs).
+    static func minimums(_ bindings: PlanBindings, intents: [Intent]) -> [String: Int64] {
+        var found = bindings.minimums.filter { $0.key != PlanBindings.anyAsset && $0.value > 0 }
         for intent in intents {
             for (asset, text) in intent.receive ?? [:] { if let units = Int64(text), units > 0 { found[asset] = units } }
         }
-        return found.sorted { $0.key < $1.key }.map { Line(asset: $0.key, units: $0.value) }
+        return found
     }
 
     private func amount(_ line: Line) -> String {

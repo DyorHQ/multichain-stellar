@@ -67,7 +67,7 @@ struct StellarSelectMarketSheet: View {
         let apy = NumberStyle.percent(market.supplyApyPercent, signed: false)
         let utilization = NumberStyle.percent(market.utilizationPercent, signed: false)
         return HStack(spacing: 12) {
-            StellarTokenLogo(symbol: market.code, classic: asset(market)?.classic, size: 38)
+            StellarTokenLogo.init(symbol: market.code, classic: asset(market)?.classic, size: 38)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: market.code).font(.body.weight(.bold))
                 Text(verbatim: market.poolName).font(.caption).foregroundStyle(.secondary)
