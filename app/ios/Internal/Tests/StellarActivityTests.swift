@@ -340,7 +340,7 @@ final class StellarActivityTests: XCTestCase {
         // read by a task of its own: a row's `.task` in this List ended before the page landed.
         XCTAssertTrue(view.contains(".onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }"))
         XCTAssertFalse(view.contains(".task { if item.id"))
-        XCTAssertTrue(view.contains("chip(filter.title, selected: picked == filter) { picked = filter }"))
+        XCTAssertTrue(view.contains("chip(filter, selected: picked == filter) { picked = filter }"))
         XCTAssertFalse(view.contains("Task { await model.select("))
         // No Bridge filter (WP-48); a bridge transfer from before still has its row's words ("Bridged USDC").
         XCTAssertFalse(view.contains("Bridge"))

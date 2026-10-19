@@ -184,10 +184,10 @@ final class StellarSetupTests: XCTestCase {
 
     // MARK: - Runs against a Lite server
 
-    /// The account step promises Friendbot's free test XLM exactly when its tap gets it, as the server grants it:
-    /// the activation funds an account only when it creates it (§4.3), whatever an earlier claim (before a testnet reset)
-    /// says, so an imported wallet's account, on the ledger already without USDC, is promised none whatever its claim
-    /// (Home and Deposit offer an open one) and its tap only enables USDC.
+    /// The account step promises Friendbot's free test XLM exactly when its tap gets it: the activation funds an account
+    /// it creates (§4.3), and an account already on the ledger (an imported wallet) that never claimed gets the address's
+    /// one claim from the tap (`POST /v1/account/faucet`, decision 7); one that claimed, or whose claim the server doesn't
+    /// say, is promised none and its tap only enables USDC.
     func testTheAccountStepPromisesFriendbotsXLMExactlyWhenItsTapGetsThem() async throws {
         for (exists, claimed) in [(true, false), (true, true), (true, nil), (false, true), (false, nil)] as [(Bool, Bool?)] {
             let server = SetupServer(inviteRequired: false, friendbot: "10000", exists: exists, claimed: claimed)
@@ -200,7 +200,7 @@ final class StellarSetupTests: XCTestCase {
             await session.run()
             let name = "exists \(exists), claimed \(String(describing: claimed))"
             XCTAssertEqual(session.state, .waiting(.setUp), name)
-            XCTAssertEqual(session.setUpGetsFriendbot, !exists, name)
+            XCTAssertEqual(session.setUpGetsFriendbot, !exists || claimed == false, name)
             let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount, getsFriendbot: session.setUpGetsFriendbot)
             let promised = step.line.hasPrefix("Get 10,000 free test XLM")
             XCTAssertEqual(step.button, promised ? "Fund with Friendbot" : "Set up", name)

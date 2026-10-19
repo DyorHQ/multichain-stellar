@@ -126,16 +126,17 @@ struct StellarRecentActivityView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(StellarActivityFilter.allCases) { filter in
-                    chip(filter.title, selected: picked == filter) { picked = filter }
+                    chip(filter, selected: picked == filter) { picked = filter }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
         }
     }
 
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    /// A filter's chip, titled in the app's language (`StellarActivityFilter.title`).
+    private func chip(_ filter: StellarActivityFilter, selected: Bool, action: @escaping () -> Void) -> some View {
         Button { Haptics.selection(); action() } label: {
-            Text(verbatim: title)
+            Text(verbatim: filter.title)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Color.white : Color.primary)
                 .padding(.horizontal, 14).padding(.vertical, 7)
