@@ -1185,41 +1185,6 @@
         }
       }
     },
-    "Testnet balances have no value. DyorHQ pays the Stellar network fees." : {
-      "comment" : "Profile › Network's footer when Stellar, on its test network, is the network",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Testnet balances have no value. DyorHQ pays the Stellar network fees."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Los saldos de la testnet no tienen valor. DyorHQ paga las comisiones de red de Stellar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les soldes du testnet n'ont aucune valeur. DyorHQ paie les frais de réseau Stellar."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "테스트넷 잔액은 가치가 없어요. Stellar 네트워크 수수료는 DyorHQ가 내요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测试网余额没有价值。DyorHQ 支付 Stellar 网络费。"
-          }
-        }
-      }
-    },
     "That code isn't valid, has expired or was already used." : {
       "comment" : "The network sheet's invite step, under the field: the invite code was refused",
       "localizations" : {

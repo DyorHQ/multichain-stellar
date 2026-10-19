@@ -15,6 +15,12 @@ import UIKit
 struct RecoveryPhraseView: View {
     /// Called once the words are confirmed.
     var onConfirmed: (() -> Void)? = nil
+    #if STELLAR_LITE
+    /// Stellar's Manage Wallets › Export Recovery Phrase: the account's Stellar wallet, which the words restore too (their
+    /// SEP-5 account). The page then speaks of that wallet, its address and Stellar's wallet apps, and the words must
+    /// restore it before they show. Nil on Monad.
+    var stellarWallet: StellarAccountID? = nil
+    #endif
 
     @Environment(Session.self) private var session
     @Environment(\.scenePhase) private var scenePhase
@@ -51,7 +57,11 @@ struct RecoveryPhraseView: View {
             case .shown(let words, _, let hidesAt): shownSections(words, hidesAt: hidesAt)
             case .confirming(let quiz): confirmSections(quiz)
             }
+            #if STELLAR_LITE
+            if let stellarWallet { StellarRecoveryPhraseWarning(wallet: stellarWallet) } else { warningSection }
+            #else
             warningSection
+            #endif
         }
         .navigationTitle(tr("Recovery Phrase"))
         .navigationBarTitleDisplayMode(.inline)
@@ -95,8 +105,14 @@ struct RecoveryPhraseView: View {
         } header: {
             Text("Recovery Phrase")
         } footer: {
+            #if STELLAR_LITE
+            if let error { InlineError(message: error) }
+            else if stellarWallet != nil { Paragraph(StellarRecoveryPhraseWarning.about(promptName: BiometricGate.promptName)) }
+            else { Paragraph("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(BiometricGate.promptName), and they hide after a minute unless you keep them showing.") }
+            #else
             if let error { InlineError(message: error) }
             else { Paragraph("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(BiometricGate.promptName), and they hide after a minute unless you keep them showing.") }
+            #endif
         }
     }
 
@@ -220,6 +236,10 @@ struct RecoveryPhraseView: View {
             defer { working = false }
             do {
                 let words = try await session.mera.revealPhrase(expecting: address)
+                #if STELLAR_LITE
+                // On Stellar the address on screen is the account's Stellar wallet: the words must restore it as well.
+                if let stellarWallet, !stellarWallet.isRestored(byPhrase: words) { throw MeraSession.Failure.phraseUnavailable }
+                #endif
                 // The app left the foreground while the prompt was up: the words aren't shown.
                 guard UIApplication.shared.applicationState != .background else { return }
                 guard let quiz = Mera.RecoveryPhrase.Quiz(words: words) else { throw MeraSession.Failure.phraseUnavailable }

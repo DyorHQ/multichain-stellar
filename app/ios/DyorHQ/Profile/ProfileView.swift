@@ -30,11 +30,18 @@ struct ProfileView: View {
     @State private var networkSheet: NetworkSheetRequest?
     /// Stellar's Receive or Send, while Stellar is the network.
     @State private var stellarWalletSheet: StellarWalletSheet?
+    /// The account's Stellar session: its wallet is the one Profile shows while Stellar is the network.
+    @Environment(\.stellarSession) private var stellarSession
     #endif
 
     /// Sign-out removes the signing key from this device, so say what that means for each kind of wallet: an imported
     /// key exists nowhere else unless the user saved it, so it must never read as "your wallet stays with your account".
     private var signOutMessage: String {
+        #if STELLAR_LITE
+        // Whichever network is on screen: signing out erases the account's Stellar wallet too.
+        if let account = session.account, DyorHQLiteKeys.stellarAddress(for: account.address) != nil,
+           let message = Self.stellarSignOutMessage(account.method) { return message }
+        #endif
         switch session.account?.method {
         case .watchOnly?, nil:
             return tr("Balances and positions for this address will no longer be shown.")
@@ -75,7 +82,11 @@ struct ProfileView: View {
                             if social.isSignedIn { Text(social.profile?.handle.map { "@\($0)" } ?? tr("Connected")).font(.footnote).foregroundStyle(.secondary) }
                         }
                     }
+                    #if STELLAR_LITE
+                    manageWalletsRow
+                    #else
                     NavigationLink { ManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+                    #endif
                     NavigationLink { SecurityView() } label: { SettingsRow("Security", symbol: "lock.shield", tint: .accent) }
                     NavigationLink { NotificationsView() } label: { SettingsRow("Notifications", symbol: "bell.badge", tint: .accent) }
                     Button { showAppearance = true } label: {
@@ -221,30 +232,81 @@ struct ProfileView: View {
                     Avatar(url: avatarURL, initials: initials(account), size: 56)
                 }
                 VStack(alignment: .leading, spacing: 3) {
+                    #if STELLAR_LITE
+                    Text(headerName(account)).font(.title3.weight(.semibold))
+                    #else
                     Text(social.profile?.display_name ?? account.label ?? account.address.short).font(.title3.weight(.semibold))
+                    #endif
                     Text(account.method == .watchOnly ? "Watching this address" : "Signed in with \(account.method.title)")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .padding(.vertical, 6)
+            #if STELLAR_LITE
+            addressRow(account)
+            #else
             AddressRow(title: "Address", address: account.address)
+            #endif
         }
     }
 }
 #if STELLAR_LITE
 
 extension ProfileView {
-    /// Profile › Wallet: build 23's on Monad. On Stellar it follows the network (§3.5, open question 5): Receive and Send
-    /// are Stellar's, Recent Activity goes (Stellar Home lists the activity), and the footer names the network. The
-    /// account's header above keeps its Monad address.
+    /// The sign-out dialog's text while Stellar is the network, where it differs from build 23's; nil where build 23's
+    /// holds. An imported account: signing out erases the imported key and the Stellar wallet that comes from it, and only
+    /// what was imported brings both back. Its Stellar key comes from that phrase (SEP-5) or key (`LiteKeyBootstrap`), and
+    /// the app keeps no phrase: Monad's Export Wallet shows a private key, which brings back a phrase import's Monad wallet
+    /// but not its Stellar wallet. So the backup is each wallet's own key, exported on its network.
+    static func stellarSignOutMessage(_ method: Session.Method?) -> String? {
+        guard method == .imported else { return nil }
+        return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key from Manage Wallets › Export Wallet, the Stellar one while Stellar is the network and the Monad one while Monad is. Stellar, Monad and DyorHQ are never translated"))
+    }
+
+    /// Profile's header name: build 23's, whose last resort, the account's address, is its Stellar wallet's while Stellar
+    /// is the network, as the side menu shows it.
+    private func headerName(_ account: Session.Account) -> String {
+        if let name = social.profile?.display_name ?? account.label { return name }
+        if router.network == .stellar, let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {
+            return wallet.short
+        }
+        return account.address.short
+    }
+
+    /// Profile's header address: build 23's on Monad, and the account's Stellar wallet (G…) while Stellar is the network,
+    /// as the rest of Profile on Stellar shows it; nothing before the account has one.
+    @ViewBuilder private func addressRow(_ account: Session.Account) -> some View {
+        if router.network == .stellar {
+            if let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {
+                StellarAddressRow(title: "Address", address: wallet)
+            }
+        } else {
+            AddressRow(title: "Address", address: account.address)
+        }
+    }
+
+    /// Profile › Settings › Manage Wallets: build 23's on Monad, and Monad's screen for the account's Stellar wallet while
+    /// Stellar is the network (`StellarManageWalletsView`).
+    @ViewBuilder private var manageWalletsRow: some View {
+        if router.network == .stellar {
+            NavigationLink { StellarManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+        } else {
+            NavigationLink { ManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+        }
+    }
+
+    /// Profile › Wallet: build 23's on Monad. On Stellar it follows the network (docs/DESIGN-stellar-parity.md §8.12.2):
+    /// the same three rows, for the account's Stellar wallet (Receive, Send and Recent Activity are Stellar's), and the
+    /// footer names the network, as the header above shows the Stellar address.
     @ViewBuilder private var walletSection: some View {
         if router.network == .stellar {
             Section {
-                // Stellar's deposit (its address and QR code) and withdraw sheets: Monad's would show the Monad address.
+                // Stellar's Receive (its address and QR code), Send and activity: Monad's would show the Monad wallet's.
                 Button { stellarWalletSheet = .deposit } label: { SettingsRow("Receive", symbol: "qrcode", tint: .accent) }
                 Button { stellarWalletSheet = .withdraw } label: { SettingsRow("Send", symbol: "paperplane", tint: .accent) }
                     .disabled(!session.canSign)
+                NavigationLink { StellarRecentActivityView() } label: { SettingsRow("Recent Activity", symbol: "clock.arrow.circlepath", tint: .accent) }
             } header: {
                 Text("Wallet")
             } footer: {
@@ -289,13 +351,15 @@ extension ProfileView {
                     LabeledContent("RPC", value: env.config.rpcURL.host() ?? env.config.rpcURL.absoluteString)
                 case .stellar:
                     LabeledContent("Chain", value: network.chainLabel)
+                    // The RPC this iPhone sends Stellar transactions to: the one pinned in the build, never the server's.
+                    LabeledContent("RPC", value: StellarAccountRow.rpcHost)
                     if let address = session.address { StellarAccountRow(owner: address) }
                 }
             } header: {
                 Text("Network")
             } footer: {
                 if network == .stellar, network.isTestnet {
-                    Paragraph(LocalizedStringResource("Testnet balances have no value. DyorHQ pays the Stellar network fees.", table: "Lite", comment: "Profile › Network's footer when Stellar, on its test network, is the network"))
+                    Paragraph(LocalizedStringResource("Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad.", table: "StellarProfile", comment: "Profile › Network's footer when Stellar, on its test network, is the network: test balances are worth nothing, and the user pays each Stellar network fee in XLM as they pay Monad's in MON. Stellar, XLM, MON and Monad are never translated"))
                 }
             }
         } else {
