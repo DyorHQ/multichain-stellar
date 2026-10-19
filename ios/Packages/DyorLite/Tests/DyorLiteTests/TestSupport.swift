@@ -170,6 +170,8 @@ final class FakeLite: @unchecked Sendable {
         var tokenLifetime: TimeInterval = 3600
         /// Paths answered as if offline.
         var offline: Set<String> = []
+        /// Paths answered as if offline once, then as usual.
+        var offlineOnce: Set<String> = []
         /// Paths answered after a pause (seconds).
         var slow: [String: TimeInterval] = [:]
         /// A plan to answer `account/activate` with (else the account's own).
@@ -221,6 +223,10 @@ final class FakeLite: @unchecked Sendable {
         let s = current
         if let pause = s.slow[r.path] { Thread.sleep(forTimeInterval: pause) }
         if s.offline.contains(r.path) { return (0, Data()) }
+        if s.offlineOnce.contains(r.path) {
+            update { $0.offlineOnce.remove(r.path) }
+            return (0, Data())
+        }
         switch (r.method, r.path) {
         case ("GET", "/v1/config"):
             return (200, Self.config(enabled: s.enabled, minBuild: s.minBuild, sponsor: s.sponsor, privyWallets: s.privyWallets, blendTestUSDC: s.blendTestUSDC))

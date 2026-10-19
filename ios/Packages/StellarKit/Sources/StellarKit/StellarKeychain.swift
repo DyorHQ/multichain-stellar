@@ -10,6 +10,8 @@ import Security
 ///   Keychain, `WhenUnlockedThisDeviceOnly`, never synced, never backed up;
 /// - the Lite session: its access token and the refresh token that renews it (not keys: a session only reads and
 ///   builds; every transaction still needs the seed). Same attributes as the seed.
+/// - which Stellar account a seed was kept for, by the app's account it belongs to (public: an address names the
+///   other), so that a reinstall, which keeps the Keychain, finds it. Same attributes as the seed.
 /// Passkey (Mera) and phrase accounts never store a Stellar seed: it is derived from the phrase inside the signing
 /// session and dropped with it.
 public enum StellarKeychain {
@@ -21,6 +23,28 @@ public enum StellarKeychain {
 
     public static func seed(account: String, network: String) -> [UInt8]? {
         load(key: "seed.\(network).\(account)").map { [UInt8]($0) }
+    }
+
+    /// Whether a seed is kept for `account` on `network`, without reading it.
+    public static func hasSeed(account: String, network: String) -> Bool {
+        var q = base("seed.\(network).\(account)")
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// The Stellar account whose seed was kept for `owner` (the app's account it belongs to), kept beside that seed: iOS
+    /// deletes an app's preferences with the app and keeps its Keychain items, so after a reinstall this is how the app
+    /// finds the seed it kept for the account. Public, like the address it names.
+    public static func saveAccount(_ account: String, owner: String) throws {
+        try save(Data(account.utf8), key: "account.\(owner)")
+    }
+
+    public static func account(owner: String) -> String? {
+        load(key: "account.\(owner)").flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    public static func eraseAccount(owner: String) {
+        delete(key: "account.\(owner)")
     }
 
     /// The session, replacing the stored one whole: its access token, and the refresh token that renews it (single use,

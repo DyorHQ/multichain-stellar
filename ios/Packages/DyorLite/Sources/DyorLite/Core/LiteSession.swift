@@ -472,6 +472,8 @@ public final class LiteSession {
                 await passkeyRun(invite: nil, gen)
             } else {
                 // A passkey account's first setup waits for the Set Up tap; nothing is held while it waits.
+                await readMissingFees()
+                guard gen == generation else { return }
                 if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
                 set(.setUp, .needsYou)
                 state = .waiting(.setUp)
@@ -535,6 +537,13 @@ public final class LiteSession {
         if setupFee == nil || setupFee?.steps.contains(where: \.built) == false {
             setupFee = Self.setupEstimate(fees: fees, pinned: env.pinned)
         }
+    }
+
+    /// Before the run waits for the Set Up tap: the fees again when the check couldn't read them (a slow or failed
+    /// `/v1/fees`), so the account step shows the price its tap confirms (§8.14) instead of none.
+    private func readMissingFees() async {
+        guard fees == nil else { return }
+        await readFees()
     }
 
     /// A Privy account's first run: its provider, from the host's `resolveKeys` (the wallet looked up and checked, no
@@ -691,6 +700,8 @@ public final class LiteSession {
         if Self.isSetUp(account) {
             completeSetUp()
         } else {
+            await readMissingFees()
+            guard gen == generation else { return }
             if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
             set(.setUp, .needsYou)
             state = .waiting(.setUp)

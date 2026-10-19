@@ -9,10 +9,26 @@ import StellarKit
 enum DyorHQLiteKeys {
     /// The Stellar address of `evm`'s account on this iPhone (public), stored once its key was derived here; nil before.
     /// An email & password or imported account has it only with its seed in the Keychain (`LiteKeyBootstrap.save`), so
-    /// for them it also says the Stellar key is on this iPhone (`LiteGate.availability`).
-    static func stellarAddress(for evm: Address, defaults: UserDefaults = .standard) -> String? { defaults.string(forKey: key(evm)) }
+    /// for them it also says the Stellar key is on this iPhone (`LiteGate.availability`). After a reinstall, which deletes
+    /// the app's preferences and keeps its Keychain (the account's Monad key with it), it is the seed's account the
+    /// Keychain still holds for `evm` (`keptSeedAccount`), stored again here.
+    static func stellarAddress(for evm: Address, defaults: UserDefaults = .standard) -> String? {
+        if let stellar = defaults.string(forKey: key(evm)) { return stellar }
+        guard let stellar = keptSeedAccount(for: evm) else { return nil }
+        store(stellar, for: evm, defaults: defaults)
+        return stellar
+    }
     static func store(_ stellar: String, for evm: Address, defaults: UserDefaults = .standard) { defaults.set(stellar, forKey: key(evm)) }
     fileprivate static func key(_ evm: Address) -> String { "lite.stellar.\(evm)" }
+
+    /// The Stellar account an import or a password sign-in kept a seed for, for `evm` (`LiteKeyBootstrap.save`), while
+    /// that seed is still in the Keychain; nil otherwise.
+    static func keptSeedAccount(for evm: Address) -> String? {
+        guard let stellar = StellarKeychain.account(owner: evm.checksummed),
+              let id = StellarAccountID(stellar), id.kind == .account, id.checksummed == stellar,
+              StellarKeychain.hasSeed(account: stellar, network: network) else { return nil }
+        return stellar
+    }
 
     /// The network the Keychain files the seeds and sessions under: the build's pinned one.
     static var network: String { LiteGate.pinned.network.name }
@@ -102,7 +118,7 @@ enum DyorHQLiteKeys {
     }
 
     /// Sign-out and erase (`LiteKeyBootstrap.forget`): the session's refresh token family is revoked (in the background,
-    /// best effort), then the Stellar seed and session stored for `evm` go, with DyorHQLite's notes about the account (set up,
+    /// best effort), then the Stellar seed, session and account kept for `evm` go, with DyorHQLite's notes about the account (set up,
     /// signed out of Stellar, the transfers it was told about), the Stellar figures saved for it (`StellarSaved`), the
     /// remembered address, and the network and Stellar intro remembered for it (`AppNetwork.forget`). Call before
     /// UserDefaults is wiped: it holds the Stellar address the Keychain items are filed under.
@@ -117,6 +133,7 @@ enum DyorHQLiteKeys {
                 defaults.removeObject(forKey: note)
             }
         }
+        StellarKeychain.eraseAccount(owner: evm.checksummed)
         StellarSaved.shared.forget(evm)
         defaults.removeObject(forKey: key(evm))
         defaults.removeObject(forKey: privyKey(evm))
@@ -278,6 +295,8 @@ enum LiteKeyBootstrap {
         guard let seed = try? StrKey.decode(.seed, signer.secret) else { return }
         // Remember the address only once the seed is in the Keychain: an address without its seed can't sign.
         guard (try? StellarKeychain.saveSeed(seed, account: signer.address, network: DyorHQLiteKeys.network)) != nil else { return }
+        // Beside the seed too, which a reinstall keeps as it keeps the account's Monad key (`stellarAddress(for:)`).
+        try? StellarKeychain.saveAccount(signer.address, owner: evm.checksummed)
         DyorHQLiteKeys.store(signer.address, for: evm)
     }
 }

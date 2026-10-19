@@ -122,6 +122,31 @@ final class LiteSessionTests: XCTestCase {
         XCTAssertEqual(tally.prompts, 0)
     }
 
+    /// A check whose read of `/v1/fees` failed (testnet's RPC behind it slow or down a moment) reads the fees again before
+    /// the run waits for the Set Up tap: the account step always shows the price its tap confirms, for a seed account
+    /// (after its silent sign-in) as for a passkey account (before its one ceremony).
+    func testTheSetUpTapNeverWaitsWithoutItsPriceWhenTheFirstFeesReadFailed() async throws {
+        server.update {
+            $0.exists = false
+            $0.usdc = false
+            $0.offlineOnce = ["/v1/fees"]
+        }
+        let seed = seedSession(appLock: false)
+        await seed.run()
+        XCTAssertEqual(seed.state, .waiting(.setUp))
+        XCTAssertEqual(seed.setupFee?.userMax, 10_000, "the price shown before the tap")
+        XCTAssertEqual(seed.baseReserve, 5_000_000)
+        XCTAssertEqual(server.paths.filter { $0 == "GET /v1/fees" }.count, 2, "\(server.paths)")
+
+        server.update { $0.offlineOnce = ["/v1/fees"] }
+        let passkey = passkeySession()
+        await passkey.run()
+        XCTAssertEqual(passkey.state, .waiting(.setUp))
+        XCTAssertEqual(passkey.setupFee?.userMax, 10_000)
+        XCTAssertEqual(passkey.baseReserve, 5_000_000)
+        XCTAssertEqual(tally("passkey"), 0, "nothing prompts before the tap")
+    }
+
     func testAnInviteIsAskedOnlyWhenTheServerWantsOneAndNothingIsHeldMeanwhile() async throws {
         server.update { $0.invited = false }
         let s = seedSession()

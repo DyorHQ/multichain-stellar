@@ -1220,37 +1220,37 @@
         }
       }
     },
-    "Testnet balances have no value. DyorHQ pays the Stellar network fees." : {
-      "comment" : "Profile › Network's footer when Stellar, on its test network, is the network",
+    "Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad." : {
+      "comment" : "Profile › Network's footer when Stellar, on its test network, is the network: its balances have no value, and every Stellar network fee is paid by the user in XLM, Stellar's coin, as Monad's are paid in MON, Monad's coin. Stellar, Monad, XLM and MON are never translated",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Testnet balances have no value. DyorHQ pays the Stellar network fees."
+            "value" : "Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los saldos de la testnet no tienen valor. DyorHQ paga las comisiones de red de Stellar."
+            "value" : "Los saldos de la testnet no tienen valor. Pagas las comisiones de red de Stellar en XLM, como pagas en MON en Monad."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les soldes du testnet n'ont aucune valeur. DyorHQ paie les frais de réseau Stellar."
+            "value" : "Les soldes du testnet n'ont aucune valeur. Vous payez les frais de réseau de Stellar en XLM, comme vous payez en MON sur Monad."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "테스트넷 잔액은 가치가 없어요. Stellar 네트워크 수수료는 DyorHQ가 내요."
+            "value" : "테스트넷 잔액은 가치가 없어요. Monad에서 MON으로 내는 것처럼, Stellar의 네트워크 수수료는 XLM으로 내요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "测试网余额没有价值。DyorHQ 支付 Stellar 网络费。"
+            "value" : "测试网余额没有价值。你用 XLM 支付 Stellar 的网络费，就像在 Monad 上用 MON 支付一样。"
           }
         }
       }

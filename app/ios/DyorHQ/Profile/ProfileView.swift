@@ -289,13 +289,15 @@ extension ProfileView {
                     LabeledContent("RPC", value: env.config.rpcURL.host() ?? env.config.rpcURL.absoluteString)
                 case .stellar:
                     LabeledContent("Chain", value: network.chainLabel)
+                    // The RPC this build pins for what it signs (§5.5), as Monad's row names its own.
+                    LabeledContent("RPC", value: LiteGate.pinned.rpcURL.host() ?? LiteGate.pinned.rpcURL.absoluteString)
                     if let address = session.address { StellarAccountRow(owner: address) }
                 }
             } header: {
                 Text("Network")
             } footer: {
                 if network == .stellar, network.isTestnet {
-                    Paragraph(LocalizedStringResource("Testnet balances have no value. DyorHQ pays the Stellar network fees.", table: "Lite", comment: "Profile › Network's footer when Stellar, on its test network, is the network"))
+                    Paragraph(LocalizedStringResource("Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad.", table: "Lite", comment: "Profile › Network's footer when Stellar, on its test network, is the network: its balances have no value, and every Stellar network fee is paid by the user in XLM, Stellar's coin, as Monad's are paid in MON, Monad's coin. Stellar, Monad, XLM and MON are never translated"))
                 }
             }
         } else {
