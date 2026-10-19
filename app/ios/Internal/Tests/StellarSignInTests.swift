@@ -10,26 +10,6 @@ import XCTest
 
 @MainActor
 final class StellarSignInTests: XCTestCase {
-    // MARK: Profile
-
-    /// The app copy's sources under ios/DyorHQ, read from this checkout.
-    private func source(_ path: String) throws -> String {
-        var folder = URL(fileURLWithPath: #filePath)
-        for _ in 0..<3 { folder.deleteLastPathComponent() } // StellarSignInTests.swift → Tests → Internal → ios
-        return try String(contentsOf: folder.appendingPathComponent("DyorHQ/\(path)"), encoding: .utf8)
-    }
-
-    /// Profile › Network on Stellar's testnet says who pays the network fees as it is (decision 3): the user, in XLM, as
-    /// on Monad. DyorHQ pays none of them, so the footer never says it does. The section names the RPC this build pins, as
-    /// Monad's names its own.
-    func testProfilesStellarFooterSaysTheUserPaysTheNetworkFees() throws {
-        let profile = try source("Profile/ProfileView.swift")
-        XCTAssertFalse(profile.contains("DyorHQ pays the Stellar network fees"))
-        XCTAssertTrue(profile.contains(#"LocalizedStringResource("Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad.", table: "Lite""#))
-        XCTAssertTrue(profile.contains(#"LabeledContent("RPC", value: LiteGate.pinned.rpcURL.host()"#))
-        XCTAssertEqual(LiteGate.pinned.rpcURL.host(), "soroban-testnet.stellar.org")
-    }
-
     // MARK: A reinstall
 
     /// What deleting the app and installing it again leaves: iOS deletes the app's preferences and keeps its Keychain

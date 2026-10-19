@@ -71,41 +71,6 @@
         }
       }
     },
-    "Collect editions on Stellar" : {
-      "comment" : "The side menu on Stellar: what its Moments tab does, under the row's name",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Collect editions on Stellar"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Colecciona ediciones en Stellar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collectez des éditions sur Stellar"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stellar에서 에디션 수집"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Stellar 上收藏作品"
-          }
-        }
-      }
-    },
     "Couldn't set up your Stellar account. Nothing was spent." : {
       "comment" : "The network sheet's Setup: the account setup transaction failed, and it cost the user nothing",
       "localizations" : {
@@ -1216,41 +1181,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "测试网"
-          }
-        }
-      }
-    },
-    "Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad." : {
-      "comment" : "Profile › Network's footer when Stellar, on its test network, is the network: its balances have no value, and every Stellar network fee is paid by the user in XLM, Stellar's coin, as Monad's are paid in MON, Monad's coin. Stellar, Monad, XLM and MON are never translated",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Los saldos de la testnet no tienen valor. Pagas las comisiones de red de Stellar en XLM, como pagas en MON en Monad."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les soldes du testnet n'ont aucune valeur. Vous payez les frais de réseau de Stellar en XLM, comme vous payez en MON sur Monad."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "테스트넷 잔액은 가치가 없어요. Monad에서 MON으로 내는 것처럼, Stellar의 네트워크 수수료는 XLM으로 내요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测试网余额没有价值。你用 XLM 支付 Stellar 的网络费，就像在 Monad 上用 MON 支付一样。"
           }
         }
       }

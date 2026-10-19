@@ -341,7 +341,7 @@ struct StellarSwapView: View {
                         Text(verbatim: token.code).font(.headline)
                         if let badge = token.badge { StellarTokenBadge(badge) }
                     }
-                    if let name = token.name { Text(verbatim: name).font(.footnote).foregroundStyle(.secondary) }
+                    if let name = token.shownName { Text(verbatim: name).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)

@@ -15,8 +15,9 @@ import SwiftUI
 /// tax). The launchpad's terms and the 10 XLM launch fee are read live (`/v1/economics`, the launch preview); the review
 /// shows every term the launch binds, its durations included, and its network fee. Done opens the new coin's page.
 ///
-/// A ticker must be 2–10 ASCII letters or digits and is refused here with a clear message, before any review; a name
-/// is at most 32 bytes and passes `SymbolSafety`. Too little XLM for the launch fee, the network fee and the account's
+/// A ticker must be 2–10 ASCII letters or digits that don't read as a widely traded token's (`reservedLookAlike`, the
+/// API's own rule), and is refused here with a clear message, before any review; a name is at most 32 bytes and passes
+/// `SymbolSafety`. Too little XLM for the launch fee, the network fee and the account's
 /// minimum balance is said with what is missing, before the review.
 struct StellarCreateLaunchView: View {
     /// Once the launch settled and Create closed, exactly once (Done, a swipe of the settled review, or View): the new
@@ -77,6 +78,34 @@ struct StellarCreateLaunchView: View {
     /// off.
     private var refusal: SymbolSafety.CreateRefusal? {
         SymbolSafety.createRefusal(name: trimmedName, symbol: symbol, maxName: Self.maxNameBytes)
+    }
+
+    /// The token this ticker reads as, among those no Stellar launch may imitate (`reservedLookAlike`): said under the
+    /// ticker, and Review stays off. Nil when the ticker may be launched.
+    private var reservedTicker: String? {
+        ticker.flatMap { Self.reservedLookAlike($0, registry: store?.config?.assets.map(\.code) ?? []) }
+    }
+
+    /// The tickers no Stellar launch may imitate besides the registry's own codes: the API's list (networks.ts
+    /// `RESERVED_SYMBOLS`; a backend test holds the two equal). The coin's metadata, written before its plan is built,
+    /// refuses a ticker that reads as one of them (symbols.ts `symbolLooksReserved`), so the form says so first.
+    static let reservedTickers = ["XLM", "USDC", "EURC", "USDT", "PYUSD", "AQUA", "BLND", "YXLM", "BTC", "WBTC", "ETH", "WETH", "SOL", "MON", "DYOR", "DYORHQ"]
+
+    /// How the API reads a ticker of A–Z and 0–9 against those: a digit or letter drawn like another as that one.
+    static let tickerFold: [Character: Character] = ["0": "O", "1": "I", "L": "I", "5": "S", "8": "B"]
+
+    /// The reserved ticker, or the registry's code (`registry`), that `ticker` reads as, as the API decides it: "AQUA"
+    /// for AQUA, "XLM" for X1M, "USDC" for U5DC. Nil for a ticker that reads as none of them.
+    static func reservedLookAlike(_ ticker: String, registry: [String]) -> String? {
+        func folded(_ text: String) -> String { String(text.uppercased().map { tickerFold[$0] ?? $0 }) }
+        let read = folded(ticker)
+        guard !read.isEmpty else { return nil }
+        return (reservedTickers + registry.map { $0.uppercased() }).first { folded($0) == read }
+    }
+
+    /// What the form says under a ticker that reads as `token`.
+    static func reservedTickerMessage(_ token: String) -> LocalizedStringResource {
+        LocalizedStringResource("This ticker looks like \(token), a widely traded token this coin isn't. Choose another ticker.", table: "StellarLaunch", comment: "Under the ticker field of Stellar's Launch a Coin screen: the ticker reads as a widely traded token's (XLM, USDC, AQUA…), which DyorHQ refuses. The value is that token's ticker, never translated")
     }
 
     private var quotes: [StellarLaunchpadEconomicsV2.Quote] { economics?.quotes.filter(\.enabled) ?? [] }
@@ -176,7 +205,7 @@ struct StellarCreateLaunchView: View {
     /// Review waits for the preview of the quote and venue chosen too: its shortfall is what the launch checks first.
     /// While it is missing the footer always says why: checking, or the read's error with Retry.
     private var valid: Bool {
-        trimmedName.count >= 2 && ticker != nil && refusal == nil && terms != nil && blocker == nil && !recipientInvalid && linksValid
+        trimmedName.count >= 2 && ticker != nil && refusal == nil && reservedTicker == nil && terms != nil && blocker == nil && !recipientInvalid && linksValid
             && currentPreview != nil && shortfall == nil && (initialBuy == 0 || firstBuy != nil) && (session?.canSign ?? false)
     }
 
@@ -208,6 +237,8 @@ struct StellarCreateLaunchView: View {
                     if let refusal, refusal.isAboutSymbol { InlineError(message: refusal.message) }
                     else if !symbol.isEmpty, ticker == nil {
                         InlineError(message: LocalizedStringResource("Ticker: 2–10 letters (A–Z) or digits, without accents, spaces or symbols.", table: "StellarLaunch", comment: "Under the ticker field of Stellar's Launch a Coin screen: what a Stellar coin's ticker may hold. A–Z stays as it is"))
+                    } else if let reservedTicker {
+                        InlineError(message: Self.reservedTickerMessage(reservedTicker))
                     }
                     TextField("Description", text: $description, axis: .vertical)
                         .lineLimit(2...5)
@@ -273,7 +304,7 @@ struct StellarCreateLaunchView: View {
     }
 
     @ViewBuilder private var previewSection: some View {
-        if trimmedName.count >= 2, ticker != nil, refusal == nil {
+        if trimmedName.count >= 2, ticker != nil, refusal == nil, reservedTicker == nil {
             Section {
                 StellarLaunchPreviewCard(name: trimmedName, symbol: symbol, image: previewImage, pairSymbol: quoteCode)
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
@@ -347,12 +378,12 @@ struct StellarCreateLaunchView: View {
         }
     }
 
-    /// Whether the server takes `text` as a `kind` link (launch_metadata.ts `launchLink`): empty, or https with a host, at
-    /// most `maxLink` characters and no user name or password; an X or Telegram link a page on that service's own site.
+    /// Whether the server takes `text`, as the launch sends it (`link`), as a `kind` link (launch_metadata.ts
+    /// `launchLink`): empty, or https with a host, at most `maxLink` characters and no user name or password; an X or
+    /// Telegram link a page on that service's own site.
     static func linkAccepted(_ text: String, _ kind: LinkKind) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        guard trimmed.utf16.count <= maxLink, let url = URL(string: trimmed), url.scheme?.lowercased() == "https",
+        guard let link = link(text) else { return true }
+        guard link.utf16.count <= maxLink, let url = URL(string: link), url.scheme?.lowercased() == "https",
               let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil else { return false }
         guard let hosts = kind.hosts else { return true }
         return hosts.contains(host) && url.path(percentEncoded: true).count >= 2
@@ -367,6 +398,9 @@ struct StellarCreateLaunchView: View {
             }
             if let firstBuy {
                 DetailRow("You receive", verbatim: "\(StellarFormat.units(firstBuy.tokensOut, compact: true)) \(ticker ?? symbol)")
+                if let refund = Self.curveRefund(initialBuy: initialBuy, firstBuy: firstBuy) {
+                    DetailRow("Refunded (curve full)", verbatim: StellarFormat.amount(refund, code: quoteCode))
+                }
             }
         } header: {
             Text("Developer Buy (Optional)")
@@ -512,6 +546,9 @@ struct StellarCreateLaunchView: View {
                 if let firstBuy {
                     DetailRow("Developer buy", verbatim: StellarFormat.amount(initialBuy, code: quoteCode))
                     DetailRow("You receive", verbatim: "\(StellarFormat.units(firstBuy.tokensOut, compact: true)) \(ticker)")
+                    if let refund = Self.curveRefund(initialBuy: initialBuy, firstBuy: firstBuy) {
+                        DetailRow("Refunded (curve full)", verbatim: StellarFormat.amount(refund, code: quoteCode))
+                    }
                 }
                 DetailRow("Curve fee", verbatim: NumberStyle.basisPoints(terms.feeBps))
                 DetailRow("Supply", verbatim: StellarFormat.units(terms.supply, compact: true))
@@ -525,6 +562,13 @@ struct StellarCreateLaunchView: View {
                 durationRow(Text("Pool fees collected every", tableName: "StellarLaunch", comment: "In the review of a Stellar launch: how often its pool's fees are collected after graduation"), terms.durations.harvestInterval)
             }
         }
+    }
+
+    /// What a developer buy of `initialBuy` gets back because it fills the curve (the launch takes only what reaches the
+    /// graduation threshold, `firstBuy.used`, and refunds the rest in the same transaction), as the launch page says it of
+    /// a buy; nil when the curve takes all of it. Max offers all the XLM the launch leaves, often more than the curve holds.
+    static func curveRefund(initialBuy: Int64, firstBuy: LaunchV2FirstBuy) -> Int64? {
+        initialBuy > firstBuy.used ? initialBuy - firstBuy.used : nil
     }
 
     /// The new coin's contract, from what its launch returned; nil when it returned none.
@@ -583,9 +627,23 @@ struct StellarCreateLaunchView: View {
                      developerBuy: firstBuy == nil ? 0 : initialBuy, minOut: firstBuy?.minOut ?? 0)
     }
 
-    private static func link(_ text: String) -> String? {
+    /// A link as the launch sends it: trimmed, and https in front of a site typed without its scheme ("dyorhq.fun",
+    /// "x.com/dyorhq"), as Monad's Create takes one; nil when empty. Anything else is sent as typed, and refused on the
+    /// form unless it is an https link (`linkAccepted`): one with another scheme, one whose scheme is mistyped
+    /// ("https:/dyorhq.fun"), and a word that names no site ("dyorhq"), which would otherwise go out as a link to nowhere.
+    static func link(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard !trimmed.isEmpty else { return nil }
+        return isBareSite(trimmed) ? "https://" + trimmed : trimmed
+    }
+
+    /// `text` reads as a site typed without its scheme: what comes before its path is a host name of two labels or more
+    /// ("dyorhq.fun", "x.com"), with no scheme, user name or password in front of it.
+    private static func isBareSite(_ text: String) -> Bool {
+        guard !text.contains("://"), let url = URL(string: "https://" + text), url.user == nil, url.password == nil,
+              let host = url.host(percentEncoded: false), !host.contains(where: \.isWhitespace) else { return false }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty }
     }
 
     /// `text` cut to at most `bytes` UTF-8 bytes, whole characters only.

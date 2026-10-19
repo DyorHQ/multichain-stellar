@@ -1,56 +1,50 @@
-// Profile's Stellar pieces (docs/DESIGN-network-switch.md §3.5). Internal builds only (STELLAR_LITE).
+// Profile's Stellar pieces (docs/DESIGN-stellar-parity.md §8.12.2). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import DyorKit
 import DyorLite
 import SwiftUI
 
-/// Profile › Network › Stellar account: the account's short Stellar address, pushing DyorLite's account screen inside
-/// Profile's stack (the address to copy, Secured by, Network, the secret key, Sign out of Stellar). Nothing while the
-/// account's Stellar address isn't known on this iPhone.
+/// Profile › Network › Stellar account: the account's short Stellar address, pushing the Stellar account page inside
+/// Profile's stack (`StellarAccountView`: the address to copy, Secured by, Network, the minimum balance, the secret key,
+/// Sign out of Stellar). Nothing while the account's Stellar address isn't known on this iPhone
+/// (`StellarAccountID.wallet(of:session:)`).
 struct StellarAccountRow: View {
     /// The account's Monad address, which its Stellar one is filed under.
     let owner: Address
     @Environment(\.stellarSession) private var stellar
 
+    /// "Stellar account": this row's title, and the title of the page it opens.
+    static var title: String {
+        liteTr(LocalizedStringResource("Stellar account", table: "Lite", comment: "Profile › Network, when Stellar is the network: the row of the account's Stellar address, which opens its Stellar account details"))
+    }
+
+    /// The host of the RPC this iPhone sends Stellar transactions to: the build's pinned one (§5.5), never one the server
+    /// names. Profile › Network's RPC row while Stellar is the network.
+    static var rpcHost: String { StellarManageWalletsView.Network.pinned.rpcHost }
+
     var body: some View {
-        if let address = DyorHQLiteKeys.stellarAddress(for: owner) {
-            if let stellar {
+        if let wallet = StellarAccountID.wallet(of: owner, session: stellar) {
+            if stellar != nil {
                 NavigationLink {
-                    StellarAccountPage(session: stellar)
+                    StellarAccountView()
                 } label: {
-                    row(address)
+                    row(wallet)
                 }
             } else {
-                row(address)
+                row(wallet)
             }
         }
     }
 
-    private func row(_ address: String) -> some View {
+    private func row(_ wallet: StellarAccountID) -> some View {
         LabeledContent {
-            Text(verbatim: address.stellarShort)
+            Text(verbatim: wallet.short)
                 .font(.body.monospaced())
                 .foregroundStyle(.secondary)
                 .speechSpellsOutCharacters()
         } label: {
-            SettingsRow(liteTr(LocalizedStringResource("Stellar account", table: "Lite", comment: "Profile › Network, when Stellar is the network: the row of the account's Stellar address, which opens its Stellar account details")),
-                        symbol: "person.text.rectangle", tint: .accent)
+            SettingsRow(Self.title, symbol: "person.text.rectangle", tint: .accent)
         }
-    }
-}
-
-/// The account screen as Profile pushes it. Sign out of Stellar there switches the app to Monad under Profile (§8.12.2),
-/// whose Network section then has no Stellar account, so the screen goes back to Profile with it.
-private struct StellarAccountPage: View {
-    let session: LiteSession
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        LiteAccountView(session: session)
-            .environment(\.liteStyle, .dyorHQ)
-            .onChange(of: session.store == nil) { _, signedOut in
-                if signedOut { dismiss() }
-            }
     }
 }
 

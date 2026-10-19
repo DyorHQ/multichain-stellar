@@ -283,6 +283,25 @@ final class StellarHomeTests: XCTestCase {
         """
     }
 
+    /// Home back on screen after its interval (another tab, a page over it, the background) reads at once, as Monad's Home
+    /// does, rather than a whole interval later: on 2026-10-19 Home back from the Earn tab said "Updated 1 min, 39 s ago"
+    /// and showed those figures for 30 s more. A quick look away reads nothing more, and Home's first appearance leaves
+    /// the account's first read to the Stellar tabs' root.
+    func testHomeBackOnScreenReadsAtOnceOnceItsIntervalHasPassed() throws {
+        let interval = StellarHomeModel.pollInterval
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: .seconds(99)), .zero, "away 99 s: read at once")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: interval), .zero)
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: .seconds(10)), interval - .seconds(10), "what is left")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: nil), interval, "the root reads first")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: true, sinceLastLoad: nil), .zero, "nothing read: at once")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: true, sinceLastLoad: .seconds(1)), .zero)
+        // The poll waits that out, then reads every interval; each read of Home's own is dated, for the account it read.
+        let source = try XCTUnwrap(try homeSources().first { $0.name == "StellarHomeModel.swift" }).text
+        XCTAssertTrue(source.contains("let wait = Self.firstWait(nothingRead: nothingRead, sinceLastLoad: since)"))
+        XCTAssertTrue(source.contains("lastLoad = (session.address, ContinuousClock.now)"))
+        XCTAssertTrue(source.contains("$0.account == session.address ? ContinuousClock.now - $0.at : nil"), "another account's read counts for nothing")
+    }
+
     /// The change capsule never needs a second line: whole percents from 100%, thousands from 10,000%.
     func testTheChangeBadgeIsCompact() {
         XCTAssertEqual(StellarChangeBadge.text(2.0123), NumberStyle.percent(2.0123))

@@ -123,7 +123,8 @@ struct StellarActivityRow: View {
         case .to(let address, let value?):
             Text("\(written(value)) to \(StellarAccountID(address)?.short ?? address)", tableName: "StellarCommon", comment: "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the short address it went to (GBQ4…7ZKD)")
         case .to(let address, nil): Text(verbatim: StellarAccountID(address)?.short ?? address)
-        case .pool(let pool): Text(verbatim: "Blend · \(pool)") // not localized: Blend is a protocol's name, the pool's is its own
+        // As Earn's chip names it: the pool's own name ("Blend TestnetV2") says Blend once. Not localized: proper names.
+        case .pool(let pool): Text(verbatim: StellarEarnModel.poolLabel(pool))
         case .route(let from, let to): Text(verbatim: "\(from) → \(to)") // not localized: two networks' names
         }
     }
