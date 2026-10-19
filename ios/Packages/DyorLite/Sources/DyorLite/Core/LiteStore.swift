@@ -428,15 +428,21 @@ public final class LiteStore {
 
     /// A deposit to an Earn market, or a withdrawal from it; with `all`, a withdrawal of the whole position, with what it
     /// earns until it goes through (`amount`, what the screen showed, is then the least it receives).
-    public func earnPlan(deposit: Bool, market: EarnMarket, amount: Int64, all: Bool = false) async throws -> PreparedAction {
+    /// `name`: the asset as the screen named it, which its steps' titles (and so the passkey prompts), its notification and
+    /// a shortfall then say too, when the registry holds it unlisted (Blend's test USDC, under Circle's code); words only.
+    public func earnPlan(deposit: Bool, market: EarnMarket, amount: Int64, all: Bool = false, name: String? = nil) async throws -> PreparedAction {
         try await ensureSession()
         let plan = try await api.buildEarn(deposit: deposit, pool: market.pool, asset: market.asset, amount: amount, all: !deposit && all)
-        let main = LiteTitles.intent(kind: deposit ? "earn_deposit" : "earn_withdraw", display: ["amount": .string(String(amount)), "asset": .string(market.code)])
+        let names = name.flatMap { name in
+            asset(market.asset)?.listed == false && !name.isEmpty && name != market.code ? [market.code: name] : nil
+        } ?? [:]
+        let code = names[market.code] ?? market.code
+        let main = LiteTitles.intent(kind: deposit ? "earn_deposit" : "earn_withdraw", display: ["amount": .string(String(amount)), "asset": .string(code)])
         // A withdrawal receives what the user asked for, at least.
         return try prepare(plan, limits: deposit ? [market.asset: amount] : [:],
                            bindings: deposit ? .none : PlanBindings(minimums: [market.asset: amount]), title: deposit ? tr("Deposit") : tr("Withdraw"),
-                           titles: Self.unbuilt(plan, main: main, before: LiteTitles.intent(kind: "trust", display: ["asset": .string(market.code)])),
-                           section: .earn, reference: "stellar:earn/\(market.id)", summary: .earn(deposit: deposit, amount: amount, code: market.code))
+                           titles: Self.unbuilt(plan, main: main, before: LiteTitles.intent(kind: "trust", display: ["asset": .string(code)])),
+                           section: .earn, reference: "stellar:earn/\(market.id)", summary: .earn(deposit: deposit, amount: amount, code: code), names: names)
     }
 
     /// A curve trade's price: `amount` of the quote asset to buy with, or of coins to sell.
@@ -630,14 +636,14 @@ public final class LiteStore {
     /// The plan, priced on the phone: a step above the pinned caps throws here, so the review never shows a fee the
     /// run would refuse. `bindings`: what the user's form computed and typed besides the spends (the minimums, the
     /// destination and memo); a step already built that names other ones throws here too, and the run holds every step
-    /// to them (`PlanRunner.run`).
+    /// to them (`PlanRunner.run`). `names`: an asset the screen named (`PreparedAction.names`), by its code.
     func prepare(_ plan: PlanView, limits: [String: Int64], bindings: PlanBindings = .none, title: String, titles: [String: String] = [:],
-                 section: LiteSection, reference: String?, summary: LiteActionSummary) throws -> PreparedAction {
+                 section: LiteSection, reference: String?, summary: LiteActionSummary, names: [String: String] = [:]) throws -> PreparedAction {
         try Self.checkBuilt(plan, bindings: bindings, user: address, pinned: env.pinned)
         let fees = try PlanFees(plan: plan, pinned: env.pinned, estimates: fees)
-        let spends = limits.keys.sorted().map { isXLM($0) ? "XLM" : code($0) }
+        let spends = limits.keys.sorted().map { isXLM($0) ? "XLM" : code($0) }.map { names[$0] ?? $0 }
         return PreparedAction(plan: plan, limits: limits, bindings: bindings, title: title, titles: titles, section: section, reference: reference,
-                              fees: fees, summary: summary, spends: spends)
+                              fees: fees, summary: summary, spends: spends, names: names)
     }
 
     /// The steps the server built already, against `bindings`, in plan order: the review never shows a minimum, a

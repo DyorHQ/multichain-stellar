@@ -166,6 +166,80 @@ final class LiteStoreTests: XCTestCase {
         XCTAssertFalse(store.isLaunchToken(momentCoin))
     }
 
+    // MARK: - An asset as the screen named it
+
+    /// Blend's testnet pool's market for `asset`.
+    private func earnMarket(asset: String, code: String) throws -> EarnMarket {
+        try JSONDecoder().decode(EarnMarket.self, from: Data("""
+            {"pool":"CAKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBJRD5","poolName":"Blend TestnetV2","asset":"\(asset)","code":"\(code)",
+             "decimals":7,"supplyApy":0.031,"borrowApy":0.05,"utilization":0.6,"totalSupplied":1000,"note":null,"poolStatus":"active"}
+            """.utf8))
+    }
+
+    /// Blend's test USDC, which the registry holds unlisted under Circle's code, has the name the screen gave it in every
+    /// word its Earn plan says: each step's title, and so each passkey prompt, the notification, and what a shortfall on
+    /// the network names. Words only: the limits and the minimum are the plan's own, by contract.
+    func testAnEarnPlanNamesBlendsTestUSDCAsTheScreenDid() async throws {
+        server.update { $0.blendTestUSDC = true }
+        let prompts: Tally = tally
+        let keys = PhraseKeyProvider(address: TestAccount.passkeyAddress, methodLabel: "Passkey") { reason in
+            prompts.add("reason:\(reason)")
+            return TestAccount.phrase
+        }
+        let (session, store) = try await readySession(keys: keys)
+        var settled: [LiteSettledAction] = []
+        session.onSettled = { settled.append($0) }
+        let busdc = FakeLite.blendUSDC
+        let market = try earnMarket(asset: busdc, code: "USDC")
+
+        let withdraw = try await store.earnPlan(deposit: false, market: market, amount: 50_000_000, all: true, name: "Blend test USDC")
+        XCTAssertEqual(withdraw.plan.steps.map(withdraw.title(of:)), ["Enable Blend test USDC", "Withdraw 5 Blend test USDC from Earn"])
+        XCTAssertEqual(withdraw.bindings, PlanBindings(minimums: [busdc: 50_000_000]), "the minimum, by contract, as without a name")
+        _ = try await store.run(withdraw, reason: "Confirm Withdraw")
+        XCTAssertEqual(prompts("reason:Enable Blend test USDC"), 1, "the passkey prompt of each step")
+        XCTAssertEqual(prompts("reason:Withdraw 5 Blend test USDC from Earn"), 1)
+        XCTAssertEqual(settled.map(\.body), ["5 Blend test USDC · Blend"], "the notification")
+
+        let deposit = try await store.earnPlan(deposit: true, market: market, amount: 50_000_000, name: "Blend test USDC")
+        XCTAssertEqual(deposit.plan.steps.map(deposit.title(of:)), ["Deposit 5 Blend test USDC to earn"])
+        XCTAssertEqual(deposit.limits, [busdc: 50_000_000])
+        XCTAssertEqual(deposit.spends, ["Blend test USDC"], "what a shortfall on the network names")
+    }
+
+    /// A screen never renames an asset the registry lists or doesn't say it doesn't list, and an Earn plan given no name
+    /// says the market's code (Earn's own review names Blend's test USDC by it).
+    func testAnEarnPlanKeepsTheCodeOfAListedAssetAndOfOneNotNamed() async throws {
+        server.update { $0.blendTestUSDC = true }
+        let (_, store) = try await readySession(keys: TestAccount.seedKeys(appLock: false, tally: tally))
+        let usdc = try XCTUnwrap(store.asset("USDC")?.contract)
+        let circle = try await store.earnPlan(deposit: true, market: try earnMarket(asset: usdc, code: "USDC"), amount: 50_000_000, name: "Blend test USDC")
+        XCTAssertEqual(circle.plan.steps.map(circle.title(of:)), ["Deposit 5 USDC to earn"], "Circle's USDC")
+        XCTAssertEqual(circle.names, [:])
+        XCTAssertEqual(circle.spends, ["USDC"])
+        let unnamed = try await store.earnPlan(deposit: true, market: try earnMarket(asset: FakeLite.blendUSDC, code: "USDC"), amount: 50_000_000)
+        XCTAssertEqual(unnamed.plan.steps.map(unnamed.title(of:)), ["Deposit 5 USDC to earn"])
+        XCTAssertEqual(unnamed.names, [:])
+    }
+
+    /// A step the server built gives its asset by code alone (earn.ts: "asset": "USDC" for Blend's test USDC): its title
+    /// takes the name the screen gave it, and with none, the code.
+    func testABuiltStepsTitleNamesItsAssetAsTheScreenDid() throws {
+        let built = try JSONDecoder().decode(PlanView.self, from: Data("""
+            {"planId":"p","kind":"earn_deposit","expiresAt":"2030-01-01T00:00:00.000Z","steps":[
+             {"id":"s1","label":"Deposit to Earn","status":"pending","intent":{"kind":"earn_deposit","summary":"Deposit 5 USDC to earn","spend":{},
+              "display":{"asset":"USDC","amount":"50000000","pool":"Blend TestnetV2"}}}]}
+            """.utf8))
+        let unbuilt = try JSONDecoder().decode(PlanView.self, from: Data(FakeLite.plan(id: "p", steps: [("s1", "blend_submit_deposit", "Deposit to Earn", 500_000)]).utf8))
+        let fees = try PlanFees(plan: unbuilt, pinned: .testnet)
+        func action(_ names: [String: String]) -> PreparedAction {
+            PreparedAction(plan: built, limits: [:], title: "Deposit", titles: [:], section: .earn, reference: nil, fees: fees,
+                           summary: .earn(deposit: true, amount: 50_000_000, code: "USDC"), names: names)
+        }
+        XCTAssertEqual(action(["USDC": "Blend test USDC"]).title(of: built.steps[0]), "Deposit 5 Blend test USDC to earn")
+        XCTAssertEqual(action(["XLM": "Stellar Lumens"]).title(of: built.steps[0]), "Deposit 5 USDC to earn", "another asset's name")
+        XCTAssertEqual(action([:]).title(of: built.steps[0]), "Deposit 5 USDC to earn")
+    }
+
     // MARK: - What the user confirmed besides the spends (PlanBindings)
 
     func testASwapBindsTheMinimumItsQuoteShowedAndTheRunIsHeldToIt() async throws {
