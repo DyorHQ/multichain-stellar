@@ -62,9 +62,10 @@ final class StellarPortfolioTests: XCTestCase {
             """)
     }
 
-    /// Waits until the account's Portfolio is saved with `periods` periods (saves are written off the main thread).
+    /// Waits until the account's Portfolio is saved with `periods` periods (saves are written off the main thread): up to
+    /// 15 s, as a write on a busy Mac has taken more than 3.
     private func waitForSave(_ saved: StellarSaved, periods: Int) async throws {
-        for _ in 0..<300 {
+        for _ in 0..<1500 {
             if let file = saved.load(StellarPortfolioModel.Saved.self, .portfolio, owner: owner)?.value, file.periods.count == periods { return }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -291,8 +292,15 @@ final class StellarPortfolioTests: XCTestCase {
     func testMyHoldingsListsEveryHeldTokenTheMostValuableFirst() throws {
         let holdings = try fixture(StellarHoldings.self, "holdings.json")
         let assets = StellarPortfolioModel.assets(holdings)
-        XCTAssertEqual(assets.map(\.code), ["XLM", "ECAT", "USDC", "AQUA"], "Spot and launch coins together, by value; unpriced last")
-        XCTAssertEqual(StellarPortfolioModel.tokensValue(holdings) ?? 0, 1906.2295 + 9.48, accuracy: 1e-9, "the server's Spot and Launch totals")
+        XCTAssertEqual(assets.map(\.code), ["XLM", "HRBR", "ECAT", "USDC", "AQUA"], "Spot, launch and Moment coins together, by value; unpriced last")
+        // The Moment's 30,857,143.0114285 coins in the account at $0.000000571371 (those still owed aren't in it).
+        let moment = try XCTUnwrap(holdings.moments.holdings?.first)
+        XCTAssertEqual(StellarPortfolioModel.heldValue(moment), 17.63)
+        XCTAssertEqual(assets[1].id, "moment-\(try XCTUnwrap(moment.coin))", "listed by its coin, which its row opens")
+        // A DyorHQ coin opens its own page by its contract: a Moment coin its coin page, a launch coin its Launch page.
+        XCTAssertEqual(assets.map(\.destination), [nil, .momentCoin(coin: try XCTUnwrap(moment.coin)), .launch(token: holdings.launch[0].token), nil, nil])
+        XCTAssertEqual(StellarPortfolioModel.tokensValue(holdings) ?? 0, 1906.2295 + 9.48 + 17.63, accuracy: 1e-9,
+                       "the server's Spot and Launch totals and the Moment coins in the account")
         XCTAssertEqual(StellarPortfolioModel.unpricedCodes(assets), ["AQUA"], "an unverified asset has no price, and the total says so")
         XCTAssertTrue(StellarPortfolioModel.assets(nil).isEmpty)
 
@@ -331,6 +339,38 @@ final class StellarPortfolioTests: XCTestCase {
         // keeps what was known of it, and a coin no longer held is gone.
         XCTAssertEqual(StellarPortfolioModel.retired(["A", "B", "C"], read: ["A": true, "B": false], known: ["B", "C", "D"]), ["A", "C"])
         XCTAssertEqual(StellarPortfolioModel.retired(["A"], read: [:], known: []), [])
+    }
+
+    func testAV2EditionIsListedAndOpensItsMomentInDyorHQ() throws {
+        // holdings.json: the v2 Moment's two editions first, then the retired v1 Moment's, as /v1/holdings lists them.
+        let holdings = try fixture(StellarHoldings.self, "holdings.json")
+        let moment = try XCTUnwrap(holdings.moments.holdings?.first)
+        let rows = StellarPortfolioModel.editions(holdings)
+        XCTAssertEqual(rows.map(\.edition.tokenId), [1, 2, 7, 8])
+        XCTAssertEqual(rows.prefix(2).map { StellarPortfolioModel.destination($0.edition, v1Moments: [v1Moments]) },
+                       [.momentV2(nft: moment.nft), .momentV2(nft: moment.nft)], "its Moment's page, by its NFT")
+    }
+
+    func testNoPortfolioOrHoldingsTapOpensFreighter() throws {
+        // Portfolio and Home's My Holdings open everything in DyorHQ: Freighter is never where a row or tile leads.
+        var home = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { home.deleteLastPathComponent() }
+        home.append(path: "DyorHQ/Lite/Home")
+        let holdings = try ["StellarHomeView.swift", "StellarHomeRows.swift", "StellarHomeModel.swift"].map {
+            ($0, try String(contentsOf: home.appending(path: $0), encoding: .utf8))
+        }
+        for (name, text) in try sources() + holdings {
+            XCTAssertFalse(text.contains("Freighter"), "\(name): no way into Freighter")
+        }
+        // An edition opens its Moment and a Moment's coin its coin page, both by their contracts (`Asset.destination`):
+        // never the token page, which tells a Moment coin from a launch's by a read that can fail.
+        let view = try source("StellarPortfolioView.swift")
+        XCTAssertFalse(view.contains("StellarAssetPage"))
+        XCTAssertTrue(view.contains("if let destination = asset.destination {\n                            Button { open(destination) }"))
+        XCTAssertTrue(view.contains("router.openStellar(destination)"))
+        let homeView = try XCTUnwrap(holdings.first { $0.0 == "StellarHomeView.swift" }?.1)
+        XCTAssertTrue(homeView.contains("} else if let destination = row.destination {\n                                Button { router.openStellar(destination) }"),
+                      "Home's Spot opens a DyorHQ coin where the rest of the app does")
     }
 
     func testEditionsAreKeyedByTheirNFTContractAndNumber() throws {

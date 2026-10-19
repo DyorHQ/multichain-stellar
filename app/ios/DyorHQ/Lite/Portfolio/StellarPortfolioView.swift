@@ -445,9 +445,10 @@ private struct StellarPortfolioActivityRow: View {
 }
 
 /// My Holdings on Stellar's Portfolio, as Monad's: one toggle between Assets (every token the account holds with a
-/// balance, valued: its Spot assets and its launch coins) and NFTs (its Moment editions). A token opens Swap, a coin its
-/// Launch page, and an edition its Moment. A coin or edition of the retired v1 contracts says "Retired". Filled from the
-/// holdings (a viewer read), with or without a session.
+/// balance, valued: its Spot assets, its launch coins and its Moments' coins) and NFTs (its Moment editions, v2's and
+/// the retired v1 Moments'). A token opens Swap, a launch coin its Launch page, a Moment's coin its coin page, and an
+/// edition its Moment's page, all in DyorHQ. A coin or edition of the retired v1 contracts says "Retired". Filled from
+/// the holdings (a viewer read), with or without a session.
 private struct StellarAssetsCard: View {
     let store: LiteStore?
     /// The coins of the retired v1 launchpad (`StellarPortfolioModel.retiredCoins`).
@@ -552,11 +553,21 @@ private struct StellarAssetsCard: View {
                             router.openStellar(.launch(token: coin.token))
                             dismiss()
                         } label: {
-                            tokenRow(code: coin.symbol, classic: nil, image: coin.image, badge: .launch,
+                            tokenRow(code: coin.symbol, classic: nil, image: coin.image, badge: StellarHoldingRow.badge(of: coin),
                                      note: retiredCoins.contains(coin.token) ? retiredText : Text(verbatim: coin.name),
                                      balance: coin.balance, decimals: StellarFormat.decimals, value: coin.valueUsd)
                         }
                         .buttonStyle(.plain)
+                    case .momentCoin(let moment):
+                        // A Moment's coin opens its own coin page in DyorHQ, by its contract, as a Moment's NFT opens its
+                        // Moment: Portfolio closes, then the page opens over the Moments tab.
+                        if let destination = asset.destination {
+                            Button { open(destination) } label: {
+                                tokenRow(code: moment.symbol, classic: nil, image: moment.image, momentBadge: true, note: Text(verbatim: moment.title),
+                                         balance: moment.balance, decimals: StellarFormat.decimals, value: StellarPortfolioModel.heldValue(moment))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     if index < shown.count - 1 { Divider().padding(.leading, 46) }
                 }
@@ -572,7 +583,7 @@ private struct StellarAssetsCard: View {
         if holdings == nil {
             return store?.status(.spot) == .failed ? "Your balances couldn't be read. Check your connection and try again." : nil
         }
-        guard failed(.spot) || failed(.launch) else { return nil }
+        guard failed(.spot) || failed(.launch) || failed(.moments) else { return nil }
         return empty ? "No tokens found, but part of your wallet couldn't be read, so some may be missing."
             : "Part of your wallet couldn't be read, so a token may be missing from the list and the total."
     }
@@ -581,14 +592,16 @@ private struct StellarAssetsCard: View {
         Text("Retired", tableName: "StellarPortfolio", comment: "[tight] Stellar Portfolio, My Holdings: a coin or Moment edition of DyorHQ's first (v1) Stellar contracts, which are retired: it can be viewed and sold or claimed, never bought or collected")
     }
 
-    private func tokenRow(code: String, classic: String?, image: String?, badge: StellarTokenBadge.Kind?, note: Text,
-                          balance: String, decimals: Int, value: Double?) -> some View {
+    /// A token's row; `momentBadge`: a Moment's coin, badged as Monad badges one (DyorHQ Moment).
+    private func tokenRow(code: String, classic: String?, image: String?, badge: StellarTokenBadge.Kind? = nil, momentBadge: Bool = false,
+                          note: Text, balance: String, decimals: Int, value: Double?) -> some View {
         HStack(spacing: 12) {
             StellarTokenLogo.init(symbol: code, classic: classic, image: image, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: code).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     if let badge { StellarTokenBadge(badge) }
+                    if momentBadge { TokenBadgeView(.dyorMoment) }
                 }
                 note.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -634,7 +647,7 @@ private struct StellarAssetsCard: View {
         if !editions.isEmpty {
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(editions) { row in
-                    Button { open(row.edition) } label: { editionTile(row.edition) }
+                    Button { open(StellarPortfolioModel.destination(row.edition, v1Moments: v1Moments)) } label: { editionTile(row.edition) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(verbatim: tileLabel(row.edition)))
                 }
@@ -679,10 +692,10 @@ private struct StellarAssetsCard: View {
         return ([name, retired, "#\(edition.tokenId)"] as [String?]).compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// Portfolio closes, then the Moment opens over the Moments tab: a v2 Moment by its NFT, a retired one by its number.
-    private func open(_ edition: StellarEdition) {
+    /// Portfolio closes, then `destination` opens over the Moments tab: an edition's Moment (a v2 Moment by its NFT, a
+    /// retired one by its number), or a Moment coin's page by its contract.
+    private func open(_ destination: StellarDestination) {
         Haptics.tap()
-        let destination = StellarPortfolioModel.destination(edition, v1Moments: v1Moments)
         dismiss()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))

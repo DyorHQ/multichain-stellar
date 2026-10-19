@@ -1159,11 +1159,26 @@ Feeds Home's balance card, My Holdings, the allocation ring and Portfolio's asse
 
 **Totals.**
 - `total` is null and `complete` is false when any part failed. The phone also gates on `parts` through `HomeReadState`.
-- Moments are worth 0: editions have no market (Monad counts "no market yet" as zero).
-- `change24h.usd = Σ value × c / (1 + c)` over priced holdings.
+- Moments are worth their coins (contracts v2, WP-52): each v2 Moment in `moments.holdings` (editions held, coins in the
+  account and owed as a collector or as the creator) at its coin's pool price once graduated, as Monad counts a
+  Moment's coins; a Moment not graduated yet counts 0 (Monad counts "no market yet" as zero). `moments.editions` lists
+  v2's editions beside the retired v1 Moments'.
+- `change24h.usd = Σ value × c / (1 + c)` over priced holdings. A Moment's coins (held and owed) move it by their
+  coin's 24-hour change, against the pool price the indexer recorded a day before, as the coin's page gives it (WP-51);
+  none in the coin's first day after graduation.
 
 **Launch balances** come from `lite.token_balances`, confirmed by a live `balance()` view (at most 50 in parallel).
 On an RPC failure, the indexed value is shown with `stale: true`.
+
+**Moment stakes** (WP-52): only Moments with DyorHQ's metadata are listed (one without has no page, §8.11.2). For the
+owner, a graduated Moment's coin in the account (`balance()`) and the coins owed (`position`, and `ledger`'s
+`creator_claimed` for its creator) are read live together, at one ledger, as Monad reads them in one multicall: a claim
+moves coins from owed to the account, so reading one live beside the other indexed would count a claim the index trails
+twice. Reads that straddle a ledger are made again once; when they fail or never meet, both indexed figures are shown
+with `stale: true`. The public view reads both from the index. The index records them in two passes of each run, the
+claims (main_events) before the coins' moves (watch), which can read later ledgers: so the owed coins of an indexed
+read are less the coins minted to the account (`lite.v2_events`, a claim being the only mint to an account) beyond the
+claims its position holds, and a claim the coin's index holds first counts once.
 
 **Public view** (viewer route, §6.0): the same shape with `"view": "public"`. Balances, Earn `supplied`, editions,
 prices, totals and `change24h` are on-chain facts and stay. These are DyorHQ history and are `null`: `earn[].deposited`,
@@ -2051,10 +2066,10 @@ under it) only in the passkey public-view case of §8.
 
 | Tab | Row | Content | Tap | Empty / reading |
 |---|---|---|---|---|
-| Spot | `StellarHoldingRow` | logo 34, code + badge (BUSDC: "Blend test"; classic unknown: Unverified), compact amount, value, price, `ChangeText` | token page | "No spot balances" / "Buy or swap a token and it appears here." (keys); "Reading your balances…" (key) |
+| Spot | `StellarHoldingRow` | every token in the account, as Monad's Spot (WP-52): the assets, then, badged, the DyorHQ coins (launch coins "DyorHQ Launch", the Moments' coins in the account "DyorHQ Moment"), the most valuable first, as Portfolio's Assets (`StellarPortfolioModel.assets`); logo 34, code + badge (BUSDC: "Blend test"; classic unknown: Unverified), compact amount, value, price, `ChangeText` (a Moment's coin its coin's change; "—" in its first day). A DyorHQ coin counts under Launch or Moments only: Spot's figure stays `totals.spot` | an asset or a launch coin: its token page, pushed, as Monad's Spot rows push it (a launch coin's warns of a look-alike someone sent the account, whose row carries the server's warning badge, and leads to its Launch page); a Moment coin, by its contract, `.momentCoin(coin:)` (its coin page) | "No spot balances" / "Buy or swap a token and it appears here." (keys); "Reading your balances…" (key) until Spot is read |
 | Earn | `StellarEarnPositionRow` (no logo, as Monad) | code + "%@ APY" chip (brand at 15% fill); "%@ %@ supplied"; right: earned `PriceFormat.usdValue(earnedUsd, signed: true)` over "Earned" | `router.openStellar(.earn(market:))` | "No Earn positions" / "Supply XLM or USDC on the Earn tab to start earning."; "Reading your positions…" (key) |
 | Launch | `StellarLaunchHoldingRow` | `StellarArtwork` 34 (radius 9), symbol, units; right: value, then "%lld%% to graduation" (key) or "Graduated" (key) | launch page | "No launch holdings" / "Buy or launch a coin on the Launch tab." (keys) |
-| Moments | `StellarMomentHoldingRow` | art 34; title or "Moment #%lld"; "%lld editions" (key); right: "No market" over "Open" or "Closed" | Moment page | "No Moments yet" (key) / "Collect a Moment on the Moments tab and your editions appear here." |
+| Moments | `StellarMomentHoldingRow` | one row per Moment (WP-52), as Monad's: art 34; title or "Moment #%lld"; a v2 Moment: "%lld editions · <coins held and owed> <TICKER>"; right: the coins' value, or "Not trading yet", over "Graduated", "Expired" or "%lld%% to graduation". A retired v1 Moment: "%lld editions"; right: "No market" over "Open" or "Closed" | its Moment page in DyorHQ: a v2 Moment `.momentV2(nft:)`, a retired one `.moment(id:)` | "No Moments yet" (key) / "Collect a Moment on the Moments tab and your editions and coins appear here." (Monad's key) |
 
 A part whose read failed shows its own InlineError ("Your Stellar balances couldn't be read just now." etc.) + Retry,
 or a spinner while it reloads (Monad :482-525).
@@ -2749,7 +2764,7 @@ Volume, the side menu, Earn's ⋯ menu, and a `stellar:portfolio` notification.
 | Hero | "Cumulative Volume" (key); the period chip; serif 38 volume with `unreadFigure`; "Across Spot, Earn, Launch, Moments and Bridge"; a 2×2 grid of "Fees paid", "P&L" (with "*" when incomplete), "Fees received", "Trades" (keys); `SavedLine` / "Refreshing…" / an error / "Updated %@ ago" (keys); "Network fees paid: %@ XLM"; the testnet caption. |
 | Volume by Section (key) | A stacked bar and legend: Spot, Earn (`allocationPerps`), Launch, Moments, Bridge (brand). |
 | Section cards | Copy of `sectionCard` (:246-290) for the five sections. Earn's fourth column is "Trades", as Perps'; the others show "Received". A header tap dismisses and, after 300 ms, calls `router.open(menuItem)`, landing on the Stellar tab or mode. |
-| Assets | `StellarAssetsCard` (copy of AssetsCard): tokens with values, then "Editions", a 3-column grid with title and "#%lld". No Past Cohorts card (Monad only). |
+| Assets | `StellarAssetsCard` (copy of AssetsCard): tokens with values, then "Editions", a 3-column grid with title and "#%lld". No Past Cohorts card (Monad only). Every tap opens in DyorHQ, never Freighter: an asset Swap; a launch coin its Launch page; a Moment's coin its coin page (`.momentCoin(coin:)`) and an edition its Moment, Portfolio closing first, as Monad's NFT tiles do (WP-52). |
 | Activity (key) | `StellarActivityRow`s from `portfolio.activity`; "Nothing in this period." / "Loading…" / "Show all %lld" (keys). |
 | Coverage footer | The server's `coverage.note`, verbatim (M4 widens coverage). |
 

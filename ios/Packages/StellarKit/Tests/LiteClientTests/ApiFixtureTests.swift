@@ -241,6 +241,15 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertFalse(holdings.totals.complete)
         XCTAssertEqual(holdings.parts["launch"], "failed")
         XCTAssertEqual(try ApiFixtures.decode("holdings", as: StellarHoldings.self).earn.first?.earned, "12340")
+        // A v2 Moment: its editions beside the retired v1 Moment's, and its coins with their value.
+        let moments = try ApiFixtures.decode("holdings", as: StellarHoldings.self).moments
+        let stake = try XCTUnwrap(moments.holdings?.first)
+        XCTAssertEqual([stake.title, stake.symbol, stake.state, stake.balance, stake.owed], ["Harbour lights", "HRBR", "graduated", "308571430114285", "205714286742857"])
+        XCTAssertEqual(stake.editions, [1, 2])
+        XCTAssertEqual(stake.valueUsd, 29.38)
+        XCTAssertEqual(stake.change24h, 0.142857, "its coin's 24h change, a fraction")
+        XCTAssertEqual(moments.editions.filter { $0.contract == stake.nft }.map(\.tokenId), [1, 2])
+        XCTAssertEqual(moments.count, 4)
 
         let positions = try ApiFixtures.decode("earn-positions.legacy", as: Listed<EarnPosition>.self).positions ?? []
         XCTAssertNotNil(positions.first?.bTokens)

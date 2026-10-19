@@ -210,4 +210,100 @@ begin
   raise notice 'ok: every logged transaction has its section';
 end $$;
 
+-- 4. Moments v2, as lite_api (holdings.ts momentHoldingsV2, portfolio.ts): the account's v2 Moments of the main stack
+--    (those it holds editions of, holds the coin of, was promised coins in or published, not a former deployment's nor
+--    one it has no part in), their editions, positions and coin balances; and the week's collects and creator proceeds
+--    of both generations (v2's from each collect event's split and an expired Moment's reserve).
+do $$
+declare
+  me constant text := 'G' || repeat('V', 55);
+  other constant text := 'G' || repeat('W', 55);
+  c_usdc constant text := 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
+  c_stack constant text := 'C' || repeat('M', 55);
+  c_former constant text := 'C' || repeat('F', 55);
+  c_now constant timestamptz := timestamptz '2026-10-14 09:41:00+00';
+  week_ago constant timestamptz := c_now - interval '7 days';
+  got text[];
+  n numeric;
+begin
+  execute 'set local role lite_api';
+  insert into lite.moments (id, nft, generation, contract, creator, uri, title, price, quote, max_editions, deadline, created_ledger,
+                            created_at, platform_bps, coin, name, symbol, state, creator_alloc_bps, expired_at, expiry_creator_share) values
+    -- 1 holds editions; 2 its own; 3 holds the coin only; 4 its own, expired in the week; 5 a former deployment's;
+    -- 6 nothing of it's the account's.
+    (null, 'C' || repeat('A', 55), 2, c_stack, other, 'u', 'Editions', 100000000, c_usdc, 0, c_now + interval '30 days', 1, c_now - interval '6 days', 500, 'C' || repeat('K', 55), 'E', 'EE', 'graduated', 1000, null, null),
+    (null, 'C' || repeat('B', 55), 2, c_stack, me, 'u', 'Own', 100000000, c_usdc, 0, c_now + interval '30 days', 1, c_now - interval '5 days', 500, 'C' || repeat('L', 55), 'O', 'OO', 'collecting', 1000, null, null),
+    (null, 'C' || repeat('C', 55), 2, c_stack, other, 'u', 'Coin', 100000000, c_usdc, 0, c_now + interval '30 days', 1, c_now - interval '4 days', 500, 'C' || repeat('N', 55), 'C', 'CC', 'graduated', 1000, null, null),
+    (null, 'C' || repeat('D', 55), 2, c_stack, me, 'u', 'Expired', 100000000, c_usdc, 0, c_now - interval '2 days', 1, c_now - interval '3 days', 500, 'C' || repeat('P', 55), 'X', 'XX', 'expired', 1000, c_now - interval '1 day', 70000000),
+    (null, 'C' || repeat('E', 55), 2, c_former, me, 'u', 'Former', 100000000, c_usdc, 0, c_now + interval '30 days', 1, c_now - interval '2 days', 500, 'C' || repeat('Q', 55), 'F', 'FF', 'collecting', 1000, null, null),
+    (null, 'C' || repeat('G', 55), 2, c_stack, other, 'u', 'None', 100000000, c_usdc, 0, c_now + interval '30 days', 1, c_now - interval '1 day', 500, 'C' || repeat('R', 55), 'N', 'NN', 'collecting', 1000, null, null);
+  insert into lite.moments (id, creator, uri, title, price, quote, max_editions, deadline, created_ledger, platform_bps) values
+    (31, me, 'u31', 'Mine v1', 20000000, c_usdc, 10, c_now + interval '1 day', 1, 500);
+  insert into lite.moment_editions (contract, token_id, moment_id, owner, owner_event, updated_ledger) values
+    ('C' || repeat('A', 55), 2, null, me, 'e2', 1), ('C' || repeat('A', 55), 1, null, me, 'e1', 1), ('C' || repeat('A', 55), 3, null, other, 'e3', 1),
+    ('C' || repeat('G', 55), 1, null, other, 'e4', 1);
+  insert into lite.moment_positions (nft, account, editions, gross, entitlement, collector_claimed, creator_claimed, updated_ledger) values
+    ('C' || repeat('A', 55), me, 2, 200000000, 500000000000000, 300000000000000, 0, 1),
+    ('C' || repeat('G', 55), other, 1, 100000000, 100000000000000, 0, 0, 1);
+  insert into lite.moment_coin_balances (coin, address, balance, updated_ledger) values
+    ('C' || repeat('K', 55), me, 300000000000000, 1), ('C' || repeat('N', 55), me, 5, 1), ('C' || repeat('R', 55), me, 0, 1),
+    ('C' || repeat('N', 55), other, 7, 1);
+
+  -- holdings.ts: the Moments, newest first.
+  select array_agg(m.title order by m.created_at desc, m.nft desc) into got from (
+    select m.* from lite.moments m
+     where m.generation = 2 and m.contract = c_stack and (m.creator = me
+        or m.nft in (select e.contract from lite.moment_editions e where e.owner = me)
+        or m.nft in (select p.nft from lite.moment_positions p where p.account = me)
+        or m.coin in (select b.coin from lite.moment_coin_balances b where b.address = me and b.balance > 0))
+     order by m.created_at desc, m.nft desc
+     limit 200) as m;
+  if got is distinct from array['Expired', 'Coin', 'Own', 'Editions'] then raise exception 'the account''s v2 Moments: %', got; end if;
+  select array_agg(e.contract || '#' || e.token_id order by e.token_id) into got from (
+    select e.contract, e.token_id from lite.moment_editions e where e.owner = me order by e.token_id limit 2000) as e;
+  if got is distinct from array['C' || repeat('A', 55) || '#1', 'C' || repeat('A', 55) || '#2'] then raise exception 'the account''s editions: %', got; end if;
+  select array_agg(format('%s %s %s %s', p.nft = 'C' || repeat('A', 55), p.entitlement, p.collector_claimed, p.creator_claimed)) into got
+    from lite.moment_positions p where p.account = me;
+  if got is distinct from array['t 500000000000000 300000000000000 0'] then raise exception 'the account''s positions: %', got; end if;
+  select array_agg(format('%s %s', b.coin, b.balance) order by b.balance) into got
+    from lite.moment_coin_balances b where b.address = me and b.balance > 0;
+  if got is distinct from array['C' || repeat('N', 55) || ' 5', 'C' || repeat('K', 55) || ' 300000000000000'] then raise exception 'the account''s coins: %', got; end if;
+
+  -- portfolio.ts: the week's collects of both generations, and the creator's proceeds: v1's after the platform's 5%,
+  -- v2's from each collect's split, and an expired Moment's reserve share.
+  insert into lite.moment_collects (event_id, moment_id, nft, collector, quantity, first_token_id, paid, ledger, ts) values
+    ('v2-1', null, 'C' || repeat('A', 55), me, 2, 1, 200000000, 30, c_now - interval '6 days'),
+    ('v2-2', null, 'C' || repeat('B', 55), other, 1, 1, 100000000, 31, c_now - interval '1 day'),
+    ('v2-3', null, 'C' || repeat('A', 55), me, 1, 4, 100000000, 32, c_now - interval '9 days'),
+    ('v1-1', 31, null, other, 1, 1, 20000000, 33, c_now - interval '1 day'),
+    ('v1-2', 31, null, me, 1, 2, 20000000, 34, c_now - interval '2 days');
+  select array_agg(format('%s %s %s', c.paid, m.platform_bps, m.quote = c_usdc) order by c.paid desc) into got
+    from lite.moment_collects c join lite.moments m on m.id = c.moment_id or m.nft = c.nft
+   where c.collector = me and c.ts > week_ago;
+  if got is distinct from array['200000000 500 t', '20000000 500 t'] then raise exception 'the week''s collects of both generations: %', got; end if;
+  insert into lite.v2_events (event_id, contract, kind, subject, topics, data, ledger, ts) values
+    ('ev-1', c_stack, 'collect', 'C' || repeat('B', 55), '[]', jsonb_build_object('creator_in', '20000000'), 31, c_now - interval '1 day'),
+    ('ev-2', c_stack, 'collect', 'C' || repeat('B', 55), '[]', jsonb_build_object('creator_in', '5000000'), 29, c_now - interval '8 days'),
+    ('ev-3', c_former, 'collect', 'C' || repeat('B', 55), '[]', jsonb_build_object('creator_in', '9'), 31, c_now - interval '1 day'),
+    ('ev-4', c_stack, 'collect', 'C' || repeat('A', 55), '[]', jsonb_build_object('creator_in', '40000000'), 30, c_now - interval '6 days');
+  select array_agg(format('%s %s', p.quote = c_usdc, p.amount)) into got from (
+    select quote, sum(amount) as amount from (
+      select m.quote, lite.moment_creator_share(c.paid, m.platform_bps) as amount
+        from lite.moment_collects c join lite.moments m on m.id = c.moment_id
+       where m.creator = me and m.platform_bps is not null and c.ts > week_ago
+      union all
+      select m.quote, (e.data ->> 'creator_in')::numeric from lite.v2_events e
+        join lite.moments m on m.nft = e.subject and m.contract = e.contract
+       where m.generation = 2 and m.creator = me and e.kind = 'collect' and e.ts > week_ago
+      union all
+      select m.quote, m.expiry_creator_share from lite.moments m
+       where m.generation = 2 and m.creator = me and m.expiry_creator_share > 0 and m.expired_at > week_ago
+    ) as p group by quote) as p;
+  -- v1: 2 × (20000000 − 1000000); v2: 20000000 of the week's collect, 70000000 of the expired reserve.
+  if got is distinct from array['t ' || (2 * 19000000 + 20000000 + 70000000)::text] then raise exception 'the creator''s proceeds: %', got; end if;
+
+  execute 'reset role';
+  raise notice 'ok: lite_api reads the account''s v2 Moments and both generations'' collects and proceeds';
+end $$;
+
 rollback;
