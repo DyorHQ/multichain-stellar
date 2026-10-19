@@ -434,6 +434,38 @@ Deno.test("GET /v1/activity is activity.json, and never names a token by a stand
   assertEquals((await ask("/activity", null)).status, 401);
 });
 
+Deno.test("GET /v1/activity words launchpad v2's own kinds as My Launchpad does: a holder reward claim or a refund is no creator fee claim", async () => {
+  reset();
+  world.xlmUsd = "0.19";
+  world.usdcUsd = "1";
+  const v2 = (n: number, kind: string, summary: string, display: Record<string, unknown>, result: Record<string, unknown> | null = null) => ({
+    ...LAUNCH_BUY,
+    hash: String(n).repeat(64),
+    kind,
+    intent: { kind, summary, spend: {}, display: { generation: 2, ...display } },
+    created_at: at(`2026-10-14T09:${String(50 - n).padStart(2, "0")}:00.000Z`),
+    result,
+  });
+  world.activityTxs = [
+    v2(1, "launch_claim_rewards", "Claim 1 XLM of ECAT holder rewards", { token: ECAT, symbol: "ECAT", quote: "XLM", pendingQuote: "10000000", pendingToken: "0" }),
+    v2(2, "launch_claim_owed", "Claim 10 XLM of creator fees owed to you", { asset: "XLM", assetContract: XLM.contract, amount: "100000000", to: ME }),
+    v2(3, "launch_refund", "Refund: 48 XLM for 1200000 ECAT, no fees", { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "12000000000000", quoteOut: "480000000" }, { amountOut: "480000000" }),
+    v2(4, "launch_rescue", "Open refunds for ECAT", { token: ECAT, symbol: "ECAT", venue: "Soroswap" }),
+    v2(5, "launch_claim", "Claim 1.2 XLM of ECAT creator fees", { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "12000000" }, { amountOut: "12000000" }),
+  ];
+  world.activityBridges = [];
+  world.cash = [];
+  const a = await ask("/activity");
+  assertEquals(a.status, 200);
+  assertEquals(a.body.items.map((i: any) => [i.kind, i.title, i.subtitle, i.usd]), [
+    ["launch_claim_rewards", "Claimed ECAT holder rewards", "1 XLM", 0.19],
+    ["launch_claim_owed", "Collected creator fees owed to you", "10 XLM", 1.9],
+    ["launch_refund", "Refunded ECAT", "1,200,000 ECAT for 48 XLM", 9.12],
+    ["launch_rescue", "Refunds opened for ECAT", null, null],
+    ["launch_claim", "Claimed creator fees", "1.2 XLM from ECAT", 0.23],
+  ]);
+});
+
 Deno.test("GET /v1/activity names the tokens an API before WP-10 logged by a stand-in, in the section the migration gave", async () => {
   reset();
   // As migration 10 leaves them: the section its backfill gave; the sponsor paid; no result kept.

@@ -2811,6 +2811,12 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `bridge_out` / `bridge_in` | `point.3.connected.trianglepath.dotted` | "Bridged %@" | from → to |
 | `trust` / `activate` / `restore` / `faucet` | `checkmark.circle` | "Enabled %@" / "Set up your account" / "Restored data" / "Got %@ test XLM" | |
 
+Launchpad v2's own kinds (`launch_claim_rewards`, `launch_claim_owed`, `launch_refund`, `launch_graduate_fallback`,
+`launch_mark_stuck`, `launch_rescue`, `launch_harvest`, `launch_recipient_*`) show the server's words, which both
+`/v1/activity` and My Launchpad's activity take from `launchV2Words` (launchpad.ts): the titles the phone gives them
+when they settle (LaunchV2Store), "Claimed %@ holder rewards" for instance, never "Swapped" or "Claimed creator fees". A
+launch kind the server has no words for is its intent's summary.
+
 **Other states.**
 - Footer: "Open full history on StellarExpert" → the account page.
 - Empty: `ContentUnavailableView` "No Activity Yet" (key) / "Your swaps, launches, Moments and Earn deposits on

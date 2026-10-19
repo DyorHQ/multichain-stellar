@@ -13,7 +13,7 @@ import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Period, Sec
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { bad } from "./http.ts";
-import { amountText, priceOf, TOKEN_DECIMALS } from "./launchpad.ts";
+import { amountText, launchV2Words, priceOf, TOKEN_DECIMALS } from "./launchpad.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
 import { isContractId } from "./stellar.ts";
@@ -143,8 +143,9 @@ class Names {
 
 type Words = Pick<ActivityItem, "ref" | "symbol" | "name" | "title" | "subtitle" | "usd">;
 
-/** The launch kinds, worded as My Launchpad words them (launchpad.ts). */
-function launchWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, out: bigint | null, n: Names): Words {
+/** The launch kinds, worded as My Launchpad words them (launchpad.ts): one this server has no words for is its intent's
+ *  `summary`. */
+function launchWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, out: bigint | null, n: Names, summary: string): Words {
   const symbol = launch ? String(launch.symbol) : text(d.symbol) ?? "a coin";
   const quote = n.of(launch ? String(launch.quote) : text(d.quote));
   const code = quote?.code ?? text(d.quote) ?? "";
@@ -172,8 +173,13 @@ function launchWords(kind: string, d: Record<string, DisplayValue>, launch: Row 
       };
     case "launch_graduate":
       return { ...base, title: `Graduated ${symbol}`, subtitle: "Moved to Soroswap", usd: null };
-    default:
+    case "launch_claim":
       return { ...base, title: "Claimed creator fees", subtitle: out !== null ? `${amountText(out)} ${code} from ${symbol}` : symbol, usd: n.value(quote, out) };
+    default: {
+      const v2 = launchV2Words(kind, d, symbol, code, out);
+      if (v2) return { ...base, title: v2.title, subtitle: v2.subtitle, usd: v2.worth ? n.value(n.of(v2.worth.asset), v2.worth.units) : null };
+      return { ...base, title: summary || kind, subtitle: null, usd: null };
+    }
   }
 }
 
@@ -195,7 +201,7 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
   const none = { ref: null, symbol: null, name: null, subtitle: null, usd: null };
   if (kind.startsWith("launch_")) {
     const token = text(d.token);
-    return launchWords(kind, d, token ? n.launches.get(token) ?? null : createdBy(r, d, n), out, n);
+    return launchWords(kind, d, token ? n.launches.get(token) ?? null : createdBy(r, d, n), out, n, String(intent.summary ?? ""));
   }
   switch (kind) {
     case "swap": {
