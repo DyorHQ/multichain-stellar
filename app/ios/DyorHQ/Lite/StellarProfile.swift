@@ -5,8 +5,8 @@ import DyorLite
 import SwiftUI
 
 /// Profile › Network › Stellar account: the account's short Stellar address, pushing DyorLite's account screen inside
-/// Profile's stack (the address to copy, Secured by, Network, Reserves paid by DyorHQ, the secret key, Sign out of
-/// Stellar). Nothing while the account's Stellar address isn't known on this iPhone.
+/// Profile's stack (the address to copy, Secured by, Network, the secret key, Sign out of Stellar). Nothing while the
+/// account's Stellar address isn't known on this iPhone.
 struct StellarAccountRow: View {
     /// The account's Monad address, which its Stellar one is filed under.
     let owner: Address
@@ -39,15 +39,16 @@ struct StellarAccountRow: View {
     }
 }
 
-/// Profile › Wallet's Receive and Send while Stellar is the network: DyorLite's deposit and withdraw sheets, each with its
-/// own close button.
+/// Profile › Wallet's Receive and Send while Stellar is the network: Stellar's Receive and Send sheets, the ones Home
+/// opens, each with its own Done or Cancel.
 enum StellarWalletSheet: String, Identifiable {
     case deposit, withdraw
     var id: String { rawValue }
 }
 
 extension View {
-    /// Presents Stellar's deposit or withdraw sheet while `sheet` is set, for the account's Stellar session.
+    /// Presents Stellar's Receive or Send sheet while `sheet` is set; each reads the account's Stellar session from the
+    /// environment, as on Home.
     func stellarWalletSheet(_ sheet: Binding<StellarWalletSheet?>) -> some View {
         modifier(StellarWalletSheetPresenter(sheet: sheet))
     }
@@ -55,18 +56,12 @@ extension View {
 
 private struct StellarWalletSheetPresenter: ViewModifier {
     @Binding var sheet: StellarWalletSheet?
-    @Environment(\.stellarSession) private var stellar
 
     func body(content: Content) -> some View {
         content.sheet(item: $sheet) { sheet in
-            if let stellar {
-                Group {
-                    switch sheet {
-                    case .deposit: LiteDepositSheet(session: stellar)
-                    case .withdraw: LiteWithdrawSheet(session: stellar)
-                    }
-                }
-                .environment(\.liteStyle, .dyorHQ)
+            switch sheet {
+            case .deposit: StellarReceiveSheet()
+            case .withdraw: StellarSendSheet()
             }
         }
     }

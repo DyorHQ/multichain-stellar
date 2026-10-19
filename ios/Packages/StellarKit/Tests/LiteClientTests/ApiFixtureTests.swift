@@ -241,6 +241,15 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertFalse(holdings.totals.complete)
         XCTAssertEqual(holdings.parts["launch"], "failed")
         XCTAssertEqual(try ApiFixtures.decode("holdings", as: StellarHoldings.self).earn.first?.earned, "12340")
+        // A v2 Moment: its editions beside the retired v1 Moment's, and its coins with their value.
+        let moments = try ApiFixtures.decode("holdings", as: StellarHoldings.self).moments
+        let stake = try XCTUnwrap(moments.holdings?.first)
+        XCTAssertEqual([stake.title, stake.symbol, stake.state, stake.balance, stake.owed], ["Harbour lights", "HRBR", "graduated", "308571430114285", "205714286742857"])
+        XCTAssertEqual(stake.editions, [1, 2])
+        XCTAssertEqual(stake.valueUsd, 29.38)
+        XCTAssertEqual(stake.change24h, 0.142857, "its coin's 24h change, a fraction")
+        XCTAssertEqual(moments.editions.filter { $0.contract == stake.nft }.map(\.tokenId), [1, 2])
+        XCTAssertEqual(moments.count, 4)
 
         let positions = try ApiFixtures.decode("earn-positions.legacy", as: Listed<EarnPosition>.self).positions ?? []
         XCTAssertNotNil(positions.first?.bTokens)
@@ -298,8 +307,17 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(try ApiFixtures.decode("moments", as: Listed<StellarMoment>.self).view, "owner")
         let assets = try ApiFixtures.decode("assets", as: Listed<StellarAssetResult>.self)
         XCTAssertEqual(assets.view, "owner")
-        // A launch carries its image, as its board row does; the other kinds none.
-        XCTAssertEqual(assets.results?.map(\.image), [nil, "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png", nil, nil])
+        XCTAssertEqual(assets.results?.map(\.decimals), [nil, nil, 7, nil, 7], "a Moment's coin and a token found by its contract say their decimals")
+        XCTAssertEqual(assets.results?.map(\.creator), [nil, "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", nil, nil],
+                       "a launch's creator and a Moment coin's")
+        XCTAssertEqual(assets.results?.map(\.generation), [nil, 2, nil, nil, nil], "a launch's launchpad")
+        // A launch carries its image, as its board row does, and a Moment's coin its Moment's picture; the other kinds none.
+        XCTAssertEqual(assets.results?.map(\.image), [
+            nil,
+            "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png",
+            "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/6f1d2c3a-9b8e-4f70-a1d2-3c4b5a697887.jpg",
+            nil, nil,
+        ])
 
         let launch = try ApiFixtures.decode("launch.public", as: StellarLaunchDetail.self)
         XCTAssertEqual(launch.view, "public")
@@ -414,6 +432,8 @@ final class LiteAPIRouteTests: XCTestCase {
         try await expect("GET", "/v1/moments?address=\(viewer)", token: false, fixture: "moments") { _ = try await $0.moments() }
         try await expect("GET", "/v1/moments/3?address=\(viewer)", token: false, fixture: "moment.public") { _ = try await $0.moment(3) }
         try await expect("GET", "/v1/assets?q=ECAT&address=\(viewer)", token: false, fixture: "assets") { _ = try await $0.searchAssets("ECAT") }
+        // The public search names no account, even with a viewer.
+        try await expect("GET", "/v1/assets?q=ECAT", token: false, fixture: "assets") { _ = try await $0.searchAssets("ECAT", publicView: true) }
 
         StubServer.serve(try ApiFixtures.data("portfolio"))
         do {
@@ -432,8 +452,12 @@ final class LiteAPIRouteTests: XCTestCase {
         }
         try await expect("GET", "/v1/assets?q=E2E%20Cat%20%26%20co", fixture: "assets") {
             let results = try await $0.searchAssets("E2E Cat & co")
-            XCTAssertEqual(results.count, 4)
+            XCTAssertEqual(results.count, 5)
+            XCTAssertEqual(results.map(\.phase), [nil, "curve", nil, nil, nil], "a launch's phase")
+            XCTAssertEqual(results.first { $0.kind == "moment" }?.nft, "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7", "a Moment coin's Moment")
         }
+        // The public search never sends the session's token.
+        try await expect("GET", "/v1/assets?q=ECAT", token: false, fixture: "assets") { _ = try await $0.searchAssets("ECAT", publicView: true) }
         try await expect("GET", "/v1/launches?section=explore&sort=near_graduation&cursor=page-2", fixture: "launches") {
             let board = try await $0.launchBoard(section: "explore", sort: "near_graduation", cursor: "page-2")
             XCTAssertEqual(board.nextCursor, "page-2")

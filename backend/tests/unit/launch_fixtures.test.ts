@@ -487,6 +487,15 @@ Deno.test("launchMarketRows() feeds /v1/markets: ECAT's row is markets.json's la
   assertEquals(m.popular(markets.rows.slice(0, 2), [row]).map((r) => r.id), ["XLM", "USDC", ECAT]);
 });
 
+Deno.test("a look-alike launch's market row names the ticker it reads as, never its own, and Popular never lists it", async () => {
+  database([{ ...ECAT_ROW, symbol: "U5DC", look_alike: true }]);
+  const row = m.launchRow((await lp.launchMarketRows(NOW))[0])!;
+  assertEquals([row.code, row.verified, row.badges, row.imitates], ["U5DC", false, ["launch", "lookAlike"], "USDC"]);
+  assertEquals(m.popular([], [row]), []);
+  database([ECAT_ROW]);
+  assert(!("imitates" in m.launchRow((await lp.launchMarketRows(NOW))[0])!), "any other launch names nothing");
+});
+
 // ------------------------------------------------------------------------------------------------ the routes
 
 Deno.test("the routes: the board and a launch's page answer without a token (the public view, cached 15 s) and with one (the owner's); My Launchpad needs one", async () => {

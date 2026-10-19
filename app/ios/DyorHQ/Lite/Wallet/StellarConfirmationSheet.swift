@@ -245,7 +245,7 @@ struct StellarConfirmationSheet<Details: View>: View {
             let reserve = baseReserve.map { StellarFormat.units($0) }
             Section {
                 ForEach(enables) { step in
-                    let code = Self.code(of: step)
+                    let code = Self.code(of: step, in: action)
                     DetailRow(Text("Enable", tableName: "StellarReview", comment: "The Stellar review: a row for an asset this transaction enables (a Stellar trustline), so the account can hold it. The value is the asset's code (USDC)"),
                               Text(verbatim: code))
                         .accessibilityElement(children: .ignore)
@@ -259,7 +259,7 @@ struct StellarConfirmationSheet<Details: View>: View {
                         if case .dyorHQ(.setup)? = action.fees.step(step.id)?.payer {
                             Paragraph(LocalizedStringResource("DyorHQ pays this reserve.", table: "StellarReview", comment: "The Stellar review on mainnet, under the asset the account's setup enables: DyorHQ pays the XLM Stellar holds for it. DyorHQ is never translated"))
                         } else if let reserve {
-                            Paragraph(LocalizedStringResource("Stellar holds \(reserve) XLM of your balance while \(Self.code(of: step)) is enabled. It's returned if you remove it.", table: "StellarReview", comment: "The Stellar review, under an asset this transaction enables: the minimum balance Stellar keeps for it. The first value is an amount of XLM (0.5), the second the asset's code (USDC)"))
+                            Paragraph(LocalizedStringResource("Stellar holds \(reserve) XLM of your balance while \(Self.code(of: step, in: action)) is enabled. It's returned if you remove it.", table: "StellarReview", comment: "The Stellar review, under an asset this transaction enables: the minimum balance Stellar keeps for it. The first value is an amount of XLM (0.5), the second the asset's code (USDC)"))
                         }
                     }
                 }
@@ -388,6 +388,13 @@ struct StellarConfirmationSheet<Details: View>: View {
         case "activate": !(step.intent?.trust ?? []).isEmpty
         default: false
         }
+    }
+
+    /// The asset a trust step enables, as `action` names it: the name its screen gave an asset the registry doesn't list
+    /// (`PreparedAction.names`: Blend's test USDC), else its code.
+    static func code(of step: PlanStep, in action: PreparedAction) -> String {
+        let code = code(of: step)
+        return action.names[code] ?? code
     }
 
     /// The code of the asset a trust step enables.
@@ -531,7 +538,8 @@ struct StellarBoundRows: View {
     var minimumReceived = false
     /// What the review's own screen called an asset, by its id and the contract the phone derives from it (Swap's two
     /// sides, as Monad's review names both by symbol): it names a row for an asset the registry doesn't list (a DyorHQ
-    /// coin, a pasted asset) before anything a step's intent says, and reads its units at the decimals that screen used.
+    /// coin, a pasted asset, or Blend's test USDC, which the registry holds unlisted under Circle's code) before anything
+    /// a step's intent says, and reads its units at the decimals that screen used.
     var named: [String: Name] = [:]
 
     /// An asset as a row names it: its code, and the decimals its units are read at.
@@ -629,11 +637,19 @@ struct StellarBoundRows: View {
         return StellarFormat.amount(line.units, code: name.code, decimals: name.decimals)
     }
 
-    /// An asset's name: the registry's code, else what the review's screen called it (`named`), else what a step's
-    /// intent calls it, else its short contract id.
+    /// An asset's name: the registry's code (for an asset it holds unlisted, the screen's name first), else what the
+    /// review's screen called it (`named`), else what a step's intent calls it, else its short contract id.
     static func name(_ asset: String, store: LiteStore?, named: [String: Name], intents: [Intent]) -> Name {
-        if let known = store?.asset(asset)?.code { return Name(code: known) }
+        name(asset, registry: store?.asset(asset), named: named, intents: intents)
+    }
+
+    /// The same, given the registry's entry for the asset (nil when it has none). An asset the registry holds but doesn't
+    /// list (Blend's test USDC, under Circle's code) is named as the review's screen called it, when it did: its code
+    /// alone would read as the asset the registry lists under that code. A listed asset is always the registry's code.
+    static func name(_ asset: String, registry: AssetInfo?, named: [String: Name], intents: [Intent]) -> Name {
+        if let registry, registry.listed != false { return Name(code: registry.code) }
         if let shown = named[asset] { return shown }
+        if let registry { return Name(code: registry.code) }
         for intent in intents {
             let display = intent.display ?? [:]
             if case .string(let token)? = display["token"], token == asset, case .string(let symbol)? = display["symbol"] { return Name(code: symbol) }

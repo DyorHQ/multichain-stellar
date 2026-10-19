@@ -26,10 +26,14 @@ public struct PreparedAction: Identifiable, Equatable {
     /// The codes of the assets in `limits` ("XLM", "USDC", a coin's symbol): what a step that failed for want of funds
     /// ran short of, when there is one (`LiteErrorText.describe(_:for:)`).
     let spends: [String]
+    /// The name the screen gave an asset the registry holds unlisted under another's code (Blend's test USDC, which
+    /// shares Circle's "USDC"), by that code: what the steps' titles, and so the passkey prompts, say for it. Words only:
+    /// the limits and the bindings name the asset by its contract.
+    public let names: [String: String]
     public var id: String { plan.planId }
 
     init(plan: PlanView, limits: [String: Int64], bindings: PlanBindings = .none, title: String, titles: [String: String], section: LiteSection,
-         reference: String?, fees: PlanFees, summary: LiteActionSummary, spends: [String] = []) {
+         reference: String?, fees: PlanFees, summary: LiteActionSummary, spends: [String] = [], names: [String: String] = [:]) {
         self.plan = plan
         self.limits = limits
         self.bindings = bindings
@@ -41,12 +45,21 @@ public struct PreparedAction: Identifiable, Equatable {
         sponsorVerified = fees.sponsorVerified
         self.summary = summary
         self.spends = spends
+        self.names = names
     }
 
     /// A step's title, the same one Activity gives the transaction once it is sent: from its intent; for a step the
-    /// server hasn't built yet, the phone's own; the server's label only when neither knows what it is.
+    /// server hasn't built yet, the phone's own; the server's label only when neither knows what it is. An asset the
+    /// screen named (`names`) is called by that name.
     public func title(of step: PlanStep) -> String {
-        step.intent.flatMap { LiteTitles.intent(kind: $0.kind, display: $0.display) } ?? titles[step.id] ?? step.label
+        step.intent.flatMap { LiteTitles.intent(kind: $0.kind, display: named($0.display)) } ?? titles[step.id] ?? step.label
+    }
+
+    /// A step's display fields with its asset as the screen named it (`names`): a built step gives it by code alone.
+    private func named(_ display: [String: StellarJSON]?) -> [String: StellarJSON]? {
+        guard var display, case .string(let code)? = display["asset"], let name = names[code] else { return display }
+        display["asset"] = .string(name)
+        return display
     }
 }
 

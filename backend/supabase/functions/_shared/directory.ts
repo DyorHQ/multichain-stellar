@@ -6,7 +6,8 @@
 // failed. A call looks up at most 5 misses, all at once, so it never waits longer than one lookup, however many
 // trustlines it is asked about (holdings' public view takes any account); the others are answered empty, with nothing
 // kept, and looked up by a later call. The phone shows the name; v1 shows no directory logo (the app's media policy
-// accepts DyorHQ's own storage only, §3.8).
+// accepts DyorHQ's own storage only, §3.8). For the asset search, `publishedBy` reads which assets an issuer's toml
+// says it issues, the same way.
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { NetworkConfig } from "./networks.ts";
@@ -66,6 +67,30 @@ export async function directory(assets: string[], net: NetworkConfig = env.netwo
 }
 
 const empty = (asset: string): DirectoryEntry => ({ asset, homeDomain: null, name: null, image: null });
+
+/** The most an issuer's account may weigh as Horizon writes it (its balances, signers and data entries). */
+const MAX_ACCOUNT_BYTES = 256 * 1024;
+
+/** The classic assets ("CODE:ISSUER") `issuer` publishes as its own: the [[CURRENCIES]] of its stellar.toml whose
+ *  issuer is `issuer`, read from the home domain its account names (SEP-1), within the limits lookUp reads a toml in.
+ *  Nobody but the issuer can add a code there, as anyone can to Horizon's list of its assets with a trustline. None when
+ *  its account names no home domain or the toml lists none, and when a read fails. Not kept: only an issuer search
+ *  asks. */
+export async function publishedBy(issuer: string, net: NetworkConfig = env.network): Promise<string[]> {
+  if (!isAccountId(issuer)) return [];
+  try {
+    const account = JSON.parse(await fetchText(`${net.horizonUrl}/accounts/${issuer}`, MAX_ACCOUNT_BYTES, false));
+    const domain = typeof account?.home_domain === "string" ? account.home_domain.toLowerCase() : "";
+    const url = domain ? publicHttpsUrl(`https://${domain}/.well-known/stellar.toml`) : null;
+    // A home domain is a host name, nothing more: never one that turns the toml's URL into another one.
+    if (!url || url.host !== domain) return [];
+    const toml = await fetchText(url.href, MAX_TOML_BYTES, true);
+    const own = parseCurrencies(toml).filter((c) => c.issuer === issuer && c.code !== undefined).map((c) => `${c.code}:${issuer}`);
+    return [...new Set(own.filter(isClassicAsset))];
+  } catch {
+    return [];
+  }
+}
 
 /** A fetch that failed for now (a timeout, a 5xx, a 429): worth retrying soon, unlike an answer. */
 class Transient extends Error {}

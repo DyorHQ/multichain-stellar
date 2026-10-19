@@ -6,10 +6,11 @@
 import DyorKit
 import SwiftUI
 
-/// What a Stellar asset's row says about it, from the server's `badges` and `verified` (§6.5): "DyorHQ Launch" or "DyorHQ
-/// Moment" in the brand colour, or a warning in the attention colour — a look-alike's "Not the real USDC", or "Unverified" for an asset
-/// DyorHQ doesn't list — or "Blend test" in grey for Blend's test USDC, and nothing for XLM and the listed assets. `.new`
-/// is the "New" capsule that stands in for a coin's 24h change while it has none, in the change's place and size.
+/// What a Stellar asset's row says about it, from the server's `badges` and `verified` (§6.5): "DyorHQ Launch" or
+/// "DyorHQ Moment" in the brand colour, or a warning in the attention colour — a look-alike's "Not the real USDC", or
+/// "Unverified" for an asset DyorHQ doesn't list — or "Blend test" in grey for Blend's test USDC, and nothing for XLM and
+/// the listed assets. `.new` is the "New" capsule that stands in for a coin's 24h change while it has none, in the
+/// change's place and size.
 struct StellarTokenBadge: View {
     enum Kind: Hashable {
         /// A DyorHQ launch's coin.
@@ -18,7 +19,8 @@ struct StellarTokenBadge: View {
         case moment
         /// An asset DyorHQ doesn't list (a classic trustline outside the registry, or a contract found by its id).
         case unverified
-        /// A look-alike: its code reads as a listed asset's without being it. The value is that code.
+        /// A look-alike: its code reads as a listed asset's without being it. The value is the code it reads as ("U5DC"
+        /// reads as USDC).
         case imitation(String)
         /// Blend's test USDC: not Circle's, and with no market.
         case testAsset
@@ -33,9 +35,10 @@ struct StellarTokenBadge: View {
     }
 
     /// The badge a holdings or search row shows, from the server's words about it; nil for none. A look-alike is said
-    /// first, whatever else it is.
-    static func kind(badges: [String], verified: Bool, code: String) -> Kind? {
-        if badges.contains("lookAlike") { return .imitation(code) }
+    /// first, whatever else it is, as the asset it reads as: `imitates`, the code the server names ("U5DC" reads as
+    /// USDC), else its own `code` (from a server that doesn't name it).
+    static func kind(badges: [String], verified: Bool, code: String, imitates: String? = nil) -> Kind? {
+        if badges.contains("lookAlike") { return .imitation(imitates.flatMap { $0.isEmpty ? nil : $0 } ?? code) }
         if badges.contains("testAsset") { return .testAsset }
         if badges.contains("launch") { return .launch }
         if badges.contains("moment") { return .moment }

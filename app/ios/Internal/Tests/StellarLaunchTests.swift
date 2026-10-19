@@ -523,14 +523,15 @@ final class StellarLaunchTests: XCTestCase {
         }
     }
 
-    /// Home's search, Top Tokens and holdings open a DyorHQ coin on its launch page, as the Launch tab, Portfolio and
-    /// Activity do: never the retired launch screen, whose trades are launchpad v1's.
+    /// Home's search, Top Tokens and holdings open a DyorHQ coin on its token page, as Monad's do, and that page's way to
+    /// trade a coin on its curve is its launch page, the one the Launch tab, Portfolio and Activity open: never the
+    /// retired launch screen, whose trades are launchpad v1's.
     func testHomeOpensACoinOnItsLaunchPage() throws {
         var file = URL(fileURLWithPath: #filePath)
         for _ in 0..<3 { file.deleteLastPathComponent() }
         file.appendPathComponent("DyorHQ/Lite/Home/StellarTokenDetailView.swift")
         let text = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertTrue(text.contains("StellarLaunchDetailView(token: asset)"))
+        XCTAssertTrue(text.contains("router.openStellar(.launch(token:"))
         XCTAssertFalse(text.contains("LiteLegacyScreens.launch"))
     }
 

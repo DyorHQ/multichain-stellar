@@ -9,7 +9,7 @@
 //   price a later range carries in), else the pool's opening price at graduation when the range reaches it; then its
 //   price now; complete once the pool was read from its graduation;
 // - a day after graduation its row's 24h change is in USD against the last price the indexer recorded a day before;
-// - search finds listed Moments' coins by ticker, name or address, on the main stack only;
+// - search (routes/assets.ts momentCoins, assets_search.test.ts) finds a graduated Moment's coin only;
 // - an account's balances list its Moment coins: the indexed ones in the public view, and in the owner's view the coins
 //   of graduated Moments it collected or published too, read live (the indexed balance when that read fails), so a
 //   coin just claimed can be sold;
@@ -198,13 +198,6 @@ function seed(rows: Row[] = [GRADUATED, COLLECTING]): void {
       assertEquals(params[1], STACK);
       return rows.filter((r) => r.coin === params[0] && r.contract === params[1]).map((r) => ({ symbol: r.symbol, name: r.name }));
     }
-    if (q.startsWith("select m.coin, m.symbol, m.name from lite.moments m where")) {
-      const text = String(params.find((p) => typeof p === "string" && !String(p).startsWith("%") && p !== STACK));
-      const like = String(params.find((p) => typeof p === "string" && String(p).startsWith("%"))).slice(1, -1).toLowerCase();
-      return ofStack(q, params)
-        .filter((r) => r.listed && r.coin && (r.coin === text || String(r.symbol).toLowerCase().includes(like) || String(r.name).toLowerCase().includes(like)))
-        .map((r) => ({ coin: r.coin, symbol: r.symbol, name: r.name }));
-    }
     if (q.startsWith("select m.coin, m.symbol, m.name, coalesce(b.balance, 0) as indexed from lite.moments m left join lite.moment_coin_balances b")) {
       // The owner's: indexed, or graduated Moments the account published or collected.
       return ofStack(q, params)
@@ -390,15 +383,7 @@ Deno.test("a Moment's coin a day after graduation: its 24h change in USD against
   assertEquals(await f.coinPriceAt(NFT, "USDC", new Date(NOW)), null);
 });
 
-// ------------------------------------------------------------------------------------------------ search and balances
-
-Deno.test("search: listed Moments' coins by ticker, name or address, on the main stack", async () => {
-  seed([GRADUATED, COLLECTING, { ...GRADUATED, nft: C(91), coin: C(92), contract: C(93), symbol: "SGDD2" }, { ...COLLECTING, nft: C(94), coin: C(95), listed: false, symbol: "SUNSET2" }]);
-  assertEquals((await mc.momentCoinSearch("sgdd", net)).map((r) => r.id), [COIN]);
-  assertEquals(await mc.momentCoinSearch("sunset", net), [{ id: PENDING_COIN, kind: "moment", code: "SUNSET", name: "Accra Sunset", contract: PENDING_COIN, classic: null, verified: true }]);
-  assertEquals((await mc.momentCoinSearch(COIN, net)).map((r) => r.code), ["SGDD"]);
-  assertEquals(await mc.momentCoinSearch("  ", net), []);
-});
+// ------------------------------------------------------------------------------------------------ balances
 
 Deno.test("balances: the public view's indexed coins; the owner's read live, with the coins of graduated Moments it published", async () => {
   seed();
@@ -432,17 +417,15 @@ const LOOKALIKE = { ...COLLECTING, nft: C(89), coin: C(90), symbol: "U5DC", name
 Deno.test("a Moment's coin whose ticker reads as a listed asset's is not verified and is badged lookAlike, wherever it is named", async () => {
   const pool = { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY };
   const row = f.momentCoinRowOf(IMPOSTOR, pool, PRICES, NOW, net);
-  assertEquals([row.code, row.kind, row.verified, row.badges], ["USDC", "moment", false, ["moment", "lookAlike"]]);
-  assertEquals([f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net).verified, f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net).badges], [false, ["moment", "lookAlike"]]);
+  assertEquals([row.code, row.kind, row.verified, row.badges, row.imitates], ["USDC", "moment", false, ["moment", "lookAlike"], "USDC"]);
+  const folded = f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net);
+  assertEquals([folded.code, folded.verified, folded.badges, folded.imitates], ["U5DC", false, ["moment", "lookAlike"], "USDC"], "named as the USDC it reads as");
+  assert(!("imitates" in f.momentCoinRowOf(GRADUATED, pool, PRICES, NOW, net)), "any other coin names nothing");
 
   seed([GRADUATED, COLLECTING, IMPOSTOR, LOOKALIKE]);
   // Its page.
   const page = await m.market(IMPOSTOR.coin, net, NOW);
   assertEquals([page.row.code, page.row.verified, page.row.badges], ["USDC", false, ["moment", "lookAlike"]]);
-  // Search: beside the real USDC, never as a verified coin.
-  assertEquals((await mc.momentCoinSearch("USDC", net)).map((r) => [r.code, r.verified]), [["USDC", false]]);
-  assertEquals((await mc.momentCoinSearch("u5dc", net)).map((r) => [r.code, r.verified]), [["U5DC", false]]);
-  assertEquals((await mc.momentCoinSearch("sgdd", net)).map((r) => [r.code, r.verified]), [["SGDD", true]]);
   // The account's balances: its creator holds some.
   const held = await mc.momentCoinBalances(ME, true, net, chain({ balances: { [IMPOSTOR.coin]: 5_0000000n } }).read);
   assertEquals(held.map((b) => [b.code, b.kind, b.verified]), [["USDC", "moment", false]]);

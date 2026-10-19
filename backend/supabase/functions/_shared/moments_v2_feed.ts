@@ -26,7 +26,7 @@ import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
 import { besides } from "./moment_coins.ts";
 import { isContractId, view } from "./stellar.ts";
-import { symbolLooksReserved } from "./symbols.ts";
+import { imitates, symbolLooksReserved } from "./symbols.ts";
 
 type Row = Record<string, any>;
 type Prices = Record<PriceRef, RefPrice>;
@@ -258,18 +258,19 @@ async function yours(nft: string, v: MomentViewer): Promise<MomentDetailV2["you"
 }
 
 /** The v2 Moments `address` holds editions of or was promised coins in, newest first: per Moment, the editions it
- *  holds, its entitlement as a collector and what it has claimed, and (owner view) what it paid. */
+ *  holds, its entitlement as a collector and what it has claimed, and (owner view) what it paid. Only Moments with
+ *  DyorHQ's metadata, as the feed and a Moment's page: one published without it has no page. */
 export async function ownedV2(address: string, scope: View, now: number = Date.now(), net: NetworkConfig = env.network): Promise<MomentHoldingV2[]> {
   const contract = momentsV2Id(net);
   const [editions, positions] = await Promise.all([
     sql()`
       select e.contract as nft, e.token_id from lite.moment_editions e join lite.moments m on m.nft = e.contract
-       where e.owner = ${address} and ${ofTheStack(contract)}
+       where e.owner = ${address} and m.title is not null and ${ofTheStack(contract)}
        order by e.token_id
        limit 2000`,
     sql()`
       select p.nft, p.entitlement, p.collector_claimed, p.gross from lite.moment_positions p join lite.moments m on m.nft = p.nft
-       where p.account = ${address} and p.entitlement > 0 and ${ofTheStack(contract)}`,
+       where p.account = ${address} and p.entitlement > 0 and m.title is not null and ${ofTheStack(contract)}`,
   ]);
   const held = new Map<string, number[]>();
   for (const e of editions) held.set(String(e.nft), [...(held.get(String(e.nft)) ?? []), Number(e.token_id)]);
@@ -277,7 +278,7 @@ export async function ownedV2(address: string, scope: View, now: number = Date.n
   const nfts = [...new Set([...held.keys(), ...promised.keys()])];
   if (nfts.length === 0) return [];
   const [rows, prices] = await Promise.all([
-    sql()`select m.* from lite.moments m where m.nft = any(${nfts}::text[]) and ${ofTheStack(contract)} order by m.created_at desc, m.nft desc limit 200`,
+    sql()`select m.* from lite.moments m where m.nft = any(${nfts}::text[]) and m.title is not null and ${ofTheStack(contract)} order by m.created_at desc, m.nft desc limit 200`,
     referencePrices(now, net),
   ]);
   return rows.map((r) => {
@@ -430,20 +431,21 @@ export async function coinPool(pool: string, coin: string, now: number = Date.no
   return out;
 }
 
-/** The poster (the photo, or the video's poster) a Moment's coin shows as its logo; null without one. */
-function coinImage(r: Row): string | null {
+/** The poster (the photo, or the video's poster) a Moment's coin shows as its logo, in its market row and the asset
+ *  search (routes/assets.ts); null without one. */
+export function coinImage(r: Row): string | null {
   if (known(r.poster_url)) return String(r.poster_url);
   return r.media_type === "image" && known(r.media_url) ? String(r.media_url) : null;
 }
 
 /** A v2 Moment's coin as exactly a MarketRow (§6.6): named by the Moment's ticker and name, its art for a logo, a
  *  DyorHQ Moment's coin (`badges` ["moment"]), priced from its pool (`pool`, read live) in USDC and so in USD once the
- *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). A ticker that reads as
- *  a reserved one (symbols.ts) is not verified and carries the lookAlike badge, as a launch's does (launchpad.ts): the
- *  contract takes any ticker. With USDC's reference price unknown, the pool's price stands in USDC with no USD price,
- *  and the row is stale, as a launch's is when its quote's price is. New for a day after graduation, with no 24h change;
- *  after that its 24h change is in USD against the price the indexer recorded a day before (`dayAgo`, coinPriceAt),
- *  as a launch's is. No 24h volume. */
+ *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). A ticker that reads
+ *  as a reserved one (symbols.ts) is not verified and carries the lookAlike badge with the ticker it reads as
+ *  (`imitates`), as a launch's does (launchpad.ts): the contract takes any ticker. With USDC's reference price unknown,
+ *  the pool's price stands in USDC with no USD price, and the row is stale, as a launch's is when its quote's price is.
+ *  New for a day after graduation, with no 24h change; after that its 24h change is in USD against the price the
+ *  indexer recorded a day before (`dayAgo`, coinPriceAt), as a launch's is. No 24h volume. */
 export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, now: number, net: NetworkConfig = env.network,
                                 dayAgo: CoinPriceThen | null = null): MarketRow {
   const usdc = assetById(net, String(r.quote));
@@ -468,6 +470,7 @@ export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, n
     image: coinImage(r),
     verified: !lookAlike,
     badges: lookAlike ? ["moment", "lookAlike"] : ["moment"],
+    ...imitates(String(r.symbol ?? ""), lookAlike, net),
     note: null,
     priceUsd,
     change24h,

@@ -205,7 +205,7 @@ stay; DyorHQ's own history is `null`:
 | Route | `null` in the public view | Notes |
 |---|---|---|
 | `GET /v1/account?address=` | `firstFunding.starterSwap`, `firstFunding.faucet.claimed` | `needsXlm` and `suggestXlm` stay: they follow from the ledger. Launch balances are the indexed ones. |
-| `GET /v1/holdings?address=` | `earn[].deposited`, `withdrawn` and `earned` (with `earnedComplete: false`); `launch[].costBasisUsd` and `pnlUsd` | Balances, Earn `supplied`, editions, prices, totals and `change24h` stay. Launch balances are the indexed ones, with no live `balance()` read (`stale: false`). Cached 15 s per address. |
+| `GET /v1/holdings?address=` | `earn[].deposited`, `withdrawn` and `earned` (with `earnedComplete: false`); `launch[].costBasisUsd` and `pnlUsd` | Balances, Earn `supplied`, editions, Moment coins (`moments.holdings`), prices, totals and `change24h` stay. Launch and Moment coin balances are the indexed ones, with no live `balance()` read (`stale: false`). Cached 15 s per address. |
 | `GET /v1/earn/positions?address=` | `deposited`, `withdrawn` and `earned` (with `earnedComplete: false`) | |
 | `GET /v1/moments/owned?address=` | — | The address's editions. |
 | `GET /v1/launches/:token[?address=]` | `you.costBasisQuote`, `you.pnlQuote` | `you` is `{balance, costBasisQuote, pnlQuote, isCreator}` for `?address=` (the indexed balance), `null` without it. |
@@ -408,6 +408,7 @@ dropping unpriced rows.
 | `logo` | A bundled logo key (`XLM`, `USDC`) or null. |
 | `image` | A launch's image on DyorHQ's media storage, or null. |
 | `verified`, `badges` | Badges: `launch`, `moment`, `unverified`, `lookAlike` (never listed), `testAsset`. A launch's or Moment coin's ticker that reads as a reserved one is `verified: false` with `lookAlike`. |
+| `imitates` *added* | On a look-alike only: the reserved ticker its code reads as, in upper case (`U5DC` reads as `USDC`), which its warning names ("Not the real USDC"). |
 | `note` | e.g. "Test XLM". |
 | `priceUsd`, `change24h`, `volume24hUsd`, `marketCapUsd` | `marketCapUsd` = `priceUsd × circulating` for a launch, null for registry assets. |
 | `isNew` | Created (a Moment's coin: graduated) less than 24 hours ago; `change24h` is null then. A Moment's coin's `change24h` is against the last pool price the indexer recorded a day before. |
@@ -424,10 +425,22 @@ complete, points: [{t, usd}]}`, oldest first. Registry assets: reference candles
 creation, `source: "curve+pool"`.
 
 **`GET /v1/assets?q=`** (viewer, so `held` can be set, *added*) → `{results: [{id, kind, code, name, contract, classic,
-verified, held}]}`. `kind`: `registry | launch | classic | contract`. At most 30, matched on code and name, or exactly on
-a C… id or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`, `name()`, `decimals()`) and answered as
-`kind: contract, verified: false`. A launch also carries its `image`, as its board row does: its creator's upload on
-DyorHQ's media storage, or null.
+verified, held}]}`. `kind`: `registry | launch | moment | classic | contract`. At most 30 of each kind, matched on code
+and name, or exactly on a C… id, an issuer's G… or `CODE:G…`. A pasted C… that isn't a launch is read live (`symbol()`,
+`name()`, `decimals()`) and answered as `kind: contract, verified: false`. Outside the account's own trustlines, a
+classic asset is answered only when its issuer put some in circulation (Horizon's supply on trustlines, in claimable
+balances, pools or contracts): a code only trustlines name is never listed. An issuer's G… reads Horizon's list of its
+assets, at most 600 by code; past a list that long, also up to 30 assets the issuer names itself (its stellar.toml's
+`[[CURRENCIES]]`, then those its first 200 and latest 200 operations name: payments, offers, claimable balances, SAC
+mints), however many codes nobody issued come first. An asset past those 600 codes that none of these name (no
+stellar.toml lists it, and only operations between the first and latest 200 name it, others' payments to the issuer
+counting among those) isn't answered for the issuer's G…; its `CODE:G…` or its contract finds it. A graduated Moment's
+coin is also found by its Moment's NFT address. A launch or a Moment's coin whose ticker reads as a reserved one is
+`verified: false` and names the ticker it reads as (`imitates`, as a market row's). Optional fields: `image`, a launch's
+as its board row carries it (its creator's upload on DyorHQ's media storage) and a Moment coin's (its Moment's photo, or
+its video's poster, as the Moment's page shows it), null without one; a launch's `phase`, `creator` and `generation` (1
+for the retired launchpad, 2 for launchpad-v2); a Moment coin's `nft`, `decimals` and `creator`; a contract's
+`decimals`; and `badges: ["testAsset"]` on a registry asset DyorHQ doesn't list.
 
 **`GET /v1/prices`** (public) → `{usd: {id: number}, reference, at}`, kept for older clients. Values come from the
 reference cache (BUSDC as USDC); an unknown price is left out, never 1.
@@ -444,10 +457,10 @@ Home's balance card, My Holdings, the allocation ring and Portfolio's assets.
 | `xlm` | §5's `xlm`. |
 | `spot[]` | `{id, kind: "registry" \| "classic", contract, classic, code, name, decimals, balance, enabled, verified, badges, note, logo, priceUsd, valueUsd, change24h}`. A classic row outside the registry is unverified, with an `unverified` badge; its name comes from the asset's home domain (or null), its logo is null. |
 | `earn[]` | Blend positions: `{pool, poolName, asset, code, supplied, deposited, withdrawn, earned, earnedComplete, supplyApy, valueUsd}`. `earnedComplete` is false when deposits from before the server recorded them are missing. |
-| `launch[]` | `{token, symbol, name, image, balance, priceUsd, valueUsd, change24h, phase, progress, costBasisUsd, pnlUsd, stale}`. Launch tokens are listed here only, and counted once. `stale`: the live balance couldn't be read, so this is the indexed one. |
-| `moments` | `{count, editions: [Edition]}` (§12). |
-| `totals` | `{spot, earn, launch, moments, total, complete}`, USD. A part that failed is null, `total` is null and `complete` false. Moments are worth 0 (editions have no market). |
-| `change24h` | `{usd, pct, complete}`: `usd = Σ value × c / (1 + c)` over priced holdings. |
+| `launch[]` | `{token, symbol, name, image, balance, priceUsd, valueUsd, change24h, phase, progress, lookAlike, imitates?, costBasisUsd, pnlUsd, stale}`. Launch tokens are listed here only, and counted once. `stale`: the live balance couldn't be read, so this is the indexed one. `lookAlike` (*added*): the coin's ticker reads as a reserved one, as its launch's row says; a launch token moves without a trustline, so anyone can send one to any account. `imitates` (*added*, on a look-alike only): the reserved ticker it reads as, as a market row's. |
+| `moments` | `{count, editions: [Edition], holdings: [MomentHolding]}`. `editions` (§12) lists the retired v1 Moments' editions and v2's, a v2 edition with the Moment's NFT as `contract` and its display number as `momentId`. `holdings` *added*: each v2 Moment the account has a stake in, with DyorHQ's metadata (one without has no page), `{nft, number, title, symbol, image, mediaType, state, progress, editions, coin, pool, balance, owed, priceUsd, change24h, valueUsd, stale}`: the editions it holds, its coins in the account (`balance`) and promised but not claimed yet (`owed`: as a collector and, for its own Moment, as its creator; 0 once expired), the owner's both read live at one ledger once the Moment has a coin (both indexed, `stale: true`, when they can't be), the public view's both indexed, less any claim whose minted coins the coin's index holds before the Moments' index does (so a claim's coins count once), priced at the coin's Soroswap pool once graduated (the pool read live, kept 30 s for every caller), null before. `change24h`: the coin's 24-hour change in USD against the pool price the indexer recorded a day before, as its coin page's (`GET /v1/markets/:coin`); null without a price and in its first day after graduation. A Moment's coins are counted here only, never in `spot` or `launch`. |
+| `totals` | `{spot, earn, launch, moments, total, complete}`, USD. A part that failed is null, `total` is null and `complete` false. Moments are their coins' value, held and owed (`moments.holdings[].valueUsd`), as Monad counts them; a Moment not graduated yet counts 0 (no market yet). |
+| `change24h` | `{usd, pct, complete}`: `usd = Σ value × c / (1 + c)` over priced holdings, a Moment's coins (held and owed) at their coin's `change24h`. A Moment coin in its first day after graduation has none: it leaves the change incomplete. |
 | `parts` | `{spot, earn, launch, moments}`, each `ok` or `failed`. |
 
 ---
@@ -470,7 +483,7 @@ user paid in the section, never part of `fees`. `pnlComplete` is false when an o
 | spot | DyorHQ swaps not touching a launch: amount in × p(sell), or out × p(buy) when sell is unpriced | 0 | Σ(out × p(buy) − in × p(sell)) | |
 | launch | curve and pool trades by the user: quote amount × p(quote) | curve fees × p | received − spent + Σ Δtokens × p(token) | `claimedFees`: creator fees claimed |
 | earn | deposits and withdrawals × p | 0 | (supplied now + withdrawn − deposited) × p | |
-| moments | paid × p | paid × platform bps × p | 0 | `claimedFees`: the creator's proceeds |
+| moments | collects of both generations (a v2 Moment's by its NFT): paid × p | paid × platform bps × p | 0 | `claimedFees`: the creator's proceeds (v1: a collect less the platform's share; v2: its share of each collect as the event split it, and of an expired Moment's reserve) |
 | bridge | completed transfers × p(USDC) | Circle's fee | 0 | `trades` = count |
 
 A launch buy made through DyorHQ counts once, from the trade, and its transaction adds only its network fee.

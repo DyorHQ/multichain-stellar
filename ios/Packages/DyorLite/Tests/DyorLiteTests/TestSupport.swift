@@ -178,6 +178,8 @@ final class FakeLite: @unchecked Sendable {
         var claimed: Bool?
         /// Whether this server serves Stellar wallets for Privy sign-ins (`LiteConfig.privyWallets`).
         var privyWallets = true
+        /// Whether the registry holds Blend's test USDC, unlisted under Circle's code, as testnet's does.
+        var blendTestUSDC = false
     }
 
     func update(_ change: (inout State) -> Void) { lock.withLock { change(&state) } }
@@ -220,7 +222,8 @@ final class FakeLite: @unchecked Sendable {
         if let pause = s.slow[r.path] { Thread.sleep(forTimeInterval: pause) }
         if s.offline.contains(r.path) { return (0, Data()) }
         switch (r.method, r.path) {
-        case ("GET", "/v1/config"): return (200, Self.config(enabled: s.enabled, minBuild: s.minBuild, sponsor: s.sponsor, privyWallets: s.privyWallets))
+        case ("GET", "/v1/config"):
+            return (200, Self.config(enabled: s.enabled, minBuild: s.minBuild, sponsor: s.sponsor, privyWallets: s.privyWallets, blendTestUSDC: s.blendTestUSDC))
         case ("GET", "/v1/fees"): return (200, Self.fees)
         case ("POST", "/v1/auth/challenge"):
             let address = r.json["address"] ?? ""
@@ -296,6 +299,12 @@ final class FakeLite: @unchecked Sendable {
             return (200, Self.json(["hash": String(repeating: "f0", count: 32)]))
         case ("POST", "/v1/swap/quote"): return (200, Self.fixture("swap-quote"))
         case ("POST", "/v1/swap/build"): return (200, Data(Self.plan(id: "swap1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "swap_soroswap", "Swap", 400_000)]).utf8))
+        case ("POST", "/v1/earn/build"):
+            // A withdrawal enables the asset first, as for an account that no longer holds its trustline.
+            guard String(decoding: r.body ?? Data(), as: UTF8.self).contains(#""action":"withdraw""#) else {
+                return (200, Data(Self.plan(id: "earn1", steps: [("s1", "blend_submit_deposit", "Deposit to Earn", 5_000_000)]).utf8))
+            }
+            return (200, Data(Self.plan(id: "earn1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "blend_submit_withdraw", "Withdraw from Earn", 500_000)]).utf8))
         default: return (404, Self.error("not_found", "No such route."))
         }
     }
@@ -327,12 +336,19 @@ final class FakeLite: @unchecked Sendable {
         try! JSONSerialization.data(withJSONObject: ["error": ["code": code, "message": message]])
     }
 
-    static func config(enabled: Bool = true, minBuild: Int = 1, sponsor: String = PinnedContracts.testnet.sponsor, privyWallets: Bool = true) -> Data {
-        Data("""
+    /// Blend's test USDC's contract, made with its checksum.
+    static let blendUSDC = StrKey.encode(.contract, Array(repeating: 4, count: 32))
+
+    static func config(enabled: Bool = true, minBuild: Int = 1, sponsor: String = PinnedContracts.testnet.sponsor, privyWallets: Bool = true,
+                       blendTestUSDC: Bool = false) -> Data {
+        let busdc = blendTestUSDC
+            ? #",{"id":"BUSDC","code":"USDC","name":"Blend test USDC","decimals":7,"contract":"\#(blendUSDC)","classic":"USDC:G","note":null,"listed":false}"#
+            : ""
+        return Data("""
         {"network":"testnet","passphrase":"Test SDF Network ; September 2015","rpcUrl":"http://127.0.0.1:9/rpc",
          "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(sponsor)",
          "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","note":null},
-                   {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}],
+                   {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}\(busdc)],
          "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
          "bridge":{"routes":[],"monad":null},"flags":{"enabled":\(enabled)},"minBuild":\(minBuild),"inviteRequired":false,
          "faucet":{"amount":"10000"},"privyWallets":\(privyWallets)}

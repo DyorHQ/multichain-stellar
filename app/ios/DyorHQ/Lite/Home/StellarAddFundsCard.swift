@@ -40,7 +40,8 @@ enum StellarFunding {
         var suggestXlm: Int64
         /// "available", "used" or "unavailable"; nil in the public view.
         var starterSwap: String?
-        /// Friendbot's grant in XLM ("10000") while the address may still claim it: testnet, and `faucet.claimed` false.
+        /// Friendbot's grant in XLM ("10000") while the address may still claim it: testnet, an account that exists, and
+        /// `faucet.claimed` false.
         var friendbot: String?
         var balances: [Balance]
         /// Whether the account has traded (anything past its setup in `/v1/activity`); nil when unknown (not read, or a
@@ -121,7 +122,8 @@ enum StellarFunding {
             let value = price.map { Double(row.units) / pow(10, Double(row.decimals)) * $0 }
             return Balance(id: row.kind == "native" ? "XLM" : row.asset, code: row.code, units: row.units, decimals: row.decimals, valueUsd: value)
         }
-        let friendbot = isTestnet && funding.faucet?.claimed == false ? funding.faucet?.amount : nil
+        // An account not open yet claims through the setup's account step (decision 7): the faucet refuses it.
+        let friendbot = isTestnet && account.exists && funding.faucet?.claimed == false ? funding.faucet?.amount : nil
         return Reading(needsXlm: funding.needsXlm, suggestXlm: Int64(funding.suggestXlm) ?? 0, starterSwap: funding.starterSwap,
                        friendbot: friendbot, balances: balances, traded: traded)
     }
