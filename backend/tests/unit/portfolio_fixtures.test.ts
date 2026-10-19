@@ -85,6 +85,8 @@ const world = {
   activityQuery: null as [string, unknown[]] | null,
   activityBridges: [] as Record<string, unknown>[],
   cash: [] as Record<string, unknown>[],
+  /** Earn's record in place of the fixture's one deposit (lite.tx_log's successful earn transactions). */
+  earnRows: null as Record<string, unknown>[] | null,
 };
 
 const line = (code: string, issuer: string, balance: string) => ({
@@ -319,9 +321,10 @@ replaceSql(fakeSql((q, ps) => {
     return ps[2] === MOMENT.nft ? [{ price: "0.0000005", quote_usd: "0.9999" }] : [];
   }
   // Earn's record: one deposit of 100 XLM, in the week.
-  if (q.startsWith("select kind, intent") && q.includes("kind in ('earn_deposit', 'earn_withdraw') and status = 'success'")) {
+  if (q.startsWith("select kind, intent, result") && q.includes("kind in ('earn_deposit', 'earn_withdraw') and status = 'success'")) {
+    if (world.earnRows) return world.earnRows;
     const intent = { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "1000000000" }, calls: [{ contract: POOL, fn: "submit" }] };
-    return [{ kind: "earn_deposit", intent, created_at: at("2026-10-10T12:00:00.000Z") }];
+    return [{ kind: "earn_deposit", intent, result: { amountOut: null }, created_at: at("2026-10-10T12:00:00.000Z") }];
   }
   // Portfolio's week.
   if (q.startsWith("select kind, section, status, fee_payer, fee_charged, intent, result from lite.tx_log t")) return PORTFOLIO_TXS;
@@ -390,7 +393,7 @@ function asAnswered(f: Record<string, any>, asOf: string): Record<string, unknow
 }
 
 function reset(): void {
-  Object.assign(world, { xlmUsd: "0.1901", usdcUsd: "0.9999", aqua: "25.0000000", aquaName: null, horizonDown: false, supplied: 1_000_012_340n, launchesFail: false, member: true, rpcCalls: 0, poolReads: 0 });
+  Object.assign(world, { xlmUsd: "0.1901", usdcUsd: "0.9999", aqua: "25.0000000", aquaName: null, horizonDown: false, supplied: 1_000_012_340n, launchesFail: false, member: true, rpcCalls: 0, poolReads: 0, earnRows: null });
   forgetReferencePrices();
   forgetPublicHoldings();
   forgetPoolPrices();
@@ -467,6 +470,39 @@ Deno.test("GET /v1/portfolio?period=week is portfolio.json", async () => {
   assertEquals(p.body, JSON.parse(JSON.stringify(await portfolio(ME, "week", Date.parse(p.body.asOf)))));
   // DyorHQ's history: a session route.
   assertEquals((await ask("/portfolio?period=week", null)).status, 401);
+});
+
+Deno.test("GET /v1/portfolio and /v1/activity count what a withdrawal of a whole Earn position paid, the interest it earned while it landed included", async () => {
+  reset();
+  // 100 XLM supplied, then everything withdrawn: built when the position was 100.1 XLM, which it declared; Blend paid
+  // 100.2 XLM when it landed (plans.ts outcomeOf). Nothing is left in the pool.
+  world.supplied = 0n;
+  const submit = [{ contract: POOL, fn: "submit" }];
+  const withdrawal = {
+    hash: "0bc983916e14a648887811a0aa45e3a0c2d7b96ef785895f47424ff8cc1715d1",
+    address: ME,
+    kind: "earn_withdraw",
+    intent: { kind: "earn_withdraw", summary: "Withdraw 100.1 XLM", spend: {}, receive: { [XLM.contract]: "1001000000" }, calls: submit, display: { asset: "XLM", amount: "1001000000", pool: "Blend TestnetV2" } },
+    status: "success",
+    ledger: 5_300_100,
+    created_at: at("2026-10-14T09:30:00.000Z"),
+    section: "earn",
+    fee_charged: "41210",
+    fee_payer: "user",
+    result: { amountOut: "1002000000" },
+  };
+  world.earnRows = [
+    { kind: "earn_deposit", intent: { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "1000000000" }, calls: submit }, result: { amountOut: null }, created_at: at("2026-10-13T09:00:00.000Z") },
+    { kind: withdrawal.kind, intent: withdrawal.intent, result: withdrawal.result, created_at: withdrawal.created_at },
+  ];
+  world.activityTxs = [withdrawal];
+  const p = await portfolio(ME, "all", NOW);
+  // Earned so far: 100.2 − 100 = 0.2 XLM at $0.1901, not the 0.1 XLM the withdrawal declared.
+  assertEquals(p.sections.earn.pnl, 0.038);
+  assertEquals(p.sections.earn.pnlComplete, true);
+  const a = await ask("/activity");
+  const item = a.body.items.find((i: { id: string }) => i.id === withdrawal.hash);
+  assertEquals([item.title, item.subtitle, item.usd], ["Withdrew XLM", "100.2 XLM · Blend TestnetV2", 19.05]);
 });
 
 // ------------------------------------------------------------------------------------------------ activity

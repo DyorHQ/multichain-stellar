@@ -105,7 +105,7 @@ const HARNESS_PUBLIC_VIEWS = PUBLIC_VIEWS.filter((spec) => spec !== "GET /v1/ear
 /** Viewer routes whose handlers serve the public view (§6.0) and need no ?address=: what each answers with neither a
  *  token nor ?address= (the route harness has no launch at TOKEN, no Moment 7 and no v2 Moment at TOKEN; the asset
  *  search with no q lists the registry; a v2 launch's state is read live from launchpad-v2, which the harness can't
- *  reach: 500, as earn-markets-rpc-down records for a route whose RPC is down). */
+ *  reach: 500). */
 const PUBLIC_BOARDS: Record<string, number> = {
   "GET /v1/assets": 200,
   "GET /v1/launches": 200,

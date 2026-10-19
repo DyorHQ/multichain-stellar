@@ -334,7 +334,7 @@ replaceSql(fakeSql((q) => {
   }
   if (q.startsWith("select ref, lite.ref_usd_at(ref, ?) as usd from unnest(")) return [{ ref: "XLM", usd: "0.2" }, { ref: "USDC", usd: "1" }];
   if (q.startsWith("select asset, home_domain, name, image from lite.asset_directory")) return [{ asset: EURC, home_domain: "euro.example.org", name: "Euro Coin", image: null }];
-  if (q.startsWith("select kind, intent from lite.tx_log")) {
+  if (q.startsWith("select kind, intent, result from lite.tx_log")) {
     return [{ kind: "earn_deposit", intent: { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "490000000" }, calls: [{ contract: POOL.id, fn: "submit" }] } }];
   }
   if (q.startsWith("select l.*, coalesce(tb.balance, 0) as indexed_balance")) {

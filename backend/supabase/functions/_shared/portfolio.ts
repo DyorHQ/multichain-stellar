@@ -78,7 +78,7 @@ export async function portfolio(user: string, period: Period, now: number = Date
       select kind, section, status, fee_payer, fee_charged, intent, result from lite.tx_log t
        where t.address = ${user} ${since ? sql()`and t.created_at > ${since}` : sql()``}`,
     sql()`
-      select kind, intent, created_at from lite.tx_log
+      select kind, intent, result, created_at from lite.tx_log
        where address = ${user} and kind in ('earn_deposit', 'earn_withdraw') and status = 'success' order by created_at`,
     sql()`
       select f.token, l.quote, f.side, f.quote_amount, f.token_amount, f.fees from (

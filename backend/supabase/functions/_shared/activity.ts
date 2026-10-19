@@ -237,7 +237,8 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
     case "earn_deposit":
     case "earn_withdraw": {
       const deposit = kind === "earn_deposit";
-      const side = deposit ? spend : receive;
+      // A withdrawal is what Blend paid once it settled (a withdrawal of everything: its interest until it landed too).
+      const side = deposit ? spend : receive && out !== null ? { ...receive, amount: out } : receive;
       const asset = n.of(side?.asset ?? null);
       const code = asset?.code ?? text(d.asset) ?? "";
       const pool = intent.calls?.find((c) => c.fn === "submit")?.contract;

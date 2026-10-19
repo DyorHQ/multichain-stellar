@@ -10,7 +10,7 @@ import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { assertAffordable, baseReserve, feeCeiling, inclusionFee, Need, positionOf, starterSwapEligibility } from "./fees.ts";
 import { ApiError, bad, notFound, redactUrls } from "./http.ts";
-import { assetById, contractAllowlist } from "./networks.ts";
+import { assetById, contractAllowlist, NetworkConfig } from "./networks.ts";
 import { launchTokensAmong } from "./assets.ts";
 import { refusalError, releaseSponsorship, reserveSponsorship, settleSponsorship, sponsorshipSent, starterUsed } from "./sponsor.ts";
 import {
@@ -602,14 +602,20 @@ function units(v: unknown): string | null {
 }
 
 /** What a settled step delivered (§6.11): an SDEX path payment's last amount, the last element of Soroswap's amounts,
- *  Aquarius's u128, a curve buy's tokens out or a sell's quote out (v2's buy and sell return that amount itself); any
- *  other step's return value when it is an amount. Null when it delivered none. */
-export function outcomeOf(stepKind: string | null | undefined, settled: Pick<Settled, "resultXdr" | "returnValue">): { amountOut: string | null } {
+ *  Aquarius's u128, a curve buy's tokens out or a sell's quote out (v2's buy and sell return that amount itself), what a
+ *  Blend withdrawal paid (blendPaid); any other step's return value when it is an amount. Null when it delivered none. */
+export function outcomeOf(
+  stepKind: string | null | undefined,
+  settled: Pick<Settled, "resultXdr" | "returnValue" | "events">,
+  net: NetworkConfig = env.network,
+): { amountOut: string | null } {
   const rv = settled.returnValue;
   const field = (name: string) => (rv && typeof rv === "object" && !Array.isArray(rv) ? units((rv as Record<string, unknown>)[name]) : null);
   switch (stepKind) {
     case "swap_sdex":
       return { amountOut: pathPaymentOut(settled.resultXdr) };
+    case "blend_submit_withdraw":
+      return { amountOut: blendPaid(settled.events, net) };
     case "swap_soroswap":
       return { amountOut: Array.isArray(rv) && rv.length > 0 ? units(rv[rv.length - 1]) : null };
     case "launch_buy":
@@ -621,6 +627,22 @@ export function outcomeOf(stepKind: string | null | undefined, settled: Pick<Set
     default:
       return { amountOut: units(rv) };
   }
+}
+
+/** What a Blend withdrawal paid, from the transaction's events: the tokens out of each `withdraw` a Blend pool of the
+ *  network emitted ([withdraw, asset, from] [tokens_out, b_tokens_burned]). Blend pays a withdrawal of everything the
+ *  supply when it lands, its interest until then included, which is more than the plan declared when it was built
+ *  (earn.ts submitAmounts); Blend's submit returns the positions left, not the amount. Null when there is none. */
+function blendPaid(events: Settled["events"], net: NetworkConfig): string | null {
+  const pools = new Set(net.contracts.blendPools.map((p) => p.id));
+  let paid: bigint | null = null;
+  for (const e of events ?? []) {
+    if (!pools.has(e.contract) || e.topics[0] !== "withdraw" || !Array.isArray(e.data)) continue;
+    const out = units(e.data[0]);
+    if (out === null) continue;
+    paid = (paid ?? 0n) + BigInt(out);
+  }
+  return paid === null ? null : paid.toString();
 }
 
 /** The amount a pathPaymentStrictSend delivered, from the transaction's result (a fee-bump's inner one included). */

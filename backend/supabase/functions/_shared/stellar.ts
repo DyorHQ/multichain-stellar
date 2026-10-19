@@ -536,8 +536,44 @@ export interface Settled {
   returnValue?: unknown;
   /** The TransactionResult, base64: what each operation did (an SDEX swap's amount out is only here). */
   resultXdr?: string;
+  /** The contract events a successful transaction emitted, decoded (settledEvents): what a contract paid is only here
+   *  when its call returns something else (a Blend withdrawal's amount, in the pool's withdraw event). */
+  events?: SettledEvent[];
   /** Why it failed, as Horizon names it (resultCode()). */
   error?: string;
+}
+
+/** A contract event of a settled transaction: the contract that emitted it, its topics and its data, decoded. */
+export interface SettledEvent {
+  contract: string;
+  topics: unknown[];
+  data: unknown;
+}
+
+/** The contract events of a transaction RPC answered (getTransaction): its `events`, by operation, or where an RPC
+ *  doesn't send them, the transaction meta's own (v3's Soroban meta, v4's operations). An event that can't be decoded is
+ *  left out. */
+export function settledEvents(r: Pick<rpc.Api.GetSuccessfulTransactionResponse, "events" | "resultMetaXdr">): SettledEvent[] {
+  let events: xdr.ContractEvent[] = (r.events?.contractEventsXdr ?? []).flat();
+  if (events.length === 0) {
+    try {
+      const meta = r.resultMetaXdr;
+      if (meta?.switch() === 3) events = meta.v3().sorobanMeta()?.events() ?? [];
+      else if (meta?.switch() === 4) events = meta.v4().operations().flatMap((op) => op.events());
+    } catch {
+      events = [];
+    }
+  }
+  const out: SettledEvent[] = [];
+  for (const e of events) {
+    try {
+      const id = e.contractId();
+      if (!id) continue;
+      const body = e.body().v0();
+      out.push({ contract: StrKey.encodeContract(id as any), topics: body.topics().map((t) => scValToNative(t)), data: scValToNative(body.data()) });
+    } catch { /* not an event we can read */ }
+  }
+  return out;
 }
 
 export async function txStatus(hash: string): Promise<Settled> {
@@ -552,7 +588,7 @@ export async function txStatus(hash: string): Promise<Settled> {
     } catch {
       rv = undefined;
     }
-    return { status: "SUCCESS", ...settled, returnValue: rv };
+    return { status: "SUCCESS", ...settled, returnValue: rv, events: settledEvents(r) };
   }
   return { status: "FAILED", ...settled, error: result ? resultCode(result) : "tx_failed" };
 }

@@ -57,7 +57,7 @@ replaceSql(fakeSql((q, params) => {
     ];
   }
   // The signed-in tester's one deposit, of what the position's record says was deposited.
-  if (q === "select kind, intent from lite.tx_log where address = ? and kind in ('earn_deposit', 'earn_withdraw') and status = 'success'") {
+  if (q === "select kind, intent, result from lite.tx_log where address = ? and kind in ('earn_deposit', 'earn_withdraw') and status = 'success'") {
     if (params[0] !== USER.publicKey()) return [];
     const amount = position.deposited;
     return [{ kind: "earn_deposit", intent: { kind: "earn_deposit", summary: "", spend: { [position.asset]: amount }, calls: [{ contract: position.pool, fn: "submit" }] } }];
