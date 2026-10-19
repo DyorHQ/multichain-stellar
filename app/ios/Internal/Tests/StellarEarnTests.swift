@@ -182,6 +182,20 @@ final class StellarEarnTests: XCTestCase {
         XCTAssertEqual(StellarEarnModel.poolShortName("Blendex"), "Blendex", "only the word Blend")
     }
 
+    /// A deposit's or a withdrawal's row (the History tab's, Recent Activity's) names its pool as Earn's chip does. The
+    /// server names the pool by its own name, "Blend TestnetV2", and the row read "Blend · Blend TestnetV2".
+    func testAnEarnRowNamesItsPoolWithBlendOnce() throws {
+        let item = try decode(StellarActivityItem.self, """
+            {"type": "tx", "id": "a", "kind": "earn_deposit", "summary": "Deposit 10 XLM to earn", "status": "success", "at": "2026-10-19T12:37:45Z",
+             "section": "earn", "hash": "aa", "display": {"asset": "XLM", "amount": "100000000", "pool": "Blend TestnetV2"},
+             "ref": {"market": "\(Self.pool):\(Self.xlm)"}}
+            """)
+        let subtitle = try XCTUnwrap(StellarActivityPresenter.present(item).subtitle)
+        XCTAssertEqual(subtitle, .pool("Blend TestnetV2"))
+        XCTAssertEqual(StellarActivityRow.subtitle(subtitle), Text(verbatim: "Blend · TestnetV2"))
+        XCTAssertEqual(StellarActivityRow.subtitle(.pool("Fixed XLM-USDC")), Text(verbatim: "Blend · Fixed XLM-USDC"))
+    }
+
     func testTheEstimatedYearlyInterestIsTheAmountAtTodaysRate() throws {
         let xlm = try market(supplyApy: 0.0421, priceUsd: 0.2)
         let usd = try XCTUnwrap(StellarEarnModel.yearlyInterestUsd(amount: 1_000_000_000, market: xlm))
