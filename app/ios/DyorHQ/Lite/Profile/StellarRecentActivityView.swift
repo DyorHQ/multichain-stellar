@@ -19,6 +19,8 @@ struct StellarRecentActivityView: View {
     @Environment(\.stellarSession) private var session
     @Environment(Router.self) private var router
     @State private var model = StellarRecentActivityModel()
+    /// The filter picked by its chip: the screen reads it (`.task(id:)`), so a newer pick or leaving the screen ends the read.
+    @State private var picked: StellarActivityFilter = .all
 
     private var store: LiteStore? { session?.store }
 
@@ -77,8 +79,9 @@ struct StellarRecentActivityView: View {
                 }
                 Section {
                     ForEach(model.items) { item in
+                        // The last row on screen reads the next page, until it leaves the screen.
                         StellarActivityRow(item: item)
-                            .onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }
+                            .task { if item.id == model.items.last?.id { await model.loadMore(store) } }
                     }
                     if model.loadingMore {
                         HStack(spacing: 8) {
@@ -110,9 +113,11 @@ struct StellarRecentActivityView: View {
         .navigationTitle(tr("Recent Activity"))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load(store) }
-        // Read on opening, once the session's store is there, and again once a passkey account signs in from the sign-in
-        // row (the activity needs a session).
-        .task(id: ReadKey(store: store.map(ObjectIdentifier.init), signedIn: session?.access == .session)) { await model.load(store) }
+        // Read on opening, once the session's store is there, again once a passkey account signs in from the sign-in row
+        // (the activity needs a session), and for each filter picked.
+        .task(id: ReadKey(store: store.map(ObjectIdentifier.init), signedIn: session?.access == .session, filter: picked)) {
+            if picked == model.filter { await model.load(store) } else { await model.select(picked, source: store) }
+        }
     }
 
     /// The filter chips: the notification center's (Monad's), one per filter, the one shown filled.
@@ -120,7 +125,7 @@ struct StellarRecentActivityView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(StellarActivityFilter.allCases) { filter in
-                    chip(filter.title, selected: model.filter == filter) { Task { await model.select(filter, source: store) } }
+                    chip(filter.title, selected: picked == filter) { picked = filter }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
@@ -143,6 +148,7 @@ struct StellarRecentActivityView: View {
     private struct ReadKey: Hashable {
         let store: ObjectIdentifier?
         let signedIn: Bool
+        let filter: StellarActivityFilter
     }
 
     /// Retry: the session looked at again when it is paused, else the activity read again.

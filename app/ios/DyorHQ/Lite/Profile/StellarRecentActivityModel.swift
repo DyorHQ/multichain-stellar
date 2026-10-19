@@ -65,7 +65,8 @@ enum StellarActivityFilter: String, CaseIterable, Identifiable {
 
 /// Recent Activity's list under its filter: the first page on opening, a pull to refresh or a new filter, and the next
 /// one as the list reaches its end. Pages are newest first, each starting where the one before stopped (the server's
-/// cursor), so a row shows once. A read for a filter no longer shown, or overtaken by a newer one, never lands.
+/// cursor), so a row shows once; a page with no rows is followed at once by the next. A read for a filter no longer
+/// shown, or overtaken by a newer one, never lands, and never holds up the reads of the list that replaced it.
 @MainActor
 @Observable
 final class StellarRecentActivityModel {
@@ -80,8 +81,8 @@ final class StellarRecentActivityModel {
     private(set) var failure: String?
     /// A first page is being read (the first one, a pull to refresh, Retry or a new filter).
     private(set) var reading = false
-    /// The next page is being read.
-    private(set) var loadingMore = false
+    /// The next page of the list shown is being read.
+    var loadingMore: Bool { moreFor == loads }
     /// Why the next page couldn't be read; Retry reads it again.
     private(set) var moreFailure: String?
     /// The account's payments on the ledger couldn't be read for this list: DyorHQ's own rows show, and some may be
@@ -92,6 +93,8 @@ final class StellarRecentActivityModel {
 
     /// Counts first-page reads: only the newest one, and the pages that follow it, publish what they read.
     private var loads = 0
+    /// The first-page read whose list's next page is being read.
+    private var moreFor: Int?
 
     /// Whether more rows follow the ones listed.
     var hasMore: Bool { next != nil }
@@ -117,7 +120,7 @@ final class StellarRecentActivityModel {
         let filter = self.filter
         reading = true
         defer { if load == loads { reading = false } }
-        let read = await source.readActivityPage(section: filter.query.section, kinds: filter.query.kinds, cursor: nil, limit: Self.pageSize)
+        let read = await readPages(source, filter, from: nil, load: load)
         guard load == loads, filter == self.filter, !Task.isCancelled else { return }
         status = read.status
         switch read.status {
@@ -125,7 +128,7 @@ final class StellarRecentActivityModel {
             let page = read.page ?? StellarActivityPage(items: [])
             items = Self.unique(page.items)
             next = page.next
-            ledgerUnread = page.onchain == "failed"
+            ledgerUnread = read.ledgerUnread
             failure = nil
             moreFailure = nil
         case .needsSignIn:
@@ -137,15 +140,15 @@ final class StellarRecentActivityModel {
         }
     }
 
-    /// The page after the rows listed, when there is one and none is being read.
+    /// The page after the rows listed, when there is one and none is being read for this list.
     func loadMore(_ source: StellarActivitySource?) async {
         guard let source, let cursor = next, !loadingMore, !reading else { return }
         let load = loads
         let filter = self.filter
-        loadingMore = true
+        moreFor = load
         moreFailure = nil
-        defer { loadingMore = false }
-        let read = await source.readActivityPage(section: filter.query.section, kinds: filter.query.kinds, cursor: cursor, limit: Self.pageSize)
+        defer { if moreFor == load { moreFor = nil } }
+        let read = await readPages(source, filter, from: cursor, load: load)
         guard load == loads, filter == self.filter, cursor == next, !Task.isCancelled else { return }
         guard read.status == .read, let page = read.page else {
             moreFailure = source.lastError ?? liteTr(LocalizedStringResource("Your Stellar activity couldn't be read just now. Pull to refresh.", table: "StellarProfile", comment: "Recent Activity on Stellar, in Profile: the account's activity couldn't be read (the service didn't answer). Stellar is never translated"))
@@ -153,7 +156,27 @@ final class StellarRecentActivityModel {
         }
         items = Self.unique(items + page.items)
         next = page.next
-        if page.onchain == "failed" { ledgerUnread = true }
+        if read.ledgerUnread { ledgerUnread = true }
+    }
+
+    /// `filter`'s page from `cursor`, and the pages after it while one has no rows: the server ends a page early, even
+    /// with none, when the ledger's records it read were DyorHQ's own or none of the filter's, and the next page carries
+    /// on. Stops at a page with rows, the last page, a failed read, or a read overtaken by a newer one; a cursor that
+    /// doesn't move ends the list. `ledgerUnread`: a page read said the ledger's payments couldn't be read.
+    private func readPages(_ source: StellarActivitySource, _ filter: StellarActivityFilter, from cursor: String?, load: Int) async
+        -> (page: StellarActivityPage?, status: LiteReadStatus, ledgerUnread: Bool) {
+        var cursor = cursor
+        var ledgerUnread = false
+        while true {
+            let read = await source.readActivityPage(section: filter.query.section, kinds: filter.query.kinds, cursor: cursor, limit: Self.pageSize)
+            guard read.status == .read, let page = read.page else { return (read.page, read.status, ledgerUnread) }
+            ledgerUnread = ledgerUnread || page.onchain == "failed"
+            guard page.items.isEmpty, let next = page.next, load == loads, filter == self.filter, !Task.isCancelled else {
+                return (page, .read, ledgerUnread)
+            }
+            guard next != cursor else { return (StellarActivityPage(items: [], next: nil, onchain: page.onchain), .read, ledgerUnread) }
+            cursor = next
+        }
     }
 
     /// `items` with each row once, the first kept: pages never overlap, and a row the server listed twice still shows once.

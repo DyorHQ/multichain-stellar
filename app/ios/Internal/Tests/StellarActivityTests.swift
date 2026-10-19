@@ -1,7 +1,8 @@
 // Recent Activity on Stellar, every action verifiable on chain (docs/DESIGN-stellar-parity.md §8.12.3; WP-43): the
 // notification center's filter chips (Monad's) for Stellar's sections and Home's Deposit, Withdraw and Transfer, with no
 // Bridge filter; every kind of activity lists under All and under its own filter; pages append in order, each row once,
-// until the last, and a read for a filter no longer shown never lands; a page that failed keeps the rows and says so; a
+// until the last, a page with no rows is followed at once by the next, and a read for a filter no longer shown never
+// lands nor holds up the next page of the one shown; a page that failed keeps the rows and says so; a
 // deposit from another wallet reads as Monad's "Received" and links its transaction on StellarExpert (testnet); each
 // action the app settles posts its notification once; and the screen keeps Monad's look, never the words Lite or Pro.
 @testable import DyorHQ
@@ -47,6 +48,26 @@ final class StellarActivityTests: XCTestCase {
             let start = cursor.flatMap(Int.init) ?? 0
             let end = min(start + limit, listed.count)
             return (StellarActivityPage(items: Array(listed[start..<end]), next: end < listed.count ? String(end) : nil, onchain: "read"), .read)
+        }
+    }
+
+    /// A stand-in serving pages as the server can answer them, by cursor ("" for the first): a page can hold no rows and
+    /// still have a next one (the ledger's records it read were DyorHQ's own or none of the filter's).
+    final class Pages: StellarActivitySource {
+        var lastError: String?
+        let pages: [String: StellarActivityPage]
+        /// The cursors read, in order.
+        private(set) var asked: [String?] = []
+
+        init(_ pages: [String: StellarActivityPage]) { self.pages = pages }
+
+        func readActivityPage(section: String?, kinds: [String]?, cursor: String?, limit: Int) async -> (page: StellarActivityPage?, status: LiteReadStatus) {
+            asked.append(cursor)
+            guard let page = pages[cursor ?? ""] else {
+                lastError = "No connection."
+                return (nil, .failed)
+            }
+            return (page, .read)
         }
     }
 
@@ -127,6 +148,70 @@ final class StellarActivityTests: XCTestCase {
         await model.load(history)
         XCTAssertEqual(model.items.count, StellarRecentActivityModel.pageSize)
         XCTAssertEqual(StellarRecentActivityModel.unique(model.items + model.items).count, model.items.count)
+    }
+
+    func testAPageWithNoRowsIsFollowedAtOnceByTheNext() async throws {
+        let rows = try (0..<5).map { try row($0, kind: "swap", section: "spot") }
+        let source = Pages([
+            "": StellarActivityPage(items: [], next: "1", onchain: "read"),
+            "1": StellarActivityPage(items: [], next: "2", onchain: "failed"),
+            "2": StellarActivityPage(items: Array(rows[0..<3]), next: "3", onchain: "read"),
+            "3": StellarActivityPage(items: [], next: "4", onchain: "read"),
+            "4": StellarActivityPage(items: Array(rows[3...]), next: nil, onchain: "read"),
+        ])
+        let model = StellarRecentActivityModel()
+        await model.select(.swaps, source: source)
+        XCTAssertEqual(model.items.map(\.id), rows[0..<3].map(\.id), "the first rows, past two pages with none")
+        XCTAssertEqual(source.asked, [nil, "1", "2"])
+        XCTAssertTrue(model.hasMore)
+        XCTAssertTrue(model.ledgerUnread, "a page read on the way said the ledger's payments couldn't be read")
+        XCTAssertEqual(StellarRecentActivityView.listing(status: model.status, hasItems: !model.items.isEmpty, reading: model.reading, failure: model.failure), .list(warning: nil))
+        // The list's end reads on past a page with no rows to the rows after it.
+        await model.loadMore(source)
+        XCTAssertEqual(model.items.map(\.id), rows.map(\.id))
+        XCTAssertEqual(source.asked, [nil, "1", "2", "3", "4"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertFalse(model.loadingMore)
+    }
+
+    func testAListWithNoneOfTheFiltersRowsIsEmptyOnlyAtItsEndAndACursorThatDoesntMoveEndsIt() async {
+        let none = Pages(["": StellarActivityPage(items: [], next: "1"), "1": StellarActivityPage(items: [], next: nil)])
+        let model = StellarRecentActivityModel()
+        await model.load(none)
+        XCTAssertEqual(none.asked, [nil, "1"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(StellarRecentActivityView.listing(status: model.status, hasItems: !model.items.isEmpty, reading: model.reading, failure: model.failure), .empty)
+        // A server that answered the same cursor again would be read forever: the list ends there.
+        let stuck = Pages(["": StellarActivityPage(items: [], next: "1"), "1": StellarActivityPage(items: [], next: "1")])
+        await model.load(stuck)
+        XCTAssertEqual(stuck.asked, [nil, "1"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(StellarRecentActivityView.listing(status: model.status, hasItems: !model.items.isEmpty, reading: model.reading, failure: model.failure), .empty)
+    }
+
+    func testANewListReadsItsNextPageWhileTheOldListsNextPageIsStillComing() async throws {
+        let history = History(try (0..<95).map { try row($0, kind: $0 % 2 == 0 ? "swap" : "deposit", section: $0 % 2 == 0 ? "spot" : "account",
+                                                           type: $0 % 2 == 0 ? "tx" : "chain") })
+        let model = StellarRecentActivityModel()
+        await model.load(history)
+        // The end of All's list reads its next page, slowly.
+        history.holdNext = true
+        let slow = Task { await model.loadMore(history) }
+        while history.asked.count < 2 { await Task.yield() }
+        XCTAssertTrue(model.loadingMore)
+        // Swaps is picked meanwhile: its first page answers at once, and the end of its list reads its next page.
+        await model.select(.swaps, source: history)
+        XCTAssertEqual([model.items.count, model.hasMore ? 1 : 0, model.loadingMore ? 1 : 0], [40, 1, 0], "All's read holds nothing up")
+        await model.loadMore(history)
+        XCTAssertEqual(history.asked.last?.kinds, ["swap"])
+        XCTAssertEqual(history.asked.last?.cursor, "40")
+        XCTAssertEqual(model.items.count, 48)
+        XCTAssertFalse(model.hasMore)
+        history.release()
+        await slow.value
+        XCTAssertEqual(model.items.count, 48, "All's late page never lands under Swaps")
+        XCTAssertTrue(model.items.allSatisfy { $0.kind == "swap" })
+        XCTAssertFalse(model.loadingMore)
     }
 
     func testAFilterReadsItsOwnPagesAndAReadForAnotherNeverLands() async throws {
@@ -251,6 +336,11 @@ final class StellarActivityTests: XCTestCase {
         for (name, text) in [("view", view), ("row", row)] {
             XCTAssertNil(text.range(of: #"Text\("[^"]*\b(Lite|Pro)\b"#, options: .regularExpression), name)
         }
+        // The list's reads are the screen's: the last row's next page ends as it leaves the screen, a filter's read as
+        // a newer pick comes or the screen closes.
+        XCTAssertTrue(view.contains(".task { if item.id == model.items.last?.id { await model.loadMore(store) } }"))
+        XCTAssertTrue(view.contains("chip(filter.title, selected: picked == filter) { picked = filter }"))
+        XCTAssertFalse(view.contains("Task { await model.select("))
         // No Bridge filter (WP-48); a bridge transfer from before still has its row's words ("Bridged USDC").
         XCTAssertFalse(view.contains("Bridge"))
         XCTAssertFalse(try source("Profile/StellarRecentActivityModel.swift").contains("case bridge"))
