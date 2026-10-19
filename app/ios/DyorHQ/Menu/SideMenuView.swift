@@ -9,6 +9,10 @@ struct SideMenuView: View {
     @Environment(Session.self) private var session
     @Environment(SocialSession.self) private var social
     @Environment(\.dismiss) private var dismiss
+    #if STELLAR_LITE
+    /// The account's Stellar session: on Stellar the profile row's address is its wallet's.
+    @Environment(\.stellarSession) private var stellar
+    #endif
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -125,18 +129,43 @@ struct SideMenuView: View {
         if let name = social.profile?.display_name, !name.isEmpty { return name }
         if let handle = social.profile?.handle, !handle.isEmpty { return "@\(handle)" }
         if let label = session.account?.label, !label.isEmpty { return label }
+        #if STELLAR_LITE
+        return shortAddress ?? tr("Not signed in")
+        #else
         return session.address?.short ?? tr("Not signed in")
+        #endif
     }
 
     /// The email or handle under the name; when the name is already the address, how the wallet is signed in.
     private var secondaryLine: String {
         guard let account = session.account else { return tr("Sign in to trade") }
+        #if STELLAR_LITE
+        let short = shortAddress ?? account.address.short
+        if account.method == .watchOnly { return tr("Watching \(short)") }
+        if let label = account.label, !label.isEmpty, label != displayName { return label }
+        if let handle = social.profile?.handle, !handle.isEmpty, "@\(handle)" != displayName { return "@\(handle)" }
+        if displayName == short { return tr("Signed in with \(account.method.nameInSentence)") }
+        return short
+        #else
         if account.method == .watchOnly { return tr("Watching \(account.address.short)") }
         if let label = account.label, !label.isEmpty, label != displayName { return label }
         if let handle = social.profile?.handle, !handle.isEmpty, "@\(handle)" != displayName { return "@\(handle)" }
         if displayName == account.address.short { return tr("Signed in with \(account.method.nameInSentence)") }
         return account.address.short
+        #endif
     }
+    #if STELLAR_LITE
+
+    /// The account's short address in the profile row: its Stellar wallet's on Stellar (the wallet Profile shows there),
+    /// build 23's Monad address otherwise.
+    private var shortAddress: String? {
+        if router.network == .stellar, let owner = session.address,
+           let wallet = StellarAccountID.wallet(of: owner, session: stellar) {
+            return wallet.short
+        }
+        return session.address?.short
+    }
+    #endif
 
     private var avatarURL: URL? {
         guard let raw = social.profile?.avatar_url, !raw.isEmpty else { return nil }

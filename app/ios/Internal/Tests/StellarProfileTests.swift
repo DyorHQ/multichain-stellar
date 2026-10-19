@@ -1,0 +1,596 @@
+// Profile on Stellar (docs/DESIGN-stellar-parity.md §8.12.2, §8.12.3; decisions 6 and 7): Profile's address, Manage
+// Wallets and the side menu show the account's Stellar wallet (a Privy account's too) and the pinned Stellar network, the
+// account page's minimum balance is the server's figure, Show Stellar secret key always asks for the device owner
+// whatever App Lock says (and says Monad's words with no passcode), Sign out of Stellar asks nothing and erases the
+// session and the saved figures so the next switch only signs in, and Recent Activity lists the server's activity with
+// each row's fee and payer, linking to StellarExpert, with "Sign in with your passkey" for a passkey account with no
+// session; then the source rules the Profile pieces keep.
+@testable import DyorHQ
+import DyorKit
+import DyorLite
+import StellarKit
+import XCTest
+
+@MainActor
+final class StellarProfileTests: XCTestCase {
+    /// What the key providers asked for, counted.
+    @MainActor
+    final class Asked {
+        /// The owner's prompts (Face ID or the passcode).
+        var prompts = 0
+        /// Whether a passcode is set, asked.
+        var passcodeChecks = 0
+        /// App Lock's setting, read.
+        var appLockReads = 0
+        /// Passkey ceremonies.
+        var ceremonies = 0
+        /// The accounts the session told its host it signed out (`LiteSession.onSignOut`).
+        var signedOut: [String] = []
+    }
+
+    private let owner = Address(data: Data(repeating: 4, count: 20))!
+
+    override func setUp() {
+        super.setUp()
+        URLProtocol.registerClass(ProfileStub.self)
+    }
+
+    override func tearDown() {
+        URLProtocol.unregisterClass(ProfileStub.self)
+        super.tearDown()
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    /// A seed account's provider, its owner checks and App Lock reads counted.
+    private func seedKeys(seed: [UInt8], address: String, appLock: Bool, allow: Bool = true, asked: Asked) -> GatedSeedKeyProvider {
+        GatedSeedKeyProvider(
+            address: address, methodLabel: "Email & Password", network: "testnet",
+            appLockApplies: { asked.appLockReads += 1; return appLock },
+            seed: { seed },
+            ownerCheck: StellarOwnerCheck(canAuthenticate: { asked.passcodeChecks += 1; return true },
+                                          authenticate: { _ in asked.prompts += 1; return allow }))
+    }
+
+    private func newSeed() throws -> (seed: [UInt8], address: String) {
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        return (seed, try StellarSigner(seed: seed).address)
+    }
+
+    /// An account set up on this iPhone (so a switch to Stellar is instant), forgotten when the test ends.
+    private func setUpOnThisIPhone(_ address: String) {
+        UserDefaults.standard.set(true, forKey: LiteSession.activatedKey(address))
+        addTeardownBlock {
+            StellarKeychain.erase(account: address)
+            UserDefaults.standard.removeObject(forKey: LiteSession.activatedKey(address))
+            UserDefaults.standard.removeObject(forKey: LiteSession.signedOutKey(address))
+        }
+    }
+
+    private func temporarySaved() -> StellarSaved {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "stellar-profile-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return StellarSaved(screens: SavedScreens(directory: folder, build: "test"))
+    }
+
+    private struct Figure: Codable, Sendable, Equatable { let total: Double }
+
+    // MARK: - The account page
+
+    func testTheMinimumBalanceIsTheServersFigure() throws {
+        func xlm(minBalance: String, subentries: Int, sponsored: Int) throws -> StellarXLMPosition {
+            try decode(StellarXLMPosition.self, """
+                {"balance": "100000000000", "minBalance": "\(minBalance)", "sellingLiabilities": "0", "spendable": "99985000000",
+                 "baseReserve": "5000000", "reserves": {"base": 2, "subentries": \(subentries), "sponsoring": 0, "sponsored": \(sponsored)}}
+                """)
+        }
+        typealias MinimumBalance = StellarAccountView.MinimumBalance
+        // One enabled asset (USDC): 1.5 XLM, the server's figure, as Stellar counts it.
+        let testnet = try XCTUnwrap(MinimumBalance(xlm: try xlm(minBalance: "15000000", subentries: 1, sponsored: 0), baseReserve: nil, mainnet: false))
+        XCTAssertEqual(testnet.total, 15_000_000)
+        XCTAssertEqual(StellarFormat.xlm(stroops: try XCTUnwrap(testnet.total)), "1.5 XLM")
+        XCTAssertEqual(StellarFormat.units(testnet.account), "1", "the account's own two base reserves")
+        XCTAssertEqual(StellarFormat.units(testnet.perAsset), "0.5", "each enabled asset's")
+        XCTAssertNil(testnet.setUpByDyorHQ, "testnet: Friendbot funds the account, nothing is sponsored")
+
+        // The server's figure, never one worked out here: whatever the ledger counts (offers, sponsorships) is in it.
+        let odd = try XCTUnwrap(MinimumBalance(xlm: try xlm(minBalance: "25000000", subentries: 1, sponsored: 0), baseReserve: nil, mainnet: false))
+        XCTAssertEqual(odd.total, 25_000_000)
+
+        // A sponsored account on testnet still shows no sponsorship row; on mainnet it shows DyorHQ's part.
+        XCTAssertNil(MinimumBalance(xlm: try xlm(minBalance: "15000000", subentries: 1, sponsored: 3), baseReserve: nil, mainnet: false)?.setUpByDyorHQ)
+        let mainnet = try XCTUnwrap(MinimumBalance(xlm: try xlm(minBalance: "15000000", subentries: 1, sponsored: 3), baseReserve: nil, mainnet: true))
+        XCTAssertEqual(mainnet.setUpByDyorHQ, 15_000_000)
+        XCTAssertNil(MinimumBalance(xlm: try xlm(minBalance: "15000000", subentries: 1, sponsored: 0), baseReserve: nil, mainnet: true)?.setUpByDyorHQ)
+
+        // Before the account is read: no figure (the row waits), the footer from the network's base reserve.
+        let unread = try XCTUnwrap(MinimumBalance(xlm: nil, baseReserve: 5_000_000, mainnet: false))
+        XCTAssertNil(unread.total)
+        XCTAssertEqual(unread.account, 10_000_000)
+        XCTAssertEqual(unread.perAsset, 5_000_000)
+        XCTAssertNil(MinimumBalance(xlm: nil, baseReserve: nil, mainnet: false), "nothing read at all: no footer")
+    }
+
+    func testShowingTheSecretKeyAlwaysAsksEvenWithAppLockOff() async throws {
+        let (seed, address) = try newSeed()
+        for appLock in [false, true] {
+            let asked = Asked()
+            let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
+                                      keys: seedKeys(seed: seed, address: address, appLock: appLock, asked: asked))
+            XCTAssertTrue(session.canExportSecret, "a seed account's key is on this iPhone")
+            let shown = await StellarSecretKeySection.reveal(session: session, canAuthenticateOwner: true)
+            XCTAssertEqual(shown, .shown(try StellarSigner(seed: seed).secret))
+            XCTAssertEqual(asked.prompts, 1, "Face ID or the passcode, whatever App Lock says (App Lock \(appLock))")
+            XCTAssertEqual(asked.appLockReads, 0, "App Lock isn't even read")
+        }
+
+        // A cancelled prompt shows nothing, and says so as Monad's key export does.
+        let refused = Asked()
+        let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
+                                  keys: seedKeys(seed: seed, address: address, appLock: false, allow: false, asked: refused))
+        let cancelled = await StellarSecretKeySection.reveal(session: session, canAuthenticateOwner: true)
+        XCTAssertEqual(cancelled, .refused("\(BiometricGate.typeName) or your passcode is required to reveal your key."))
+        XCTAssertEqual(refused.prompts, 1)
+
+        // No device passcode: nothing to ask, so nothing is shown, in Monad's words, and the key is never read.
+        let none = Asked()
+        let noPasscode = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
+                                     keys: seedKeys(seed: seed, address: address, appLock: false, asked: none))
+        let outcome = await StellarSecretKeySection.reveal(session: noPasscode, canAuthenticateOwner: false)
+        XCTAssertEqual(outcome, .refused("Set a device passcode in iOS Settings to reveal your key — it protects the key if your phone is lost."))
+        XCTAssertEqual(none.prompts, 0)
+
+        // A passkey account has no secret key to show: the page has no such row.
+        let passkey = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
+                                  keys: PhraseKeyProvider(address: address, methodLabel: "Passkey") { _ in "" })
+        XCTAssertFalse(passkey.canExportSecret)
+    }
+
+    func testSignOutOfStellarAsksNothingErasesTheSessionAndFiguresAndTheNextSwitchOnlySignsIn() async throws {
+        let server = ProfileServer()
+        defer { server.stop() }
+        let (seed, address) = try newSeed()
+        setUpOnThisIPhone(address)
+        let asked = Asked()
+        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil,
+                                  keys: seedKeys(seed: seed, address: address, appLock: true, asked: asked))
+        session.onSignOut = { asked.signedOut.append($0) }
+
+        // A cold launch on Stellar: ready at once, then signed in silently.
+        XCTAssertEqual(session.plan(), .instant)
+        await session.resumeAtLaunch()
+        XCTAssertEqual(session.home, .ready)
+        XCTAssertEqual(session.access, .session)
+        XCTAssertEqual(StellarKeychain.refreshToken(account: address, network: "testnet")?.token, "lrt_1", "the session is kept on this iPhone")
+        let saved = temporarySaved()
+        saved.save(Figure(total: 31.68), .home, owner: owner, savedAt: Date(), epoch: saved.epoch(for: owner))
+        for _ in 0..<300 {
+            if saved.load(Figure.self, .home, owner: owner) != nil { break }
+            try await Task.sleep(for: .milliseconds(10)) // saves are written off the main thread
+        }
+        XCTAssertEqual(saved.load(Figure.self, .home, owner: owner)?.value, Figure(total: 31.68))
+
+        await StellarAccountView.signOut(session: session, owner: owner, saved: saved)
+
+        XCTAssertEqual(asked.prompts, 0, "signing out asks nothing, App Lock on or not")
+        XCTAssertEqual(asked.passcodeChecks, 0)
+        XCTAssertEqual(asked.appLockReads, 0)
+        XCTAssertEqual(server.revoked, ["lrt_1"], "the refresh token's family is revoked")
+        XCTAssertNil(StellarKeychain.refreshToken(account: address, network: "testnet"), "the saved session is erased")
+        XCTAssertNil(saved.load(Figure.self, .home, owner: owner), "and the Stellar figures saved for the account")
+        XCTAssertEqual(asked.signedOut, [address], "the host is told, and goes back to Monad (NetworkRoot)")
+        XCTAssertNil(session.store)
+        XCTAssertEqual(session.access, .publicView)
+        XCTAssertEqual(session.plan(), .setup([.signIn]), "the next switch shows only the Sign in step")
+        XCTAssertTrue(session.canSign, "the Stellar key stays where the account keeps it")
+        XCTAssertTrue(session.canExportSecret)
+    }
+
+    // MARK: - Recent Activity
+
+    func testRecentActivityListsTheServersActivityWithFeePayerAndExplorerLinks() async throws {
+        let server = ProfileServer()
+        defer { server.stop() }
+        let (seed, address) = try newSeed()
+        setUpOnThisIPhone(address)
+        let asked = Asked()
+        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil,
+                                  keys: seedKeys(seed: seed, address: address, appLock: false, asked: asked))
+        await session.resumeAtLaunch()
+        let store = try XCTUnwrap(session.store)
+        XCTAssertEqual(StellarRecentActivityView.listing(status: store.status(.activity), hasItems: !store.activity.isEmpty, reading: false, failure: nil),
+                       .loading, "before the first read: Loading activity…, never No Activity Yet")
+
+        await store.refreshActivity()
+        XCTAssertEqual(store.status(.activity), .read)
+        XCTAssertEqual(store.activity.map(\.kind), ["swap", "activate"], "the server's order: newest first")
+        XCTAssertEqual(StellarRecentActivityView.listing(status: store.status(.activity), hasItems: true, reading: false, failure: store.lastError),
+                       .list(warning: nil))
+
+        // Each row's fee and who paid it, and its transaction on StellarExpert, on the pinned network.
+        let swap = StellarActivityPresenter.present(store.activity[0])
+        XCTAssertEqual(swap.feeStroops, 154_000)
+        XCTAssertFalse(swap.paidByDyorHQ)
+        XCTAssertEqual(StellarFormat.xlm(stroops: try XCTUnwrap(swap.feeStroops)), "0.0154 XLM")
+        let setup = StellarActivityPresenter.present(store.activity[1])
+        XCTAssertTrue(setup.paidByDyorHQ, "the setup's fee: Fee paid by DyorHQ")
+        XCTAssertNil(setup.feeStroops)
+        let page = try XCTUnwrap(store.activity[0].hash.flatMap { StellarExplorer.transaction($0, network: .testnet) })
+        XCTAssertEqual(page.absoluteString, "https://stellar.expert/explorer/testnet/tx/\(ProfileServer.swapHash)")
+        let history = try XCTUnwrap(StellarAccountID(address)?.explorerURL(network: .testnet))
+        XCTAssertEqual(history.absoluteString, "https://stellar.expert/explorer/testnet/account/\(address)", "Open full history on StellarExpert")
+        // A row sent and not seen confirmed yet, or failed, says so as Monad's pending rows do.
+        XCTAssertEqual(StellarActivityRow.symbol(status: "pending"), "clock")
+        XCTAssertEqual(StellarActivityRow.symbol(status: "failed"), "xmark.circle")
+        XCTAssertNil(StellarActivityRow.symbol(status: "success"))
+        XCTAssertEqual(asked.prompts, 0, "reading the activity never prompts")
+    }
+
+    func testRecentActivityStates() {
+        typealias Feed = StellarRecentActivityView
+        XCTAssertEqual(Feed.listing(status: .unread, hasItems: false, reading: false, failure: nil), .loading)
+        XCTAssertEqual(Feed.listing(status: .read, hasItems: false, reading: true, failure: nil), .loading, "a read under way")
+        XCTAssertEqual(Feed.listing(status: .read, hasItems: false, reading: false, failure: nil), .empty, "No Activity Yet, with Start Trading")
+        XCTAssertEqual(Feed.listing(status: .failed, hasItems: false, reading: false, failure: "No connection."), .failed("No connection."),
+                       "the error with Retry, never No Activity Yet")
+        XCTAssertEqual(Feed.listing(status: .failed, hasItems: false, reading: false, failure: nil),
+                       .failed("Your Stellar activity couldn't be read just now. Pull to refresh."))
+        XCTAssertEqual(Feed.listing(status: .failed, hasItems: true, reading: false, failure: "No connection."), .list(warning: "No connection."),
+                       "the rows read before stay, under what went wrong")
+        XCTAssertEqual(Feed.listing(status: .read, hasItems: true, reading: true, failure: nil), .list(warning: nil), "a pull keeps the rows")
+        // Decision 6: a passkey account with no session gets the sign-in row, never a locked state.
+        XCTAssertEqual(Feed.listing(status: .needsSignIn, hasItems: false, reading: false, failure: nil), .signIn)
+        XCTAssertEqual(Feed.listing(status: .needsSignIn, hasItems: true, reading: false, failure: nil), .signIn)
+    }
+
+    func testAPasskeyAccountWithNoSessionSeesTheSignInRowAndNothingAsks() async throws {
+        let server = ProfileServer()
+        defer { server.stop() }
+        let (_, address) = try newSeed()
+        setUpOnThisIPhone(address)
+        let asked = Asked()
+        let keys = PhraseKeyProvider(address: address, methodLabel: "Passkey") { _ in
+            await MainActor.run { asked.ceremonies += 1 }
+            throw LiteSession.Failure.cancelled
+        }
+        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        await session.resumeAtLaunch()
+        XCTAssertEqual(session.home, .ready, "viewing Stellar needs no session (decision 6)")
+        let store = try XCTUnwrap(session.store)
+        await store.refreshActivity()
+        XCTAssertEqual(store.status(.activity), .needsSignIn)
+        XCTAssertEqual(StellarRecentActivityView.listing(status: store.status(.activity), hasItems: !store.activity.isEmpty, reading: false, failure: store.lastError),
+                       .signIn)
+        XCTAssertEqual(asked.ceremonies, 0, "nothing prompts until Sign in with your passkey is tapped")
+        XCTAssertEqual(server.activityReads, 0, "the activity isn't asked for with no session")
+    }
+
+    // MARK: - Source rules
+
+    /// The Profile pieces' sources, read from this checkout: the account page, Recent Activity, Profile's Stellar rows and
+    /// the Stellar extension of ProfileView.
+    private func profileSources() throws -> [(name: String, text: String)] {
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
+        let lite = ios.appendingPathComponent("DyorHQ/Lite")
+        var sources = try ["Profile/StellarAccountView.swift", "Profile/StellarManageWalletsView.swift", "Profile/StellarRecentActivityView.swift",
+                           "StellarProfile.swift"].map {
+            ($0, try String(contentsOf: lite.appendingPathComponent($0), encoding: .utf8))
+        }
+        let profile = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Profile/ProfileView.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(profile.range(of: "#if STELLAR_LITE\n\nextension ProfileView {"))
+        let end = try XCTUnwrap(profile.range(of: "#endif", range: start.upperBound..<profile.endIndex))
+        sources.append(("ProfileView.swift (Stellar extension)", String(profile[start.lowerBound..<end.upperBound])))
+        return sources
+    }
+
+    func testTheProfilePiecesAreMonadsWithNoSeamNoLegacyScreenNoFaucetAndNoSponsoredFees() throws {
+        for (name, text) in try profileSources() {
+            for gone in ["SEAM(", "LiteLegacyScreens", "LiteAccountView", "LiteDepositSheet", "LiteWithdrawSheet", "liteStyle", "LiteStyle",
+                         "LiteChrome", "Reserves paid by DyorHQ", "DyorHQ pays", "faucet", "Friendbot", "Fund with", "Add cash", "Cash out",
+                         "unlock", "Unlock", "env.history", "confirmationDialog"] {
+                XCTAssertFalse(text.contains(gone), "\(name): \(gone)")
+            }
+        }
+        let account = try XCTUnwrap(try profileSources().first { $0.name == "Profile/StellarAccountView.swift" }).text
+        let wallets = try XCTUnwrap(try profileSources().first { $0.name == "Profile/StellarManageWalletsView.swift" }).text
+        XCTAssertTrue(wallets.contains("session.revealSecret(reason:"), "the secret key only through the session")
+        XCTAssertTrue(account.contains("StellarSecretKeySection(session: session)"), "the account page shows it as Export Wallet does")
+        XCTAssertTrue(account.contains("await session.signOut()"))
+        let wallet = try XCTUnwrap(try profileSources().last).text
+        XCTAssertTrue(wallet.contains("NavigationLink { StellarRecentActivityView() }"), "Profile › Wallet's Recent Activity on Stellar")
+        XCTAssertTrue(wallet.contains(#"LabeledContent("RPC", value: StellarAccountRow.rpcHost)"#), "the pinned phone RPC's host")
+    }
+
+    func testPasteboardDefaultsAndCoinValueRules() throws {
+        let coinValue = try NSRegularExpression(pattern: #"priceNumber|LaunchpadMath\.marketCap\(|\b(launch|\$0|\$1)\.(price|marketCap)\b"#)
+        for (name, text) in try profileSources() {
+            XCTAssertNil(coinValue.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), name)
+            XCTAssertFalse(text.contains("UIPasteboard"), "\(name): only StellarAccountID copies (the address's checksummed StrKey)")
+            XCTAssertFalse(text.contains("UserDefaults"), name)
+        }
+    }
+
+    func testTheRPCRowIsThePinnedOne() {
+        XCTAssertEqual(StellarAccountRow.rpcHost, LiteGate.pinned.rpcURL.host())
+        XCTAssertFalse(StellarAccountRow.rpcHost.isEmpty)
+    }
+
+    // MARK: - Manage Wallets and the account's address on Stellar
+
+    /// On Stellar, Profile › Manage Wallets is Monad's screen for the account's Stellar wallet, never the Monad wallet's
+    /// (the owner's report: "Network details for Monad … EVM address instead of Stellar address"); Profile's header and the
+    /// side menu's account row show the Stellar address too. Monad's rows stay build 23's.
+    func testOnStellarManageWalletsProfilesHeaderAndTheMenuShowTheStellarWallet() throws {
+        let sources = try profileSources()
+        let profile = try XCTUnwrap(sources.last).text
+        XCTAssertTrue(profile.contains("NavigationLink { StellarManageWalletsView() }"), "Manage Wallets on Stellar")
+        XCTAssertTrue(profile.contains("NavigationLink { ManageWalletsView() }"), "Monad's on Monad")
+        XCTAssertTrue(profile.contains("StellarAddressRow(title: \"Address\", address: wallet)"), "the header's address on Stellar")
+
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
+        let whole = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Profile/ProfileView.swift"), encoding: .utf8)
+        XCTAssertTrue(Self.contains(whole, lines: ["#if STELLAR_LITE", "manageWalletsRow", "#else",
+                                                   #"NavigationLink { ManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }"#,
+                                                   "#endif"]),
+                      "Profile's Settings row follows the network, build 23's in the #else")
+        XCTAssertTrue(Self.contains(whole, lines: ["#if STELLAR_LITE", "addressRow(account)", "#else",
+                                                   #"AddressRow(title: "Address", address: account.address)"#, "#endif"]),
+                      "Profile's header follows the network, build 23's in the #else")
+        let menu = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Menu/SideMenuView.swift"), encoding: .utf8)
+        let menuStellar = try XCTUnwrap(menu.range(of: "private var shortAddress: String? {"))
+        XCTAssertTrue(menu[menuStellar.upperBound...].prefix(400).contains("StellarAccountID.wallet(of: owner, session: stellar)"))
+        XCTAssertTrue(menu.contains("return shortAddress ?? tr(\"Not signed in\")"))
+        XCTAssertTrue(menu.contains("let short = shortAddress ?? account.address.short"))
+
+        let wallets = try XCTUnwrap(sources.first { $0.name == "Profile/StellarManageWalletsView.swift" }).text
+        for monad in ["Monad.explorerAddress", "Monadscan", "Chain ID", "\"143\"", "env.config.rpcURL", "account.address.checksummed",
+                      "AddressRow(title: \"Address\", address: account.address)", "{ WalletExportView() }", "MeraSessionSection"] {
+            XCTAssertFalse(wallets.contains(monad), monad)
+        }
+        for stellar in ["StellarAddressRow(title: \"Address\", address: wallet)", "wallet.explorerURL()", "wallet.copy()",
+                        "StellarWalletExportView()", "AppNetwork.stellar.chainLabel", "network.passphrase", "network.rpcHost",
+                        "network.horizonHost", "RecoveryPhraseView()", "StellarSecretKeySection(session: stellar)"] {
+            XCTAssertTrue(wallets.contains(stellar), stellar)
+        }
+    }
+
+    func testManageWalletsNetworkRowsAreThePinnedNetwork() throws {
+        typealias Network = StellarManageWalletsView.Network
+        let testnet = Network(pinned: .testnet)
+        XCTAssertEqual(testnet.passphrase, "Test SDF Network ; September 2015")
+        XCTAssertEqual(testnet.rpcHost, "soroban-testnet.stellar.org")
+        XCTAssertEqual(testnet.horizonHost, "horizon-testnet.stellar.org")
+        XCTAssertEqual(Network.pinned, Network(pinned: LiteGate.pinned), "the build's pins, never the server's config")
+        XCTAssertEqual(StellarAccountRow.rpcHost, Network.pinned.rpcHost, "Profile › Network's RPC row says the same")
+
+        let mainnet = Network(pinned: PinnedContracts(network: .mainnet, sponsor: "", launchTokenWasmHash: "", roles: [:],
+                                                      rpcURL: try XCTUnwrap(URL(string: "https://rpc.mainnet.example/soroban"))))
+        XCTAssertEqual(mainnet.passphrase, "Public Global Stellar Network ; September 2015")
+        XCTAssertEqual(mainnet.rpcHost, "rpc.mainnet.example")
+        XCTAssertEqual(mainnet.horizonHost, "horizon.stellar.org")
+        XCTAssertEqual(AppNetwork.stellar.chainLabel, LiteGate.isTestnet ? "Stellar testnet" : "Stellar")
+    }
+
+    /// The wallet Profile shows on Stellar: the session's address (a seed account's, a passkey account's, the Privy wallet a
+    /// Privy account's session signs with), else the one this iPhone stored for the account; never the Monad address.
+    func testTheWalletShownIsTheAccountsStellarWalletIncludingAPrivyAccounts() throws {
+        let owner = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
+        addTeardownBlock { DyorHQLiteKeys.forget(evm: owner) }
+        let (seed, address) = try newSeed()
+        XCTAssertNil(StellarAccountID.wallet(of: owner, session: nil), "nothing before the account has one")
+
+        DyorHQLiteKeys.store(address, for: owner)
+        XCTAssertEqual(StellarAccountID.wallet(of: owner, session: nil)?.checksummed, address, "the one stored for the account")
+
+        // A Privy account: its wallet is the one its session signs with, whose key stays with Privy (nothing to export).
+        let privySigner = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) })
+        let privy = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: nil, monad: nil,
+                                keys: RemoteKeyProvider(signer: privySigner, methodLabel: "Google") { _ in })
+        XCTAssertEqual(StellarAccountID.wallet(of: owner, session: privy)?.checksummed, privySigner.address, "the session's wallet first")
+        XCTAssertFalse(privy.canExportSecret, "Export Wallet says Privy holds it")
+
+        let asked = Asked()
+        let seedSession = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
+                                      keys: seedKeys(seed: seed, address: address, appLock: false, asked: asked))
+        let shown = try XCTUnwrap(StellarAccountID.wallet(of: owner, session: seedSession))
+        XCTAssertEqual(shown.kind, .account)
+        XCTAssertEqual(shown.checksummed, address)
+        XCTAssertNotEqual(shown.short, owner.short, "never the Monad address")
+        XCTAssertEqual(shown.explorerURL(network: .testnet)?.absoluteString, "https://stellar.expert/explorer/testnet/account/\(address)",
+                       "View on StellarExpert")
+        XCTAssertEqual(asked.prompts, 0, "showing the wallet asks nothing")
+    }
+
+    func testManageWalletsSaysHowEachKindOfAccountKeepsItsStellarKey() {
+        typealias Wallets = StellarManageWalletsView
+        for method: Session.Method in [.apple, .google, .email, .passkey] {
+            XCTAssertEqual(Wallets.walletNote(method), "This is a Privy wallet on Stellar, secured by your \(method.title) sign-in. The same sign-in opens it on any device. DyorHQ never holds your keys.")
+            XCTAssertEqual(Wallets.exportNote(method), "Your Stellar wallet's key is held by Privy, not DyorHQ.")
+        }
+        for method: Session.Method in [.emailPassword, .imported] {
+            XCTAssertEqual(Wallets.walletNote(method), "This Stellar wallet was created on this device and is secured by your \(method.title) account. DyorHQ never holds your keys.")
+            XCTAssertEqual(Wallets.exportNote(method), "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device.")
+        }
+        XCTAssertEqual(Wallets.exportNote(.meraPasskey), "Show the 24-word recovery phrase your passkey derives. It also restores this Stellar wallet in Freighter, LOBSTR or xBull, without the passkey. It asks for your passkey every time and is never stored.")
+        XCTAssertNotNil(Wallets.walletNote(.meraPasskey))
+        XCTAssertNil(Wallets.walletNote(.watchOnly))
+        XCTAssertNil(Wallets.exportNote(.watchOnly))
+    }
+
+    /// Whether `text` holds `lines` one after another, each as written apart from its indentation.
+    private static func contains(_ text: String, lines: [String]) -> Bool {
+        let all = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard all.count >= lines.count else { return false }
+        return (0...(all.count - lines.count)).contains { start in Array(all[start..<(start + lines.count)]) == lines }
+    }
+}
+
+/// A Lite server for one Profile test, on a host of its own under `.stellar-profile.test`: the config (no invite needed),
+/// the fees, the sign-in, the account with its XLM, two rows of activity (a swap the account paid for, the setup DyorHQ
+/// paid for) and the sign-out, whose refresh tokens it keeps.
+final class ProfileServer: @unchecked Sendable {
+    let host = "lite-\(UUID().uuidString.lowercased()).stellar-profile.test"
+    private let lock = NSLock()
+    private var address: String?
+    private var issued = 0
+    private var signOuts: [String] = []
+    private var reads = 0
+
+    static let swapHash = String(repeating: "ab", count: 32)
+    static let setupHash = String(repeating: "cd", count: 32)
+
+    /// An environment no request is sent to (`revealSecret` reads nothing).
+    static var unusedEnv: LiteEnvironment {
+        LiteEnvironment(apiURL: URL(string: "https://unused.stellar-profile.test/lite")!, pinned: .testnet, buildNumber: 1000)
+    }
+
+    init() {
+        ProfileStub.serve(host: host) { [self] request in answer(request) }
+    }
+
+    var env: LiteEnvironment { LiteEnvironment(apiURL: URL(string: "https://\(host)/lite")!, pinned: .testnet, buildNumber: 1000) }
+
+    /// The refresh tokens the sign-outs revoked, in order.
+    var revoked: [String] { lock.withLock { signOuts } }
+
+    /// How many times the activity was asked for.
+    var activityReads: Int { lock.withLock { reads } }
+
+    func stop() { ProfileStub.serve(host: host, nil) }
+
+    private func answer(_ request: ProfileStub.Request) -> (status: Int, body: Data) {
+        switch (request.method, request.path) {
+        case ("GET", "/v1/config"): return (200, Self.config)
+        case ("GET", "/v1/fees"): return (200, Self.fees)
+        case ("POST", "/v1/auth/challenge"):
+            let nonce = "profile-nonce-0123456789"
+            let address = request.json["address"] ?? ""
+            lock.withLock { self.address = address }
+            let message = ["DyorHQ Lite sign-in", "Network: testnet", "Address: \(address)", "Nonce: \(nonce)",
+                           "Issued: 2026-10-15T09:41:00.000Z"].joined(separator: "\n")
+            return (200, Self.json(["nonce": nonce, "message": message, "expiresAt": Self.time(300)]))
+        case ("POST", "/v1/auth/verify"):
+            let issued = lock.withLock { self.issued += 1; return self.issued }
+            var body: [String: Any] = ["token": "jwt\(issued)", "expiresAt": Self.time(3600), "refreshToken": "lrt_\(issued)",
+                                       "refreshExpiresAt": Self.time(30 * 86_400)]
+            body["tester"] = ["address": "G", "label": NSNull()]
+            return (200, try! JSONSerialization.data(withJSONObject: body))
+        case ("POST", "/v1/auth/signout"):
+            lock.withLock { signOuts.append(request.json["refreshToken"] ?? "") }
+            return (200, Data("{}".utf8))
+        case ("GET", "/v1/account"):
+            return (200, Self.account(address: lock.withLock { address } ?? "G"))
+        case ("GET", "/v1/activity"):
+            lock.withLock { reads += 1 }
+            return (200, Self.activity)
+        default:
+            return (404, try! JSONSerialization.data(withJSONObject: ["error": ["code": "not_found", "message": "No such route."]]))
+        }
+    }
+
+    private static let config = Data("""
+    {"network":"testnet","passphrase":"Test SDF Network ; September 2015","rpcUrl":"http://127.0.0.1:9/rpc",
+     "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(PinnedContracts.testnet.sponsor)",
+     "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","note":null},
+               {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}],
+     "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
+     "bridge":{"routes":[],"monad":null},"flags":{"enabled":true},"minBuild":1,"inviteRequired":false,
+     "faucet":{"amount":"10000"}}
+    """.utf8)
+
+    private static let fees = Data("""
+    {"network":"testnet","baseReserve":"5000000","baseFee":"100","inclusionFee":{"classic":"100","soroban":"150"},
+     "estimates":{"trust":"10000","payment":"10000"},"estimateBasis":{"trust":"default"},"updatedAt":null}
+    """.utf8)
+
+    /// A Friendbot-funded account with USDC enabled: 1.5 XLM kept as its minimum balance.
+    private static func account(address: String) -> Data {
+        Data("""
+        {"address":"\(address)","exists":true,"network":"testnet","activation":"friendbot","sponsor":"G","reserves":null,"view":"owner",
+         "balances":[{"asset":"XLM","code":"XLM","name":"Stellar Lumens","contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","decimals":7,"balance":"100000000000","enabled":true},
+                     {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","decimals":7,"balance":"0","enabled":true}],
+         "xlm":{"balance":"100000000000","minBalance":"15000000","sellingLiabilities":"0","spendable":"99985000000","baseReserve":"5000000",
+                "reserves":{"base":2,"subentries":1,"sponsoring":0,"sponsored":0}}}
+        """.utf8)
+    }
+
+    /// Newest first: a swap the account paid 0.0154 XLM for, then its setup, whose fee DyorHQ paid.
+    private static let activity = Data("""
+    {"items":[
+      {"type":"tx","id":"swap-1","kind":"swap","summary":"Swapped XLM for USDC","status":"success","at":"2026-10-15T09:41:00.000Z",
+       "section":"spot","hash":"\(swapHash)","feeCharged":"154000","feePayer":"user"},
+      {"type":"tx","id":"activate-1","kind":"activate","summary":"Set up your account","status":"success","at":"2026-10-15T09:30:00.000Z",
+       "section":"account","hash":"\(setupHash)","feeCharged":"100","feePayer":"sponsor"}
+    ]}
+    """.utf8)
+
+    private static func json(_ fields: [String: String]) -> Data {
+        try! JSONSerialization.data(withJSONObject: fields)
+    }
+
+    /// `seconds` from now, as the API writes times.
+    private static func time(_ seconds: TimeInterval) -> String {
+        ISO8601DateFormatter().string(from: Date().addingTimeInterval(seconds))
+    }
+}
+
+/// Answers the requests to `.stellar-profile.test` hosts (`URLSession.shared`, which `LiteAPI` uses, asks the registered
+/// protocols), each with its host's handler; every other request goes out as usual.
+final class ProfileStub: URLProtocol {
+    struct Request: Sendable {
+        let method: String
+        /// The path below the API's base: "/v1/account".
+        let path: String
+        let body: Data?
+
+        var json: [String: String] { body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:] }
+    }
+
+    typealias Handler = @Sendable (Request) -> (status: Int, body: Data)
+
+    private static let lock = NSLock()
+    private static var handlers: [String: Handler] = [:]
+
+    static func serve(host: String, _ handler: Handler?) { lock.withLock { handlers[host] = handler } }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host?.hasSuffix(".stellar-profile.test") ?? false
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let seen = Request(method: request.httpMethod ?? "GET", path: url.path.replacingOccurrences(of: "/lite", with: ""), body: Self.body(of: request))
+        guard let handler = Self.lock.withLock({ Self.handlers[url.host ?? ""] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+            return
+        }
+        let (status, body) = handler(seen)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["content-type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func body(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            if read <= 0 { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+}

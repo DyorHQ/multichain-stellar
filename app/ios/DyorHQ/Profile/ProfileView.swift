@@ -30,6 +30,8 @@ struct ProfileView: View {
     @State private var networkSheet: NetworkSheetRequest?
     /// Stellar's Receive or Send, while Stellar is the network.
     @State private var stellarWalletSheet: StellarWalletSheet?
+    /// The account's Stellar session: its wallet is the one Profile shows while Stellar is the network.
+    @Environment(\.stellarSession) private var stellarSession
     #endif
 
     /// Sign-out removes the signing key from this device, so say what that means for each kind of wallet: an imported
@@ -75,7 +77,11 @@ struct ProfileView: View {
                             if social.isSignedIn { Text(social.profile?.handle.map { "@\($0)" } ?? tr("Connected")).font(.footnote).foregroundStyle(.secondary) }
                         }
                     }
+                    #if STELLAR_LITE
+                    manageWalletsRow
+                    #else
                     NavigationLink { ManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+                    #endif
                     NavigationLink { SecurityView() } label: { SettingsRow("Security", symbol: "lock.shield", tint: .accent) }
                     NavigationLink { NotificationsView() } label: { SettingsRow("Notifications", symbol: "bell.badge", tint: .accent) }
                     Button { showAppearance = true } label: {
@@ -228,23 +234,50 @@ struct ProfileView: View {
                 Spacer()
             }
             .padding(.vertical, 6)
+            #if STELLAR_LITE
+            addressRow(account)
+            #else
             AddressRow(title: "Address", address: account.address)
+            #endif
         }
     }
 }
 #if STELLAR_LITE
 
 extension ProfileView {
-    /// Profile › Wallet: build 23's on Monad. On Stellar it follows the network (§3.5, open question 5): Receive and Send
-    /// are Stellar's, Recent Activity goes (Stellar Home lists the activity), and the footer names the network. The
-    /// account's header above keeps its Monad address.
+    /// Profile's header address: build 23's on Monad, and the account's Stellar wallet (G…) while Stellar is the network,
+    /// as the rest of Profile on Stellar shows it; nothing before the account has one.
+    @ViewBuilder private func addressRow(_ account: Session.Account) -> some View {
+        if router.network == .stellar {
+            if let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {
+                StellarAddressRow(title: "Address", address: wallet)
+            }
+        } else {
+            AddressRow(title: "Address", address: account.address)
+        }
+    }
+
+    /// Profile › Settings › Manage Wallets: build 23's on Monad, and Monad's screen for the account's Stellar wallet while
+    /// Stellar is the network (`StellarManageWalletsView`).
+    @ViewBuilder private var manageWalletsRow: some View {
+        if router.network == .stellar {
+            NavigationLink { StellarManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+        } else {
+            NavigationLink { ManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+        }
+    }
+
+    /// Profile › Wallet: build 23's on Monad. On Stellar it follows the network (docs/DESIGN-stellar-parity.md §8.12.2):
+    /// the same three rows, for the account's Stellar wallet (Receive, Send and Recent Activity are Stellar's), and the
+    /// footer names the network, as the header above shows the Stellar address.
     @ViewBuilder private var walletSection: some View {
         if router.network == .stellar {
             Section {
-                // Stellar's deposit (its address and QR code) and withdraw sheets: Monad's would show the Monad address.
+                // Stellar's Receive (its address and QR code), Send and activity: Monad's would show the Monad wallet's.
                 Button { stellarWalletSheet = .deposit } label: { SettingsRow("Receive", symbol: "qrcode", tint: .accent) }
                 Button { stellarWalletSheet = .withdraw } label: { SettingsRow("Send", symbol: "paperplane", tint: .accent) }
                     .disabled(!session.canSign)
+                NavigationLink { StellarRecentActivityView() } label: { SettingsRow("Recent Activity", symbol: "clock.arrow.circlepath", tint: .accent) }
             } header: {
                 Text("Wallet")
             } footer: {
@@ -289,13 +322,15 @@ extension ProfileView {
                     LabeledContent("RPC", value: env.config.rpcURL.host() ?? env.config.rpcURL.absoluteString)
                 case .stellar:
                     LabeledContent("Chain", value: network.chainLabel)
+                    // The RPC this iPhone sends Stellar transactions to: the one pinned in the build, never the server's.
+                    LabeledContent("RPC", value: StellarAccountRow.rpcHost)
                     if let address = session.address { StellarAccountRow(owner: address) }
                 }
             } header: {
                 Text("Network")
             } footer: {
                 if network == .stellar, network.isTestnet {
-                    Paragraph(LocalizedStringResource("Testnet balances have no value. DyorHQ pays the Stellar network fees.", table: "Lite", comment: "Profile › Network's footer when Stellar, on its test network, is the network"))
+                    Paragraph(LocalizedStringResource("Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad.", table: "StellarProfile", comment: "Profile › Network's footer when Stellar, on its test network, is the network: test balances are worth nothing, and the user pays each Stellar network fee in XLM as they pay Monad's in MON. Stellar, XLM, MON and Monad are never translated"))
                 }
             }
         } else {
