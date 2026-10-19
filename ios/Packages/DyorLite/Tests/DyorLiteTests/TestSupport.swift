@@ -78,6 +78,8 @@ final class StubServer: URLProtocol {
         let route: String
         let authorization: String?
         let body: Data?
+        /// How long the caller waits for the answer (`URLRequest.timeoutInterval`).
+        let timeout: TimeInterval
 
         var path: String { String(route.split(separator: "?").first ?? Substring(route)) }
         var json: [String: String] { body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:] }
@@ -110,7 +112,8 @@ final class StubServer: URLProtocol {
         let url = request.url!
         let path = url.path.replacingOccurrences(of: "/lite", with: "")
         let seen = Request(host: url.host ?? "", method: request.httpMethod ?? "GET", route: path + (url.query.map { "?" + $0 } ?? ""),
-                           authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request))
+                           authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request),
+                           timeout: request.timeoutInterval)
         let handler = Self.lock.withLock { () -> Handler? in
             Self.log.append(seen)
             return Self.handlers[seen.host]

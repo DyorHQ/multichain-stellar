@@ -266,7 +266,8 @@ public actor LiteAPI {
     public func activate() async throws -> ActivationResult { try await request("POST", "account/activate", body: [String: String]()) }
     public func enable(asset: String) async throws -> PlanView { try await request("POST", "account/trust", body: ["asset": asset]) }
     /// Testnet: Friendbot's test XLM for an account that already existed, once per address (429 `faucet_used` after).
-    public func faucet() async throws -> AnyJSON { try await request("POST", "account/faucet", body: [String: String]()) }
+    /// `timeout`: how long the caller waits for the claim's answer.
+    public func faucet(timeout: TimeInterval = 60) async throws -> AnyJSON { try await request("POST", "account/faucet", body: [String: String](), timeout: timeout) }
 
     /// `memoType`: "text", "id" or "hash" (exchanges that need a memo say which).
     public func send(asset: String, to: String, amount: Int64, memo: String? = nil, memoType: String? = nil) async throws -> PlanView {

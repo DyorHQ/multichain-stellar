@@ -19,7 +19,9 @@ import StellarKit
 ///   → the account → the Set Up tap, which is the consent to the write → App Lock when it applies → activate and enable;
 /// - a passkey account: the Set Up tap first (with the invite code on a first sign-in, where one is needed) → one
 ///   passkey ceremony, whose signer signs the sign-in and, with no wait on the user in between, the account's setup, and
-///   is dropped. Going to the background ends such a run ("Not finished. Try again.").
+///   is dropped. Going to the background ends such a run ("Not finished. Try again."). One set up on this iPhone and
+///   signed out of Stellar: one ceremony for the sign-in only; an account that isn't set up on the server any more then
+///   waits for the Set Up tap, as a seed account's does.
 ///
 /// `plan()` says, without the network or a prompt, which of those a switch needs.
 @MainActor
@@ -188,6 +190,10 @@ public final class LiteSession {
     static let readTimeout: TimeInterval = 10
     /// A sign-in or a refresh: a little longer, they are two requests or one that rotates.
     static let authTimeout: TimeInterval = 20
+    /// How long the Set Up tap waits for an existing account's Friendbot claim (`claimFriendbot`) before it enables USDC
+    /// all the same: Friendbot and the merge after it took 9 to 23 s on testnet (2026-10-19). A slow or hung Friendbot
+    /// holds the setup no longer than this, and the phone stops waiting, not the claim: the server goes on with it.
+    static let claimTimeout: TimeInterval = 20
 
     /// - Parameters:
     ///   - stellarAddress: the account's Stellar address when the host knows it (stored at a sign-in, an import or a
@@ -472,10 +478,7 @@ public final class LiteSession {
                 await passkeyRun(invite: nil, gen)
             } else {
                 // A passkey account's first setup waits for the Set Up tap; nothing is held while it waits.
-                guard await priceSetUp(gen) else { return }
-                if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
-                set(.setUp, .needsYou)
-                state = .waiting(.setUp)
+                await waitForSetUpTap(gen)
             }
         case .join(let code):
             if config == nil { guard await check(gen) else { return } }
@@ -492,7 +495,7 @@ public final class LiteSession {
             if signsInSilently || hasSession {
                 await seedSetUp(gen)
             } else {
-                await passkeyRun(invite: code, gen)
+                await passkeyRun(invite: code, tapped: true, gen)
             }
         }
     }
@@ -630,11 +633,13 @@ public final class LiteSession {
 
     /// A passkey account's run: one ceremony, whose signer signs the sign-in and, when the account isn't set up yet,
     /// its setup, with no wait on the user in between; then the signer is dropped. The prompt says which it is: an
-    /// account set up on this iPhone (signed out of Stellar since) only signs in.
-    private func passkeyRun(invite: String?, _ gen: Int) async {
+    /// account set up on this iPhone (signed out of Stellar since) only signs in, unless the Set Up tap started the run
+    /// (`tapped`); any other account's run follows that tap. One that only signed in and finds its account isn't set up
+    /// on the server any more (a testnet reset) spends nothing: it waits for the tap, as a seed account does.
+    private func passkeyRun(invite: String?, tapped: Bool = false, _ gen: Int) async {
         replace(.invite, with: .signIn)
         set(.signIn, .running)
-        let signsInOnly = address.map(isActivated) ?? false
+        let signsInOnly = !tapped && (address.map(isActivated) ?? false)
         let box: SignerBox
         do {
             box = try await ceremony(reason: signsInOnly ? tr("Sign in to DyorHQ on Stellar") : tr("Set up your Stellar account"))
@@ -657,9 +662,13 @@ public final class LiteSession {
         guard let account = await setupAccount(gen) else { return }
         if Self.isSetUp(account) {
             completeSetUp()
-            return
+        } else if signsInOnly {
+            // The ceremony was for the sign-in: its signer goes before the run waits on the user.
+            release(box)
+            await waitForSetUpTap(gen)
+        } else {
+            await activate(signer: { try box.signer() }, gen)
         }
-        await activate(signer: { try box.signer() }, gen)
     }
 
     /// A seed account's Set Up: App Lock when it applies (as a Monad Confirm), then the activation and Enable USDC, each
@@ -722,10 +731,10 @@ public final class LiteSession {
     /// never claimed: the address's one claim, made as Deposit's is (`POST /v1/account/faucet`, decision 7), since the
     /// activation funds only an account it creates (§4.3). A claim that doesn't go through (Friendbot slow or down, a
     /// claim made meanwhile) stops nothing: USDC is enabled from the account's own XLM, and Deposit still offers the claim
-    /// while it is open.
+    /// while it is open. The tap waits for it `claimTimeout` at most.
     private func claimFriendbot() async {
         guard let account = store?.account, account.exists, account.firstFunding?.faucet?.claimed == false else { return }
-        _ = try? await api.faucet()
+        _ = try? await api.faucet(timeout: Self.claimTimeout)
     }
 
     /// The account, after the sign-in: set up already (the run ends), or waiting for the user's tap on Set Up.
@@ -734,11 +743,17 @@ public final class LiteSession {
         if Self.isSetUp(account) {
             completeSetUp()
         } else {
-            guard await priceSetUp(gen) else { return }
-            if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
-            set(.setUp, .needsYou)
-            state = .waiting(.setUp)
+            await waitForSetUpTap(gen)
         }
+    }
+
+    /// The run waits for the user's tap on Set Up, the consent to the write, with the account step's price shown
+    /// (`priceSetUp`), and the step listed when the plan didn't list it (an account set up on this iPhone, signed out).
+    private func waitForSetUpTap(_ gen: Int) async {
+        guard await priceSetUp(gen) else { return }
+        if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
+        set(.setUp, .needsYou)
+        state = .waiting(.setUp)
     }
 
     /// The account read during the run; nil when the read failed (the run failed) or the run moved on.

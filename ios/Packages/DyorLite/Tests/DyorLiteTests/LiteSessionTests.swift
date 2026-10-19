@@ -248,6 +248,25 @@ final class LiteSessionTests: XCTestCase {
         XCTAssertEqual(server.current.claimed, false, "still open")
     }
 
+    /// The tap waits for that claim 20 s at most (`claimTimeout`), a third of the API's own wait: a slow or hung Friendbot
+    /// holds the setup no longer. The activation after it keeps the API's long wait, Friendbot creating a new account
+    /// being the setup itself.
+    func testTheTapWaitsForTheClaimNoLongerThanItsOwnTimeout() async throws {
+        server.update {
+            $0.exists = true
+            $0.usdc = false
+            $0.claimed = false
+        }
+        let s = seedSession(appLock: false)
+        await s.run()
+        await s.setUp()
+        XCTAssertEqual(s.state, .ready, "\(s.steps)")
+        let waited = { (path: String) in self.server.seen.first { $0.method == "POST" && $0.path == path }?.timeout }
+        XCTAssertEqual(waited("/v1/account/faucet"), 20)
+        XCTAssertEqual(LiteSession.claimTimeout, 20)
+        XCTAssertEqual(waited("/v1/account/activate"), 60)
+    }
+
     func testAnInviteIsAskedOnlyWhenTheServerWantsOneAndNothingIsHeldMeanwhile() async throws {
         server.update { $0.invited = false }
         let s = seedSession()
@@ -751,6 +770,65 @@ final class LiteSessionTests: XCTestCase {
         XCTAssertFalse(s.holdsSigner)
         XCTAssertEqual(tally("reason:\(tr("Sign in to DyorHQ on Stellar"))"), 1, "the prompt says it only signs in")
         XCTAssertEqual(tally("reason:\(tr("Set up your Stellar account"))"), 0)
+    }
+
+    /// A passkey account set up on this iPhone and signed out of Stellar whose account isn't set up on the server any
+    /// more (a testnet reset, USDC's trust line removed elsewhere): its sign-in only signs in, then the run waits for the
+    /// Set Up tap with its price, as a seed account's does (§8.14). Nothing is claimed, activated or signed before it.
+    func testAPasskeyAccountSignedOutWhoseAccountIsGoneWaitsForTheSetUpTap() async throws {
+        activate(TestAccount.passkeyAddress)
+        defaults.set(true, forKey: LiteSession.signedOutKey(TestAccount.passkeyAddress))
+        server.update {
+            $0.exists = true
+            $0.usdc = false
+            $0.claimed = false
+        }
+        let s = passkeySession(known: true)
+        await s.run()
+        XCTAssertEqual(s.state, .waiting(.setUp), "\(s.steps)")
+        XCTAssertEqual(steps(s), [.signIn, .setUp])
+        XCTAssertEqual(status(s, .signIn), .done)
+        XCTAssertNotNil(s.setupFee, "priced before the tap")
+        XCTAssertFalse(server.paths.contains { $0.hasPrefix("POST /v1/account/") }, "nothing claimed or activated before the tap")
+        XCTAssertEqual(backend.plans, [])
+        XCTAssertEqual(tally.prompts, 1)
+        XCTAssertEqual(tally("reason:\(tr("Sign in to DyorHQ on Stellar"))"), 1, "the prompt said it only signs in")
+        XCTAssertFalse(s.holdsSigner, "nothing is held while it waits")
+
+        // The tap: the sign-in's session serves it, and Enable USDC asks for the passkey itself.
+        await s.setUp()
+        XCTAssertEqual(s.state, .ready, "\(s.steps)")
+        XCTAssertEqual(server.paths.filter { $0.hasPrefix("POST /v1/account/") }, ["POST /v1/account/faucet", "POST /v1/account/activate"])
+        XCTAssertEqual(backend.plans, ["setup"])
+        XCTAssertEqual(backend.signatures, 1)
+        XCTAssertEqual(tally("ceremony"), 1, "no second sign-in")
+        XCTAssertEqual(tally.prompts, 2, "the sign-in's, then the tap's for Enable USDC")
+        XCTAssertFalse(s.holdsSigner)
+    }
+
+    /// The same account's tap after the session the sign-in got has ended: one ceremony for the setup, which says so,
+    /// signs in again and then enables USDC with no wait in between.
+    func testThatSetUpTapAfterItsSessionEndedSignsInAgainAndSetsUpInOneCeremony() async throws {
+        activate(TestAccount.passkeyAddress)
+        defaults.set(true, forKey: LiteSession.signedOutKey(TestAccount.passkeyAddress))
+        server.update {
+            $0.exists = true
+            $0.usdc = false
+        }
+        let s = passkeySession(known: true)
+        await s.run()
+        XCTAssertEqual(s.state, .waiting(.setUp))
+        s.now = { Date().addingTimeInterval(2 * 3600) }
+
+        await s.setUp()
+        XCTAssertEqual(s.state, .ready, "\(s.steps)")
+        XCTAssertEqual(tally("ceremony"), 2)
+        XCTAssertEqual(tally.prompts, 2, "the run's sign-in, then the tap's one ceremony")
+        XCTAssertEqual(tally("reason:\(tr("Set up your Stellar account"))"), 1, "the tap's prompt says it sets up")
+        XCTAssertEqual(server.paths.filter { $0 == "POST /v1/auth/verify" }.count, 2)
+        XCTAssertEqual(backend.plans, ["setup"])
+        XCTAssertEqual(backend.signatures, 1, "the ceremony's signer signed Enable USDC")
+        XCTAssertFalse(s.holdsSigner)
     }
 
     // MARK: - Errors
