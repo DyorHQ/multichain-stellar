@@ -459,6 +459,35 @@ final class EarnBuildRequestTests: XCTestCase {
     }
 }
 
+/// A claim of Friendbot's test XLM (POST /v1/account/faucet) is waited for only as long as its caller says: the setup's
+/// tap gives up on a slow Friendbot (`LiteSession.claimTimeout`) as on a lost connection.
+final class FaucetRequestTests: XCTestCase {
+    private let base = URL(string: "https://lite.test/functions/v1/lite")!
+
+    override func setUp() {
+        SessionServer.reset()
+    }
+
+    func testAClaimWaitsOnlyItsTimeout() async throws {
+        SessionServer.handle { _ in
+            Thread.sleep(forTimeInterval: 2)
+            return (200, Data(#"{"hash":"f0"}"#.utf8))
+        }
+        let api = LiteAPI(baseURL: base, network: "testnet", session: SessionServer.session)
+        await api.restore(token: "live", expiresAt: Date().addingTimeInterval(3_600))
+        let start = Date()
+        do {
+            _ = try await api.faucet(timeout: 0.3)
+            XCTFail("answered after its timeout")
+        } catch let error as LiteAPIError {
+            guard case .transport = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5, "gave up at its timeout, not at the answer")
+        XCTAssertEqual(SessionServer.seen.map(\.route), ["/v1/account/faucet"])
+        XCTAssertEqual(SessionServer.seen.first?.authorization, "Bearer live")
+    }
+}
+
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0

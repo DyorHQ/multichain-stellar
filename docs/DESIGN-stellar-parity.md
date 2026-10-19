@@ -87,10 +87,11 @@ screen-by-screen spec. §9 to §12 cover placeholders, strings, accessibility an
    - **"Fund with Friendbot": one claim of `faucet.amount` (10,000) test XLM per Stellar address, ever.** For a new
      account the setup's account step is the claim: on testnet its button reads "Fund with Friendbot" and Friendbot
      creates the account (`/v1/account/activate`). An address whose account already existed (an imported wallet)
-     and never claimed sees "Fund with Friendbot" on Home's add-funds card and in Deposit while
-     `firstFunding.faucet.claimed` is false; the tap calls `POST /v1/account/faucet` (a Friendbot-funded temporary
-     account merged into the user's). After either claim nothing offers test XLM again: the daily "Get 10,000 test
-     XLM" is gone, and the faucet route answers `faucet_used` "You already claimed your test XLM." The server decides
+     and never claimed sees "Fund with Friendbot" on the setup's account step, on Home's add-funds card and in
+     Deposit while `firstFunding.faucet.claimed` is false; the tap calls `POST /v1/account/faucet` (a Friendbot-funded
+     temporary account merged into the user's). The setup's tap waits for that claim 20 s at most, then enables USDC
+     whatever became of it (§8.14). After either claim nothing offers test XLM again: the daily "Get 10,000 test XLM"
+     is gone, and the faucet route answers `faucet_used` "You already claimed your test XLM." The server decides
      `claimed` (the address's Friendbot activation or any faucet row in `lite.tx_log`), so a later policy change is
      server-only. `firstFunding.faucet` becomes `{amount, claimed}` (claimed null on viewer reads); mainnet has no
      faucet (null). Activity titles the claim "Funded with Friendbot".
@@ -1923,10 +1924,12 @@ deleted: every signature goes through a `LiteSigningRun`.
   public view, one `signIn()` ceremony when the user starts the action (never to view).
 - **Setup run** (§8.14):
   - seed accounts: check, silent sign-in, invite when asked (nothing held while waiting), account read, the Set Up
-    tap, then App Lock if it applies (as a Monad Confirm), activate and enable;
+    tap, then App Lock if it applies (as a Monad Confirm), an existing account's Friendbot claim (decision 7, 20 s
+    at most), activate and enable;
   - passkey accounts: check, the Set Up tap (with the invite field on a first sign-in on this iPhone), then one
     `setupKey` ceremony whose signer signs the sign-in and, with no user wait in between, the Enable USDC step;
-    then the signer is dropped.
+    then the signer is dropped. One set up on this iPhone and signed out of Stellar: one ceremony for the sign-in
+    only, then, if its account isn't set up any more, the Set Up tap as for a seed account.
   `appDidEnterBackground()` ends a running passkey run ("Not finished. Try again.") instead of keeping its signer.
 - **Hygiene.** A `StellarSigner` exists only inside one signing operation that never waits on the user: one
   signature (a sign-in or a step), or a passkey account's setup run. It is never stored, never kept across a user
@@ -2904,7 +2907,7 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
 
   | Network | Copy |
   |---|---|
-  | Testnet | The account step's button reads "Fund with Friendbot" (decision 7). Copy: "Get %@ free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM." (`faucet.amount`) |
+  | Testnet | The account step's button reads "Fund with Friendbot" (decision 7). Copy: "Get %@ free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM." (`faucet.amount`). For an account that already existed and never claimed, the tap first claims through `POST /v1/account/faucet`, waiting 20 s at most (`LiteSession.claimTimeout`), then `/v1/account/activate` answers USDC's trust plan whether or not the claim went through. |
   | Mainnet | "Creates your Stellar account and enables USDC. DyorHQ pays this one-time setup. After it, you pay Stellar's network fees in XLM." |
   | Testnet, an account that exists already (an imported wallet's; WP-58) | The activation funds only an account it creates (§4.3), so the step promises no test XLM and its button reads "Set up". Copy: "Your Stellar account already exists, so no free test XLM comes with this step. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your XLM." Home and Deposit offer Friendbot's claim while `faucet.claimed` is false. |
 - **Enable USDC row** in the setup checklist. Before the tap it shows "Holds %@ XLM · network fee up to %@ XLM" from
@@ -2918,7 +2921,7 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
   | Account | Checklist | Prompts |
   |---|---|---|
   | Seed (imported phrase or key, email & password v2) | Sign in ("Signing in…", silent SEP-53, §5.8) → Invite code (only when the server asks; nothing is held while it waits) → Set up (the user's tap) | none to sign in. At Enable USDC, Face ID or the passcode once, only when App Lock applies, as a Monad Confirm. |
-  | Passkey (Mera) | Set up first (the user's tap; on a first sign-in on this iPhone, an optional "Invite code" field: "Needed the first time you use Stellar.") → "Confirm with your passkey" → Sign in → Enable USDC | exactly one passkey prompt. Its signer signs the sign-in and then, with no user wait in between, the Enable USDC step, and is dropped. An account already set up stops after the sign-in, and nothing is spent. |
+  | Passkey (Mera) | Set up first (the user's tap; on a first sign-in on this iPhone, an optional "Invite code" field: "Needed the first time you use Stellar.") → "Confirm with your passkey" → Sign in → Enable USDC | exactly one passkey prompt. Its signer signs the sign-in and then, with no user wait in between, the Enable USDC step, and is dropped. An account already set up stops after the sign-in, and nothing is spent. After Sign out of Stellar the run is one ceremony for the sign-in only ("Sign in to DyorHQ on Stellar"); if the account isn't set up on the server any more (a testnet reset), the run then waits for the Set Up tap with its price, as a seed account's does, and the tap's Enable USDC asks for the passkey again. |
 
   A passkey account that left the invite field empty and turns out to need one sees the field again, with "Enter
   your invite code to continue."; the next tap asks for the passkey again (the run kept nothing). Going to the
