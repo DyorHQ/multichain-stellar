@@ -6,8 +6,12 @@
 //   that moved none of its own; assets named as the registry names them, a look-alike by its issuer;
 // - every transaction once: each of DyorHQ's in-app actions (swap, Earn, launch, Moments, send, the setup) is its
 //   logged item, never also its Horizon record (by hash, a fee bump's inner hash, a bridge transfer's Stellar side);
-// - pages: every item once and in order across pages, when Horizon's pages are mostly DyorHQ's own records; a payment
-//   that arrives after the listing started waits for the next first page; Horizon down leaves DyorHQ's items, said;
+// - pages: every item once and in order across pages, when Horizon's pages are mostly DyorHQ's own records, when they
+//   are all DyorHQ's own, and when DyorHQ's log and its older transfers together pass a page; a page that lists nothing
+//   still has its next one; a payment that arrives after the listing started waits for the next first page; Horizon
+//   down leaves DyorHQ's items, said;
+// - an anchor transfer from before decision 7 lists once: the ledger's payment while the ledger is read, its own row
+//   (with no transaction) otherwise;
 // - filters: Deposits and Withdrawals take the ledger's payments, Earn never asks Horizon; a v2 Moment's items are
 //   named by their Moment in the words the phone gives them; a bad cursor or onchain is 400;
 // - the payload of a page with the ledger's payments is the API contract's fixture (activity.onchain.json). A fixture
@@ -32,6 +36,8 @@ const C = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n) as any
 const ME = seeded(41);
 const FRIEND = seeded(42);
 const FRIENDBOT = seeded(43);
+/** An anchor's account, which paid a cash deposit before decision 7. */
+const ANCHOR = seeded(45);
 const XLM = TESTNET.assets.find((a) => a.id === "XLM")!;
 const USDC = TESTNET.assets.find((a) => a.id === "USDC")!;
 const USDC_CLASSIC = USDC.classic!;
@@ -54,6 +60,8 @@ const world = {
   logged: [] as Row[],
   /** lite.bridge_transfers. */
   bridges: [] as Row[],
+  /** lite.anchor_transfers. */
+  cash: [] as Row[],
   /** lite.moments (v2). */
   moments: [] as Row[],
   /** Horizon's payments of ME, any order (Horizon's own is by paging token). */
@@ -64,7 +72,7 @@ const world = {
 };
 
 function reset(): void {
-  Object.assign(world, { logged: [], bridges: [], moments: [], payments: [], horizonDown: false, horizonReads: [] });
+  Object.assign(world, { logged: [], bridges: [], cash: [], moments: [], payments: [], horizonDown: false, horizonReads: [] });
   forgetReferencePrices();
 }
 
@@ -97,6 +105,30 @@ function txLog(q: string, ps: unknown[]): Row[] {
   return rows.sort((a, b) => ms(b.created_at) - ms(a.created_at) || (String(a.hash) < String(b.hash) ? 1 : -1)).slice(0, limit);
 }
 
+/** A table of transfers beside the log (lite.bridge_transfers `b` by direction, lite.anchor_transfers `c` by kind) read
+ *  as activity.ts reads it: the account's rows, the filters it names, after the cursor, in its order. */
+function transfers(table: Row[], t: "b" | "c", kindColumn: string, q: string, ps: unknown[]): Row[] {
+  let i = 0;
+  const user = ps[i++];
+  let rows = table.filter((r) => r.address === user);
+  if (q.includes(`and ${t}.${kindColumn} = any(?::text[])`)) {
+    const kinds = ps[i++] as string[];
+    rows = rows.filter((r) => kinds.includes(String(r[kindColumn])));
+  }
+  if (q.includes(`and ${t}.created_at > ?`)) {
+    const since = (ps[i++] as Date).getTime();
+    rows = rows.filter((r) => ms(r.created_at) > since);
+  }
+  if (q.includes(`and ${t}.status = 'completed'`)) rows = rows.filter((r) => r.status === "completed");
+  if (q.includes(`and (date_trunc('milliseconds', ${t}.created_at), ${t}.id::text collate "C") < (?::timestamptz, ? collate "C")`)) {
+    const at = ms(ps[i++]);
+    const id = String(ps[i++]);
+    rows = rows.filter((r) => ms(r.created_at) < at || (ms(r.created_at) === at && String(r.id) < id));
+  }
+  const limit = Number(ps[ps.length - 1]);
+  return rows.sort((a, b) => ms(b.created_at) - ms(a.created_at) || (String(a.id) < String(b.id) ? 1 : -1)).slice(0, limit);
+}
+
 replaceSql(fakeSql((q, ps) => {
   if (q === "select 1 from lite.testers where address = ? and revoked_at is null") return [{ "?column?": 1 }];
   if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") {
@@ -108,8 +140,12 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select hash, address, kind, intent, status, ledger, created_at, section, fee_charged, fee_payer, result from lite.tx_log t where t.address = ?")) {
     return txLog(q, ps);
   }
-  if (q.startsWith("select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b")) return [];
-  if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c")) return [];
+  if (q.startsWith("select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b where b.address = ?")) {
+    return transfers(world.bridges, "b", "direction", q, ps);
+  }
+  if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c where c.address = ?")) {
+    return transfers(world.cash, "c", "kind", q, ps);
+  }
   if (q.startsWith("select * from lite.launches where token = any(")) {
     return (ps[0] as string[]).includes(ECAT) ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", quote: XLM.contract, creator: ME, created_at: minutesAgo(600), last_price: "0.00001", price: "0.00001" }] : [];
   }
@@ -176,6 +212,19 @@ function tx(n: number, kind: string, when: Date, intent: Record<string, unknown>
   };
 }
 
+/** A UUID, as lite.bridge_transfers' and lite.anchor_transfers' ids are. */
+const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+
+/** A bridge transfer of ME's to Monad, from before the Bridge was removed from Stellar: its Stellar side is `hash(n)`. */
+function bridge(n: number, when: Date, extra: Row = {}): Row {
+  return { id: uuid(n), address: ME, direction: "stellar_to_monad", amount: "10000000", status: "completed", source_tx: hash(n), dest_tx: null, created_at: when, ...extra };
+}
+
+/** A cash transfer of ME's with an anchor, from before decision 7: it names no Stellar transaction. */
+function anchorTransfer(n: number, when: Date, extra: Row = {}): Row {
+  return { id: uuid(n), address: ME, anchor: "testanchor.stellar.org", kind: "deposit", asset: "XLM", amount: "100", status: "completed", created_at: when, ...extra };
+}
+
 const RECORD = Deno.env.get("FIXTURES_RECORD") === "1";
 
 /** `got` equals the API fixture `name`; FIXTURES_RECORD=1 writes it instead. */
@@ -195,20 +244,21 @@ async function ask(path: string) {
   return { status: res.status, body: await res.json() };
 }
 
-/** Every page of `path` (which has its own ?), following `next`: the items in order, and the pages read. */
-async function allPages(path: string): Promise<{ items: any[]; pages: number }> {
+/** Every page of `path` (which has its own ?), following `next`: the items in order, the pages read and how many items
+ *  each held. */
+async function allPages(path: string): Promise<{ items: any[]; pages: number; sizes: number[] }> {
   const items: any[] = [];
+  const sizes: number[] = [];
   let next: string | null = null;
-  let pages = 0;
   do {
     const r = await ask(`${path}${next ? `&cursor=${next}` : ""}`);
     assertEquals(r.status, 200, JSON.stringify(r.body));
     items.push(...r.body.items);
+    sizes.push(r.body.items.length);
     next = r.body.next;
-    pages++;
-    assert(pages < 200, "the listing ends");
+    assert(sizes.length < 200, "the listing ends");
   } while (next);
-  return { items, pages };
+  return { items, pages: sizes.length, sizes };
 }
 
 // ------------------------------------------------------------------------------------------------ what a payment did
@@ -379,11 +429,36 @@ Deno.test("Recent Activity lists a deposit from another wallet, and each action 
 
 Deno.test("a bridge transfer's Stellar transaction is its transfer's item, never also the ledger's", async () => {
   reset();
-  world.bridges = [{ address: ME, source_tx: `0x${"ab".repeat(32)}`, dest_tx: hash(400) }];
+  // From Monad: the keeper's mint on Stellar is the transfer's transaction.
+  world.bridges = [bridge(400, minutesAgo(3), { direction: "monad_to_stellar", source_tx: `0x${"ab".repeat(32)}`, dest_tx: hash(400) })];
   world.payments = [sacMove(minutesAgo(3), hash(400), C(80), [{ ...usdc, type: "mint", to: ME, amount: "12.5000000" }]), pay(minutesAgo(4), hash(401), FRIEND, ME, "1.0000000")];
   const r = await ask("/activity?onchain=1");
-  assertEquals(r.body.items.map((i: any) => i.hash), [hash(401)]);
+  assertEquals(r.body.items.map((i: any) => [i.type, i.hash]), [["bridge", hash(400)], ["chain", hash(401)]]);
   assertEquals(r.body.onchain, "read");
+});
+
+Deno.test("an anchor transfer from before decision 7 lists once: the ledger's payment while the ledger is read", async () => {
+  reset();
+  // A cash deposit: the anchor paid the account on Stellar; DyorHQ's row of it names no transaction.
+  world.cash = [anchorTransfer(500, minutesAgo(30))];
+  world.payments = [pay(minutesAgo(29), hash(500), ANCHOR, ME, "100.0000000")];
+  const rows = (r: { body: any }) => r.body.items.map((i: any) => [i.type, i.kind, i.title, i.hash]);
+  const ledgers = [["chain", "deposit", "Received XLM", hash(500)]];
+  assertEquals(rows(await ask("/activity?onchain=1&kind=deposit,faucet")), ledgers, "Deposits: once, with its transaction");
+  assertEquals(rows(await ask("/activity?onchain=1")), ledgers, "All: once");
+  // DyorHQ's alone (Portfolio's, a section the ledger has none of, Horizon down): the transfer's own row, as before.
+  const own = [["cash", "deposit", "Transaction", null]];
+  assertEquals(rows(await ask("/activity")), own);
+  assertEquals(rows(await ask("/activity?onchain=1&section=cash")), own);
+  world.horizonDown = true;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const down = await ask("/activity?onchain=1&kind=deposit,faucet");
+    assertEquals([rows(down), down.body.onchain, down.body.next], [own, "failed", null]);
+  } finally {
+    console.warn = warn;
+  }
 });
 
 // ------------------------------------------------------------------------------------------------ pages
@@ -419,6 +494,83 @@ Deno.test("pages list every item once and in order, when most of Horizon's recor
     // Horizon is read from where the page before stopped: on from the first page, never from the top again.
     assertEquals(world.horizonReads.filter((c) => c === null).length, 1, `limit ${limit}: ${world.horizonReads.join(",")}`);
   }
+});
+
+Deno.test("pages list each of DyorHQ's items once when its log and its older transfers together pass a page", async () => {
+  reset();
+  // 30 logged transactions, and 20 bridge transfers and 6 anchor transfers between them from before the Bridge and cash
+  // were removed: no read of one table fills a page of 40, the three together pass it.
+  const listed: { at: number; id: string; type: string }[] = [];
+  for (let k = 0; k < 30; k++) {
+    const row = tx(2000 + k, "swap", minutesAgo(2 + 3 * k), { display: { sell: "XLM", buy: "USDC", amountIn: "1" } });
+    world.logged.push(row);
+    listed.push({ at: ms(row.created_at), id: String(row.hash), type: "tx" });
+  }
+  for (let k = 0; k < 20; k++) {
+    const row = bridge(3000 + k, minutesAgo(3 + 4 * k));
+    world.bridges.push(row);
+    listed.push({ at: ms(row.created_at), id: String(row.id), type: "bridge" });
+  }
+  for (let k = 0; k < 6; k++) {
+    const row = anchorTransfer(4000 + k, minutesAgo(4 + 11 * k));
+    world.cash.push(row);
+    listed.push({ at: ms(row.created_at), id: String(row.id), type: "cash" });
+  }
+  // Newest first, then by id, as the reads order their rows (some share their minute).
+  const order = (types: string[]) => listed.filter((e) => types.includes(e.type)).sort((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1)).map((e) => e.id);
+  for (const limit of [40, 7]) {
+    // DyorHQ's alone: every item. With the ledger read (it holds none of these here), the anchor transfers are its own.
+    assertEquals((await allPages(`/activity?limit=${limit}`)).items.map((i) => i.id), order(["tx", "bridge", "cash"]), `limit ${limit}`);
+    assertEquals((await allPages(`/activity?onchain=1&limit=${limit}`)).items.map((i) => i.id), order(["tx", "bridge"]), `onchain, limit ${limit}`);
+  }
+});
+
+Deno.test("a page lists DyorHQ's items newer than anything Horizon has left to give, when every record it read was DyorHQ's own", async () => {
+  reset();
+  // 320 sends made in the app, each on Horizon too: more of DyorHQ's own records than a page reads of Horizon.
+  for (let k = 0; k < 320; k++) {
+    const when = minutesAgo(2 + k);
+    const row = tx(6000 + k, "payment", when, { display: { asset: "XLM", amount: "1", to: FRIEND } });
+    world.logged.push(row);
+    world.payments.push(pay(when, String(row.hash), ME, FRIEND, "1.0000000"));
+  }
+  const first = await ask("/activity?onchain=1&limit=40");
+  assertEquals([first.body.items.length, first.body.items.every((i: any) => i.type === "tx"), typeof first.body.next], [40, true, "string"]);
+  const { items, sizes } = await allPages("/activity?onchain=1&limit=40");
+  assertEquals(items.map((i) => i.hash), world.logged.map((r) => r.hash), "each once, newest first");
+  // Every page full; the eighth read stopped at its limit, so one more, empty, says the listing ended.
+  assertEquals(sizes, [...Array(8).fill(40), 0]);
+});
+
+Deno.test("a page that lists nothing still has its next one, and the pages after it reach the rows past it", async () => {
+  reset();
+  // Swaps: 10 made in the app, then 330 deposits from other wallets, more records than a page reads of Horizon.
+  const swaps: string[] = [];
+  for (let k = 0; k < 10; k++) {
+    const when = minutesAgo(400 + k);
+    const row = tx(7000 + k, "swap", when, { display: { sell: "XLM", buy: "USDC", amountIn: "1" } });
+    world.logged.push(row);
+    swaps.push(String(row.hash));
+    world.payments.push(sacMove(when, String(row.hash), ME, [{ asset_type: "native", type: "transfer", from: ME, to: C(70), amount: "1.0000000" }, { ...usdc, type: "transfer", from: C(70), to: ME, amount: "0.1800000" }]));
+  }
+  for (let k = 0; k < 330; k++) world.payments.push(pay(minutesAgo(2 + k), hash(8000 + k), FRIEND, ME, "1.0000000"));
+  const first = await ask("/activity?onchain=1&kind=swap&limit=40");
+  assertEquals([first.body.items.length, typeof first.body.next], [0, "string"], "none of the filter's among the records a page reads");
+  const listed = await allPages("/activity?onchain=1&kind=swap&limit=40");
+  assertEquals([listed.items.map((i) => i.hash), listed.sizes.at(-1)], [swaps, 10]);
+
+  // Deposits: Friendbot's setup of the account, then 330 sends made in the app (each on Horizon too).
+  reset();
+  const faucet = tx(7100, "faucet", minutesAgo(400), { display: { amount: "10000" } }, { fee_payer: "external" });
+  world.logged.push(faucet);
+  world.payments.push(payment(minutesAgo(400), { type: "create_account", transaction_hash: faucet.hash, account: ME, funder: FRIENDBOT, starting_balance: "10000.0000000" }));
+  for (let k = 0; k < 330; k++) {
+    const row = tx(7200 + k, "payment", minutesAgo(2 + k), { display: { asset: "XLM", amount: "1", to: FRIEND } });
+    world.logged.push(row);
+    world.payments.push(pay(minutesAgo(2 + k), String(row.hash), ME, FRIEND, "1.0000000"));
+  }
+  const deposits = await allPages("/activity?onchain=1&kind=deposit,faucet&limit=40");
+  assertEquals([deposits.items.map((i) => [i.type, i.kind]), deposits.sizes[0]], [[["tx", "faucet"]], 0]);
 });
 
 Deno.test("a payment that arrives after the listing started waits for the next first page, and nothing shows twice", async () => {

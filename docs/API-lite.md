@@ -654,14 +654,18 @@ newest first. Every filter is *added* and optional; `market` is a market row id 
 `kind` is one kind or several separated by commas (`deposit,faucet`).
 
 - **Pages** (WP-43): `next` is the next page's `?cursor=`, null after the last page. Each page starts where the one
-  before stopped, so an item lists once; a malformed cursor is 400 `bad_arg`.
+  before stopped, so an item lists once; a malformed cursor is 400 `bad_arg`. With `onchain=1` a page can hold fewer
+  items than `limit`, or none, and still have a `next`: the ledger's records it read were DyorHQ's own or none of the
+  filter's. A client reads on while a page lists nothing.
 - **`onchain=1`** (Recent Activity, WP-43): the account's payments on the ledger that DyorHQ didn't make are merged in
   time order, read from Horizon's `/accounts/{G}/payments` (a payment or path payment, an account created or merged
   into it, a Soroban call that moved a classic asset's contract): items of `type: "chain"`, kind `deposit` (in from
   another account, section `account`), `payment` (out, section `spot`) or `swap` (both, section `spot`). A transaction
   DyorHQ logged for the account (by its hash, or a fee bump's inner hash) or a bridge transfer's Stellar side is listed
-  as DyorHQ's item only. `onchain: "failed"` when Horizon didn't answer: the rest of the listing is DyorHQ's alone.
-  Portfolio's read never includes the ledger's payments.
+  as DyorHQ's item only. A cash transfer (`type: "cash"`) names no Stellar transaction, so while the ledger's payments
+  are listed its payment to or from the anchor is the ledger's item and the transfer's row is left out. `onchain:
+  "failed"` when Horizon didn't answer: the rest of the listing is DyorHQ's alone, its cash transfers too. Portfolio's
+  read never includes the ledger's payments.
 
 | Field | Notes |
 |---|---|

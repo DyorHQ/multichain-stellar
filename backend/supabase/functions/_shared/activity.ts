@@ -11,6 +11,8 @@
 // - An API before WP-10 logged a token it couldn't name by a stand-in (STAND_IN), in a swap's or a payment's summary
 //   and display: such a row is shown with the token's code, or its short contract id, in its place.
 // - A v2 Moment's items are named by the Moment its NFT names, in the words the phone gives them when they settle.
+// - An anchor transfer (cash, before decision 7) names no Stellar transaction: while the ledger's payments are listed,
+//   its payment to or from the anchor is the ledger's item, with its transaction, and the transfer's own row is left out.
 import type postgres from "postgres";
 import { CHAIN_KINDS, CHAIN_PAGE, chainItem, horizonPayments } from "./activity_chain.ts";
 import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Period, Section, Usd } from "./contract.ts";
@@ -536,7 +538,9 @@ function newestFirst(a: ActivityItem, b: ActivityItem): number {
 }
 
 /** DyorHQ's own items for `q` after `after`, in the listing's order: at most `limit`, and whether more may follow
- *  (`full`: a read stopped at its limit). */
+ *  (`full`: a read stopped at its limit, or the reads together passed it). With `ledger` (the ledger's payments are
+ *  listed beside them), no anchor transfer: its payment to or from the anchor lists as the ledger's, with its
+ *  transaction, and the transfer's row has none to tell them apart by. */
 async function logged(
   user: string,
   q: ActivityQuery,
@@ -545,12 +549,13 @@ async function logged(
   limit: number,
   prices: Promise<Record<PriceRef, RefPrice>>,
   net: NetworkConfig,
+  ledger: boolean,
 ): Promise<{ items: ActivityItem[]; full: boolean }> {
   const usdc = assetById(net, "USDC")?.contract;
   const xlm = assetById(net, "XLM")?.contract;
   // Transfers move USDC (bridges) or an anchor's asset: a market filter keeps them only when it names that asset.
   const bridges = (q.section === null || q.section === "bridge") && (q.market === null || (q.market.pool === null && q.market.asset === usdc));
-  const cash = !q.settled && (q.section === null || q.section === "cash");
+  const cash = !q.settled && !ledger && (q.section === null || q.section === "cash");
   const [txs, transfers, deposits, refs] = await Promise.all([
     sql()`
       select hash, address, kind, intent, status, ledger, created_at, section, fee_charged, fee_payer, result from lite.tx_log t
@@ -611,23 +616,26 @@ async function logged(
     ...txs.map((r) => txItem(r, n)),
     ...transfers.map((b) => bridgeItem(b, n)),
     ...deposits.map((c) => cashItem(c, n)).filter((c) => q.market === null || (q.market.pool === null && q.market.asset === (c.display?.asset === "native" ? xlm : assetById(net, String(c.display?.asset))?.contract))),
-  ];
-  return { items: items.sort(newestFirst).slice(0, limit), full: [txs, transfers, deposits].some((rows) => rows.length >= limit) };
+  ].sort(newestFirst);
+  // The newest `limit` of the three reads together; those past it, as those past a read's own limit, follow.
+  return { items: items.slice(0, limit), full: items.length > limit || [txs, transfers, deposits].some((rows) => rows.length >= limit) };
 }
 
 // ------------------------------------------------------------------------------------------------ the ledger's own
 
 /** Horizon's payment records a page went through: the items they make for `q`, each with its record's place, and
- *  whether Horizon may list more (`full`) after the last record read (`last`). */
+ *  whether Horizon may list more (`full`) after the last record read (`last`, made at `lastAt`: none it lists after
+ *  that one is newer). */
 interface ChainRead {
   entries: { item: ActivityItem; token: string }[];
   full: boolean;
   last: string | null;
+  lastAt: number | null;
 }
 
 /** "0": the place after the account's oldest payment, where nothing is left to read. */
 const CHAIN_END = "0";
-const NOTHING_READ: ChainRead = { entries: [], full: false, last: null };
+const NOTHING_READ: ChainRead = { entries: [], full: false, last: null, lastAt: null };
 
 /** Whether any of the ledger's kinds (activity_chain.ts) passes `q`'s section and kind filters. */
 function chainAdmits(q: ActivityQuery): boolean {
@@ -665,8 +673,9 @@ async function chainRead(
     }
   }
   const last = records.at(-1)?.paging_token ?? null;
+  const lastAt = records.length ? Date.parse(records[records.length - 1].created_at) : null;
   const hashes = [...new Set(entries.map((e) => e.item.hash!))];
-  if (hashes.length === 0) return { entries, full, last };
+  if (hashes.length === 0) return { entries, full, last, lastAt };
   // DyorHQ's own: its logged transactions (a fee-bumped one by its inner hash too) and the bridge's Stellar side.
   const own = await sql()`
     select t.hash as h, t.inner_hash as i from lite.tx_log t where t.address = ${user} and (t.hash = any(${hashes}::text[]) or t.inner_hash = any(${hashes}::text[]))
@@ -674,7 +683,7 @@ async function chainRead(
     select regexp_replace(b.source_tx, '^0x', '') as h, regexp_replace(b.dest_tx, '^0x', '') as i from lite.bridge_transfers b
      where b.address = ${user} and (regexp_replace(b.source_tx, '^0x', '') = any(${hashes}::text[]) or regexp_replace(b.dest_tx, '^0x', '') = any(${hashes}::text[]))`;
   const theirs = new Set(own.flatMap((r) => [r.h, r.i]).filter((h): h is string => typeof h === "string"));
-  return { entries: entries.filter((e) => !theirs.has(e.item.hash!)), full, last };
+  return { entries: entries.filter((e) => !theirs.has(e.item.hash!)), full, last, lastAt };
 }
 
 // ------------------------------------------------------------------------------------------------ pages
@@ -693,7 +702,9 @@ export interface ActivityPage {
 /** A page of the account's items for `q`, newest first: at most `q.limit`, from `q.cursor`. DyorHQ's items and, with
  *  `q.onchain`, the ledger's payments DyorHQ didn't make are merged in time order, each read from where the page before
  *  stopped; a page stops early where Horizon may list more before the next of DyorHQ's items, so nothing is skipped and
- *  nothing listed twice. When Horizon doesn't answer, the rest of the listing is DyorHQ's alone (`onchain: "failed"`). */
+ *  nothing listed twice. A page can so hold fewer items than asked, or none, and still have a next one: the records it
+ *  read were DyorHQ's own or none of `q`'s. When Horizon doesn't answer, the rest of the listing is DyorHQ's alone
+ *  (`onchain: "failed"`). */
 export async function activityPage(user: string, q: ActivityQuery, now: number = Date.now(), net: NetworkConfig = env.network): Promise<ActivityPage> {
   const since = periodStart(q.period, now);
   const prices = referencePrices(now, net);
@@ -705,8 +716,8 @@ export async function activityPage(user: string, q: ActivityQuery, now: number =
     const want = q.limit - items.length;
     const chainOn = reads && cursor.chain !== false;
     const newest = cursor.chain === null && cursor.logged ? Date.parse(cursor.logged[0]) : null;
-    const [a, b] = await Promise.all([
-      logged(user, q, since, cursor.logged, want, prices, net),
+    const [read, b] = await Promise.all([
+      logged(user, q, since, cursor.logged, want, prices, net, chainOn),
       chainOn
         ? prices.then((refs) => chainRead(user, q, cursor.chain as string | null, since, newest, refs, net)).catch((err) => {
           console.warn("activity: the account's payments on Horizon unavailable", String((err as Error)?.message ?? err).slice(0, 200));
@@ -718,14 +729,18 @@ export async function activityPage(user: string, q: ActivityQuery, now: number =
       cursor.chain = false;
       onchain = "failed";
     }
+    // The ledger unread: from here the listing is DyorHQ's alone, its anchor transfers too.
+    const a = chainOn && b === null ? await logged(user, q, since, cursor.logged, want, prices, net, false) : read;
     const chain = b ?? NOTHING_READ;
     let ai = 0;
     let bi = 0;
     while (items.length < q.limit) {
       const moreA = ai < a.items.length;
       const moreB = bi < chain.entries.length;
-      // Past what was read of one source while it may hold more: the next of its items could come first.
-      if ((!moreA && a.full) || (!moreB && chain.full)) break;
+      // Past what was read of one source while it may hold more, the next of its items could come first; but Horizon
+      // lists nothing newer than the last record it gave, so DyorHQ's items newer than that still come first.
+      const aheadOfLedger = moreA && chain.lastAt !== null && Date.parse(a.items[ai].at) > chain.lastAt;
+      if ((!moreA && a.full) || (!moreB && chain.full && !aheadOfLedger)) break;
       if (!moreA && !moreB) break;
       if (moreA && (!moreB || newestFirst(a.items[ai], chain.entries[bi].item) <= 0)) items.push(a.items[ai++]);
       else items.push(chain.entries[bi++].item);
