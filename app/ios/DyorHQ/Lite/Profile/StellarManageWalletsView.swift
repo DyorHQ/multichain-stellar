@@ -127,9 +127,10 @@ extension StellarManageWalletsView {
         case .emailPassword:
             liteTr(LocalizedStringResource("Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device.", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Wallet, for an account whose Stellar key is on this iPhone. Stellar is never translated"))
         case .imported:
-            // Its Stellar key comes from the imported key or phrase, one way: only that restores the account in DyorHQ, and
-            // Monad's Export Wallet shows it (signing out erases both, ProfileView's sign-out dialog says so on Stellar).
-            liteTr(LocalizedStringResource("Reveal this Stellar wallet's secret key to move it to another Stellar wallet. It comes from the wallet you imported, whose recovery phrase or private key restores this account in DyorHQ: export that on Monad (Manage Wallets → Export Wallet).", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Wallet, for an account imported from a recovery phrase or private key: the Stellar secret key moves the Stellar wallet to another Stellar wallet app, but only the imported phrase or key, exported in the same screens while Monad is the network, restores the account. Stellar, DyorHQ and Monad are never translated"))
+            // Its Stellar key comes from the imported phrase (SEP-5) or key, and the app keeps no phrase: the secret key
+            // backs this wallet up, and only what was imported brings it back in DyorHQ: Monad's Export Wallet shows a
+            // private key, which brings back a phrase import's Monad wallet but not this one (ProfileView's sign-out too).
+            liteTr(LocalizedStringResource("Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device. Only the recovery phrase or private key you imported brings this wallet back in DyorHQ.", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Wallet, for an account imported from a recovery phrase or private key: the Stellar secret key backs the Stellar wallet up or moves it to another Stellar wallet app; in DyorHQ only the phrase or key the user imported restores it. Stellar and DyorHQ are never translated"))
         case .watchOnly:
             nil
         }
@@ -155,7 +156,9 @@ extension StellarAccountID {
 /// Manage Wallets › Export Wallet on Stellar, as Monad's export does it for each kind of account: a key on this iPhone
 /// (email & password, imported) is shown behind Face ID or the passcode, whatever App Lock says (`StellarSecretKeySection`);
 /// a passkey account's export is its recovery phrase (Monad's `RecoveryPhraseView`, one passkey prompt each time), from
-/// which its Stellar key comes, said of `wallet` (`StellarRecoveryPhraseWarning`); a Privy account's key stays with Privy.
+/// which its Stellar key comes, said of `wallet` (`StellarRecoveryPhraseWarning`); a Privy account's key stays with Privy,
+/// under Monad's warning all the same. No "Learn more": the docs have no Stellar pages, and Monad's would describe Monad's
+/// export (docs/DESIGN-stellar-parity.md §1).
 struct StellarWalletExportView: View {
     /// The account's Stellar wallet, as Manage Wallets shows it.
     let wallet: StellarAccountID
@@ -178,6 +181,7 @@ struct StellarWalletExportView: View {
                     } footer: {
                         Paragraph("Key export for this wallet type isn't set up in this build yet.")
                     }
+                    StellarKeyWarningSection(wallet: wallet)
                 }
             }
             .navigationTitle(tr("Export Wallet"))
@@ -242,22 +246,7 @@ struct StellarSecretKeySection: View {
                     Paragraph(LocalizedStringResource("Import it into any Stellar wallet (Freighter, LOBSTR, xBull) to reach the same account.", table: "StellarProfile", comment: "Under Show Stellar secret key, on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: the key opens the same account in another Stellar wallet app. Stellar, Freighter, LOBSTR and xBull are never translated"))
                 }
             }
-            Section {
-                Label("Anyone with this key has full control of your funds. Never share it — DyorHQ support will never ask for it.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(Color.attention)
-                Label {
-                    Text(Self.trustedWallets)
-                } icon: {
-                    Image(systemName: "hand.raised.fill")
-                }
-                .font(.footnote).foregroundStyle(.secondary)
-            } footer: {
-                if let short = session.address.flatMap(StellarAccountID.init)?.short {
-                    Paragraph("This is the key for \(short). Treat it like the keys to a safe.")
-                } else {
-                    Paragraph("This is the key for your wallet. Treat it like the keys to a safe.")
-                }
-            }
+            StellarKeyWarningSection(wallet: session.address.flatMap(StellarAccountID.init))
         }
         // Never leave the key on screen once the app leaves the foreground (app-switcher snapshot, screen recording).
         .onChange(of: scenePhase) { _, phase in
@@ -283,11 +272,6 @@ struct StellarSecretKeySection: View {
 }
 
 extension StellarSecretKeySection {
-    /// The warning's second line, Monad's (WalletExportView) with Stellar's wallet apps.
-    static var trustedWallets: LocalizedStringResource {
-        LocalizedStringResource("Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.", table: "StellarProfile", comment: "The warning under Show Stellar secret key, on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated")
-    }
-
     /// What Show Stellar secret key came to.
     enum Reveal: Equatable {
         case shown(String)
@@ -312,6 +296,38 @@ extension StellarSecretKeySection {
         } catch {
             return .refused(LiteErrorText.describe(error))
         }
+    }
+}
+
+/// The warning under a Stellar wallet's key, as Monad's key export shows it under every wallet's (WalletExportView's
+/// `warningSection`): its two lines, the second with Stellar's wallet apps, and the footer naming `wallet` (its G…
+/// address), "your wallet" while none is known. On Stellar's Export Wallet, whoever holds the key, and the account page.
+struct StellarKeyWarningSection: View {
+    /// The wallet whose key it is.
+    let wallet: StellarAccountID?
+
+    var body: some View {
+        Section {
+            Label("Anyone with this key has full control of your funds. Never share it — DyorHQ support will never ask for it.", systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote).foregroundStyle(Color.attention)
+            Label {
+                Text(Self.trustedWallets)
+            } icon: {
+                Image(systemName: "hand.raised.fill")
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+        } footer: {
+            if let short = wallet?.short {
+                Paragraph("This is the key for \(short). Treat it like the keys to a safe.")
+            } else {
+                Paragraph("This is the key for your wallet. Treat it like the keys to a safe.")
+            }
+        }
+    }
+
+    /// The warning's second line, Monad's with Stellar's wallet apps.
+    static var trustedWallets: LocalizedStringResource {
+        LocalizedStringResource("Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.", table: "StellarProfile", comment: "The warning under a Stellar wallet's key, in Manage Wallets › Export Wallet on Stellar and on the Stellar account page: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated")
     }
 }
 

@@ -253,11 +253,13 @@ struct ProfileView: View {
 
 extension ProfileView {
     /// The sign-out dialog's text while Stellar is the network, where it differs from build 23's; nil where build 23's
-    /// holds. An imported account: its Stellar wallet comes from the imported key, signing out erases both, and only that
-    /// key restores them; Stellar's Export Wallet shows the Stellar key, so the key to save is exported on Monad.
+    /// holds. An imported account: signing out erases the imported key and the Stellar wallet that comes from it, and only
+    /// what was imported brings both back. Its Stellar key comes from that phrase (SEP-5) or key (`LiteKeyBootstrap`), and
+    /// the app keeps no phrase: Monad's Export Wallet shows a private key, which brings back a phrase import's Monad wallet
+    /// but not its Stellar wallet. So the backup is each wallet's own key, exported on its network.
     static func stellarSignOutMessage(_ method: Session.Method?) -> String? {
         guard method == .imported else { return nil }
-        return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. You'll need its recovery phrase or private key to use this wallet again — switch to Monad and export it first (Manage Wallets → Export Wallet) if you haven't saved it.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; export the imported key first, from Manage Wallets while Monad is the network. Stellar and Monad are never translated"))
+        return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key from Manage Wallets › Export Wallet, the Stellar one while Stellar is the network and the Monad one while Monad is. Stellar, Monad and DyorHQ are never translated"))
     }
 
     /// Profile's header name: build 23's, whose last resort, the account's address, is its Stellar wallet's while Stellar

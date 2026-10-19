@@ -142,7 +142,7 @@
       }
     },
     "Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest." : {
-      "comment" : "The warning under Show Stellar secret key, on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated",
+      "comment" : "The warning under a Stellar wallet's key, in Manage Wallets › Export Wallet on Stellar and on the Stellar account page: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -281,37 +281,37 @@
         }
       }
     },
-    "Reveal this Stellar wallet's secret key to move it to another Stellar wallet. It comes from the wallet you imported, whose recovery phrase or private key restores this account in DyorHQ: export that on Monad (Manage Wallets → Export Wallet)." : {
-      "comment" : "Profile › Manage Wallets on Stellar, under Export Wallet, for an account imported from a recovery phrase or private key: the Stellar secret key moves the Stellar wallet to another Stellar wallet app, but only the imported phrase or key, exported in the same screens while Monad is the network, restores the account. Stellar, DyorHQ and Monad are never translated",
+    "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device. Only the recovery phrase or private key you imported brings this wallet back in DyorHQ." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under Export Wallet, for an account imported from a recovery phrase or private key: the Stellar secret key backs the Stellar wallet up or moves it to another Stellar wallet app; in DyorHQ only the phrase or key the user imported restores it. Stellar and DyorHQ are never translated",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Reveal this Stellar wallet's secret key to move it to another Stellar wallet. It comes from the wallet you imported, whose recovery phrase or private key restores this account in DyorHQ: export that on Monad (Manage Wallets → Export Wallet)."
+            "value" : "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device. Only the recovery phrase or private key you imported brings this wallet back in DyorHQ."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Muestra la clave secreta de esta billetera de Stellar para moverla a otra billetera de Stellar. Proviene de la billetera que importaste, cuya frase de recuperación o clave privada restaura esta cuenta en DyorHQ: expórtala en Monad (Gestionar billeteras → Exportar billetera)."
+            "value" : "Muestra la clave secreta de esta billetera de Stellar para hacer una copia de seguridad o moverla a otra billetera de Stellar. La clave nunca sale de tu dispositivo. Solo la frase de recuperación o la clave privada que importaste recupera esta billetera en DyorHQ."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Affichez la clé secrète de ce portefeuille Stellar pour le transférer vers un autre portefeuille Stellar. Elle provient du portefeuille que vous avez importé, dont la phrase de récupération ou la clé privée restaure ce compte dans DyorHQ : exportez-la sur Monad (Gérer les portefeuilles → Exporter le portefeuille)."
+            "value" : "Affichez la clé secrète de ce portefeuille Stellar pour le sauvegarder ou le transférer vers un autre portefeuille Stellar. La clé ne quitte jamais votre appareil. Seule la phrase de récupération ou la clé privée que vous avez importée permet de retrouver ce portefeuille dans DyorHQ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示此 Stellar 钱包的私钥，以将其转移到其他 Stellar 钱包。它来自你导入的钱包，而在 DyorHQ 中恢复此账户需要该钱包的助记词或私钥：请在 Monad 上导出（“管理钱包”→“导出钱包”）。"
+            "value" : "显示此 Stellar 钱包的私钥以备份，或将其转移到其他 Stellar 钱包。私钥永远不会离开你的设备。只有你导入的助记词或私钥才能在 DyorHQ 中恢复此钱包。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 Stellar 지갑으로 옮기기 위해 이 Stellar 지갑의 비밀 키를 표시해요. 이 키는 가져온 지갑에서 나오며, DyorHQ에서 이 계정을 복원하는 건 그 지갑의 복구 구문이나 개인 키예요. Monad에서 내보내세요(지갑 관리 → 지갑 내보내기)."
+            "value" : "백업하거나 다른 Stellar 지갑으로 옮기기 위해 이 Stellar 지갑의 비밀 키를 표시해요. 키는 절대 기기 밖으로 나가지 않아요. DyorHQ에서 이 지갑을 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요."
           }
         }
       }
@@ -736,37 +736,37 @@
         }
       }
     },
-    "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. You'll need its recovery phrase or private key to use this wallet again — switch to Monad and export it first (Manage Wallets → Export Wallet) if you haven't saved it." : {
-      "comment" : "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; export the imported key first, from Manage Wallets while Monad is the network. Stellar and Monad are never translated",
+    "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad." : {
+      "comment" : "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key from Manage Wallets › Export Wallet, the Stellar one while Stellar is the network and the Monad one while Monad is. Stellar, Monad and DyorHQ are never translated",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. You'll need its recovery phrase or private key to use this wallet again — switch to Monad and export it first (Manage Wallets → Export Wallet) if you haven't saved it."
+            "value" : "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto quita de este iPhone la clave importada y la billetera de Stellar que proviene de ella. Necesitarás su frase de recuperación o su clave privada para volver a usar esta billetera. Si no la has guardado, cambia a Monad y expórtala primero (Gestionar billeteras → Exportar billetera)."
+            "value" : "Esto quita de este iPhone la clave importada y la billetera de Stellar que proviene de ella. Solo la frase de recuperación o la clave privada que importaste recupera ambas en DyorHQ. Si no la has guardado, exporta primero la clave de cada billetera (Gestionar billeteras → Exportar billetera): la clave secreta de Stellar en Stellar y la clave privada en Monad."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette action supprime de cet iPhone la clé importée, ainsi que le portefeuille Stellar qui en provient. Vous aurez besoin de sa phrase de récupération ou de sa clé privée pour utiliser à nouveau ce portefeuille — passez à Monad et exportez-le d'abord (Gérer les portefeuilles → Exporter le portefeuille) si vous ne l'avez pas sauvegardé."
+            "value" : "Cette action supprime de cet iPhone la clé importée, ainsi que le portefeuille Stellar qui en provient. Seule la phrase de récupération ou la clé privée que vous avez importée permet de les retrouver tous les deux dans DyorHQ. Si vous ne l'avez pas sauvegardée, exportez d'abord la clé de chaque portefeuille (Gérer les portefeuilles → Exporter le portefeuille) : la clé secrète Stellar sur Stellar, la clé privée sur Monad."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这会从此 iPhone 移除导入的密钥，以及由它派生的 Stellar 钱包。你需要它的助记词或私钥才能再次使用此钱包。如果你还没保存，请先切换到 Monad 并导出（“管理钱包”→“导出钱包”）。"
+            "value" : "这会从此 iPhone 移除导入的密钥，以及由它派生的 Stellar 钱包。只有你导入的助记词或私钥才能在 DyorHQ 中恢复这两个钱包。如果你还没保存，请先导出每个钱包的密钥（“管理钱包”→“导出钱包”）：在 Stellar 上导出 Stellar 私钥，在 Monad 上导出 Monad 钱包的私钥。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 iPhone에서 가져온 키와 그 키에서 나온 Stellar 지갑이 제거돼요. 이 지갑을 다시 사용하려면 복구 구문이나 개인 키가 필요해요 — 저장해 두지 않았다면 먼저 Monad로 전환해서 내보내세요(지갑 관리 → 지갑 내보내기)."
+            "value" : "이 iPhone에서 가져온 키와 그 키에서 나온 Stellar 지갑이 제거돼요. DyorHQ에서 두 지갑을 모두 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요. 저장해 두지 않았다면 먼저 각 지갑의 키를 내보내세요(지갑 관리 → 지갑 내보내기). Stellar에서는 Stellar 비밀 키를, Monad에서는 개인 키를 내보내면 돼요."
           }
         }
       }
