@@ -45,10 +45,15 @@ struct StellarSwapToken: Equatable {
     /// The server's words about the asset (`StellarTokenBadge.kind`).
     let badges: [String]
     let verified: Bool
+    /// A look-alike's: the code it reads as, as the server names it ("U5DC" reads as USDC); nil otherwise.
+    let imitates: String?
     /// A DyorHQ coin's phase ("curve", "completed", "graduated"); nil for any other asset, and while unknown.
     let phase: String?
     /// The reference USD price; nil while unknown.
     let priceUsd: Double?
+
+    /// What its row says about it (`StellarTokenBadge.kind`): a look-alike's warning names the code it reads as.
+    var badge: StellarTokenBadge.Kind? { StellarTokenBadge.kind(badges: badges, verified: verified, code: code, imitates: imitates) }
 }
 
 /// One venue's answer for what is on screen: its output, and the least it may bring, which is exactly what the review
@@ -218,31 +223,37 @@ final class StellarSwapModel {
         }
         if let row = markets.first(where: { matches($0.id, $0.contract, $0.classic) }) ?? found[id] {
             return StellarSwapToken(id: id, code: row.code, name: row.name, decimals: row.decimals, classic: row.classic, contract: row.contract,
-                                    image: row.image, badges: row.badges, verified: row.verified, phase: row.launch?.phase, priceUsd: row.priceUsd)
+                                    image: row.image, badges: row.badges, verified: row.verified, imitates: row.imitates, phase: row.launch?.phase,
+                                    priceUsd: row.priceUsd)
         }
         if let spot = source?.holdings?.spot.first(where: { matches($0.id, $0.contract, $0.classic) }) {
             return StellarSwapToken(id: id, code: spot.code, name: spot.name, decimals: spot.decimals, classic: spot.classic, contract: spot.contract,
-                                    image: nil, badges: spot.badges, verified: spot.verified, phase: nil, priceUsd: spot.priceUsd)
+                                    image: nil, badges: spot.badges, verified: spot.verified, imitates: nil, phase: nil, priceUsd: spot.priceUsd)
         }
         if let coin = source?.holdings?.launch.first(where: { matches($0.token, $0.token, nil) }) {
             // A look-alike someone sent the account keeps the server's warning.
             let lookAlike = coin.lookAlike == true
             return StellarSwapToken(id: id, code: coin.symbol, name: coin.name, decimals: StellarFormat.decimals, classic: nil, contract: coin.token,
                                     image: coin.image, badges: lookAlike ? ["launch", "lookAlike"] : ["launch"], verified: !lookAlike,
-                                    phase: coin.phase, priceUsd: coin.priceUsd)
+                                    imitates: lookAlike ? coin.imitates : nil, phase: coin.phase, priceUsd: coin.priceUsd)
         }
         if let row = source?.account?.balances.first(where: { matches($0.asset, $0.contract, $0.classic) }) {
+            // A DyorHQ coin says where it was made, and keeps the server's warning when the server doesn't vouch for it (a
+            // look-alike: its ticker reads as a listed asset's), naming what it reads as.
+            let made = row.kind == "launch" || row.kind == "moment" ? row.kind : nil
+            let lookAlike = made != nil && row.verified == false
             return StellarSwapToken(id: id, code: row.code, name: row.name, decimals: row.decimals, classic: row.classic, contract: row.contract,
-                                    image: nil, badges: row.kind == "launch" ? ["launch"] : [], verified: row.verified ?? (row.kind != "classic"),
-                                    phase: nil, priceUsd: nil)
+                                    image: nil, badges: (made.map { [$0] } ?? []) + (lookAlike ? ["lookAlike"] : []),
+                                    verified: row.verified ?? (row.kind != "classic"), imitates: lookAlike ? row.imitates : nil, phase: nil,
+                                    priceUsd: nil)
         }
         if let registry {
             return StellarSwapToken(id: id, code: registry.code, name: registry.name, decimals: registry.decimals, classic: registry.classic,
                                     contract: registry.contract, image: nil, badges: registry.listed == false ? ["testAsset"] : [], verified: true,
-                                    phase: nil, priceUsd: nil)
+                                    imitates: nil, phase: nil, priceUsd: nil)
         }
         return StellarSwapToken(id: id, code: Self.shortCode(id), name: nil, decimals: StellarFormat.decimals, classic: nil, contract: contract,
-                                image: nil, badges: [], verified: false, phase: nil, priceUsd: nil)
+                                image: nil, badges: [], verified: false, imitates: nil, phase: nil, priceUsd: nil)
     }
 
     /// What an asset nothing else names is called: XLM for "native", the code of a CODE:ISSUER, else its short id.

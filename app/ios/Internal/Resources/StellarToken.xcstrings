@@ -146,6 +146,35 @@
         }
       }
     },
+    "DyorHQ doesn't list these. Anyone can issue a Stellar asset or make a token with any name, including a real one's. Check the issuer or the contract before you trade." : {
+      "comment" : "The Stellar token search, under the account's unverified assets and tokens, when it lists both: a classic asset is checked by its issuer, a token by its contract. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no los lista. Cualquiera puede emitir un activo o crear un token de Stellar con cualquier nombre, incluso el de uno real. Revisa el emisor o el contrato antes de operar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ne les liste pas. N'importe qui peut émettre un actif ou créer un jeton Stellar avec n'importe quel nom, y compris celui d'un vrai. Vérifiez l'émetteur ou le contrat avant de trader."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 등록하지 않은 자산과 토큰이에요. 누구나 어떤 이름으로든 Stellar 자산을 발행하거나 토큰을 만들 수 있고, 실제 이름도 쓸 수 있어요. 거래하기 전에 발행자나 컨트랙트를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 未收录这些资产和代币。任何人都能以任意名称发行 Stellar 资产或创建代币，包括真实的名称。交易前先检查发行方或合约。"
+          }
+        }
+      }
+    },
     "DyorHQ doesn't list these. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer before you trade." : {
       "comment" : "The Stellar token search, under the account's unverified assets. DyorHQ and Stellar are never translated",
       "localizations" : {
@@ -171,6 +200,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "DyorHQ 未收录这些资产。任何人都能以任意代码发行 Stellar 资产，包括真实资产的代码。交易前先检查发行方。"
+          }
+        }
+      }
+    },
+    "DyorHQ doesn't list these. Anyone can make a Stellar token with any name, including a real one's. Check the contract before you trade." : {
+      "comment" : "The Stellar token search, under the account's unverified tokens and look-alikes (a token named like a real one, such as a launch coin someone sent the account): each is a token contract, checked by its contract. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no los lista. Cualquiera puede crear un token de Stellar con cualquier nombre, incluso el de uno real. Revisa el contrato antes de operar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ne les liste pas. N'importe qui peut créer un jeton Stellar avec n'importe quel nom, y compris celui d'un vrai. Vérifiez le contrat avant de trader."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 등록하지 않은 토큰이에요. 누구나 어떤 이름으로든 Stellar 토큰을 만들 수 있고, 실제 토큰의 이름도 쓸 수 있어요. 거래하기 전에 컨트랙트를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 未收录这些代币。任何人都能以任意名称创建 Stellar 代币，包括真实代币的名称。交易前先检查合约。"
           }
         }
       }

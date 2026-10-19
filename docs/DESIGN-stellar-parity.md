@@ -2106,7 +2106,9 @@ or a spinner while it reloads (Monad :482-525).
    | Look-alike (`lookAlike` or `badges` contains it) | `StellarTokenBadge(.imitation)` "Not the real %@", naming the code it reads as (the server's `imitates`: "U5DC" reads as USDC; its own code from a server that doesn't say) + Paragraph "This token carries the name of another token. Check its contract before you trade it." A launch coin the account holds is a look-alike when its holding (`lookAlike`), the search or the board says so: it lists with the unverified assets, never in the search's main list. |
    | DyorHQ launch | "Launched on DyorHQ" (key). Rows: "Made on" = "The DyorHQ launchpad on Stellar"; "Phase" = "On its curve" / "Graduated to Soroswap"; `StellarAddressRow` "Creator"; button "Open the Launch Page" (key) → launch page. Footer: the key "Anyone can launch a coin or publish a Moment on DyorHQ…". |
    | Unverified classic or contract | "Unverified token" (key) + Paragraph "DyorHQ didn't list this asset. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer below before you trade it." |
-3. **Your Balance** (key), when the balance is above 0: "Amount", "Value" (keys). For XLM also:
+3. **Your Balance** (key), when the balance is above 0, as Monad's shows it for any balance: "Amount", "Value" (keys).
+   The balance is the account's row of the asset, else its holdings' (a launch coin's too: the account's balances list
+   only a launch it traded on its curve, never one someone sent it or one bought in its pool). For XLM also:
    - "Locked" = `minBalance + sellingLiabilities`, with the footer "Stellar keeps %@ XLM of your balance as your
      account's minimum balance and for open offers. It's returned when you remove an asset or close an offer.";
    - "Available" (key) = `spendable`.
@@ -2133,7 +2135,10 @@ or a spinner while it reloads (Monad :482-525).
   2. Registry assets, then held assets, then launches held. Held rows float up, keeping curated order within each
      group.
   3. While searching: "DyorHQ launches" (server results).
-  4. "Unverified: in your wallet" (Stellar key) for held classic assets with `verified: false`.
+  4. "Unverified: in your wallet" (Stellar key), only when a search matches them: held assets DyorHQ doesn't list
+     (classic assets and tokens with `verified: false`) and held look-alikes (a launch coin someone sent the account
+     included). Its footer says what to check before a trade: a classic asset's issuer, a token's contract (as Monad's
+     "Check the contract before you trade."; a launch coin has no issuer), or both while it lists both.
 - **Rows.** `StellarTokenLogo` 32, code (headline) + badge, name (footnote), compact balance, and a checkmark on the
   selected row. For `pay`/`receive`, a launch still on its curve is shown disabled, with "Trades on its Launch page".
 - **No match:** "No token matches. Paste a contract address to add any Stellar token."

@@ -297,6 +297,26 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertNil(Page.balance(of: "EURC", contract: eurcContract, isXLM: false, account: account, holdings: nil))
     }
 
+    /// Review 5, problem 1: a launch coin the account holds without having traded it on its curve (someone sent it, or it
+    /// was bought in its pool) showed no Your Balance: the account's balances don't list it, its holdings do, and the page
+    /// says Your Balance as Monad's does for any balance above zero.
+    func testALaunchCoinTheBalancesDontListHasItsBalanceFromTheHoldings() throws {
+        let account = try account()
+        let holdings = try holdings()
+        XCTAssertNil(account.balances.first { $0.asset == graduated }, "the balances list only a launch the account traded on its curve")
+        let held = try XCTUnwrap(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: holdings))
+        XCTAssertEqual(held.units, 5_000_000_000)
+        XCTAssertEqual(held.decimals, 7, "every launch coin has 7")
+        XCTAssertEqual(Page.balance(of: coin, contract: nil, isXLM: false, account: nil, holdings: holdings)?.units, 12_000_000_000_000,
+                       "by its token alone, with the account unread")
+        XCTAssertNil(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: nil), "nothing read holds it")
+        // The fixture's look-alike under a contract of its own (`pasted` is also FOO's contract there).
+        let sentCoin = StrKey.encode(.contract, [UInt8](repeating: 7, count: 32))
+        let sent = try self.holdings(moreLaunches: lookAlikeHolding().replacingOccurrences(of: pasted, with: sentCoin))
+        XCTAssertEqual(Page.balance(of: sentCoin, contract: sentCoin, isXLM: false, account: account, holdings: sent)?.units, 9_000_000_000,
+                       "a look-alike someone sent the account: its page says what the account holds of it too")
+    }
+
     func testSwapLandsOnTheEarnTabsSwapSideWithThePairSet() {
         XCTAssertTrue(Page.swapPair("XLM") == ("USDC", "XLM"))
         XCTAssertTrue(Page.swapPair("USDC") == ("XLM", "USDC"))
@@ -411,6 +431,31 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertTrue(source.contains("let listed = shown.union(custom.map(\\.id)).union(unverified.map(\\.id))"))
         let found = try result(pasted, kind: "launch", code: "U5DC", contract: pasted, verified: false, phase: "graduated", imitates: "USDC")
         XCTAssertEqual(StellarSearchList.launches([found], query: "u5dc", shown: [pasted]), [])
+    }
+
+    /// Review 5, problem 4: a held look-alike launch coin listed over a footer that said to check its issuer, which a launch
+    /// coin (a contract) doesn't have. The footer says what to check of what the section lists, as the token page's
+    /// Unverified card does: a classic asset's issuer, a token's contract (Monad's "Check the contract before you trade."),
+    /// or both.
+    func testTheUnverifiedFooterSaysToCheckATokensContractAndAClassicAssetsIssuer() throws {
+        let holdings = try holdings(moreLaunches: lookAlikeHolding())
+        let held = StellarSearchList.heldOthers(holdings, registry: ["XLM", "USDC"]) + StellarSearchList.heldLaunches(holdings)
+        let classic = StellarSearchList.unverified(held, query: "fo", excluding: [])
+        XCTAssertEqual(classic.map(\.id), ["FOO:\(issuer)"])
+        XCTAssertEqual(StellarSearchList.check(classic), .issuer)
+        let lookAlike = StellarSearchList.unverified(held, query: "u5dc", excluding: [])
+        XCTAssertEqual(lookAlike.map(\.id), [pasted])
+        XCTAssertEqual(StellarSearchList.check(lookAlike), .contract, "a launch coin has no issuer: its contract")
+        let both = StellarSearchList.unverified(held, query: "o", excluding: [])
+        XCTAssertEqual(both.map(\.id), ["FOO:\(issuer)", pasted])
+        XCTAssertEqual(StellarSearchList.check(both), .both)
+        XCTAssertTrue(StellarSearchSheet.unverifiedFooter(.issuer).key.hasSuffix("Check the issuer before you trade."))
+        XCTAssertTrue(StellarSearchSheet.unverifiedFooter(.contract).key.hasSuffix("Check the contract before you trade."))
+        XCTAssertTrue(StellarSearchSheet.unverifiedFooter(.both).key.hasSuffix("Check the issuer or the contract before you trade."))
+        XCTAssertFalse(StellarSearchSheet.unverifiedFooter(.contract).key.contains("issue"), "nothing of an issuer under a token")
+        for check in [StellarSearchList.Check.issuer, .contract, .both] {
+            XCTAssertEqual(StellarSearchSheet.unverifiedFooter(check).table, "StellarToken")
+        }
     }
 
     /// The hosted server's holdings don't say yet: the search's answer for the coin, or the launch board's, still warns.
