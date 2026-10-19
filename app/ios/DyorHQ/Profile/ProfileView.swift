@@ -37,6 +37,9 @@ struct ProfileView: View {
     /// Sign-out removes the signing key from this device, so say what that means for each kind of wallet: an imported
     /// key exists nowhere else unless the user saved it, so it must never read as "your wallet stays with your account".
     private var signOutMessage: String {
+        #if STELLAR_LITE
+        if router.network == .stellar, let message = Self.stellarSignOutMessage(session.account?.method) { return message }
+        #endif
         switch session.account?.method {
         case .watchOnly?, nil:
             return tr("Balances and positions for this address will no longer be shown.")
@@ -249,6 +252,14 @@ struct ProfileView: View {
 #if STELLAR_LITE
 
 extension ProfileView {
+    /// The sign-out dialog's text while Stellar is the network, where it differs from build 23's; nil where build 23's
+    /// holds. An imported account: its Stellar wallet comes from the imported key, signing out erases both, and only that
+    /// key restores them; Stellar's Export Wallet shows the Stellar key, so the key to save is exported on Monad.
+    static func stellarSignOutMessage(_ method: Session.Method?) -> String? {
+        guard method == .imported else { return nil }
+        return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. You'll need its recovery phrase or private key to use this wallet again — switch to Monad and export it first (Manage Wallets → Export Wallet) if you haven't saved it.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; export the imported key first, from Manage Wallets while Monad is the network. Stellar and Monad are never translated"))
+    }
+
     /// Profile's header name: build 23's, whose last resort, the account's address, is its Stellar wallet's while Stellar
     /// is the network, as the side menu shows it.
     private func headerName(_ account: Session.Account) -> String {

@@ -51,9 +51,9 @@ struct StellarManageWalletsView: View {
                     }
                 }
 
-                if account.canSign, wallet != nil {
+                if account.canSign, let wallet {
                     Section {
-                        NavigationLink { StellarWalletExportView() } label: {
+                        NavigationLink { StellarWalletExportView(wallet: wallet) } label: {
                             Label(account.method == .meraPasskey ? "Export Recovery Phrase" : "Export Wallet", systemImage: "key.horizontal")
                         }
                     } footer: {
@@ -124,8 +124,12 @@ extension StellarManageWalletsView {
             liteTr(LocalizedStringResource("Show the 24-word recovery phrase your passkey derives. It also restores this Stellar wallet in Freighter, LOBSTR or xBull, without the passkey. It asks for your passkey every time and is never stored.", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Recovery Phrase, for a passkey account: the phrase restores the account's Stellar wallet in another Stellar wallet app. Stellar, Freighter, LOBSTR and xBull are never translated"))
         case .apple, .google, .email, .passkey:
             liteTr(LocalizedStringResource("Your Stellar wallet's key is held by Privy, not DyorHQ.", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Wallet, for an account whose keys Privy holds. Privy, Stellar and DyorHQ are never translated"))
-        case .emailPassword, .imported:
+        case .emailPassword:
             liteTr(LocalizedStringResource("Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device.", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Wallet, for an account whose Stellar key is on this iPhone. Stellar is never translated"))
+        case .imported:
+            // Its Stellar key comes from the imported key or phrase, one way: only that restores the account in DyorHQ, and
+            // Monad's Export Wallet shows it (signing out erases both, ProfileView's sign-out dialog says so on Stellar).
+            liteTr(LocalizedStringResource("Reveal this Stellar wallet's secret key to move it to another Stellar wallet. It comes from the wallet you imported, whose recovery phrase or private key restores this account in DyorHQ: export that on Monad (Manage Wallets → Export Wallet).", table: "StellarProfile", comment: "Profile › Manage Wallets on Stellar, under Export Wallet, for an account imported from a recovery phrase or private key: the Stellar secret key moves the Stellar wallet to another Stellar wallet app, but only the imported phrase or key, exported in the same screens while Monad is the network, restores the account. Stellar, DyorHQ and Monad are never translated"))
         case .watchOnly:
             nil
         }
@@ -139,20 +143,28 @@ extension StellarAccountID {
     static func wallet(of owner: Address, session: LiteSession?) -> StellarAccountID? {
         (session?.address ?? DyorHQLiteKeys.stellarAddress(for: owner)).flatMap(StellarAccountID.init)
     }
+
+    /// Whether `words` restore this wallet: their SEP-5 account (m/44'/148'/0'), which is how a passkey account's Stellar
+    /// wallet comes from its recovery phrase (`DyorHQLiteKeys.setupKey`). The key is derived for this comparison only.
+    func isRestored(byPhrase words: [String]) -> Bool {
+        kind == .account && (try? StellarDerivation.sep5(mnemonic: words.joined(separator: " ")).address) == checksummed
+    }
 }
 
 // Stellar copy of ios/DyorHQ/Wallet/WalletExportView.swift WalletExportView (42cd8c7 sha256:5050106e26c6)
 /// Manage Wallets › Export Wallet on Stellar, as Monad's export does it for each kind of account: a key on this iPhone
 /// (email & password, imported) is shown behind Face ID or the passcode, whatever App Lock says (`StellarSecretKeySection`);
 /// a passkey account's export is its recovery phrase (Monad's `RecoveryPhraseView`, one passkey prompt each time), from
-/// which its Stellar key comes; a Privy account's key stays with Privy.
+/// which its Stellar key comes, said of `wallet` (`StellarRecoveryPhraseWarning`); a Privy account's key stays with Privy.
 struct StellarWalletExportView: View {
+    /// The account's Stellar wallet, as Manage Wallets shows it.
+    let wallet: StellarAccountID
     @Environment(Session.self) private var session
     @Environment(\.stellarSession) private var stellar
 
     var body: some View {
         if session.account?.method == .meraPasskey {
-            RecoveryPhraseView()
+            RecoveryPhraseView(stellarWallet: wallet)
         } else {
             List {
                 if let stellar, stellar.canExportSecret {
@@ -221,6 +233,8 @@ struct StellarSecretKeySection: View {
                     }
                     .disabled(revealing)
                 }
+            } header: {
+                Text("Private Key")
             } footer: {
                 if let failure {
                     InlineError(message: failure)
@@ -231,9 +245,17 @@ struct StellarSecretKeySection: View {
             Section {
                 Label("Anyone with this key has full control of your funds. Never share it — DyorHQ support will never ask for it.", systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(Color.attention)
+                Label {
+                    Text(Self.trustedWallets)
+                } icon: {
+                    Image(systemName: "hand.raised.fill")
+                }
+                .font(.footnote).foregroundStyle(.secondary)
             } footer: {
                 if let short = session.address.flatMap(StellarAccountID.init)?.short {
                     Paragraph("This is the key for \(short). Treat it like the keys to a safe.")
+                } else {
+                    Paragraph("This is the key for your wallet. Treat it like the keys to a safe.")
                 }
             }
         }
@@ -261,6 +283,11 @@ struct StellarSecretKeySection: View {
 }
 
 extension StellarSecretKeySection {
+    /// The warning's second line, Monad's (WalletExportView) with Stellar's wallet apps.
+    static var trustedWallets: LocalizedStringResource {
+        LocalizedStringResource("Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.", table: "StellarProfile", comment: "The warning under Show Stellar secret key, on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated")
+    }
+
     /// What Show Stellar secret key came to.
     enum Reveal: Equatable {
         case shown(String)
@@ -285,6 +312,49 @@ extension StellarSecretKeySection {
         } catch {
             return .refused(LiteErrorText.describe(error))
         }
+    }
+}
+
+/// The warning under Monad's recovery phrase screen (`RecoveryPhraseView`) when Stellar's Manage Wallets › Export Recovery
+/// Phrase shows it for a passkey account: Monad's two lines and footer, said of the account's Stellar wallet, which the
+/// words restore (their SEP-5 account): its G… address and Stellar's wallet apps, never the Monad wallet's 0x… address or
+/// EVM wallets. `about(promptName:)` is the start section's footer there.
+struct StellarRecoveryPhraseWarning: View {
+    /// The account's Stellar wallet.
+    let wallet: StellarAccountID
+
+    var body: some View {
+        Section {
+            Label {
+                Text(Self.fullControl)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+            }
+            .font(.footnote).foregroundStyle(Color.attention)
+            Label {
+                Text(Self.trustedWallets)
+            } icon: {
+                Image(systemName: "hand.raised.fill")
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+        } footer: {
+            Paragraph("This is the phrase for \(wallet.short). DyorHQ never stores it.")
+        }
+    }
+
+    /// The start section's footer: what the words restore, and that showing them asks for `promptName` (the passkey).
+    static func about(promptName: String) -> LocalizedStringResource {
+        LocalizedStringResource("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(promptName), and they hide after a minute unless you keep them showing.", table: "StellarProfile", comment: "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words restore the account's Stellar wallet in another Stellar wallet app without the passkey. %@ is what showing them asks for (your passkey). Stellar, Freighter, LOBSTR and xBull are never translated")
+    }
+
+    /// The warning's first line: Monad's, naming Stellar first.
+    static var fullControl: LocalizedStringResource {
+        LocalizedStringResource("Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them.", table: "StellarProfile", comment: "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words control the account's funds on every network. Stellar, Monad and DyorHQ are never translated")
+    }
+
+    /// The warning's second line: Monad's, with Stellar's wallet apps.
+    static var trustedWallets: LocalizedStringResource {
+        LocalizedStringResource("Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.", table: "StellarProfile", comment: "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: enter the 24 words only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated")
     }
 }
 #endif

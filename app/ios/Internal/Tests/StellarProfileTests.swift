@@ -4,11 +4,16 @@
 // whatever App Lock says (and says Monad's words with no passcode), Sign out of Stellar asks nothing and erases the
 // session and the saved figures so the next switch only signs in, and Recent Activity lists the server's activity with
 // each row's fee and payer, linking to StellarExpert, with "Sign in with your passkey" for a passkey account with no
-// session; then the source rules the Profile pieces keep.
+// session; Export Wallet is Monad's for the Stellar wallet (a passkey account's recovery phrase speaks of its G… address
+// and Stellar's wallet apps, and shows only when the words restore it), and an imported account's sign-out says its key is
+// exported on Monad; then the source rules the Profile pieces keep.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
 import StellarKit
+import SwiftUI
+import UIKit
+import Vision
 import XCTest
 
 @MainActor
@@ -357,10 +362,11 @@ final class StellarProfileTests: XCTestCase {
             XCTAssertFalse(wallets.contains(monad), monad)
         }
         for stellar in ["StellarAddressRow(title: \"Address\", address: wallet)", "wallet.explorerURL()", "wallet.copy()",
-                        "StellarWalletExportView()", "AppNetwork.stellar.chainLabel", "network.passphrase", "network.rpcHost",
-                        "network.horizonHost", "RecoveryPhraseView()", "StellarSecretKeySection(session: stellar)"] {
+                        "StellarWalletExportView(wallet: wallet)", "AppNetwork.stellar.chainLabel", "network.passphrase", "network.rpcHost",
+                        "network.horizonHost", "RecoveryPhraseView(stellarWallet: wallet)", "StellarSecretKeySection(session: stellar)"] {
             XCTAssertTrue(wallets.contains(stellar), stellar)
         }
+        XCTAssertFalse(wallets.contains("RecoveryPhraseView()"), "never Monad's page as it is: it speaks of the Monad wallet")
     }
 
     func testManageWalletsNetworkRowsAreThePinnedNetwork() throws {
@@ -418,12 +424,147 @@ final class StellarProfileTests: XCTestCase {
         }
         for method: Session.Method in [.emailPassword, .imported] {
             XCTAssertEqual(Wallets.walletNote(method), "This Stellar wallet was created on this device and is secured by your \(method.title) account. DyorHQ never holds your keys.")
-            XCTAssertEqual(Wallets.exportNote(method), "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device.")
         }
+        XCTAssertEqual(Wallets.exportNote(.emailPassword), "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device.")
+        // An imported account's Stellar key comes from the imported one, which alone restores the account: it is exported on
+        // Monad, and the Stellar page says so instead of offering the Stellar key as the backup.
+        XCTAssertEqual(Wallets.exportNote(.imported), "Reveal this Stellar wallet's secret key to move it to another Stellar wallet. It comes from the wallet you imported, whose recovery phrase or private key restores this account in DyorHQ: export that on Monad (Manage Wallets → Export Wallet).")
         XCTAssertEqual(Wallets.exportNote(.meraPasskey), "Show the 24-word recovery phrase your passkey derives. It also restores this Stellar wallet in Freighter, LOBSTR or xBull, without the passkey. It asks for your passkey every time and is never stored.")
         XCTAssertNotNil(Wallets.walletNote(.meraPasskey))
         XCTAssertNil(Wallets.walletNote(.watchOnly))
         XCTAssertNil(Wallets.exportNote(.watchOnly))
+    }
+
+    // MARK: - Export on Stellar: a passkey account's recovery phrase, the secret key, and signing out
+
+    /// 24 new words, as a passkey's recovery phrase is, and their SEP-5 account (m/44'/148'/0'), the Stellar wallet a
+    /// passkey account's setup stores (`DyorHQLiteKeys.setupKey`).
+    private func newPhrase() throws -> (words: [String], wallet: StellarAccountID) {
+        let phrase = try XCTUnwrap(Mnemonic.phrase(entropy: (0..<32).map { _ in UInt8.random(in: 0...255) }))
+        let wallet = try XCTUnwrap(StellarAccountID(try StellarDerivation.sep5(mnemonic: phrase).address))
+        return (phrase.split(separator: " ").map(String.init), wallet)
+    }
+
+    /// Stellar's Export Recovery Phrase is Monad's page said of the account's Stellar wallet: its footer names the G…
+    /// address and its lines Stellar's wallet apps, never the Monad wallet's address or EVM wallets (the owner's report:
+    /// "EVM address instead of Stellar address"). Monad's page, with no Stellar wallet, is build 23's.
+    func testOnStellarAPasskeyAccountsRecoveryPhraseSpeaksOfItsStellarWallet() async throws {
+        let wallet = try XCTUnwrap(StellarAccountID(Self.shownWallet))
+        let session = Session(config: .current, backend: SocialSession(config: .current))
+
+        let stellar = try await screenText(NavigationStack { RecoveryPhraseView(stellarWallet: wallet) }.environment(session))
+        for line in ["This is the phrase for \(wallet.short). DyorHQ never stores it.",
+                     "they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey.",
+                     "full control of your funds, on Stellar, on Monad and on every other chain.",
+                     "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest."] {
+            XCTAssertTrue(stellar.contains(line), "shows: \(line)\nshown: \(stellar)")
+        }
+        for monad in ["MetaMask", "Rabby", "OKX", "0x", "for your wallet"] {
+            XCTAssertFalse(stellar.contains(monad), "never on Stellar: \(monad)\nshown: \(stellar)")
+        }
+        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.trustedWallets), "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.")
+        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.fullControl), "Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them.")
+        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.about(promptName: "your passkey")), "Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for your passkey, and they hide after a minute unless you keep them showing.")
+
+        // Monad's page, with no Stellar wallet, is build 23's.
+        let monad = try await screenText(NavigationStack { RecoveryPhraseView() }.environment(session))
+        for line in ["they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase",
+                     "Only enter them into a wallet you trust (MetaMask, Rabby, OKX…). A hardware wallet is safest.",
+                     "This is the phrase for your wallet. DyorHQ never stores it."] {
+            XCTAssertTrue(monad.contains(line), "shows: \(line)\nshown: \(monad)")
+        }
+        XCTAssertFalse(monad.contains("Freighter"), monad)
+    }
+
+    /// The words show on Stellar only when they restore the Stellar wallet the page names (their SEP-5 account), as Monad's
+    /// show only when they derive the Monad address (`MeraSession.revealPhrase`).
+    func testTheRecoveryPhraseShowsOnStellarOnlyWhenItRestoresTheStellarWalletOnScreen() throws {
+        let (words, wallet) = try newPhrase()
+        XCTAssertEqual(words.count, 24)
+        XCTAssertTrue(wallet.isRestored(byPhrase: words))
+        XCTAssertFalse(try newPhrase().wallet.isRestored(byPhrase: words), "another wallet")
+        XCTAssertFalse(wallet.isRestored(byPhrase: try newPhrase().words), "other words")
+        XCTAssertFalse(wallet.isRestored(byPhrase: Array(words.dropLast())), "words missing")
+        XCTAssertFalse(wallet.isRestored(byPhrase: []))
+        // The account the words make with a passphrase, or at another index, isn't the wallet a passkey account's setup stores.
+        let phrase = words.joined(separator: " ")
+        XCTAssertFalse(try XCTUnwrap(StellarAccountID(try StellarDerivation.sep5(mnemonic: phrase, index: 1).address)).isRestored(byPhrase: words))
+        XCTAssertFalse(try XCTUnwrap(StellarAccountID(try StellarDerivation.sep5(mnemonic: phrase, passphrase: "x").address)).isRestored(byPhrase: words))
+
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
+        let page = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Wallet/Mera/RecoveryPhraseView.swift"), encoding: .utf8)
+        XCTAssertTrue(Self.contains(page, lines: ["let words = try await session.mera.revealPhrase(expecting: address)", "#if STELLAR_LITE",
+                                                  "// On Stellar the address on screen is the account's Stellar wallet: the words must restore it as well.",
+                                                  "if let stellarWallet, !stellarWallet.isRestored(byPhrase: words) { throw MeraSession.Failure.phraseUnavailable }",
+                                                  "#endif"]),
+                      "checked before anything shows")
+        XCTAssertTrue(Self.contains(page, lines: ["#if STELLAR_LITE", "if let stellarWallet { StellarRecoveryPhraseWarning(wallet: stellarWallet) } else { warningSection }",
+                                                  "#else", "warningSection", "#endif"]))
+    }
+
+    /// Stellar's key export has Monad's sections: the "Private Key" header over the button, then both warning lines, the
+    /// second with Stellar's wallet apps, and the footer naming the wallet's G… address.
+    func testTheStellarSecretKeySectionHasMonadsHeaderAndWarnings() async throws {
+        let (seed, _) = try newSeed()
+        // Nothing is revealed: only the address the section names matters, so it is one Vision reads without doubt.
+        let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: Self.shownWallet, monad: nil,
+                                  keys: seedKeys(seed: seed, address: Self.shownWallet, appLock: false, asked: Asked()))
+        let wallet = try XCTUnwrap(StellarAccountID(Self.shownWallet))
+        let shown = try await screenText(List { StellarSecretKeySection(session: session) })
+        for line in ["Private Key", "Show Stellar secret key", "Never share it — DyorHQ support will never ask for it.",
+                     "Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.",
+                     "This is the key for \(wallet.short). Treat it like the keys to a safe."] {
+            XCTAssertTrue(shown.localizedCaseInsensitiveContains(line), "shows: \(line)\nshown: \(shown)")
+        }
+        let header = try XCTUnwrap(shown.range(of: "Private Key", options: .caseInsensitive))
+        XCTAssertLessThan(header.lowerBound, try XCTUnwrap(shown.range(of: "Show Stellar secret key")).lowerBound, "the header over the button")
+        XCTAssertFalse(shown.contains("MetaMask"), shown)
+    }
+
+    /// Signing out of an imported account on Stellar erases the imported key and the Stellar wallet that comes from it;
+    /// Stellar's Export Wallet shows only the Stellar key, so the dialog sends the user to Monad's, which exports the key
+    /// that restores both. Every other account's dialog is build 23's.
+    func testOnStellarSigningOutOfAnImportedAccountSaysWhereItsKeyIsExported() throws {
+        let imported = try XCTUnwrap(ProfileView.stellarSignOutMessage(.imported))
+        XCTAssertEqual(imported, "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. You'll need its recovery phrase or private key to use this wallet again — switch to Monad and export it first (Manage Wallets → Export Wallet) if you haven't saved it.")
+        for method: Session.Method? in [nil, .watchOnly, .emailPassword, .meraPasskey, .apple, .google, .email, .passkey] {
+            XCTAssertNil(ProfileView.stellarSignOutMessage(method), "build 23's dialog holds for \(String(describing: method))")
+        }
+
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
+        let profile = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Profile/ProfileView.swift"), encoding: .utf8)
+        XCTAssertTrue(Self.contains(profile, lines: ["private var signOutMessage: String {", "#if STELLAR_LITE",
+                                                     "if router.network == .stellar, let message = Self.stellarSignOutMessage(session.account?.method) { return message }",
+                                                     "#endif", "switch session.account?.method {"]),
+                      "the dialog's text follows the network, build 23's after the block")
+    }
+
+    /// A Stellar address the screen tests show: SEP-5's first test vector's, whose short form ("GDRX…JUJ6") Vision reads
+    /// without doubt (no letter that reads as a digit).
+    private static let shownWallet = "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6"
+
+    /// The text `view` shows, read off a picture of it with Vision's text recognition once it is laid out in a window of
+    /// its own, as a person reads the screen (a test gets no accessibility tree from SwiftUI without VoiceOver): its lines
+    /// in reading order joined with spaces, and an ellipsis however it reads ("…", "...", "…..") written "…".
+    private func screenText<V: View>(_ view: V) async throws -> String {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 1800)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(500))
+        let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: try XCTUnwrap(picture.cgImage)).perform([request])
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return lines.joined(separator: " ").replacingOccurrences(of: #"…\.*|\.{2,}"#, with: "…", options: .regularExpression)
     }
 
     /// Whether `text` holds `lines` one after another, each as written apart from its indentation.
