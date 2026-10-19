@@ -1576,7 +1576,7 @@ function tradeStep(side: "buy" | "sell"): Builder {
 }
 
 /** How long a curve trade's build waits for its coin's queued holder rewards to become releasable, polling every
- *  `RELEASE_POLL_MS`: a ledger closes about every 5 s. */
+ *  `RELEASE_POLL_MS`: a ledger closes about every 5 s. A poll RPC holds is cut off at the wait's end. */
 const RELEASE_WAIT_MS = 12_000;
 const RELEASE_POLL_MS = 500;
 
@@ -1588,8 +1588,14 @@ const RELEASE_POLL_MS = 500;
  *  release writes that entry and the trade fails on chain (a sale right after a new coin's first buy did). Simulated
  *  once they are releasable, the trade releases them too, and its footprint has every entry it writes. Once a coin has
  *  released rewards, every simulation writes its traders' entries, so nothing waits; neither does a coin that doesn't
- *  share fees or has nothing queued, nor a build that has waited `RELEASE_WAIT_MS` already. */
-export async function awaitQueuedRelease(token: string, sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<void> {
+ *  share fees or has nothing queued, nor a build that has waited `waitMs` already. When RPC can't name the latest ledger
+ *  (its getHealth fails, or hasn't answered by then), the wait ends there too and the simulation decides, as it does
+ *  when the coin's rewards can't be read. */
+export async function awaitQueuedRelease(
+  token: string,
+  sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  waitMs: number = RELEASE_WAIT_MS,
+): Promise<void> {
   let sharing: any;
   try {
     sharing = await view(token, "sharing");
@@ -1599,9 +1605,25 @@ export async function awaitQueuedRelease(token: string, sleep: (ms: number) => P
   const pools = [sharing?.q, sharing?.t];
   if (pools.some((p) => !p) || pools.some((p) => big(p.acc) > 0n) || pools.every((p) => big(p.queued) === 0n)) return;
   const releasableFrom = Number(sharing.queued_ledger) + 1;
-  const until = Date.now() + RELEASE_WAIT_MS;
-  // getHealth names the latest ledger in a few bytes (getLatestLedger carries the whole ledger's metadata).
-  while (Date.now() < until && (await rpcServer().getHealth()).latestLedger < releasableFrom) await sleep(RELEASE_POLL_MS);
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    const latest = await latestLedgerBy(until);
+    if (latest === null || latest >= releasableFrom) return;
+    await sleep(RELEASE_POLL_MS);
+  }
+}
+
+/** RPC's latest ledger, from getHealth (it names it in a few bytes; getLatestLedger carries the whole ledger's
+ *  metadata); null when the call fails, or hasn't answered by `until` (epoch ms), so a call RPC holds never holds a
+ *  build past it. */
+async function latestLedgerBy(until: number): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), Math.max(0, until - Date.now()))));
+  try {
+    return await Promise.race([rpcServer().getHealth().then((health) => health.latestLedger, () => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** refund(user, token, tokens_in) (Rescued): the tokens are burned, for the fixed pro-rata rate (O2). */
