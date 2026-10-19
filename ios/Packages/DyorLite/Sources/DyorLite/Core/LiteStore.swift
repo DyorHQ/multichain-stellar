@@ -804,10 +804,11 @@ public final class LiteStore {
         launchSymbols[id] != nil || launches.contains { $0.token == id }
     }
 
-    /// A coin's quote asset (its contract), from the launches read, else its page.
+    /// A coin's quote asset (its contract), from the launches read, else its page, read without its candles (the page's
+    /// slowest read, and none is needed here).
     private func quoteAsset(of token: String) async throws -> String {
         if let quote = launchQuotes[token] { return quote }
-        return try await launchDetail(token).launch.quote
+        return try await launchDetail(token, candles: nil).launch.quote
     }
 
     /// The phone's titles for the steps the server hasn't built yet: they come with an English label only (the server

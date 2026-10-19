@@ -220,6 +220,27 @@ final class StellarPortfolioTests: XCTestCase {
         XCTAssertEqual(prompts.value, 1, "the reads ask nothing more")
     }
 
+    /// Reviewer: Portfolio read each held coin's launch page with its candles, the page's slowest read on the hosted API,
+    /// only to learn whether the coin is of the retired v1 launchpad. It reads the page alone.
+    func testPortfolioReadsAHeldCoinsLaunchPageWithoutItsCandles() async throws {
+        URLProtocol.registerClass(PortfolioStub.self)
+        defer { URLProtocol.unregisterClass(PortfolioStub.self) }
+        let server = try PortfolioServer()
+        let address = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) }).address
+        UserDefaults.standard.set(true, forKey: LiteSession.activatedKey(address))
+        defer { server.stop(); Self.forget(address) }
+        // An account set up on another iPhone, read in the public view: no key, no session, nothing that asks for one.
+        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: nil)
+        await session.resumeAtLaunch()
+        let store = try XCTUnwrap(session.store)
+        let model = self.model(temporarySaved(), stellar: address)
+        await model.load(store, period: .week, force: false)
+        XCTAssertEqual(model.retiredCoins, [PortfolioServer.coin], "a v1 coin says Retired: its own page says so")
+        XCTAssertEqual(server.routes.filter { $0.hasPrefix("/v1/launches/") }, ["/v1/launches/\(PortfolioServer.coin)?address=\(address)"],
+                       "its page alone, in the account's public view: no candles")
+        withExtendedLifetime(session) {}
+    }
+
     private struct ActivityPage: Decodable { let items: [StellarActivityItem] }
 
     /// What a run left on this iPhone for `address`: its saved session and its setup notes.
@@ -466,6 +487,7 @@ final class PortfolioServer: @unchecked Sendable {
     private let fixtures: [String: Data]
     private let lock = NSLock()
     private var seen: [String] = []
+    private var asked: [String] = []
     private var issued: String?
 
     init() throws {
@@ -482,11 +504,15 @@ final class PortfolioServer: @unchecked Sendable {
     /// Every request, in order: "GET /v1/holdings".
     var paths: [String] { lock.withLock { seen } }
 
+    /// Every request's path and query, in order: "/v1/launches/C…?candles=5m".
+    var routes: [String] { lock.withLock { asked } }
+
     func stop() { PortfolioStub.serve(host: host, nil) }
 
     private func answer(_ request: PortfolioStub.Request) -> (status: Int, body: Data) {
         let session = lock.withLock {
             seen.append("\(request.method) \(request.path)")
+            asked.append(request.query.map { "\(request.path)?\($0)" } ?? request.path)
             return issued.map { request.authorization == "Bearer \($0)" } ?? false
         }
         switch (request.method, request.path) {
@@ -530,6 +556,8 @@ final class PortfolioStub: URLProtocol {
         let method: String
         /// The path below the API's base, without the query: "/v1/holdings".
         let path: String
+        /// The query, without its "?"; nil without one.
+        let query: String?
         let authorization: String?
         let body: Data?
 
@@ -551,7 +579,7 @@ final class PortfolioStub: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else { return }
-        let seen = Request(method: request.httpMethod ?? "GET", path: url.path.replacingOccurrences(of: "/lite", with: ""),
+        let seen = Request(method: request.httpMethod ?? "GET", path: url.path.replacingOccurrences(of: "/lite", with: ""), query: url.query,
                            authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request))
         guard let handler = Self.lock.withLock({ Self.handlers[url.host ?? ""] }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
