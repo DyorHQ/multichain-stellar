@@ -290,6 +290,22 @@ final class LiteStoreTests: XCTestCase {
         }
     }
 
+    func testAClassicAssetsContractNeedsAStellarAssetCode() async throws {
+        let issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+        // Stellar's asset codes: 1 to 12 ASCII letters or digits.
+        for code in ["E", "EURC", "eurc", "AQUA2", "ABCDEFGHIJ12"] {
+            XCTAssertEqual(LiteStore.assetContract("\(code):\(issuer)", network: .testnet),
+                           AssetContract.id(.credit(code: code, issuer: issuer), network: .testnet), code)
+        }
+        // Anything else names no asset, and never reaches AssetContract.id, which can't write a code over 12 bytes: seven
+        // two-byte letters are 14.
+        for code in ["ÉÉÉÉÉÉÉ", "ÉURC", "€URC", "１２３", "EU-C", "EU RC", "", "ABCDEFGHIJKLM", "EURC:"] {
+            XCTAssertNil(LiteStore.assetContract("\(code):\(issuer)", network: .testnet), code)
+        }
+        let (_, store) = try await readySession(keys: TestAccount.seedKeys(appLock: false, tally: tally))
+        XCTAssertEqual(store.contract("ÉÉÉÉÉÉÉ:\(issuer)"), PlanBindings.anyAsset)
+    }
+
     func testASwapsMinimumIsTheQuotesNeverLessAndNeverNothing() throws {
         XCTAssertEqual(try LiteStore.swapMinimum(quoted: "18938032", minOut: "18843341", slippageBps: 50), 18_843_341)
         XCTAssertEqual(try LiteStore.swapMinimum(quoted: "18938032", minOut: "1", slippageBps: 50), 18_843_341,
