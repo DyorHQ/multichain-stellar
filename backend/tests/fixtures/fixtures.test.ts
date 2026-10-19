@@ -18,6 +18,7 @@ const fixtures: Record<string, string> = {
   "account.public": "C.AccountView",
   "activity": "C.Activity",
   "activity.legacy": "C.Activity",
+  "activity.onchain": "C.Activity",
   "assets": "C.AssetSearch",
   "auth-challenge": "C.AuthChallenge",
   "auth-refresh": "C.AuthResult",

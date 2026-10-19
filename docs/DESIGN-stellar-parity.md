@@ -1485,7 +1485,10 @@ returns `{uri, posterUrl}`.
 
 **Activity** (WP-18). `GET /v1/activity?section=&kind=&period=&market=&limit=` items add `section`, `hash`,
 `feeCharged`, `feePayer`, `result` (with `amountOut`), `ref` (`{token}` or `{momentId}` or `{market}`), resolved
-`symbol`/`name`, `title`, `subtitle` and `usd`.
+`symbol`/`name`, `title`, `subtitle` and `usd`. WP-43 adds pages (`next`, `?cursor=`), several kinds in one `?kind=`, and
+`?onchain=1`: the account's payments on the ledger that DyorHQ didn't make (Horizon), as `chain` items (`deposit`,
+`payment`, `swap`), each transaction once (API-lite.md §14). A v2 Moment's claim, proceeds, graduation and expiry are
+worded as the phone titles them when they settle, about the Moment its NFT names.
 
 **Bridge** (WP-17):
 - **Quote fee:** Iris `GET {iris}/v2/burn/USDC/fees/{src}/{dst}`, row `finalityThreshold 2000`:
@@ -2878,6 +2881,15 @@ when they settle (LaunchV2Store), "Claimed %@ holder rewards" for instance, neve
 launch kind the server has no words for is its intent's summary.
 
 **Other states.**
+- **Filters** (WP-43): the notification center's chips (Monad's), each a read of its own: All, Swaps (`kind=swap`), Earn
+  (`section=earn`), Launch (`section=launch`), Moments (`section=moments`), Transfers (`kind=earn_deposit,earn_withdraw`,
+  Home's Transfer), Withdrawals (`kind=payment`, Home's Withdraw), Deposits (`kind=deposit,faucet`: a payment from
+  another wallet, Friendbot's XLM). No Bridge filter (WP-48). Every read asks `onchain=1`, 40 rows a page, the next as
+  the list reaches its end and at once after a page with no rows (API-lite.md §14); a filter's read ends when another
+  is picked or the screen closes. A filter with none of its kind says "Nothing here yet"; the ledger unread says
+  Monad's
+  "Part of your history couldn't be read just now…". A `chain` deposit reads "Received %@" with "%@ from %@".
+- Each row's context menu: "View on StellarExpert" (its transaction).
 - Footer: "Open full history on StellarExpert" → the account page.
 - Empty: `ContentUnavailableView` "No Activity Yet" (key) / "Your swaps, launches, Moments and Earn deposits on
   Stellar show up here." / "Start Trading" (key), which closes Profile and opens Earn in Swap mode.

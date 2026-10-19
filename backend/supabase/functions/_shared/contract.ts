@@ -1383,8 +1383,9 @@ export interface EarnBuildRequest {
 // ------------------------------------------------------------------------------------------------ activity
 
 export interface ActivityItem {
-  /** `cash`: a cash transfer from before decision 7, listed under a neutral title. */
-  type: "tx" | "bridge" | "cash";
+  /** `cash`: a cash transfer from before decision 7, listed under a neutral title. `chain`: a payment on the ledger
+   *  that DyorHQ didn't make (a deposit from another wallet), from Horizon (activity_chain.ts). */
+  type: "tx" | "bridge" | "cash" | "chain";
   id: string;
   kind: string;
   /** The server's English words; the phone words known kinds itself. */
@@ -1420,6 +1421,11 @@ export interface ActivityItem {
 
 export interface Activity {
   items: ActivityItem[];
+  /** Added: the next page's `?cursor=`, or null after the last page. */
+  next?: string | null;
+  /** Added, with `?onchain=1`: whether the account's payments on the ledger were read ("failed": the items are
+   *  DyorHQ's alone, and the list may miss some). */
+  onchain?: "read" | "failed";
 }
 
 // ------------------------------------------------------------------------------------------------ bridge

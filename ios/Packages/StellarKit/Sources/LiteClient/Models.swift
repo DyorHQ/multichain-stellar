@@ -515,6 +515,8 @@ public struct StellarActivityItem: Codable, Equatable, Sendable, Identifiable {
         public let market: String?
     }
 
+    /// "tx" (DyorHQ's logged transaction), "bridge", "cash", or "chain": a payment on the ledger that DyorHQ didn't make
+    /// (a deposit from another wallet, kind "deposit"; a send, "payment"; a swap, "swap").
     public let type: String
     public let id: String
     public let kind: String
@@ -566,6 +568,22 @@ extension StellarActivityItem {
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil
         subtitle = (try? c.decodeIfPresent(String.self, forKey: .subtitle)) ?? nil
         usd = try c.decodeIfPresent(Double.self, forKey: .usd)
+    }
+}
+
+/// `GET /v1/activity`: a page of the account's activity, newest first (Recent Activity reads it a page at a time).
+public struct StellarActivityPage: Codable, Equatable, Sendable {
+    public let items: [StellarActivityItem]
+    /// The next page's cursor (`activityPage(cursor:)`); nil after the last page, and from a server before paging.
+    public let next: String?
+    /// Asked with `onchain`: "read", or "failed" when the account's payments on the ledger couldn't be read, so the
+    /// items are DyorHQ's alone and may miss some.
+    public let onchain: String?
+
+    public init(items: [StellarActivityItem], next: String? = nil, onchain: String? = nil) {
+        self.items = items
+        self.next = next
+        self.onchain = onchain
     }
 }
 

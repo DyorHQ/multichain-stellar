@@ -8,10 +8,13 @@ import SwiftUI
 
 /// One row of the account's Stellar activity (`/v1/activity`): an icon disc, the title and subtitle Monad's Recent Activity
 /// words its rows with (`StellarActivityPresenter`, past tense, never the server's English for a kind it knows), the
-/// network fee the account paid, and how long ago; it opens the transaction on StellarExpert. A transaction not seen
-/// confirmed yet, or one that failed, says so as Monad's pending rows do.
+/// network fee the account paid, and how long ago; it opens the transaction on StellarExpert, as its context menu's
+/// "View on StellarExpert" does, so the user can verify it on chain. A transaction not seen confirmed yet, or one that
+/// failed, says so as Monad's pending rows do. A payment on the ledger that DyorHQ didn't make (a deposit from another
+/// wallet) reads as DyorHQ's own of its kind.
 struct StellarActivityRow: View {
     let item: StellarActivityItem
+    @Environment(\.openURL) private var openURL
 
     private var presentation: StellarActivityPresentation { StellarActivityPresenter.present(item) }
 
@@ -22,7 +25,18 @@ struct StellarActivityRow: View {
     var body: some View {
         Group {
             if let page {
-                Link(destination: page) { content }.foregroundStyle(.primary)
+                Link(destination: page) { content }
+                    .foregroundStyle(.primary)
+                    .contextMenu {
+                        Button { openURL(page) } label: {
+                            Label {
+                                Text("View on StellarExpert", tableName: "StellarCommon", comment: "A menu item and a link: opens this address, contract or transaction on StellarExpert, a Stellar block explorer. StellarExpert is never translated")
+                            } icon: {
+                                Image(systemName: "safari")
+                            }
+                        }
+                    }
+                    .accessibilityHint(Text("View on StellarExpert", tableName: "StellarCommon", comment: "A menu item and a link: opens this address, contract or transaction on StellarExpert, a Stellar block explorer. StellarExpert is never translated"))
             } else {
                 content
             }
@@ -104,7 +118,8 @@ struct StellarActivityRow: View {
         case .fundedWithFriendbot:
             Text("Funded with Friendbot", tableName: "StellarCommon", comment: "A row of Stellar activity: the account got its one grant of free test XLM from Friendbot, the Stellar test network's faucet. Friendbot is a name, never translated")
         case .collectedPoolFees(let symbol): Text("Collected $\(symbol) pool fees")
-        case .launchV2(let words), .other(let words): Text(verbatim: words)
+        case .received(let code): Text("Received \(code)")
+        case .launchV2(let words), .momentV2(let words), .other(let words): Text(verbatim: words)
         }
     }
 
@@ -126,6 +141,10 @@ struct StellarActivityRow: View {
         // As Earn's chip names it: the pool's own name ("Blend TestnetV2") says Blend once. Not localized: proper names.
         case .pool(let pool): Text(verbatim: StellarEarnModel.poolLabel(pool))
         case .route(let from, let to): Text(verbatim: "\(from) → \(to)") // not localized: two networks' names
+        case .from(let address, let value?):
+            Text("\(written(value)) from \(StellarAccountID(address)?.short ?? address)", tableName: "StellarCommon", comment: "A row of Stellar activity, under a deposit from another wallet: the amount with its code (25 XLM), then the short address it came from (GBQ4…7ZKD)")
+        case .from(let address, nil): Text(verbatim: StellarAccountID(address)?.short ?? address)
+        case .words(let words): Text(verbatim: words)
         }
     }
 
