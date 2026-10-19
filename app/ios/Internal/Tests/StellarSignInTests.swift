@@ -5,6 +5,7 @@
 @testable import DyorHQ
 import DyorKit
 import DyorLite
+import Security
 import StellarKit
 import XCTest
 
@@ -16,6 +17,7 @@ final class StellarSignInTests: XCTestCase {
     /// items, so the imported wallet's Monad key comes back at launch (`ImportedWalletStore`) and so must its Stellar
     /// account, whose seed is kept in the Keychain beside it: Stellar is offered again, never "Import this wallet again".
     func testAReinstallFindsTheStellarAccountKeptBesideItsSeed() throws {
+        try requireKeychain()
         let privateKey = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
         let evm = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
         addTeardownBlock { @MainActor in LiteKeyBootstrap.forget(evm: evm) }
@@ -40,6 +42,7 @@ final class StellarSignInTests: XCTestCase {
     /// the first look at its address after the update names it, so a reinstall after that finds it too. An address
     /// without its seed here (a passkey or Privy account's) is never named.
     func testAWalletImportedOnAnEarlierBuildIsFoundAfterAReinstallToo() throws {
+        try requireKeychain()
         let evm = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let stellar = try StellarSigner(seed: seed).address
@@ -68,6 +71,7 @@ final class StellarSignInTests: XCTestCase {
     /// A Stellar account the Keychain names for an account is used only with its seed beside it, and only as the exact
     /// G… it was kept as: an address without its seed can't sign, and the network row would offer what can't be used.
     func testAKeptAccountWithoutItsSeedIsNeverOffered() throws {
+        try requireKeychain()
         let evm = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let stellar = try StellarSigner(seed: seed).address
@@ -82,6 +86,19 @@ final class StellarSignInTests: XCTestCase {
         XCTAssertEqual(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()), stellar)
         try StellarKeychain.saveAccount(stellar.lowercased(), owner: evm.checksummed)
         XCTAssertNil(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()), "not the exact G…")
+    }
+
+    /// These tests keep items in the Keychain, as the app does. A test host built without signing
+    /// (CODE_SIGNING_ALLOWED=NO) has no Keychain to keep them in (errSecMissingEntitlement): there they are skipped, and
+    /// run with a signed host.
+    private func requireKeychain() throws {
+        let probe = "StellarSignInTests.\(UUID().uuidString)"
+        do {
+            try StellarKeychain.saveAccount(probe, owner: probe)
+            StellarKeychain.eraseAccount(owner: probe)
+        } catch let error as NSError where error.domain == NSOSStatusErrorDomain && error.code == Int(errSecMissingEntitlement) {
+            throw XCTSkip("This test host has no Keychain (built without signing): run it with a signed host.")
+        }
     }
 
     /// Preferences as a new install finds them: empty.
