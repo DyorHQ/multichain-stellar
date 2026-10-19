@@ -118,21 +118,30 @@ struct StellarTokenListRow: View {
 }
 
 /// A code and its badge on one line, as Monad's rows give a badge only the room its symbol leaves: the code always whole,
-/// and beside it the badge in full, else cut to its first word and a letter ("DyorHQ L…"), else left out, never a hard
-/// width that squeezes the code to a letter or pushes the row past its card. A warning (Unverified, a look-alike) is
-/// never left out: the code gives way to it instead. A code longer than its column shrinks a little before it is cut, so
-/// a ten-character ticker beside a dust price reads whole ("QALIVE337", never "QALIVE3…").
+/// and beside it the badge in full, else cut to the room left ("DyorHQ L…", "Dyor…"), as Monad's Top Tokens show a
+/// launch's badge beside a dust price, and left out only where not even "Dyor…" fits; never a hard width that squeezes
+/// the code to a letter or pushes the row past its card. A warning (Unverified, a look-alike) is never left out: the
+/// code gives way to it instead. A code longer than its column shrinks a little before it is cut, so a ten-character
+/// ticker beside a dust price reads whole ("QALIVE337", never "QALIVE3…").
 struct StellarCodeLine: View {
     let code: String
     let badge: StellarTokenBadge.Kind?
-    /// The badge cut to its first word and a letter: "DyorHQ L…" at the default text size.
-    @ScaledMetric(relativeTo: .caption2) private var compactBadgeWidth: CGFloat = 66
+    /// The narrowest a badge is cut to: its first letters, "Dyor…", at the default text size.
+    @ScaledMetric(relativeTo: .caption2) private var minimumBadgeWidth: CGFloat = Self.minimumBadgeWidth
+
+    /// `minimumBadgeWidth` at the default text size.
+    static let minimumBadgeWidth: CGFloat = 44
 
     var body: some View {
         if let badge {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { codeText; StellarTokenBadge(badge) }
-                HStack(spacing: 6) { codeText; StellarTokenBadge(badge).frame(width: compactBadgeWidth, alignment: .leading) }
+                // Fits where the code and the narrowest badge do (its ideal width is that minimum); laid out, the code
+                // keeps its width and the badge takes the rest of the line, cut to it.
+                HStack(spacing: 6) {
+                    codeText.layoutPriority(1)
+                    StellarTokenBadge(badge).frame(minWidth: minimumBadgeWidth, idealWidth: minimumBadgeWidth, alignment: .leading)
+                }
                 if Self.isWarning(badge) {
                     HStack(spacing: 6) { codeText; StellarTokenBadge(badge).layoutPriority(1) }
                 } else {

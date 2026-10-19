@@ -50,17 +50,24 @@ final class StellarTopTokensTests: XCTestCase {
         }
     }
 
-    /// The code is always whole: its badge shows in full where it fits, cut to its first word and a letter ("DyorHQ L…")
-    /// where only that fits, and is left out where even that doesn't. A warning is never left out: the code gives way.
+    /// The code is always whole: its badge shows in full where it fits, cut to the room left beside the code where only
+    /// part of it does, down to "Dyor…", and is left out where not even that fits. A warning is never left out: the code
+    /// gives way.
     func testTheCodeStaysWholeAndItsBadgeTakesWhatIsLeft() {
         func line(_ badge: StellarTokenBadge.Kind) -> some View {
             StellarCodeLine(code: "WP45ICON", badge: badge).environment(\.dynamicTypeSize, .large)
         }
         let code = width(Text(verbatim: "WP45ICON").font(.subheadline.weight(.semibold)).environment(\.dynamicTypeSize, .large))
-        let compact: CGFloat = 6 + 66
-        XCTAssertGreaterThan(width(line(.launch)), code + compact, "room for all of it: the badge in full")
-        XCTAssertEqual(width(line(.launch), code + compact + 1), code + compact, accuracy: 0.5, "the badge cut to \"DyorHQ L…\"")
-        XCTAssertEqual(width(line(.launch), code + 30), code, accuracy: 0.5, "no room for the badge: the code alone, whole")
+        let full = width(StellarTokenBadge(.launch).environment(\.dynamicTypeSize, .large))
+        let narrowest = 6 + StellarCodeLine.minimumBadgeWidth
+        XCTAssertEqual(width(line(.launch)), code + 6 + full, accuracy: 0.5, "room for all of it: the badge in full")
+        for room in [narrowest, narrowest + 10, 6 + full - 1] {
+            let cut = width(line(.launch), code + room)
+            XCTAssertGreaterThanOrEqual(cut, code + narrowest - 0.5, "the badge, cut to the \(room - 6) pt left beside the code")
+            XCTAssertLessThanOrEqual(cut, code + room + 0.5, "never wider than the room")
+        }
+        XCTAssertEqual(width(line(.launch), code + narrowest - 1), code, accuracy: 0.5, "no room for \"Dyor…\": the code alone, whole")
+        XCTAssertEqual(width(line(.launch), code + 30), code, accuracy: 0.5)
         let warned = width(line(.unverified), code + 30)
         XCTAssertGreaterThan(warned, code + 6, "a warning stays beside the code, which gives way to it")
         XCTAssertLessThanOrEqual(warned, code + 30.5)
