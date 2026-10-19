@@ -8,7 +8,7 @@ import StellarKit
 import SwiftUI
 
 /// Recent Activity on Stellar, pushed in Profile as Monad's is: everything the account did on Stellar through DyorHQ
-/// (`/v1/activity`: swaps, launches, Moments, Earn, bridges, sends, the account's setup), newest first, each row with its
+/// (`/v1/activity`: swaps, launches, Moments, Earn, sends, the account's setup), newest first, each row with its
 /// network fee and who paid it (`StellarActivityRow`), linking to its transaction on StellarExpert. A transaction not
 /// seen confirmed yet, or one that failed, says so as Monad's pending rows do. The activity is DyorHQ's history, a session
 /// read: a passkey account whose session is gone gets "Sign in with your passkey" in its place (decision 6), never a

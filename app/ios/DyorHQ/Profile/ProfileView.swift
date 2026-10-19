@@ -227,7 +227,11 @@ struct ProfileView: View {
                     Avatar(url: avatarURL, initials: initials(account), size: 56)
                 }
                 VStack(alignment: .leading, spacing: 3) {
+                    #if STELLAR_LITE
+                    Text(headerName(account)).font(.title3.weight(.semibold))
+                    #else
                     Text(social.profile?.display_name ?? account.label ?? account.address.short).font(.title3.weight(.semibold))
+                    #endif
                     Text(account.method == .watchOnly ? "Watching this address" : "Signed in with \(account.method.title)")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -245,6 +249,16 @@ struct ProfileView: View {
 #if STELLAR_LITE
 
 extension ProfileView {
+    /// Profile's header name: build 23's, whose last resort, the account's address, is its Stellar wallet's while Stellar
+    /// is the network, as the side menu shows it.
+    private func headerName(_ account: Session.Account) -> String {
+        if let name = social.profile?.display_name ?? account.label { return name }
+        if router.network == .stellar, let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {
+            return wallet.short
+        }
+        return account.address.short
+    }
+
     /// Profile's header address: build 23's on Monad, and the account's Stellar wallet (G…) while Stellar is the network,
     /// as the rest of Profile on Stellar shows it; nothing before the account has one.
     @ViewBuilder private func addressRow(_ account: Session.Account) -> some View {

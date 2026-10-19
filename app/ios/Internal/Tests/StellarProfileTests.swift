@@ -340,6 +340,11 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertTrue(Self.contains(whole, lines: ["#if STELLAR_LITE", "addressRow(account)", "#else",
                                                    #"AddressRow(title: "Address", address: account.address)"#, "#endif"]),
                       "Profile's header follows the network, build 23's in the #else")
+        XCTAssertTrue(Self.contains(whole, lines: ["#if STELLAR_LITE", "Text(headerName(account)).font(.title3.weight(.semibold))", "#else",
+                                                   "Text(social.profile?.display_name ?? account.label ?? account.address.short).font(.title3.weight(.semibold))",
+                                                   "#endif"]),
+                      "the header's name, when it is the address, too")
+        XCTAssertTrue(profile.contains("let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {\n            return wallet.short"))
         let menu = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Menu/SideMenuView.swift"), encoding: .utf8)
         let menuStellar = try XCTUnwrap(menu.range(of: "private var shortAddress: String? {"))
         XCTAssertTrue(menu[menuStellar.upperBound...].prefix(400).contains("StellarAccountID.wallet(of: owner, session: stellar)"))
