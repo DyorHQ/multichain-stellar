@@ -111,6 +111,9 @@ final class StellarHomeModel {
     @ObservationIgnored private var readAt: [Part: Date] = [:]
     /// Total Volume read in this session, by period, for what Home saves.
     @ObservationIgnored private var liveVolumes: [VolumePeriodKey: Volume] = [:]
+    /// When Home's own last read (a poll, a pull, a Retry) answered, and for which Stellar account: the poll waits out
+    /// what is left of its interval from there (`firstWait`).
+    @ObservationIgnored private var lastLoad: (account: String?, at: ContinuousClock.Instant)?
     /// Whose figures the model holds: the signed-in account (its Monad address keys the saved file) and its Stellar
     /// address.
     @ObservationIgnored private var owner: Address?
@@ -396,6 +399,7 @@ final class StellarHomeModel {
             sync(from: store)
         }
         await markets
+        lastLoad = (session.address, ContinuousClock.now)
         // Which launchpad Top Tokens' launches are on: read only for a launch not known yet.
         await StellarLaunchGenerations.shared.learn(session.publicReads.markets, store: session.store)
     }
@@ -409,16 +413,28 @@ final class StellarHomeModel {
     }
 
     /// Reads Home again every 30 s while it is on screen and the app is active, in place: what was read stays until the
-    /// new read replaces it. The first read waits for the first tick unless nothing was read yet.
+    /// new read replaces it. Its first read waits out what is left of the 30 s since Home's own last read (`firstWait`).
     func poll(_ session: LiteSession) async {
-        if session.publicReads.markets.isEmpty || (session.home == .ready && session.store?.status(.spot) == .unread) {
-            await load(session)
+        let nothingRead = session.publicReads.markets.isEmpty || (session.home == .ready && session.store?.status(.spot) == .unread)
+        let since = lastLoad.flatMap { $0.account == session.address ? ContinuousClock.now - $0.at : nil }
+        let wait = Self.firstWait(nothingRead: nothingRead, sinceLastLoad: since)
+        if wait > .zero {
+            try? await Task.sleep(for: wait)
         }
         while !Task.isCancelled {
-            try? await Task.sleep(for: Self.pollInterval)
-            guard !Task.isCancelled else { return }
             await load(session)
+            try? await Task.sleep(for: Self.pollInterval)
         }
+    }
+
+    /// How long the poll waits before its first read: nothing while nothing is read yet; what is left of the interval since
+    /// Home's own last read of the account, so that Home back on screen after the interval (another tab, a page over it,
+    /// the background) reads at once, as Monad's Home does, while a quick look away reads nothing more; a whole interval
+    /// when Home hasn't read the account yet, whose first read the Stellar tabs' root runs as they appear.
+    static func firstWait(nothingRead: Bool, sinceLastLoad: Duration?) -> Duration {
+        if nothingRead { return .zero }
+        guard let since = sinceLastLoad else { return pollInterval }
+        return max(.zero, pollInterval - since)
     }
 
     /// One read of `part` answered, or failed (`HomeReadState.record`); set only when it changed, so an unchanged refresh

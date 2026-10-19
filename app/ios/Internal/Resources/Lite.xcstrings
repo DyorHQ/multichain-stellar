@@ -71,41 +71,6 @@
         }
       }
     },
-    "Collect editions on Stellar" : {
-      "comment" : "The side menu on Stellar: what its Moments tab does, under the row's name",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Collect editions on Stellar"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Colecciona ediciones en Stellar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collectez des éditions sur Stellar"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stellar에서 에디션 수집"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Stellar 上收藏作品"
-          }
-        }
-      }
-    },
     "Couldn't set up your Stellar account. Nothing was spent." : {
       "comment" : "The network sheet's Setup: the account setup transaction failed, and it cost the user nothing",
       "localizations" : {

@@ -191,10 +191,10 @@ final class StellarTokenTests: XCTestCase {
                       found: StellarAssetResult? = nil, generations: [String: Int] = [:]) -> Page.Launched {
             Page.Launched(row: row, read: read, holding: holding, found: found, generations: generations)
         }
-        // Top Tokens' row of a coin on its curve: its page, with Buy on its Launch Page in place of Swap.
+        // Top Tokens' row of a coin on its curve: its page, with its Launch page in place of Swap.
         let onCurve = launched(row: curve)
         XCTAssertTrue(onCurve.isLaunch)
-        XCTAssertTrue(onCurve.onCurve, "Buy on its Launch Page, never Swap")
+        XCTAssertTrue(onCurve.onCurve, "Trade ECAT on its Launch page, never Swap")
         XCTAssertEqual(onCurve.phase, "curve")
         XCTAssertNil(onCurve.creator, "nothing read says: the page asks the search")
         XCTAssertNil(onCurve.retired)
@@ -231,7 +231,7 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertNil(Page.warning(row: curve, found: nil, holding: nil, unlisted: false, classic: false))
         let fake = try market(pasted, kind: "launch", code: "USDC", badges: ["launch", "lookAlike"], verified: false, source: "curve", phase: "curve")
         XCTAssertEqual(Page.warning(row: fake, found: nil, holding: nil, unlisted: false, classic: false), .imitation("USDC"))
-        XCTAssertTrue(launched(row: fake).onCurve, "a look-alike on its curve: Buy on its Launch Page too")
+        XCTAssertTrue(launched(row: fake).onCurve, "a look-alike on its curve: its Launch page too")
     }
 
     func testALaunchsPhaseIsSaidAsItsPageSaysIt() {
@@ -245,6 +245,42 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertNil(Page.phaseTitle("later"))
     }
 
+    /// A coin not in its pool yet opens its launch page as Monad's token page does: on its curve, "Trade … on its Launch
+    /// page", where it is bought and sold, never "Buy" alone; sold only on the retired launchpad; with its curve full,
+    /// nothing until it graduates; each with Monad's line under it; in refund mode, refunded there, with Stellar's line.
+    func testACoinNotInItsPoolOpensItsLaunchPageAsMonadsSaysIt() throws {
+        let saved = L10n.locale
+        L10n.locale = Locale(identifier: "en")
+        defer { L10n.locale = saved }
+        let trading = Page.launchAction(phase: "curve", retired: false, code: "ECAT")
+        XCTAssertEqual(trading, Page.LaunchAction(title: "Trade ECAT on its Launch page", notice: LaunchpadCurve.tradeOnLaunchPage))
+        XCTAssertTrue(try XCTUnwrap(trading.notice).contains("buy and sell it on its Launch page"))
+        XCTAssertEqual(Page.launchAction(phase: "curve", retired: nil, code: "ECAT"), trading, "a launchpad nothing says yet: the live one's")
+        XCTAssertEqual(Page.launchAction(phase: "curve", retired: true, code: "OLD"),
+                       Page.LaunchAction(title: "Sell OLD on its Launch page", notice: RetiredLaunchpad.sellOnLaunchPage), "the retired launchpad sells only")
+        XCTAssertEqual(Page.launchAction(phase: "completed", retired: false, code: "ECAT"),
+                       Page.LaunchAction(title: "Open ECAT's Launch page", notice: LaunchpadCurve.graduationPending), "full: nothing trades until it graduates")
+        XCTAssertEqual(Page.launchAction(phase: "completed", retired: true, code: "OLD").notice, RetiredLaunchpad.graduationPending)
+        // Refund mode, as Monad's page names the way out of it with a line under it, in Stellar's words: a refund at one
+        // fixed rate per coin is no sale back into a curve at its price. On 2026-10-19 the page had no line at all.
+        let refund = Page.launchAction(phase: "rescued", retired: false, code: "ECAT")
+        XCTAssertEqual(refund.title, "Refund ECAT on its Launch page")
+        let line = try XCTUnwrap(refund.notice, "a holder in refund mode is told what to do")
+        XCTAssertEqual(line, "This coin's launch is in refund mode: refund it on its Launch page, at one fixed rate per coin for every holder and with no fees.")
+        XCTAssertNotEqual(line, LaunchpadCurve.refundOnLaunchPage, "no curve sale on Stellar")
+        XCTAssertEqual(Page.launchAction(phase: nil, retired: nil, code: "ECAT"), Page.LaunchAction(title: "Open ECAT's Launch page", notice: nil))
+        // Monad's own translations, in the page's table.
+        L10n.locale = Locale(identifier: "ko")
+        XCTAssertEqual(Page.launchAction(phase: "curve", retired: false, code: "ECAT").title, "런칭 페이지에서 ECAT 거래")
+        XCTAssertEqual(Page.launchAction(phase: "rescued", retired: false, code: "ECAT").title, "런칭 페이지에서 ECAT 환불")
+        L10n.locale = Locale(identifier: "fr")
+        XCTAssertEqual(Page.launchAction(phase: "curve", retired: true, code: "OLD").title, "Vendre OLD sur sa page de lancement")
+        let page = try Self.source("StellarTokenDetailView.swift")
+        XCTAssertFalse(page.contains("Buy on its Launch Page"), "a coin on its curve is sold there too")
+        XCTAssertTrue(page.contains("Button(launchAction.title, systemImage: \"arrow.up.right.circle\") { openLaunchPage() }"))
+        XCTAssertTrue(page.contains("if onCurve, let notice = launchAction.notice { Paragraph(verbatim: notice) }"))
+    }
+
     func testThePageOpensTheLaunchPageOnItsTab() throws {
         let router = Router()
         router.stellarTab = .home
@@ -252,7 +288,7 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(router.stellarTab, .launch)
         XCTAssertEqual(router.pendingStellar, .launch(token: coin), "the Launch tab pushes the coin's page")
         let page = try Self.source("StellarTokenDetailView.swift")
-        XCTAssertTrue(page.contains("router.openStellar(.launch(token: id))"), "Open the Launch Page and Buy on its Launch Page")
+        XCTAssertTrue(page.contains("router.openStellar(.launch(token: id))"), "Open the Launch Page and Trade … on its Launch page")
         XCTAssertFalse(page.contains("StellarLaunchDetailView("), "never a launch page in place of the token page")
         // As Monad's token page: the launch page opens on its tab and this page stays on Home's stack; only Swap leaves it
         // (§8.3).
@@ -754,7 +790,7 @@ final class StellarTokenTests: XCTestCase {
         let phases = StellarSearchList.phases(markets: [try market(pasted, kind: "launch", code: "OLD", badges: ["launch"], phase: "completed")], launches: [])
         XCTAssertEqual(StellarSearchList.launches([unsaid], query: "", shown: [], phases: phases).map(\.onCurve), [true], "else Top Tokens' phase")
         func page(_ found: StellarAssetResult) -> Page.Launched { Page.Launched(row: nil, read: nil, holding: nil, found: found, generations: [:]) }
-        XCTAssertTrue(page(curve).onCurve, "its page: Buy on its Launch Page")
+        XCTAssertTrue(page(curve).onCurve, "its page: its Launch page")
         XCTAssertFalse(page(pool).onCurve, "Swap GRAD")
         XCTAssertTrue(page(unsaid).onCurve, "a launch whose phase isn't said opens its launch page, never Swap")
         let source = try Self.source("StellarTokenDetailView.swift")

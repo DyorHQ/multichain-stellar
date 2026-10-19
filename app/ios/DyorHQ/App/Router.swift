@@ -439,8 +439,8 @@ extension MenuItem {
         liteTr(LocalizedStringResource("stellarTab.earn", defaultValue: "Earn", table: "Lite", comment: "[tight] The Stellar section for lending to earn interest: its side menu row and its tab"))
     }
 
-    /// What the section holds on `network`, under its name in the menu: on Stellar, its sections' own lines; News and Get
-    /// Help are Monad's.
+    /// What the section holds on `network`, under its name in the menu: on Stellar, its sections' own lines; Moments, News
+    /// and Get Help are Monad's (a Stellar Moment graduates into its coin as a Monad one does).
     func subtitle(on network: AppNetwork) -> String {
         guard network == .stellar else { return subtitle }
         switch self {
@@ -448,9 +448,8 @@ extension MenuItem {
         case .spot: return liteTr(LocalizedStringResource("Swap across Stellar's venues", table: "StellarShell", comment: "The side menu on Stellar: what its Spot row does (swaps at the best price across Stellar's exchanges), under the row's name. Stellar is a network's name, never translated"))
         case .earn: return liteTr(LocalizedStringResource("Lend XLM and USDC on Blend", table: "Lite", comment: "The side menu on Stellar: what Earn does, under the row's name. “Blend” is a lending protocol's name"))
         case .launch: return liteTr(LocalizedStringResource("Launch and trade coins on Stellar", table: "Lite", comment: "The side menu on Stellar: what its Launch tab does, under the row's name"))
-        case .moments: return liteTr(LocalizedStringResource("Collect editions on Stellar", table: "Lite", comment: "The side menu on Stellar: what its Moments tab does, under the row's name"))
         case .portfolio: return liteTr(LocalizedStringResource("Volume, fees and P&L on Stellar", table: "StellarShell", comment: "The side menu on Stellar: what its Portfolio holds (the account's trading volume, fees paid and profit and loss on Stellar), under the row's name. Stellar is a network's name, never translated"))
-        case .perps, .news, .help: return subtitle
+        case .perps, .moments, .news, .help: return subtitle
         }
     }
 }

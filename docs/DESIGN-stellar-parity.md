@@ -354,7 +354,8 @@ internal names (scratchpad intersection):
 **Reuse as they are.** These are internal, value-driven, and need no edit:
 
 - **Layout and figures:** `HomeHeader(showSearch:error:updatedAt:)`, `View.cardBackground()`,
-  `View.unreadFigure(_:)`, `AllocationDonut`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`.
+  `View.unreadFigure(_:)`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`. (`AllocationDonut`
+  is copied as `StellarAllocationDonut`, §8.2.4.)
 - **Controls and text:** `InlineError`, `PrimaryButton`, `DetailRows`/`DetailRow`, `Paragraph`/`ParagraphLabel`,
   `Haptics`, `RemoteImage`, `ImageLoadingSpinner`, `Avatar`, `SettingsRow`, `SheetHeader`.
 - **Network marks:** `NetworkChip`/`NetworkChipRow`/`NetworkMark`, `TestnetBadge` (Lite/NetworkChip.swift:40).
@@ -2012,7 +2013,7 @@ Every one of these hangs off `AppNetwork.stellar.isTestnet`, so pinning mainnet 
 | Saved line | `SavedLine(date:reading:)` | §3.9 |
 | Total Volume (right column) | Copy of `totalVolume` (:217-259): button "Total Volume" (key) with the figure, which sets `router.presented = .portfolio` (AppCovers shows the Stellar Portfolio); its own SavedLine; the period `Menu` chip bound to `router.period`. There is no "Reading your history… %" line, because the figure is one server call. | `store.portfolio[period].totals.volume` |
 | Avail. Balance / In Use | `statColumn` "Avail. Balance" (key) = `totals.spot`; "In Use" (key) = `totals.earn`, tinted positive when above 0 | §6.5 (R23) |
-| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key) | totals |
+| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key); two rows of two at the accessibility text sizes, where Total Volume also goes under the total and every dollar figure stays on one line (WP-53) | totals |
 | Testnet caption | Paragraph, footnote, secondary (§8.1) | |
 
 **Variants.** The chip row always stays. The rest of the card is replaced only when **paused** (maintenance, an update
@@ -2050,8 +2051,12 @@ under it) only in the passkey public-view case of §8.
 
 #### 8.2.4 Allocation
 
-`AllocationDonut` (reuse), shown when every part is read and (total > 0 or there are holdings). Segments: Spot, Earn
-(Earn label, `allocationPerps`), Launchpad (key) and Moments (key).
+`StellarAllocationDonut` (copy of `AllocationDonut`), shown when every part is read and (total > 0 or there are
+holdings). Segments: Spot, Earn (Earn label, `allocationPerps`), Launchpad (key) and Moments (key). Monad's 128 pt ring
+beside its legend where every label and share fits there on one line; else (the accessibility text sizes) the legend
+goes under a ring grown with the text (`@ScaledMetric` 128, at most 240 pt), each share beside its label or under it.
+Labels and shares never break; the total stays in the ring's hole, shrunk to half its size at most and kept clear of
+its round edge by a margin grown with the text (`@ScaledMetric` caption2, 8 pt at the default size) (WP-53).
 
 #### 8.2.5 Top Tokens (copy of `TokenListRow` as `StellarTokenListRow`)
 
@@ -2059,9 +2064,15 @@ under it) only in the passkey public-view case of §8.
 - **Rows.** Six ranked rows. Dividers are inset by the text inset; `@ScaledMetric(relativeTo: .footnote) rankWidth = 16`.
   Each row: rank, `StellarTokenLogo` 34, code (subheadline semibold) plus badge, name (caption, one line),
   `USDText(price:)` and `ChangeBadge` (or `StellarNewBadge` under 24 h). A row pushes `StellarTokenDetailView(asset:)`.
+  The code is always whole; its badge takes the room left beside it, cut down to "Dyor…", and where not even that
+  fits it goes under the code, the row a line taller: never left out (a warning is never cut beside the code; it goes
+  under it whole). At the accessibility text sizes the price and its change go under the code and name (WP-53).
 - **Data.** `session.publicReads.markets`, so the card shows with or without a session, as Monad's always does.
   Tabs are sorted with `StellarMarketRanking`.
-- **States.** Empty: "Loading markets…" (key). Failed: `InlineError("Markets couldn't be loaded just now.")` + Retry (key).
+- **States.** No market read yet: "Loading markets…" (key). Failed with none read: "Markets couldn't be loaded just
+  now." (key) + Retry (key). Read, with no row for the tab (Stellar has few markets, and a launch moves with the asset
+  it is priced in): Gainers "No token has risen in the past 24 hours.", Losers "No token has fallen in the past 24
+  hours.", Popular and Hot "No markets to show just now." (keys) (WP-53).
 
 #### 8.2.6 My Holdings (copy of `holdingsCard`)
 
@@ -2083,7 +2094,9 @@ or a spinner while it reloads (Monad :482-525).
   first read.
 - **Pull to refresh.** `.refreshable { await Task { async let h = model.load(force: true); async let p = portfolio
   .load(force: true); _ = await (h, p) }.value }`. It never calls `env.history.kick`.
-- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session).
+- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session). Back
+  on screen, the first read waits only for what is left of the 30 s since Home's own last read: after them, at once,
+  as Monad's Home (WP-53).
 - **After any settled action:** the store refreshes the account, holdings, Earn and portfolio.
 
 ### 8.3 Token page: `StellarTokenDetailView(asset:)` (WP-30; copy of TokenDetailView, HomeView.swift:1273-1455)
@@ -2118,7 +2131,13 @@ or a spinner while it reloads (Monad :482-525).
 4. **About** (key): "Name"; "Code"; "Issuer" (`StellarAddressRow`, classic only); "Contract" (key; `StellarAddressRow`);
    "Decimals" (key).
 5. **Actions.**
-   - A launch on its curve: "Buy on its Launch Page" → launch page. Never Swap.
+   - A launch not in its pool, as Monad's token page (`CurveRoute.actionTitle`, `notice`) → launch page, never Swap: on
+     its curve "Trade %@ on its Launch page" (the retired v1 launchpad's: "Sell %@ on its Launch page"), with Monad's
+     line under it; its curve full, "Open %@'s Launch page" and "…its graduation is pending…"; in refund mode (a v2
+     launch's), "Refund %@ on its Launch page" with Stellar's line (key) "This coin's launch is in refund mode: refund it
+     on its Launch page, at one fixed rate per coin for every holder and with no fees." (Monad's speaks of a sale back
+     into the curve at its price, which a Stellar refund is not); in a phase nothing says, "Open %@'s Launch page"
+     (WP-53).
    - Otherwise: "Swap %@" (key) → `router.openStellarSwap(sell: id == "USDC" ? "XLM" : "USDC", buy: id)`, which
      dismisses the page and opens the Earn tab in Swap mode.
    - "View on StellarExpert" (`safari` symbol) → `StellarExplorer.asset/contract`.
@@ -2871,9 +2890,8 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
 | Spot | "Swap across Stellar's venues" |
 | Earn | "Lend XLM and USDC on Blend" (existing) |
 | Launch | "Launch and trade coins on Stellar" (existing) |
-| Moments | "Collect editions on Stellar" (existing) |
 | Portfolio | "Volume, fees and P&L on Stellar" |
-| News, Get Help | Monad's |
+| Moments, News, Get Help | Monad's (a v2 Moment graduates into its coin, as on Monad: "Collect moments, graduate coins") |
 
 ### 8.14 Network sheet setup (WP-22; `Lite/NetworkSheet.swift`)
 
