@@ -10,11 +10,11 @@ import SwiftUI
 
 /// A v2 Moment's coin, as Monad's token page shows a DyorHQ Moment's coin: its price from its Soroswap pool and its line
 /// over the past 24 hours (each trade the API's indexer read from the pool), or "Not trading yet" until the Moment
-/// graduates; where it was made, with its Moment, or Monad's warning for a ticker that reads as a listed asset's; the
-/// account's balance and its coins as they vest, with Claim; About; and Buy and Sell, which trade on its pool through
-/// Swap. Every way to a Moment's coin leads here: the Moment's page (its pool, and the coins owed before graduation),
-/// Home's search and holdings (`StellarTokenDetailView`) and a `stellar:coin/<C…>` reference
-/// (`StellarDestination.momentCoin`).
+/// graduates (and for a Moment that expired, that the coin was never made); where it was made, with its Moment, or
+/// Monad's warning for a ticker that reads as a listed asset's; the account's balance and its coins as they vest, with
+/// Claim; About; and Buy and Sell, which trade on its pool through Swap. Every way to a Moment's coin leads here: the
+/// Moment's page (its pool, and the coins owed before graduation), Home's search and holdings (`StellarTokenDetailView`)
+/// and a `stellar:coin/<C…>` reference (`StellarDestination.momentCoin`).
 struct StellarMomentCoinView: View {
     let coin: String
     @Environment(\.stellarSession) private var session
@@ -40,6 +40,8 @@ struct StellarMomentCoinView: View {
     private var symbol: String { row?.code ?? moment?.symbol ?? StellarAccountID(coin)?.short ?? coin }
     /// Its Moment hasn't graduated (or its pool couldn't be read): no market, no price and no chart.
     private var notTradingYet: Bool { StellarMomentCoinText.notTradingYet(detail) }
+    /// Its Moment expired before graduating: the coin was never made, and its address names no contract.
+    private var neverMade: Bool { StellarMomentCoinText.neverMade(detail) }
     /// Its ticker reads as a listed asset's: Monad's warning in place of where it was made.
     private var isImitation: Bool { row.map(StellarMomentCoinText.isImitation) == true }
     /// The account's coins, as its balances last read them.
@@ -66,7 +68,7 @@ struct StellarMomentCoinView: View {
                 coinsSection
                 Section("About") {
                     LabeledContent("Name", value: row.name)
-                    if let contract = StellarAccountID(coin) { StellarAddressRow(title: "Contract", address: contract) }
+                    if !neverMade, let contract = StellarAccountID(coin) { StellarAddressRow(title: "Contract", address: contract) }
                     LabeledContent("Decimals", value: String(row.decimals))
                 }
                 tradeSection(row)
@@ -94,7 +96,9 @@ struct StellarMomentCoinView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 10) {
                     StellarTokenLogo(symbol: row.code, image: row.image, size: 44)
-                    if notTradingYet {
+                    if neverMade {
+                        Text("Expired").font(.system(.title2, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
+                    } else if notTradingYet {
                         Text("Not trading yet").font(.system(.title2, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
                     } else {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -103,7 +107,10 @@ struct StellarMomentCoinView: View {
                         }
                     }
                 }
-                if notTradingYet {
+                if neverMade {
+                    Paragraph(LocalizedStringResource("Its Moment expired before graduating, so this coin was never made and never trades. Collectors keep their editions.", table: "StellarMoments", comment: "On the coin page of a Stellar Moment that expired before graduating: its coin was never created"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if notTradingYet {
                     Paragraph("Its Moment hasn't graduated yet, so the coin has no market. It trades once the Moment graduates.").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     if let price = row.priceSource.quotePrice, let quote = row.priceSource.quote {
@@ -268,6 +275,12 @@ enum StellarMomentCoinText {
     static func notTradingYet(_ detail: StellarMarketDetail?) -> Bool {
         guard let detail else { return false }
         return detail.moment?.state != "graduated" || detail.row.priceSource.kind != "pool"
+    }
+
+    /// A coin whose Moment expired before graduating: it was never made (a Moment's coin is created at graduation), so it
+    /// never trades.
+    static func neverMade(_ detail: StellarMarketDetail?) -> Bool {
+        detail?.moment?.state == "expired"
     }
 
     /// A coin whose ticker reads as a listed asset's, as the server says (`lookAlike`: the Moments contract takes any
