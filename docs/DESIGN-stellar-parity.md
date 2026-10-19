@@ -354,7 +354,8 @@ internal names (scratchpad intersection):
 **Reuse as they are.** These are internal, value-driven, and need no edit:
 
 - **Layout and figures:** `HomeHeader(showSearch:error:updatedAt:)`, `View.cardBackground()`,
-  `View.unreadFigure(_:)`, `AllocationDonut`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`.
+  `View.unreadFigure(_:)`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`. (`AllocationDonut`
+  is copied as `StellarAllocationDonut`, §8.2.4.)
 - **Controls and text:** `InlineError`, `PrimaryButton`, `DetailRows`/`DetailRow`, `Paragraph`/`ParagraphLabel`,
   `Haptics`, `RemoteImage`, `ImageLoadingSpinner`, `Avatar`, `SettingsRow`, `SheetHeader`.
 - **Network marks:** `NetworkChip`/`NetworkChipRow`/`NetworkMark`, `TestnetBadge` (Lite/NetworkChip.swift:40).
@@ -2047,8 +2048,11 @@ under it) only in the passkey public-view case of §8.
 
 #### 8.2.4 Allocation
 
-`AllocationDonut` (reuse), shown when every part is read and (total > 0 or there are holdings). Segments: Spot, Earn
-(Earn label, `allocationPerps`), Launchpad (key) and Moments (key).
+`StellarAllocationDonut` (copy of `AllocationDonut`), shown when every part is read and (total > 0 or there are
+holdings). Segments: Spot, Earn (Earn label, `allocationPerps`), Launchpad (key) and Moments (key). Monad's 128 pt ring
+beside its legend where every label and share fits there on one line; else (the accessibility text sizes) the legend
+goes under a ring grown with the text (`@ScaledMetric` 128, at most 240 pt), each share beside its label or under it.
+Labels and shares never break; the total stays in the ring's hole (shrunk to half its size at most) (WP-53).
 
 #### 8.2.5 Top Tokens (copy of `TokenListRow` as `StellarTokenListRow`)
 
@@ -2056,11 +2060,15 @@ under it) only in the passkey public-view case of §8.
 - **Rows.** Six ranked rows. Dividers are inset by the text inset; `@ScaledMetric(relativeTo: .footnote) rankWidth = 16`.
   Each row: rank, `StellarTokenLogo` 34, code (subheadline semibold) plus badge, name (caption, one line),
   `USDText(price:)` and `ChangeBadge` (or `StellarNewBadge` under 24 h). A row pushes `StellarTokenDetailView(asset:)`.
-  The code is always whole; its badge takes the room left beside it, cut down to "Dyor…", then left out (a warning
-  never is). At the accessibility text sizes the price and its change go under the code and name (WP-53).
+  The code is always whole; its badge takes the room left beside it, cut down to "Dyor…", and where not even that
+  fits it goes under the code, the row a line taller: never left out (a warning is never cut beside the code; it goes
+  under it whole). At the accessibility text sizes the price and its change go under the code and name (WP-53).
 - **Data.** `session.publicReads.markets`, so the card shows with or without a session, as Monad's always does.
   Tabs are sorted with `StellarMarketRanking`.
-- **States.** Empty: "Loading markets…" (key). Failed: `InlineError("Markets couldn't be loaded just now.")` + Retry (key).
+- **States.** No market read yet: "Loading markets…" (key). Failed with none read: "Markets couldn't be loaded just
+  now." (key) + Retry (key). Read, with no row for the tab (Stellar has few markets, and a launch moves with the asset
+  it is priced in): Gainers "No token has risen in the past 24 hours.", Losers "No token has fallen in the past 24
+  hours.", Popular and Hot "No markets to show just now." (keys) (WP-53).
 
 #### 8.2.6 My Holdings (copy of `holdingsCard`)
 
@@ -2119,8 +2127,11 @@ or a spinner while it reloads (Monad :482-525).
 5. **Actions.**
    - A launch not in its pool, as Monad's token page (`CurveRoute.actionTitle`, `notice`) → launch page, never Swap: on
      its curve "Trade %@ on its Launch page" (the retired v1 launchpad's: "Sell %@ on its Launch page"), with Monad's
-     line under it; its curve full, "Open %@'s Launch page" and "…its graduation is pending…"; in refund mode or a phase
-     nothing says, "Open %@'s Launch page" (WP-53).
+     line under it; its curve full, "Open %@'s Launch page" and "…its graduation is pending…"; in refund mode (a v2
+     launch's), "Refund %@ on its Launch page" with Stellar's line (key) "This coin's launch is in refund mode: refund it
+     on its Launch page, at one fixed rate per coin for every holder and with no fees." (Monad's speaks of a sale back
+     into the curve at its price, which a Stellar refund is not); in a phase nothing says, "Open %@'s Launch page"
+     (WP-53).
    - Otherwise: "Swap %@" (key) → `router.openStellarSwap(sell: id == "USDC" ? "XLM" : "USDC", buy: id)`, which
      dismisses the page and opens the Earn tab in Swap mode.
    - "View on StellarExpert" (`safari` symbol) → `StellarExplorer.asset/contract`.
