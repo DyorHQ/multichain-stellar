@@ -109,13 +109,20 @@ horizonAccounts.set(USER.publicKey(), {
 });
 
 const LAUNCH_ROW = { token: TOKEN, symbol: "ECAT", name: "E2E Cat" };
-/** The launch the account traded, as lite.launches has it: ECAT, unless a test sets a look-alike. */
-let tradedLaunch: Record<string, unknown> = LAUNCH_ROW;
+/** The launch the account holds, as lite.launches has it: ECAT, unless a test sets a look-alike. */
+let heldLaunch: Record<string, unknown> = LAUNCH_ROW;
+/** What the token index (lite.token_balances) holds of it: 1,200,000 ECAT, unless a test says otherwise. */
+let indexedBalance = "12000000000000";
+/** The account's launch balances, as each view asks for them. */
+const launchQueries: string[] = [];
 
 replaceSql(fakeSql((q, ps) => {
   if (q === "select token, symbol, name from lite.launches where token = ?") return ps[0] === TOKEN ? [LAUNCH_ROW] : [];
   if (q.startsWith("select token from lite.launches where token = any(")) return (ps[0] as string[]).includes(TOKEN) ? [{ token: TOKEN }] : [];
-  if (q.includes("from lite.launch_trades t join lite.launches l")) return [{ ...tradedLaunch, net: "12000000000000" }];
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed from lite.launches l")) {
+    launchQueries.push(q);
+    return [{ ...heldLaunch, indexed: indexedBalance }];
+  }
   if (q.startsWith("select 1 from lite.tx_log where address = ? and kind = 'faucet'")) return [];
   if (q.startsWith("insert into lite.plans")) return [{ id: "647e7a41-adef-4b9d-a81a-c96fcd55b14f", expires_at: new Date(Date.now() + 1_800_000) }];
   throw new Error(`unexpected query: ${q}`);
@@ -174,20 +181,48 @@ Deno.test("the account view, owner's and public, names the launch token and the 
 
 Deno.test("the account view: a look-alike launch the account traded is not verified and names what it reads as, in both views", async () => {
   // The indexer's verdict (look_alike): U5DC reads as USDC. Swap names a side by these rows while the holdings are unread.
-  tradedLaunch = { token: TOKEN, symbol: "U5DC", name: "USD Coin", look_alike: true };
+  heldLaunch = { token: TOKEN, symbol: "U5DC", name: "USD Coin", look_alike: true };
   try {
     for (const scope of ["owner", "public"] as const) {
       const launch = (await accountView(USER.publicKey(), scope)).balances.find((b) => b.asset === TOKEN)!;
       assertEquals([launch.code, launch.kind, launch.verified, launch.imitates, launch.balance], ["U5DC", "launch", false, "USDC", "12000000000000"], scope);
     }
   } finally {
-    tradedLaunch = LAUNCH_ROW;
+    heldLaunch = LAUNCH_ROW;
   }
   for (const scope of ["owner", "public"] as const) {
     const launch = (await accountView(USER.publicKey(), scope)).balances.find((b) => b.asset === TOKEN)!;
     assertEquals([launch.code, launch.verified], ["ECAT", true], scope);
     assert(!("imitates" in launch), `${scope}: any other launch names nothing`);
   }
+});
+
+Deno.test("the account view's launch balances are the token index's, as the holdings': coins sent to the account or bought in its pool count, and none it no longer holds is listed", async () => {
+  // The index adds up every move of the coin: 1 ECAT bought on its curve, 6 more sent to the account or bought in its
+  // pool, 7 in all. The net of its curve trades (1) is never the balance.
+  const live = contracts[TOKEN].balance;
+  const balance = async (scope: "owner" | "public") => (await accountView(USER.publicKey(), scope)).balances.find((b) => b.asset === TOKEN)?.balance;
+  launchQueries.length = 0;
+  indexedBalance = "70000000";
+  try {
+    assertEquals(await balance("public"), "70000000", "the public view: the indexed balance, with no live read");
+    assertEquals(await balance("owner"), "12000000000000", "the owner's: its live balance()");
+    delete contracts[TOKEN].balance;
+    assertEquals(await balance("owner"), "70000000", "the owner's, when its live read fails: the indexed one");
+    // Sent away: the index holds none, and its curve trades still net a buy.
+    indexedBalance = "0";
+    assertEquals([await balance("owner"), await balance("public")], [undefined, undefined], "never a coin the account no longer holds");
+    contracts[TOKEN].balance = live;
+    assertEquals(await balance("owner"), "12000000000000", "the owner's live read lists a coin it traded that the index trails");
+  } finally {
+    contracts[TOKEN].balance = live;
+    indexedBalance = "12000000000000";
+  }
+  // Which coins: those the index holds and, for the owner, those it traded on a curve or in a pool.
+  const held = "where l.token in (select token from lite.token_balances where address = ? and balance > 0";
+  const traded = "union select token from lite.launch_trades where trader = ? union select token from lite.pool_swaps where trader = ?)";
+  assertEquals(launchQueries.map((q) => [q.includes(held), q.includes(`${held} ${traded}`)]),
+               [[true, false], [true, true], [true, true], [true, true], [true, false], [true, true]]);
 });
 
 Deno.test("a send of a launch token is planned with its code; a swap with no route says it too", async () => {

@@ -802,6 +802,11 @@ export interface MomentHolding {
   title: string;
   /** The coin's ticker (the NFT's symbol). */
   symbol: string;
+  /** Added. Its ticker reads as a reserved one, as its coin's market row says (`badges` has "lookAlike"): the Moments
+   *  contract takes any ticker, so a held coin can be a look-alike. */
+  lookAlike?: boolean;
+  /** Added. On a look-alike, the reserved ticker it reads as, as MarketRow.imitates says it. */
+  imitates?: string;
   /** The photo, or the video's cover frame. */
   image: string | null;
   mediaType: "image" | "video" | null;

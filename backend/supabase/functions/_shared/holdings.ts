@@ -19,8 +19,9 @@
 //   index holds before the Moments' index does (the coins minted to the account, lite.v2_events), so neither view
 //   counts a claim twice. Each pool's price is read live and kept 30 s for every caller, the public view's too: one
 //   read per graduated Moment, however many accounts hold its coin; its 24-hour change is against the price the indexer
-//   recorded from the pool a day before, as its coin page's. Then the retired v1 Moments' editions (moments.ts), which
-//   have no coin.
+//   recorded from the pool a day before, as its coin page's. Each says whether its coin's ticker reads as a reserved one
+//   (`lookAlike`, with the ticker it reads as: `imitates`), as its coin's market row does: the Moments contract takes any
+//   ticker. Then the retired v1 Moments' editions (moments.ts), which have no coin.
 // Each part is read on its own: one that fails is "failed" in `parts`, its total null, and so is the account's total.
 // Whether the account exists is never a guess: Horizon's answer (the spot part's) or, when Horizon couldn't read it,
 // RPC's; when neither answers, the request fails (502) rather than say it doesn't.
@@ -45,7 +46,7 @@ import { AssetInfo, assetById, NetworkConfig, PriceRef } from "./networks.ts";
 import { pricingOf, referencePrices, RefPrice, REFS, usdOf } from "./refprices.ts";
 import { usd4 } from "./stats.ts";
 import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, viewAt, xdr } from "./stellar.ts";
-import { imitates } from "./symbols.ts";
+import { imitates, symbolLooksReserved } from "./symbols.ts";
 
 type Row = postgres.Row;
 
@@ -391,11 +392,14 @@ async function momentHoldingsV2(address: string, owner: boolean, refs: Record<Pr
     for (const id of ids) editions.push(editionV2(m, id));
     const usd = prices[i] === null || usdcUsd === null ? null : prices[i]! * usdcUsd;
     const then = dayAgo[i] === null ? 0 : dayAgo[i]!.usdcPerCoin * dayAgo[i]!.usdcUsd;
+    const lookAlike = symbolLooksReserved(m.symbol, net);
     holdings.push({
       nft: m.nft,
       number: m.number,
       title: m.title ?? m.name,
       symbol: m.symbol,
+      lookAlike,
+      ...imitates(m.symbol, lookAlike, net),
       image: m.posterUrl ?? (m.mediaType === "video" ? null : m.mediaUrl),
       mediaType: m.mediaType,
       state: m.state,

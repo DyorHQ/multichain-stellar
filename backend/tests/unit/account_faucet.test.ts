@@ -188,7 +188,7 @@ const sql = fakeSql((q, ps) => {
     for (const r of txLog) if (r.hash === ps[3]) Object.assign(r, { status: ps[0], ledger: ps[1], fee_charged: ps[2] });
     return [];
   }
-  if (q.includes("from lite.launch_trades t join lite.launches l")) return [];
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed from lite.launches l")) return [];
   if (q.startsWith("select step_kind, percentile_disc(0.9)")) return [];
   if (q.startsWith("insert into lite.plans")) return [{ id: crypto.randomUUID(), expires_at: new Date(Date.now() + 1_800_000) }];
   throw new Error(`unexpected query: ${q}`);

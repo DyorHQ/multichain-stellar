@@ -392,17 +392,24 @@ function classicRows(acct: ClassicAccount | null): BalanceRow[] {
   return rows;
 }
 
-/** Launch tokens the account holds: those it traded on a curve (lite.launch_trades). The owner's balances are read
- *  live with balance() (the indexed one when that read fails); the public view's are the indexed ones (net of its
- *  trades), with no RPC call (§6.4). A look-alike (the indexer's verdict: its ticker reads as a reserved one) is not
- *  verified and names the ticker it reads as, as its market row and its holding do. */
+/** Launch tokens the account holds, as its holdings count them (holdings.ts): those indexed as held (lite.token_balances,
+ *  which every move of the coin adds up to: curve trades, pool swaps, coins sent to the account or away) and, for the
+ *  owner, those it traded (an index that trails its last trade still lists them). The owner's balances are read live
+ *  with balance() (the indexed one when that read fails); the public view's are the indexed ones, with no RPC call
+ *  (§6.4). A look-alike (the indexer's verdict: its ticker reads as a reserved one) is not verified and names the ticker
+ *  it reads as, as its market row and its holding do. */
 async function launchRows(address: string, live: boolean): Promise<BalanceRow[]> {
+  const traded = live
+    ? sql()`union select token from lite.launch_trades where trader = ${address}
+            union select token from lite.pool_swaps where trader = ${address}`
+    : sql()``;
   const tokens = await sql()`
-    select l.token, l.symbol, l.name, l.look_alike, sum(case when t.side = 'buy' then t.token_amount else -t.token_amount end) as net
-      from lite.launch_trades t join lite.launches l on l.token = t.token
-     where t.trader = ${address}
-     group by l.token, l.symbol, l.name, l.look_alike order by l.token limit 50`;
-  const indexed = tokens.map((t) => BigInt(String(t.net ?? "0").split(".")[0]));
+    select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed
+      from lite.launches l
+      left join lite.token_balances tb on tb.token = l.token and tb.address = ${address}
+     where l.token in (select token from lite.token_balances where address = ${address} and balance > 0 ${traded})
+     order by l.token limit 50`;
+  const indexed = tokens.map((t) => BigInt(String(t.indexed ?? "0").split(".")[0]));
   const balances = live
     ? await Promise.all(tokens.map((t, i) => view(String(t.token), "balance", [sv.addr(address)]).then((b) => BigInt(b ?? 0n)).catch(() => indexed[i])))
     : indexed;
