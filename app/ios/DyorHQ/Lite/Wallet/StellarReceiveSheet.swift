@@ -37,13 +37,14 @@ enum StellarDeposit {
         return StellarAccountID(String(issuer)).flatMap { $0.kind == .account ? $0 : nil }
     }
 
-    /// The whole address as Deposit shows it: two fixed halves of 28 characters, one to a line. Its 56 characters are
-    /// wider than the sheet at Monad's footnote size, and a line break the system chose inside them adds a hyphen, which
-    /// reads as part of the address.
-    static func addressLines(_ address: StellarAccountID) -> [String] {
-        let text = address.checksummed
-        let middle = text.index(text.startIndex, offsetBy: text.count / 2)
-        return [String(text[..<middle]), String(text[middle...])]
+    /// The whole address as Deposit shows it: `count` fixed parts of equal length, one to a line (two halves of 28
+    /// characters, or four quarters of 14 at the largest text sizes). Its 56 characters are wider than the sheet at
+    /// Monad's footnote size, and a line break the system chose inside them adds a hyphen, which reads as part of the
+    /// address.
+    static func addressLines(_ address: StellarAccountID, count: Int = 2) -> [String] {
+        let text = Array(address.checksummed)
+        let length = text.count / count
+        return (0..<count).map { String(text[($0 * length)..<($0 == count - 1 ? text.count : ($0 + 1) * length)]) }
     }
 }
 
@@ -221,23 +222,32 @@ struct StellarReceiveSheet: View {
     }
 }
 
-/// Deposit's address in full, in Monad's monospaced footnote: its two halves (`StellarDeposit.addressLines`), each on a
-/// line of its own that shrinks to fit before it would wrap. VoiceOver reads it whole, character by character; a long
-/// press offers Copy, which copies it whole, where Monad's selectable address offers its own.
+/// Deposit's address in full, in Monad's monospaced footnote: its two halves (`StellarDeposit.addressLines`) while a
+/// half fits the line at the user's text size, else its four quarters (at the largest accessibility sizes a half is
+/// wider than the sheet even at half size: 762 points at 44), each on a line of its own that shrinks to fit before it
+/// would wrap or be cut. VoiceOver reads it whole, character by character; a long press offers Copy, which copies it
+/// whole, where Monad's selectable address offers its own.
 struct StellarDepositAddress: View {
     let address: StellarAccountID
     let copy: () -> Void
 
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach(Array(StellarDeposit.addressLines(address).enumerated()), id: \.offset) { _, line in
-                Text(verbatim: line).lineLimit(1).minimumScaleFactor(0.5)
-            }
+        ViewThatFits(in: .horizontal) {
+            lines(2)
+            lines(4)
         }
         .font(.footnote.monospaced())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: address.checksummed).speechSpellsOutCharacters())
         .contextMenu { Button("Copy", systemImage: "doc.on.doc", action: copy) }
+    }
+
+    private func lines(_ count: Int) -> some View {
+        VStack(spacing: 2) {
+            ForEach(Array(StellarDeposit.addressLines(address, count: count).enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line).lineLimit(1).minimumScaleFactor(0.5)
+            }
+        }
     }
 }
 

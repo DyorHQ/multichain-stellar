@@ -12,6 +12,7 @@
 import DyorKit
 import DyorLite
 import StellarKit
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -174,25 +175,68 @@ final class StellarWalletTests: XCTestCase {
     }
 
     /// Deposit's address in full: its 56 characters at Monad's footnote are wider than the sheet, and a break the system
-    /// chose inside them added a hyphen that read as part of the address. It shows as two fixed halves instead, each on
-    /// its own line, which fits; VoiceOver and Copy have it whole.
-    func testDepositShowsTheWholeAddressAsTwoFixedHalvesNeverOneLineTheSystemBreaks() throws {
+    /// chose inside them added a hyphen that read as part of the address. It shows as fixed parts instead (two halves, or
+    /// four quarters at the largest text sizes), each on its own line, which fits; VoiceOver and Copy have it whole.
+    func testDepositShowsTheWholeAddressAsFixedPartsNeverOneLineTheSystemBreaks() throws {
         let address = try XCTUnwrap(StellarAccountID(stellar))
-        let lines = StellarDeposit.addressLines(address)
-        XCTAssertEqual(lines.map(\.count), [28, 28])
-        XCTAssertEqual(lines.joined(), address.checksummed)
+        let halves = StellarDeposit.addressLines(address)
+        let quarters = StellarDeposit.addressLines(address, count: 4)
+        XCTAssertEqual(halves.map(\.count), [28, 28])
+        XCTAssertEqual(quarters.map(\.count), [14, 14, 14, 14])
+        XCTAssertEqual(halves.joined(), address.checksummed)
+        XCTAssertEqual(quarters.joined(), address.checksummed)
         // An iPhone 17 Pro's sheet (402 points) less its 16-point margins, at the default text size.
-        let size = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
-        let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let width = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }
         let room: CGFloat = 402 - 2 * 16
-        XCTAssertGreaterThan(width(address.checksummed), room, "the whole address on one line would wrap")
-        XCTAssertLessThan(lines.map(width).max() ?? .infinity, room, "each half fits")
-        // The sheet shows the halves, never the address as one text the system breaks.
+        XCTAssertGreaterThan(Self.width(address.checksummed, .large), room, "the whole address on one line would wrap")
+        XCTAssertLessThan(halves.map { Self.width($0, .large) }.max() ?? .infinity, room, "each half fits")
+        // The sheet shows the parts, never the address as one text the system breaks.
         let deposit = try XCTUnwrap(try walletSources().first { $0.name == "StellarReceiveSheet.swift" }).text
         XCTAssertTrue(deposit.contains("StellarDepositAddress(address: address)"))
         XCTAssertFalse(deposit.contains("Text(verbatim: address.checksummed)\n"), "no single wrapping text of the address")
         XCTAssertTrue(deposit.contains(".accessibilityLabel(Text(verbatim: address.checksummed).speechSpellsOutCharacters())"))
+    }
+
+    /// At every text size, on every iPhone's sheet (375, 402 and 440 points wide, less 16-point margins), each line of the
+    /// address fits once it shrinks to half its size at most (its minimum scale factor), so no character is ever cut: the
+    /// halves while one fits whole, as ViewThatFits picks them, else the quarters. At the largest size (footnote at 44
+    /// points) a half is 762 points wide, past the 370 of an iPhone 17 Pro's sheet even at half size.
+    func testDepositsAddressIsWholeAtEveryTextSizeOnEveryIPhone() throws {
+        let address = try XCTUnwrap(StellarAccountID(stellar))
+        let halves = StellarDeposit.addressLines(address)
+        let quarters = StellarDeposit.addressLines(address, count: 4)
+        let sizes: [UIContentSizeCategory] = [
+            .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge, .accessibilityMedium,
+            .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge,
+        ]
+        for phone: CGFloat in [375, 402, 440] {
+            let room = phone - 2 * 16
+            for size in sizes {
+                let shown = halves.allSatisfy { Self.width($0, size) <= room } ? halves : quarters
+                XCTAssertTrue(shown.allSatisfy { Self.width($0, size) * 0.5 <= room }, "\(phone) points at \(size.rawValue)")
+            }
+        }
+        let largest = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+        let sheet: CGFloat = 402 - 2 * 16
+        XCTAssertGreaterThan(halves.map { Self.width($0, largest) }.min()! * 0.5, sheet, "two halves are cut at the largest size")
+
+        // The view itself: two lines at the default size, four at the largest, on an iPhone 17 Pro's sheet.
+        func height(_ size: DynamicTypeSize) -> CGFloat {
+            let view = StellarDepositAddress(address: address) {}.environment(\.dynamicTypeSize, size)
+            return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: sheet, height: .greatestFiniteMagnitude)).height
+        }
+        func line(_ size: UIContentSizeCategory) -> CGFloat { Self.font(size).lineHeight }
+        XCTAssertEqual(height(.large), 2 * line(.large) + 2, accuracy: line(.large) / 2)
+        XCTAssertEqual(height(.accessibility5), 4 * line(largest) + 3 * 2, accuracy: line(largest) / 2)
+    }
+
+    /// Deposit's address font (monospaced footnote) at `size`.
+    private static func font(_ size: UIContentSizeCategory) -> UIFont {
+        let points = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: size)).pointSize
+        return UIFont.monospacedSystemFont(ofSize: points, weight: .regular)
+    }
+
+    private static func width(_ text: String, _ size: UIContentSizeCategory) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: font(size)]).width
     }
 
     // MARK: - Send: the address
