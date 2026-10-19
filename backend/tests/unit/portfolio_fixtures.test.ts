@@ -13,8 +13,8 @@
 // - GET /v1/assets: each of assets.json's results is what a search for it finds (no one query finds all four).
 // Two of the fixtures' figures aren't what §6.5 gives for their own rows, and the comparisons put §6.5's in their place
 // (WP-03's fixtures to be corrected): AQUA's contract (the SAC of AQUA:GAX2… on testnet is CBWKQU57…, not CALSEG…),
-// and holdings.json's 24-hour change (−$22.89, −1.17%: Σ value × c / (1 + c) over XLM, USDC, ECAT and the XLM in
-// Blend, not −$22.63, −1.16%).
+// and holdings.json's 24-hour change (−$19.22, −0.97%: Σ value × c / (1 + c) over XLM, USDC, ECAT, the XLM in Blend
+// and the Moment's coins, not −$22.63, −1.16%).
 import { Address, Asset, nativeToScVal, SorobanDataBuilder, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, setTestEnv } from "../fixtures/routes/harness.ts";
@@ -305,6 +305,12 @@ replaceSql(fakeSql((q, ps) => {
     return [{ nft: MOMENT.nft, entitlement: "514285716857142", collector_claimed: "308571430114285", creator_claimed: "0" }];
   }
   if (q.startsWith("select b.coin, b.balance from lite.moment_coin_balances b")) return [{ coin: MOMENT.coin, balance: "308571430114285" }];
+  // Its claims, all indexed on both sides: the coins minted to it are those its position claimed.
+  if (q.startsWith("select c.contract as coin, sum((case jsonb_typeof(c.data)")) return [{ coin: MOMENT.coin, minted: "308571430114285" }];
+  // Its pool a day ago, as the indexer recorded it: 0.0000005 USDC a coin, USDC at $0.9999.
+  if (q.startsWith("select p.price, lite.ref_usd_at(?, ?::timestamptz) as quote_usd from lite.moment_pool_prices p where p.nft = ?")) {
+    return ps[2] === MOMENT.nft ? [{ price: "0.0000005", quote_usd: "0.9999" }] : [];
+  }
   // Earn's record: one deposit of 100 XLM, in the week.
   if (q.startsWith("select kind, intent") && q.includes("kind in ('earn_deposit', 'earn_withdraw') and status = 'success'")) {
     const intent = { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "1000000000" }, calls: [{ contract: POOL, fn: "submit" }] };
@@ -360,7 +366,7 @@ async function ask(path: string, auth: string | null = token) {
 /** A holdings fixture as §6.5 answers it from its own rows (see the head of this file), at the answer's time. */
 function asAnswered(f: Record<string, any>, asOf: string): Record<string, unknown> {
   const spot = f.spot.map((r: Record<string, unknown>) => (r.id === AQUA ? { ...r, contract: AQUA_SAC } : r));
-  const change24h = f.change24h.usd === null ? f.change24h : { usd: -22.89, pct: -0.0117, complete: false };
+  const change24h = f.change24h.usd === null ? f.change24h : { usd: -19.22, pct: -0.0097, complete: false };
   return { ...f, asOf, spot, change24h };
 }
 
@@ -383,10 +389,13 @@ Deno.test("GET /v1/holdings as its owner is holdings.json, ECAT's balance confir
   assertEquals(world.rpcCalls, 5);
   // The Moment, by hand: (30,857,143.0114285 held + 20,571,428.6742857 owed) × 25/43,750,000 USDC × $0.9999 = $29.38.
   assertEquals(Math.round(51_428_571.6857142 * (25 / 43_750_000) * 0.9999 * 100) / 100, HOLDINGS.moments.holdings[0].valueUsd);
-  // The 24-hour change, by hand: XLM 1901 × −0.0123/0.9877, USDC 5.2295 × 0.0001/1.0001, ECAT 9.48 × 0.12/1.12 and the
-  // XLM in Blend 19.01 × −0.0123/0.9877; over the value a day ago, 1934.7195 + 22.894.
-  const moved = (1901 * -0.0123) / 0.9877 + (5.2295 * 0.0001) / 1.0001 + (9.48 * 0.12) / 1.12 + (19.01 * -0.0123) / 0.9877;
-  assertEquals([h.body.change24h.usd, h.body.change24h.pct], [Math.round(moved * 100) / 100, Math.round((moved / (1934.7195 - moved)) * 1e4) / 1e4]);
+  // Its coin's 24-hour change: 25/43,750,000 USDC a coin against the 0.0000005 its pool had a day before, +14.2857%.
+  assertEquals(Math.round(((25 / 43_750_000) / 0.0000005 - 1) * 1e6) / 1e6, HOLDINGS.moments.holdings[0].change24h);
+  // The 24-hour change, by hand: XLM 1901 × −0.0123/0.9877, USDC 5.2295 × 0.0001/1.0001, ECAT 9.48 × 0.12/1.12, the
+  // XLM in Blend 19.01 × −0.0123/0.9877 and the Moment's coins 29.38 × 0.142857/1.142857; over the value a day ago,
+  // 1964.0995 + 19.221.
+  const moved = (1901 * -0.0123) / 0.9877 + (5.2295 * 0.0001) / 1.0001 + (9.48 * 0.12) / 1.12 + (19.01 * -0.0123) / 0.9877 + (29.38 * 0.142857) / 1.142857;
+  assertEquals([h.body.change24h.usd, h.body.change24h.pct], [Math.round(moved * 100) / 100, Math.round((moved / (1964.0995 - moved)) * 1e4) / 1e4]);
 });
 
 Deno.test("GET /v1/holdings with the launch part unread is holdings.partial.json: no total, nothing complete", async () => {

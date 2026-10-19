@@ -787,10 +787,15 @@ export interface MomentHolding {
   pool: ContractAddress | null;
   /** Coins in the account (coin base units): the owner's read live, the public view's indexed. */
   balance: Units;
-  /** Coins promised and not claimed yet (vesting or claimable), as a collector and as the creator; 0 once expired. */
+  /** Coins promised and not claimed yet (vesting or claimable), as a collector and as the creator; 0 once expired. Read
+   *  with `balance` (the public view's less any claim the coin's index holds before the Moments' index does), so a
+   *  claim's coins are counted once. */
   owed: Units;
   /** USD per coin at the pool's price; null before graduation, or when the pool couldn't be read. */
   priceUsd: Usd;
+  /** The coin's 24-hour change in USD, against the price the indexer recorded from its pool a day before (as its coin
+   *  page's, GET /v1/markets/:coin); null without a price, in its first day after graduation, or with none recorded. */
+  change24h: Fraction | null;
   /** (balance + owed) × priceUsd: what Home counts it at, as Monad counts a Moment's coins; null without a price. */
   valueUsd: Usd;
   /** The live balance couldn't be read; this is the indexed one. False in the public view. */

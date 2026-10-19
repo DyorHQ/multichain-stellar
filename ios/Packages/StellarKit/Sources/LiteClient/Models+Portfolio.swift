@@ -75,6 +75,9 @@ public struct StellarHoldings: Codable, Equatable, Sendable {
         public let owed: String
         /// USD per coin at its pool's price; nil before graduation or when the pool couldn't be read.
         public let priceUsd: Double?
+        /// The coin's 24-hour change, a fraction (0.0123 for +1.23%), against its pool's price a day before; nil without a
+        /// price, in its first day after graduation, and from older servers.
+        public let change24h: Double?
         /// (balance + owed) at `priceUsd`.
         public let valueUsd: Double?
         /// The live balance couldn't be read; this is the indexed one.

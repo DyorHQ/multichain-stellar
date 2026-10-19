@@ -13,7 +13,9 @@
 // - moments v2: every Moment the account has a stake in (editions, the coin in the account, coins owed as a collector
 //   and as the creator), with DyorHQ's metadata, its editions beside v1's, and its coins worth their pool's price once
 //   graduated: the owner's coins in the account and owed read live together, at one ledger (an index that trails a
-//   claim never counts its coins twice), the public view's indexed, each pool read once in 30 s for every caller.
+//   claim never counts its coins twice), the public view's indexed, less the claims whose coins the coin's index holds
+//   before the Moments' index does, each pool read once in 30 s for every caller, and the coin's 24-hour change against
+//   the price recorded from its pool a day before.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, OTHER, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -23,7 +25,7 @@ const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
 const { replacePools } = await import("../../supabase/functions/_shared/earn.ts");
 const { forgetReferencePrices } = await import("../../supabase/functions/_shared/refprices.ts");
-const { forgetPoolPrices, forgetPublicHoldings, holdings, LIVE_READS, owedCoins, pairPrice, POOL_PRICE_TTL_MS, publicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
+const { claimsAhead, forgetPoolPrices, forgetPublicHoldings, holdings, LIVE_READS, owedCoins, pairPrice, POOL_PRICE_TTL_MS, publicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
 const { env } = await import("../../supabase/functions/_shared/env.ts");
 
 const PASS = TESTNET.passphrase;
@@ -302,6 +304,14 @@ function momentsV2World(q: string): Row[] | null {
   if (q.startsWith("select b.coin, b.balance from lite.moment_coin_balances b where b.address = ?")) {
     return world.momentsV2 ? [{ coin: coin(1), balance: "250000000000000" }] : [];
   }
+  // The coins' index holds every claim's mint: the 30M claimed as a collector and, of its own Moment, the 2M as creator.
+  if (q.startsWith("select c.contract as coin, sum((case jsonb_typeof(c.data) when 'object' then c.data ->> 'amount' else c.data #>> '{}' end)::numeric) as minted from lite.v2_events c where c.kind = 'mint' and c.topics ->> 1 = ?")) {
+    return world.momentsV2 ? [{ coin: coin(1), minted: world.ownMoment ? "320000000000000" : "300000000000000" }] : [];
+  }
+  // The first Moment's pool a day ago, as the indexer recorded it: 0.0000008 USDC a coin, USDC at $1.
+  if (q.startsWith("select p.price, lite.ref_usd_at(?, ?::timestamptz) as quote_usd from lite.moment_pool_prices p where p.nft = ? and p.ts <= ?")) {
+    return world.momentsV2 ? [{ price: "0.0000008", quote_usd: "1" }] : [];
+  }
   return null;
 }
 
@@ -468,10 +478,12 @@ Deno.test("moments: every v2 Moment with a stake, its editions beside v1's, and 
     ["CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR", 2, 4, "Dusk"],
   ]);
   assertEquals(h.moments.count, 4);
-  // Moments count their coins' value toward the total; a coin has no 24-hour change, so it moves nothing.
+  // Moments count their coins' value toward the total, and move it by the coin's 24-hour change: $0.000001 a coin
+  // against the $0.0000008 its pool had a day before, +25%. Not trading yet, or expired: no price, no change.
+  assertEquals(h.moments.holdings!.map((m) => m.change24h), [0.25, null, null]);
   assertEquals(h.totals, { spot: 23, earn: 10, launch: 5, moments: 50, total: 88, complete: true });
-  const moved = (20 * 0.05) / 1.05 + (10 * 0.05) / 1.05 + (5 * 0.25) / 1.25;
-  assertEquals(h.change24h, { usd: 2.43, pct: Math.round((moved / (38 - moved)) * 1e4) / 1e4, complete: false });
+  const moved = (20 * 0.05) / 1.05 + (10 * 0.05) / 1.05 + (5 * 0.25) / 1.25 + (50 * 0.25) / 1.25;
+  assertEquals(h.change24h, { usd: 12.43, pct: Math.round((moved / (88 - moved)) * 1e4) / 1e4, complete: false });
   // For the graduated Moment, its coin's balance() and its position read live together, and one read of its pool
   // (get_reserves and token_0), besides the launch's balance(). No vesting read for a Moment with no coin yet.
   assertEquals([world.vestingReads, world.pairReads, world.rpcCalls], [1, 2, 5]);
@@ -486,12 +498,20 @@ Deno.test("moments: right after a claim the index trails, the owner's coins in t
   const h = await holdings(ME, "owner", NOW);
   const m = h.moments.holdings![0];
   assertEquals([m.balance, m.owed, m.valueUsd, m.stale, h.totals.moments], ["300000000000000", "200000000000000", 50, false, 50]);
-  // The public view reads both from the index, never one of each.
+  // The public view reads both from the index, never one of each. The coins' index already holds the 10M claim's mint,
+  // which the Moments' index doesn't yet: taken off the owed coins (30M on the indexed position), it counts once.
   reset();
   world.momentsV2 = true;
   world.claimLag = true;
   const pub = await publicHoldings(ME, NOW);
-  assertEquals([pub.moments.holdings![0].balance, pub.moments.holdings![0].owed, world.vestingReads], ["250000000000000", "300000000000000", 0]);
+  assertEquals([pub.moments.holdings![0].balance, pub.moments.holdings![0].owed, pub.moments.holdings![0].valueUsd, world.vestingReads], ["250000000000000", "200000000000000", 45, 0]);
+  // So does the owner's view when its live reads fail: the indexed stake, stale, with the claim counted once.
+  reset();
+  world.momentsV2 = true;
+  world.claimLag = true;
+  world.coinReadFails = true;
+  const stale = await holdings(ME, "owner", NOW);
+  assertEquals([stale.moments.holdings![0].balance, stale.moments.holdings![0].owed, stale.moments.holdings![0].stale], ["250000000000000", "200000000000000", true]);
 });
 
 Deno.test("moments: the creator of a graduated Moment has its allocation's claims read live too, from the Moment's ledger", async () => {
@@ -506,6 +526,9 @@ Deno.test("moments: the creator of a graduated Moment has its allocation's claim
   assertEquals([m.balance, m.owed, m.valueUsd, m.stale], ["300000000000000", "280000000000000", 58, false]);
   // position and ledger, beside the coin's balance().
   assertEquals(world.vestingReads, 2);
+  // The public view: the indexed position owes 40M (30M + 10M), less both claims the coins' index holds ahead (12M).
+  const pub = await publicHoldings(ME, NOW);
+  assertEquals(pub.moments.holdings![0].owed, "280000000000000");
 });
 
 Deno.test("moments: reads that straddle a ledger are made again, once; when they never meet, the indexed stake stands, stale", async () => {
@@ -577,6 +600,16 @@ Deno.test("pairPrice: USDC a coin from either side's order, null for another pai
   assertEquals(pairPrice([100_000_000_000_000n, 100_000_000n], coin(1), coin(1), usdc), 0.000001);
   assertEquals(pairPrice([1n, 1n], XLM.contract, coin(1), usdc), null);
   assertEquals(pairPrice([0n, 100_000_000n], coin(1), coin(1), usdc), null);
+});
+
+Deno.test("claimsAhead: the coins minted to the account beyond what its indexed position claimed, as a collector and as the creator", () => {
+  const p = { entitlement: "500000000000000", collector_claimed: "200000000000000", creator_claimed: "10000000000000" };
+  assertEquals(claimsAhead(320_000_000_000_000n, p), 110_000_000_000_000n);
+  assertEquals(claimsAhead(210_000_000_000_000n, p), 0n, "both indexes agree");
+  // The coins' index trails (or never saw the first claims): nothing is taken off.
+  assertEquals(claimsAhead(100_000_000_000_000n, p), 0n);
+  assertEquals(claimsAhead(50_000_000_000_000n, undefined), 50_000_000_000_000n, "no position indexed yet");
+  assertEquals(claimsAhead(0n, undefined), 0n);
 });
 
 Deno.test("owedCoins: a collector's unclaimed entitlement plus, for its creator, its unclaimed allocation; nothing once expired", () => {
