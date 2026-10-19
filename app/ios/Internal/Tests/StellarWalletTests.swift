@@ -66,7 +66,7 @@ final class StellarWalletTests: XCTestCase {
 
     /// XLM ($12.30), an unverified classic asset ($50), a look-alike USDC ($100), USDC with nothing in it, a launch's coin
     /// ($0.37) and an unpriced coin.
-    private func holdings() throws -> StellarHoldings {
+    private func holdings(moreCoins: [String] = []) throws -> StellarHoldings {
         func spot(_ id: String, code: String, classic: String, contract: String, balance: String, value: Double?, badges: [String] = [],
                   verified: Bool = true, kind: String = "registry") -> String {
             """
@@ -90,7 +90,7 @@ final class StellarWalletTests: XCTestCase {
              "pnlUsd": null, "stale": false}
             """
         }
-        let coins = [launch(coin, symbol: "ECAT", value: 0.37), launch(unpriced, symbol: "NOPX", value: nil)]
+        let coins = [launch(coin, symbol: "ECAT", value: 0.37), launch(unpriced, symbol: "NOPX", value: nil)] + moreCoins
         return try decode(StellarHoldings.self, """
             {"address": "\(stellar)", "exists": true, "asOf": "2026-10-16T09:41:00.000Z",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": null,
@@ -306,6 +306,25 @@ final class StellarWalletTests: XCTestCase {
     }
 
     // MARK: - Send: the list
+
+    /// A launch coin whose ticker reads as a listed asset's keeps the server's warning in Send's list, as Search and Swap
+    /// show it: anyone can send one to any account, so it is never taken for a DyorHQ coin, never preselected, and its
+    /// warning names the asset it reads as.
+    func testAHeldLookAlikeLaunchCoinIsWarnedAboutAndNeverPreselected() throws {
+        let row = """
+            {"token": "\(StrKey.encode(.contract, Array(repeating: 9, count: 32)))", "symbol": "U5DC", "name": "U5DC coin", "image": null, "balance": "10000000000", "priceUsd": 0.05,
+             "valueUsd": 500, "change24h": null, "phase": "curve", "progress": 0.1, "lookAlike": true, "imitates": "USDC",
+             "costBasisUsd": null, "pnlUsd": null, "stale": false}
+            """
+        let ranked = StellarSendAssets.ranked(try holdings(moreCoins: [row]))
+        let u5dc = try XCTUnwrap(ranked.first { $0.code == "U5DC" })
+        XCTAssertEqual(u5dc.badge, .imitation("USDC"))
+        XCTAssertTrue(u5dc.looksAlike)
+        XCTAssertEqual(u5dc.imitated, "USDC", "the warning names what it reads as")
+        XCTAssertTrue(u5dc.showsOrigin)
+        XCTAssertEqual(ranked.first?.code, "U5DC", "the most valuable, ranked first")
+        XCTAssertEqual(StellarSendAssets.initial(preferred: nil, in: ranked)?.id, "XLM", "never a look-alike unasked")
+    }
 
     func testTheListRanksAsMonadsAndNeverStartsOnAnUnverifiedOrLookAlikeAsset() throws {
         let ranked = StellarSendAssets.ranked(try holdings())

@@ -94,35 +94,6 @@
         }
       }
     },
-    "Collect a Moment on the Moments tab and your editions appear here." : {
-      "comment" : "Stellar Home, My Holdings' Moments tab when the account holds no edition: how to get one",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Colecciona un Moment en la pestaña Moments y tus ediciones aparecerán aquí."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collectez un Moment dans l'onglet Moments et vos éditions apparaîtront ici."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moments 탭에서 Moment를 수집하면 내 에디션이 여기에 표시돼요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Moments 标签页收藏 Moment 后，你的份数会显示在这里。"
-          }
-        }
-      }
-    },
     "Dollar values use mainnet market prices. Testnet assets have no value." : {
       "comment" : "Stellar Home, under the balance card on Stellar's test network: the dollar figures value test XLM and USDC at the real (mainnet) market's prices, though test assets are worth nothing",
       "localizations" : {

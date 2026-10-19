@@ -1,7 +1,6 @@
 // Stellar Home's figures: the account's four parts, Total Volume, Top Tokens, and what Home saved when it last read
 // them (docs/DESIGN-stellar-parity.md §8.2, §8.2.7, §3.9). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
-import BigInt
 import DyorKit
 import DyorLite
 import Foundation
@@ -31,18 +30,29 @@ final class StellarHomeModel {
         var total: Double { spot + earn + launch + moments }
     }
 
-    /// A Moment the account holds editions of, as My Holdings lists it: one row per Moment, its editions counted.
+    /// A Moment the account has a stake in, as My Holdings lists it: one row per Moment, its editions counted and, for a
+    /// v2 Moment, its coins (held and owed) with their value, as Monad's Moments rows show them.
     struct MomentHolding: Identifiable, Hashable {
+        /// A v2 Moment's display number, or a retired v1 Moment's number.
         let momentId: Int
-        /// The Moments contract that minted its editions.
+        /// A v2 Moment's NFT, or the v1 Moments contract that minted its editions.
         let contract: String?
         let title: String?
         /// Its picture: the poster of a video, else the photo.
         let image: String?
         let editions: Int
-        /// Collecting, sold out or closed, from the Moment's board row when it was read; nil when it wasn't.
+        /// A v2 Moment's coins and its phase, as the server read them; nil for a retired v1 Moment, which has no coin.
+        let coins: StellarHoldings.MomentHolding?
+        /// A retired v1 Moment's window, collecting, sold out or closed, from its board row when it was read; nil when it
+        /// wasn't, and for a v2 Moment (its phase is in `coins`).
         let state: StellarMomentState?
         var id: String { "\(contract ?? "")-\(momentId)" }
+
+        /// Where a tap opens it, in DyorHQ: a v2 Moment's page by its NFT, a retired v1 Moment by its number.
+        var destination: StellarDestination {
+            if coins != nil, let nft = contract { return .momentV2(nft: nft) }
+            return .moment(id: momentId)
+        }
     }
 
     /// Total Volume over a period, and when it was read.
@@ -59,6 +69,8 @@ final class StellarHomeModel {
         var spot: [StellarHoldings.SpotHolding]?
         var launch: [StellarHoldings.LaunchHolding]?
         var editions: [StellarEdition]?
+        /// The v2 Moments with their coins (nil in a file saved before they were listed).
+        var moments: [StellarHoldings.MomentHolding]?
         var values: [Part: Double]
         var change: StellarHoldings.Change?
         var readAt: [Part: Date]
@@ -77,9 +89,12 @@ final class StellarHomeModel {
     /// Earn's positions: read in this session only, never saved.
     private(set) var earn: [EarnPosition] = []
     private(set) var launch: [StellarHoldings.LaunchHolding] = []
+    /// Every edition held, v1's and v2's.
     private(set) var editions: [StellarEdition] = []
-    /// Each part's value in dollars, as the server totals it (Moments count as 0: editions have no market); a part with
-    /// no total isn't in it.
+    /// The v2 Moments the account has a stake in, with their coins.
+    private(set) var moments: [StellarHoldings.MomentHolding] = []
+    /// Each part's value in dollars, as the server totals it (Moments: their coins' value, held and owed, once their pool
+    /// prices them); a part with no total isn't in it.
     private(set) var values: [Part: Double] = [:]
     /// The account's 24h change, from the last read that answered for every part.
     private(set) var change: StellarHoldings.Change?
@@ -113,13 +128,25 @@ final class StellarHomeModel {
 
     // MARK: Figures
 
-    /// Spot's rows: what the account holds, the most valuable first (ties in the server's order).
-    var holdings: [StellarHoldings.SpotHolding] {
-        let held = spot.filter { (BigUInt($0.balance) ?? 0) > 0 }
-        return held.enumerated().sorted { a, b in
-            let (x, y) = (a.element.valueUsd ?? 0, b.element.valueUsd ?? 0)
-            return x != y ? x > y : a.offset < b.offset
-        }.map(\.element)
+    /// Spot's rows, as Monad's Spot lists every token in the wallet: the account's assets and, badged, the DyorHQ coins in
+    /// it (its launch coins, and its Moments' coins in the account), the most valuable first (ties in the server's order),
+    /// as Portfolio's Assets lists them. A DyorHQ coin counts under Launch or Moments, never under Spot as well: Spot's
+    /// figure is the server's, which leaves them out (`HomeTotals` on Monad). Listed once Spot has figures for the
+    /// account: before, the tab says it is reading, or couldn't read, its balances.
+    var holdings: [StellarPortfolioModel.Asset] {
+        guard reads.hasFigures(.spot) else { return [] }
+        return StellarPortfolioModel.assets(spot: spot, launch: launch, moments: moments)
+    }
+
+    /// The page a Spot row pushes on Home, as Monad's Spot rows push the token's page: an asset's, by its id, and a launch
+    /// coin's, by its contract, the page that warns of a look-alike someone sent the account and leads to the coin's
+    /// Launch page. Nil for a Moment coin, which opens its own coin page (`StellarPortfolioModel.Asset.destination`).
+    static func page(_ asset: StellarPortfolioModel.Asset) -> StellarAssetPage? {
+        switch asset {
+        case .spot(let row): return StellarAssetPage(asset: row.id)
+        case .coin(let coin): return StellarAssetPage(asset: coin.token)
+        case .momentCoin: return nil
+        }
     }
 
     /// Each part's figure, nil until it can be told for the account (`HomeReadState.showsValue`).
@@ -148,7 +175,7 @@ final class StellarHomeModel {
     var changeAmount: Double { total == nil ? 0 : change?.usd ?? 0 }
 
     /// Whether the account holds anything at all in a part read: the allocation ring shows for it at $0.
-    var hasHoldings: Bool { !holdings.isEmpty || !earn.isEmpty || !launch.isEmpty || !editions.isEmpty }
+    var hasHoldings: Bool { !holdings.isEmpty || !earn.isEmpty || !launch.isEmpty || !editions.isEmpty || !moments.isEmpty }
 
     /// When the oldest part still showing what was saved was read: Home says it ("Updated 3 min ago") until every part on
     /// screen was read in this session, and then this is nil.
@@ -184,24 +211,34 @@ final class StellarHomeModel {
         }
     }
 
-    /// The account's Moments, one row per Moment in the order the server lists the editions, with each one's state from
-    /// the Moments board read (`LiteStore.moments`) at `now`.
-    static func momentHoldings(_ editions: [StellarEdition], board: [StellarMoment], now: Date) -> [MomentHolding] {
+    /// The account's Moments: each v2 Moment it has a stake in, in the server's order, with its editions and coins
+    /// (`v2`); then one row per retired v1 Moment, in the order the server lists their editions, with each one's state
+    /// from the Moments board read (`LiteStore.moments`) at `now`.
+    static func momentHoldings(_ editions: [StellarEdition], v2: [StellarHoldings.MomentHolding] = [], board: [StellarMoment], now: Date) -> [MomentHolding] {
+        let rows = v2.map { m in
+            MomentHolding(momentId: m.number ?? 0, contract: m.nft, title: m.title, image: m.image, editions: m.editions.count, coins: m, state: nil)
+        }
+        let v2Moments = Set(v2.map(\.nft))
         var order: [String] = []
         var groups: [String: [StellarEdition]] = [:]
-        for edition in editions {
+        for edition in editions where !v2Moments.contains(edition.contract ?? "") {
             let key = "\(edition.contract ?? "")-\(edition.momentId)"
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append(edition)
         }
-        return order.compactMap { key in
+        return rows + order.compactMap { key in
             guard let group = groups[key], let first = group.first else { return nil }
             let moment = board.first { $0.id == first.momentId }
             let image = group.lazy.compactMap { $0.posterUrl ?? ($0.mediaType == "video" ? nil : $0.mediaUrl) }.first
                 ?? moment?.posterUrl ?? (moment?.mediaType == "video" ? nil : moment?.mediaUrl)
             return MomentHolding(momentId: first.momentId, contract: first.contract, title: group.lazy.compactMap(\.title).first ?? moment?.title,
-                                 image: image, editions: group.count, state: moment.map { StellarMomentState($0, now: now) })
+                                 image: image, editions: group.count, coins: nil, state: moment.map { StellarMomentState($0, now: now) })
         }
+    }
+
+    /// My Holdings' Moments rows for the figures on screen.
+    func momentRows(board: [StellarMoment], now: Date) -> [MomentHolding] {
+        Self.momentHoldings(editions, v2: moments, board: board, now: now)
     }
 
     /// Top Tokens' tab: Monad's rules (`StellarMarketRanking`) over the markets read, without a test asset or a look-alike
@@ -242,7 +279,7 @@ final class StellarHomeModel {
     }
 
     private func clear() {
-        spot = []; earn = []; launch = []; editions = []; values = [:]; change = nil
+        spot = []; earn = []; launch = []; editions = []; moments = []; values = [:]; change = nil
         reads = HomeReadState(); updatedAt = nil; savedVolumes = [:]
         readAt = [:]; liveVolumes = [:]
     }
@@ -266,6 +303,7 @@ final class StellarHomeModel {
             case .moments:
                 guard let rows = file.editions else { continue }
                 editions = rows
+                moments = file.moments ?? []
             }
             values[part] = file.values[part]
             parts.insert(part)
@@ -284,7 +322,8 @@ final class StellarHomeModel {
         let volumes = savedVolumes.merging(liveVolumes) { _, live in live }
         guard let newest = (Array(times.values) + volumes.values.map(\.readAt)).max() else { return }
         let file = Saved(stellar: stellar, spot: times[.spot] == nil ? nil : spot, launch: times[.launch] == nil ? nil : launch,
-                         editions: times[.moments] == nil ? nil : editions, values: values.filter { times[$0.key] != nil },
+                         editions: times[.moments] == nil ? nil : editions, moments: times[.moments] == nil ? nil : moments,
+                         values: values.filter { times[$0.key] != nil },
                          change: times.count == Part.allCases.count ? change : nil, readAt: times, volumes: volumes)
         saved.save(file, .home, owner: owner, savedAt: newest, epoch: epoch)
     }
@@ -406,6 +445,7 @@ final class StellarHomeModel {
             value = holdings.totals.launch
         case .moments:
             if editions != holdings.moments.editions { editions = holdings.moments.editions }
+            if moments != holdings.moments.holdings ?? [] { moments = holdings.moments.holdings ?? [] }
             value = holdings.totals.moments
         }
         if values[part] != value { values[part] = value }

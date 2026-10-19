@@ -788,6 +788,45 @@ export interface Edition {
   contract?: ContractAddress;
 }
 
+/** A v2 Moment the account has a stake in (§6.5): editions of it, its coin in the wallet, or coins it is owed as a
+ *  collector or, for its own Moment, as its creator. Its coins are counted here only, never in `spot` or `launch`. */
+export interface MomentHolding {
+  /** The Moment's NFT contract: its id. */
+  nft: ContractAddress;
+  /** DyorHQ's display number, in publish order. */
+  number: number | null;
+  /** From DyorHQ's metadata, else the NFT's name. */
+  title: string;
+  /** The coin's ticker (the NFT's symbol). */
+  symbol: string;
+  /** The photo, or the video's cover frame. */
+  image: string | null;
+  mediaType: "image" | "video" | null;
+  state: MomentV2State;
+  /** How far it got to its threshold, 0 to 1. */
+  progress: Fraction;
+  /** The editions it holds: the NFT's token ids. */
+  editions: number[];
+  /** Its coin and Soroswap pool, once graduated; null before. */
+  coin: ContractAddress | null;
+  pool: ContractAddress | null;
+  /** Coins in the account (coin base units): the owner's read live, the public view's indexed. */
+  balance: Units;
+  /** Coins promised and not claimed yet (vesting or claimable), as a collector and as the creator; 0 once expired. Read
+   *  with `balance` (the public view's less any claim the coin's index holds before the Moments' index does), so a
+   *  claim's coins are counted once. */
+  owed: Units;
+  /** USD per coin at the pool's price; null before graduation, or when the pool couldn't be read. */
+  priceUsd: Usd;
+  /** The coin's 24-hour change in USD, against the price the indexer recorded from its pool a day before (as its coin
+   *  page's, GET /v1/markets/:coin); null without a price, in its first day after graduation, or with none recorded. */
+  change24h: Fraction | null;
+  /** (balance + owed) × priceUsd: what Home counts it at, as Monad counts a Moment's coins; null without a price. */
+  valueUsd: Usd;
+  /** The live balance couldn't be read; this is the indexed one. False in the public view. */
+  stale: boolean;
+}
+
 export interface Holdings {
   address: AccountAddress;
   exists: boolean;
@@ -797,8 +836,10 @@ export interface Holdings {
   spot: SpotHolding[];
   earn: EarnPosition[];
   launch: LaunchHolding[];
-  moments: { count: number; editions: Edition[] };
-  /** A part is null, and complete false, when it couldn't be read. Moments are worth 0. */
+  /** `editions`: every edition held, the retired v1 Moments' and v2's (whose `momentId` is the display number and
+   *  `contract` the Moment's NFT). `holdings` (added): the v2 Moments the account has a stake in, with their coins. */
+  moments: { count: number; editions: Edition[]; holdings?: MomentHolding[] };
+  /** A part is null, and complete false, when it couldn't be read. Moments are their coins' value (`holdings`). */
   totals: { spot: Usd; earn: Usd; launch: Usd; moments: Usd; total: Usd; complete: boolean };
   change24h: { usd: Usd; pct: Fraction | null; complete: boolean };
   parts: { spot: PartStatus; earn: PartStatus; launch: PartStatus; moments: PartStatus };

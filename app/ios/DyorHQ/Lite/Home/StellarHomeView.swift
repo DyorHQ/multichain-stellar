@@ -499,8 +499,14 @@ struct StellarHomeView: View {
                     else { holdingsUnreadRow(.spot, reading: "Reading your balances…") }
                 } else {
                     VStack(spacing: 0) {
+                        // Every token opens its page in DyorHQ, as Monad's Spot rows do: an asset's pushed here, a DyorHQ
+                        // coin's where the rest of the app opens it, by its contract.
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            NavigationLink(value: StellarAssetPage(asset: row.id)) { StellarHoldingRow(row: row) }.buttonStyle(.plain)
+                            if let page = StellarHomeModel.page(row) {
+                                NavigationLink(value: page) { StellarHoldingRow(asset: row) }.buttonStyle(.plain)
+                            } else if let destination = row.destination {
+                                Button { router.openStellar(destination) } label: { StellarHoldingRow(asset: row) }.buttonStyle(.plain)
+                            }
                             if index < rows.count - 1 { Divider().padding(.leading, 44) }
                         }
                     }
@@ -542,17 +548,18 @@ struct StellarHomeView: View {
                 }
                 if model.launch.isEmpty { savedUnreadRow(.launch) }
             case .moments:
-                let rows = StellarHomeModel.momentHoldings(model.editions, board: store?.moments ?? [], now: Date())
+                let rows = model.momentRows(board: store?.moments ?? [], now: Date())
                 if rows.isEmpty {
                     if model.reads.hasFigures(.moments) {
-                        holdingsEmpty("No Moments yet", LocalizedStringResource("Collect a Moment on the Moments tab and your editions appear here.", table: "StellarHome", comment: "Stellar Home, My Holdings' Moments tab when the account holds no edition: how to get one"))
+                        holdingsEmpty("No Moments yet", "Collect a Moment on the Moments tab and your editions and coins appear here.")
                     } else {
                         holdingsUnreadRow(.moments, reading: "Reading your Moments…")
                     }
                 } else {
                     VStack(spacing: 0) {
+                        // Every Moment opens its own page in DyorHQ, as Monad's do: a v2 Moment by its NFT.
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            Button { router.openStellar(.moment(id: row.momentId)) } label: { StellarMomentHoldingRow(row: row) }
+                            Button { router.openStellar(row.destination) } label: { StellarMomentHoldingRow(row: row) }
                                 .buttonStyle(.plain)
                             if index < rows.count - 1 { Divider().padding(.leading, 44) }
                         }

@@ -217,6 +217,8 @@ function seed(rows: Row[] = MOMENTS): void {
     assert(params.includes(STACK), q);
     return rows.filter((r) => r.generation === 2 && r.contract === STACK);
   };
+  /** The Moments a read keeps: those with DyorHQ's metadata when it asks for them. */
+  const titled = (q: string, params: unknown[]) => ofStack(q, params).filter((r) => !q.includes("m.title is not null") || r.title !== null);
   replaceSql(fakeSql((q, params) => {
     asked.push({ q, params });
     if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") {
@@ -232,7 +234,7 @@ function seed(rows: Row[] = MOMENTS): void {
       return filtered.slice(offset, offset + limit);
     }
     if (q.startsWith("select m.* from lite.moments m where m.nft = ? and")) return ofStack(q, params).filter((r) => r.nft === params[0]);
-    if (q.startsWith("select m.* from lite.moments m where m.nft = any(?::text[]) and")) return ofStack(q, params).filter((r) => (params[0] as string[]).includes(r.nft as string));
+    if (q.startsWith("select m.* from lite.moments m where m.nft = any(?::text[]) and")) return titled(q, params).filter((r) => (params[0] as string[]).includes(r.nft as string));
     if (q.startsWith("select m.* from lite.moments m where m.creator = ? and m.title is not null and")) {
       return ofStack(q, params).filter((r) => r.creator === params[0] && r.title !== null);
     }
@@ -251,11 +253,11 @@ function seed(rows: Row[] = MOMENTS): void {
       return POSITIONS.filter((p) => p.nft === params[0] && p.account === params[1]);
     }
     if (q.startsWith("select e.contract as nft, e.token_id from lite.moment_editions e join lite.moments m on m.nft = e.contract where e.owner = ?")) {
-      const nfts = ofStack(q, params).map((r) => r.nft);
+      const nfts = titled(q, params).map((r) => r.nft);
       return EDITIONS.filter((e) => e.owner === params[0] && nfts.includes(e.nft)).map((e) => ({ nft: e.nft, token_id: e.token_id }));
     }
     if (q.startsWith("select p.nft, p.entitlement, p.collector_claimed, p.gross from lite.moment_positions p join lite.moments m on m.nft = p.nft where p.account = ? and p.entitlement > 0")) {
-      const nfts = ofStack(q, params).map((r) => r.nft);
+      const nfts = titled(q, params).map((r) => r.nft);
       return POSITIONS.filter((p) => p.account === params[0] && BigInt(p.entitlement as string) > 0n && nfts.includes(p.nft));
     }
     if (q.startsWith("select nft, coalesce(sum(amount), 0) as withdrawn from lite.moment_withdrawals where role = 'creator'")) {
@@ -402,6 +404,25 @@ if (!RECORD) {
     seed();
     assertEquals(await f.ownedV2(CREATOR, "owner", NOW), []);
     assertEquals(asked.filter((a) => a.q.startsWith("select m.* from lite.moments")), []);
+  });
+
+  Deno.test("an account's Moments: only those with DyorHQ's metadata; one published without it has no page, so it isn't listed", async () => {
+    // Anyone can publish a Moment and send its edition: one with a name of its own choosing, and no page.
+    const untitled = C(65);
+    seed([...MOMENTS, { ...A, nft: untitled, title: null, name: "Free Airdrop Visit Example" }]);
+    EDITIONS.push({ nft: untitled, token_id: 1, owner: ME });
+    POSITIONS.push({ nft: untitled, account: ME, entitlement: "10000000000000", collector_claimed: "0", gross: "50000000" });
+    try {
+      assertEquals((await f.ownedV2(ME, "owner", NOW)).map((h) => h.moment.nft), [NFT_A, NFT_B]);
+      assertEquals((await f.ownedV2(ME, "public", NOW)).map((h) => h.moment.nft), [NFT_A, NFT_B]);
+      const mine = await f.mineV2(ME, NOW);
+      assertEquals([mine.collected.map((h) => h.moment.nft), mine.totals.editions, mine.totals.moments], [[NFT_A, NFT_B], 3, 2]);
+      const err = await refused(() => f.momentDetailV2(untitled, { address: ME, scope: "owner" }, NOW));
+      assertEquals([err.status, err.code], [404, "not_found"], "its page");
+    } finally {
+      EDITIONS.pop();
+      POSITIONS.pop();
+    }
   });
 
   Deno.test("a creator's Moments: proceeds (the collects' share and an expiry's), withdrawals and the totals", async () => {
