@@ -2813,9 +2813,8 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
 | Spot | "Swap across Stellar's venues" |
 | Earn | "Lend XLM and USDC on Blend" (existing) |
 | Launch | "Launch and trade coins on Stellar" (existing) |
-| Moments | "Collect editions on Stellar" (existing) |
 | Portfolio | "Volume, fees and P&L on Stellar" |
-| News, Get Help | Monad's |
+| Moments, News, Get Help | Monad's (a v2 Moment graduates into its coin, as on Monad: "Collect moments, graduate coins") |
 
 ### 8.14 Network sheet setup (WP-22; `Lite/NetworkSheet.swift`)
 
