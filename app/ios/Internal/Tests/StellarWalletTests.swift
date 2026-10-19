@@ -12,6 +12,7 @@
 import DyorKit
 import DyorLite
 import StellarKit
+import UIKit
 import XCTest
 
 @MainActor
@@ -170,6 +171,28 @@ final class StellarWalletTests: XCTestCase {
         XCTAssertNil(StellarDeposit.toEnable(nil), "nothing before the account is read")
         XCTAssertEqual(StellarDeposit.issuer("USDC:\(issuer)")?.checksummed, issuer)
         XCTAssertNil(StellarDeposit.issuer("native"))
+    }
+
+    /// Deposit's address in full: its 56 characters at Monad's footnote are wider than the sheet, and a break the system
+    /// chose inside them added a hyphen that read as part of the address. It shows as two fixed halves instead, each on
+    /// its own line, which fits; VoiceOver and Copy have it whole.
+    func testDepositShowsTheWholeAddressAsTwoFixedHalvesNeverOneLineTheSystemBreaks() throws {
+        let address = try XCTUnwrap(StellarAccountID(stellar))
+        let lines = StellarDeposit.addressLines(address)
+        XCTAssertEqual(lines.map(\.count), [28, 28])
+        XCTAssertEqual(lines.joined(), address.checksummed)
+        // An iPhone 17 Pro's sheet (402 points) less its 16-point margins, at the default text size.
+        let size = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
+        let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let width = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }
+        let room: CGFloat = 402 - 2 * 16
+        XCTAssertGreaterThan(width(address.checksummed), room, "the whole address on one line would wrap")
+        XCTAssertLessThan(lines.map(width).max() ?? .infinity, room, "each half fits")
+        // The sheet shows the halves, never the address as one text the system breaks.
+        let deposit = try XCTUnwrap(try walletSources().first { $0.name == "StellarReceiveSheet.swift" }).text
+        XCTAssertTrue(deposit.contains("StellarDepositAddress(address: address)"))
+        XCTAssertFalse(deposit.contains("Text(verbatim: address.checksummed)\n"), "no single wrapping text of the address")
+        XCTAssertTrue(deposit.contains(".accessibilityLabel(Text(verbatim: address.checksummed).speechSpellsOutCharacters())"))
     }
 
     // MARK: - Send: the address

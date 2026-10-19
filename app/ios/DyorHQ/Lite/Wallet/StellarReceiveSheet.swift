@@ -36,6 +36,15 @@ enum StellarDeposit {
         guard let classic, classic != "native", let issuer = classic.split(separator: ":").last else { return nil }
         return StellarAccountID(String(issuer)).flatMap { $0.kind == .account ? $0 : nil }
     }
+
+    /// The whole address as Deposit shows it: two fixed halves of 28 characters, one to a line. Its 56 characters are
+    /// wider than the sheet at Monad's footnote size, and a line break the system chose inside them adds a hyphen, which
+    /// reads as part of the address.
+    static func addressLines(_ address: StellarAccountID) -> [String] {
+        let text = address.checksummed
+        let middle = text.index(text.startIndex, offsetBy: text.count / 2)
+        return [String(text[..<middle]), String(text[middle...])]
+    }
 }
 
 /// Deposit, as Monad's Receive: the account's Stellar address as a QR code on a white plate and in full, Copy and Share,
@@ -99,11 +108,7 @@ struct StellarReceiveSheet: View {
                 .accessibilityLabel("QR code of your address")
         }
         VStack(spacing: 8) {
-            Text(verbatim: address.checksummed)
-                .speechSpellsOutCharacters()
-                .font(.footnote.monospaced())
-                .multilineTextAlignment(.center)
-                .textSelection(.enabled)
+            StellarDepositAddress(address: address) { copy(address) }
             Paragraph(LocalizedStringResource("Send XLM or any Stellar asset you've enabled to this address. No memo needed: this address is yours alone.", table: "StellarWallet", comment: "Deposit on Stellar, under the account's address: what can be sent to it, and that no memo is needed (an exchange may ask for one when it sends to a shared address; this one is the user's own). XLM and Stellar are never translated"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -111,14 +116,17 @@ struct StellarReceiveSheet: View {
         }
         .padding(.horizontal)
         HStack(spacing: 12) {
-            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                UIPasteboard.general.string = address.checksummed
-                copied = true
-            }
-            .buttonStyle(.bordered)
+            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") { copy(address) }
+                .buttonStyle(.bordered)
             ShareLink(item: address.checksummed) { Label("Share", systemImage: "square.and.arrow.up") }
                 .buttonStyle(.bordered)
         }
+    }
+
+    /// The whole address on the pasteboard, as Copy and the address's own menu put it there.
+    private func copy(_ address: StellarAccountID) {
+        UIPasteboard.general.string = address.checksummed
+        copied = true
     }
 
     // MARK: The rows
@@ -210,6 +218,26 @@ struct StellarReceiveSheet: View {
                       Text(verbatim: "\(asset.code) · \(asset.name)"))
             if let issuer = StellarDeposit.issuer(asset.classic) { StellarIssuerRow(issuer: issuer) }
         }
+    }
+}
+
+/// Deposit's address in full, in Monad's monospaced footnote: its two halves (`StellarDeposit.addressLines`), each on a
+/// line of its own that shrinks to fit before it would wrap. VoiceOver reads it whole, character by character; a long
+/// press offers Copy, which copies it whole, where Monad's selectable address offers its own.
+struct StellarDepositAddress: View {
+    let address: StellarAccountID
+    let copy: () -> Void
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(StellarDeposit.addressLines(address).enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line).lineLimit(1).minimumScaleFactor(0.5)
+            }
+        }
+        .font(.footnote.monospaced())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: address.checksummed).speechSpellsOutCharacters())
+        .contextMenu { Button("Copy", systemImage: "doc.on.doc", action: copy) }
     }
 }
 
