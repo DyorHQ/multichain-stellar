@@ -2906,6 +2906,7 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
   |---|---|
   | Testnet | The account step's button reads "Fund with Friendbot" (decision 7). Copy: "Get %@ free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM." (`faucet.amount`) |
   | Mainnet | "Creates your Stellar account and enables USDC. DyorHQ pays this one-time setup. After it, you pay Stellar's network fees in XLM." |
+  | Testnet, an account that exists already (an imported wallet's; WP-58) | The activation funds only an account it creates (§4.3), so the step promises no test XLM and its button reads "Set up". Copy: "Your Stellar account already exists, so no free test XLM comes with this step. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your XLM." Home and Deposit offer Friendbot's claim while `faucet.claimed` is false. |
 - **Enable USDC row** in the setup checklist. Before the tap it shows "Holds %@ XLM · network fee up to %@ XLM" from
   `session.setupFee`: `baseReserve`, and the `trust` estimate of `/v1/fees` (public). Once the step is built, the
   decoded fee replaces the estimate, and PlanRunner refuses a built fee above the one confirmed (§4.4). It runs only

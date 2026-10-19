@@ -66,11 +66,12 @@ protocol NetworkSetupSession: AnyObject, Observable {
     /// What Friendbot gives a new testnet account, in XLM, as the server's config says it (`faucet.amount`); nil off
     /// testnet and until the config is read.
     var friendbotAmount: String? { get }
-    /// Whether the account step still gets Friendbot's test XLM (decision 7): false once the account's read says it exists
-    /// and has made its one claim (`firstFunding.faucet.claimed`), when Set Up only enables USDC from the XLM it holds;
-    /// true for an account the setup creates (Friendbot funds every one it creates), one that hasn't claimed, and while
-    /// the account isn't read (a passkey account before its sign-in).
-    var friendbotClaimOpen: Bool { get }
+    /// Whether the account step's tap gets Friendbot's test XLM (decision 7): true for an account the setup creates (the
+    /// activation funds every account it creates, and only those, §4.3) and while the account isn't read (a passkey
+    /// account before its sign-in); false once the account's read says it exists already (an imported wallet's), whose
+    /// Set Up only enables USDC from the XLM it holds, whatever its claim: Home and Deposit offer that claim while it is
+    /// open (`firstFunding.faucet.claimed`).
+    var setUpGetsFriendbot: Bool { get }
     /// `friendbotAmount`, read from the server's config now when the session doesn't hold it yet: a passkey account's
     /// run waits for its Set Up tap before it signs in, so before that tap it has no account store to hold the config.
     /// Nil off testnet, or when the config can't be read.
@@ -100,11 +101,8 @@ extension LiteSession: NetworkSetupSession {
     /// Friendbot's amount from the server's config, as the account's store holds it.
     var friendbotAmount: String? { store?.config?.faucet?.amount }
 
-    /// The claim, as the account's store last read the account.
-    var friendbotClaimOpen: Bool {
-        guard let account = store?.account, account.exists else { return true }
-        return account.firstFunding?.faucet?.claimed != true
-    }
+    /// The account as its store last read it: one not on the ledger yet, or not read.
+    var setUpGetsFriendbot: Bool { store?.account?.exists != true }
 
     /// The store's figure, or else the server's public config read for it (`GET /v1/config`, no session needed), within
     /// 10 seconds, as the session's own reads.
@@ -526,7 +524,7 @@ struct NetworkSheetContent: View {
 
     private var accountStep: AccountStep {
         Self.accountStep(testnet: setup?.isTestnet ?? AppNetwork.stellar.isTestnet, friendbotAmount: setup?.friendbotAmount ?? friendbotRead,
-                         claimOpen: setup?.friendbotClaimOpen ?? true)
+                         getsFriendbot: setup?.setUpGetsFriendbot ?? true)
     }
 
     /// A passkey account's Set Up tap is signing in: its one passkey prompt is up, or the sign-in it signed is on its way.
@@ -691,18 +689,19 @@ struct NetworkSheetContent: View {
     }
 
     /// On testnet the account step is Friendbot's one claim of test XLM, in the amount the server's config gives
-    /// (`faucet.amount`, never a figure of the app's), and its button reads "Fund with Friendbot"; once the account has
-    /// made that claim (`claimOpen` false) the step promises none, says why, and its button reads "Set up". On mainnet
-    /// DyorHQ pays the one-time setup, and the button reads "Set up". The user pays every other network fee in XLM.
-    static func accountStep(testnet: Bool, friendbotAmount: String?, claimOpen: Bool = true) -> AccountStep {
+    /// (`faucet.amount`, never a figure of the app's), and its button reads "Fund with Friendbot"; for an account that
+    /// exists already (`getsFriendbot` false) the tap gets none, so the step promises none, says why, and its button
+    /// reads "Set up". On mainnet DyorHQ pays the one-time setup, and the button reads "Set up". The user pays every other
+    /// network fee in XLM.
+    static func accountStep(testnet: Bool, friendbotAmount: String?, getsFriendbot: Bool = true) -> AccountStep {
         let setUp = liteTr(LocalizedStringResource("networkSetup.setUp", defaultValue: "Set up", table: "Lite", comment: "[tight] The network sheet's button: create the Stellar account (a verb)"))
         guard testnet else {
             return AccountStep(
                 line: liteTr(LocalizedStringResource("Creates your Stellar account and enables USDC. DyorHQ pays this one-time setup. After it, you pay Stellar's network fees in XLM.", table: "StellarSetup", comment: "The network sheet's account step on Stellar's main network, before its tap: DyorHQ pays for creating the account and enabling USDC; every later network fee is paid by the user in XLM. Stellar, USDC, DyorHQ and XLM are never translated")),
                 button: setUp)
         }
-        guard claimOpen else {
-            return AccountStep(line: liteTr(LocalizedStringResource("Your account already had its free test XLM from Stellar's Friendbot. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM.", table: "StellarSetup", comment: "The network sheet's account step on Stellar's test network, before its tap, for an account that already exists and has had its one claim of free test XLM from Friendbot, Stellar's testnet faucet: the step only enables USDC, which keeps 0.5 XLM back and costs a small fee in that XLM. Friendbot, Stellar, XLM and USDC are never translated")),
+        guard getsFriendbot else {
+            return AccountStep(line: liteTr(LocalizedStringResource("Your Stellar account already exists, so no free test XLM comes with this step. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your XLM.", table: "StellarSetup", comment: "The network sheet's account step on Stellar's test network, before its tap, for an account that already exists (an imported wallet's): Friendbot, Stellar's testnet faucet, funds only accounts the setup creates, so the step only enables USDC, which keeps 0.5 XLM back and costs a small fee in the account's own XLM. Friendbot, Stellar, XLM and USDC are never translated")),
                                button: setUp)
         }
         let button = liteTr(LocalizedStringResource("Fund with Friendbot", table: "StellarSetup", comment: "[tight] The network sheet's button on Stellar's test network: create the account with free test XLM from Friendbot, Stellar's testnet faucet (a verb). Friendbot is a name, never translated"))
@@ -1064,7 +1063,7 @@ final class PreviewSetupSession: NetworkSetupSession {
     private(set) var setupFee: PlanFees? = nil
     private(set) var baseReserve: Int64? = nil
     var friendbotAmount: String? { isTestnet && signedIn ? Self.friendbot : nil }
-    let friendbotClaimOpen = true
+    let setUpGetsFriendbot = true
     private let script: Script
     private var signedIn = false
     private var invited = false

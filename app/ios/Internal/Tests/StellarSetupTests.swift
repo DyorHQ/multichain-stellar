@@ -41,17 +41,17 @@ final class StellarSetupTests: XCTestCase {
         XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: "plenty"), unknown)
     }
 
-    func testTheAccountStepPromisesFriendbotsXLMOnlyWhileTheClaimIsOpen() {
-        // An account that has had its one claim: the step enables USDC from the XLM it has, and says so.
-        let made = Sheet.accountStep(testnet: true, friendbotAmount: "10000", claimOpen: false)
-        XCTAssertEqual(made.line, "Your account already had its free test XLM from Stellar's Friendbot. Enabling USDC holds 0.5 XLM and costs a small "
-                       + "network fee, paid from your test XLM.")
-        XCTAssertEqual(made.button, "Set up")
-        XCTAssertFalse(made.line.contains("10,000"))
-        XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: nil, claimOpen: false), made)
-        // While it is open, as before; mainnet has no faucet.
-        XCTAssertTrue(Sheet.accountStep(testnet: true, friendbotAmount: "10000", claimOpen: true).line.hasPrefix("Get 10,000 free test XLM"))
-        XCTAssertEqual(Sheet.accountStep(testnet: false, friendbotAmount: nil, claimOpen: false), Sheet.accountStep(testnet: false, friendbotAmount: nil))
+    func testTheAccountStepPromisesFriendbotsXLMOnlyWhenItsTapGetsThem() {
+        // An account that exists already: the step enables USDC from the XLM it has, and says so.
+        let existing = Sheet.accountStep(testnet: true, friendbotAmount: "10000", getsFriendbot: false)
+        XCTAssertEqual(existing.line, "Your Stellar account already exists, so no free test XLM comes with this step. Enabling USDC holds 0.5 XLM and "
+                       + "costs a small network fee, paid from your XLM.")
+        XCTAssertEqual(existing.button, "Set up")
+        XCTAssertFalse(existing.line.contains("10,000"))
+        XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: nil, getsFriendbot: false), existing)
+        // An account the setup creates, as before; mainnet has no faucet.
+        XCTAssertTrue(Sheet.accountStep(testnet: true, friendbotAmount: "10000", getsFriendbot: true).line.hasPrefix("Get 10,000 free test XLM"))
+        XCTAssertEqual(Sheet.accountStep(testnet: false, friendbotAmount: nil, getsFriendbot: false), Sheet.accountStep(testnet: false, friendbotAmount: nil))
     }
 
     func testOnMainnetTheAccountStepIsTheSetupDyorHQPays() {
@@ -184,12 +184,12 @@ final class StellarSetupTests: XCTestCase {
 
     // MARK: - Runs against a Lite server
 
-    /// An imported wallet's account, on the ledger already without USDC: its Set Up promises Friendbot's 10,000 test XLM
-    /// only while the account hasn't had its one claim (its Set Up then claims it); once it has, the step offers none. An
-    /// account the setup creates is always funded by Friendbot, whatever an earlier claim (before a testnet reset) says.
-    func testAnExistingAccountsSetupPromisesFriendbotsXLMOnlyWhileItsClaimIsOpen() async throws {
-        for (exists, claimed) in [(true, false), (true, true), (true, nil), (false, true)] as [(Bool, Bool?)] {
-            let open = !exists || claimed != true
+    /// The account step promises Friendbot's free test XLM exactly when its tap gets it, as the server grants it:
+    /// the activation funds an account only when it creates it (§4.3), whatever an earlier claim (before a testnet reset)
+    /// says, so an imported wallet's account, on the ledger already without USDC, is promised none whatever its claim
+    /// (Home and Deposit offer an open one) and its tap only enables USDC.
+    func testTheAccountStepPromisesFriendbotsXLMExactlyWhenItsTapGetsThem() async throws {
+        for (exists, claimed) in [(true, false), (true, true), (true, nil), (false, true), (false, nil)] as [(Bool, Bool?)] {
             let server = SetupServer(inviteRequired: false, friendbot: "10000", exists: exists, claimed: claimed)
             let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
             let address = try StellarSigner(seed: seed).address
@@ -200,10 +200,15 @@ final class StellarSetupTests: XCTestCase {
             await session.run()
             let name = "exists \(exists), claimed \(String(describing: claimed))"
             XCTAssertEqual(session.state, .waiting(.setUp), name)
-            XCTAssertEqual(session.friendbotClaimOpen, open, name)
-            let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount, claimOpen: session.friendbotClaimOpen)
-            XCTAssertEqual(step.line.hasPrefix("Get 10,000 free test XLM"), open, "\(name): \(step.line)")
-            XCTAssertEqual(step.button, open ? "Fund with Friendbot" : "Set up", name)
+            XCTAssertEqual(session.setUpGetsFriendbot, !exists, name)
+            let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount, getsFriendbot: session.setUpGetsFriendbot)
+            let promised = step.line.hasPrefix("Get 10,000 free test XLM")
+            XCTAssertEqual(step.button, promised ? "Fund with Friendbot" : "Set up", name)
+            XCTAssertEqual(server.friendbotGrants, 0, name)
+
+            await session.setUp(invite: nil)
+            XCTAssertEqual(session.state, .ready, name)
+            XCTAssertEqual(server.friendbotGrants, promised ? 1 : 0, "\(name): the tap after \"\(step.line)\"")
         }
     }
 
@@ -448,7 +453,8 @@ final class SetupServer: @unchecked Sendable {
     private let lock = NSLock()
     private var exists = false
     /// Whether the address has had Friendbot's one claim (`firstFunding.faucet.claimed`); nil: no firstFunding.
-    private let claimed: Bool?
+    private var claimed: Bool?
+    private var grants = 0
     private var usdc = false
     private var invited = false
     private var codes: [String?] = []
@@ -476,6 +482,10 @@ final class SetupServer: @unchecked Sendable {
 
     /// The signed transactions sent, in order (base64 envelopes).
     var submitted: [String] { lock.withLock { sent } }
+
+    /// Friendbot's grants of test XLM to the account, as the server asks for them: when the activation creates the account,
+    /// or a faucet claim while the address hasn't made one.
+    var friendbotGrants: Int { lock.withLock { grants } }
 
     func stop() { SetupStub.serve(host: host, nil) }
 
@@ -522,12 +532,23 @@ final class SetupServer: @unchecked Sendable {
         case ("GET", "/v1/account"):
             return (200, lock.withLock { Self.account(exists: exists, usdc: usdc, claimed: claimed, friendbot: friendbot) })
         case ("POST", "/v1/account/activate"):
-            // Friendbot creates the account; USDC waits for the user's own trust transaction.
-            let address = lock.withLock { exists = true; return self.address }
+            // Friendbot creates a missing account, and funds no other (account.ts activate); USDC waits for the user's own
+            // trust transaction.
+            let address = lock.withLock {
+                if !exists { (exists, claimed, grants) = (true, true, grants + 1) }
+                return self.address
+            }
             guard let address, let plan = try? Self.trustPlan(for: address, fee: trustFee) else {
                 return (500, Self.error("internal", "No sign-in."))
             }
             return (200, plan)
+        case ("POST", "/v1/account/faucet"):
+            // Friendbot's one claim for an account that already existed (account.ts testnetFaucet).
+            return lock.withLock {
+                guard claimed != true else { return (429, Self.error("faucet_used", "You already claimed your test XLM.")) }
+                (claimed, grants) = (true, grants + 1)
+                return (200, Self.json(["hash": Self.hash]))
+            }
         case ("POST", "/v1/tx/submit"):
             lock.withLock {
                 sent.append(request.json["signedXdr"] ?? "")
