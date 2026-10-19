@@ -687,6 +687,64 @@ Deno.test("recording: a Moment's expired keeps its backstop flag; a launch token
   assertEquals(writes.filter(([q]) => q.startsWith("insert into lite.reward_releases")).map(([, p]) => [p[2], p[3], p[4]]), [[XLM, "released", "500"], [TOKEN, "released", "800"]]);
 });
 
+Deno.test("watched: a graduated Moment's pool prices its coin at each reserve change, once, whichever of its tokens Soroswap puts first", async () => {
+  // Soroswap orders a pair's tokens by address, the smaller contract id first: the SGDD pool on testnet has USDC
+  // (CBIELTK6…) as token_0 and the coin (CCFEDX…) as token_1, as its token_0() and token_1() answer.
+  const SGDD = "CCFEDXIDE4Q4FDPWQKVXQE4JEEDK2NPYNNVEYZEJGUKIKBRJHUSX2PGG";
+  assert(ev.sortsFirst(USDC, SGDD));
+  assertFalse(ev.sortsFirst(SGDD, USDC));
+  assertFalse(ev.sortsFirst(USDC, USDC));
+  for (const coin of [C(1), C(250)]) {
+    const coinFirst = ev.sortsFirst(coin, USDC);
+    const recorded = new Set<string>();
+    const writes: [string, unknown[]][] = [];
+    replaceSql(fakeSql((q, p) => {
+      writes.push([q, p]);
+      if (q === "select coin, quote from lite.moments where nft = ? and coin is not null") return p[0] === NFT ? [{ coin, quote: USDC }] : [];
+      if (q.startsWith("insert into lite.moment_pool_prices")) return recorded.has(String(p[0])) ? [] : (recorded.add(String(p[0])), [{ event_id: p[0] }]);
+      return [];
+    }));
+    const members = new Map([[POOL, { contract: POOL, role: "pool" as const, ref: NFT }]]);
+    const pairEvent = (id: string, name: string, data: xdr.ScVal) => ({ ...rpcEvent(id), contractId: POOL, topic: [sym("SoroswapPair"), sym(name)], value: data }) as any;
+    // 10.5 USDC against 36M coins.
+    const [coins, usdc] = [360_000_000_000_000n, 105_000_000n];
+    const reserves = coinFirst ? { new_reserve_0: i128(coins), new_reserve_1: i128(usdc) } : { new_reserve_0: i128(usdc), new_reserve_1: i128(coins) };
+    assert(await ev.handleWatchedV2(pairEvent("0005-1", "sync", map(reserves)), members));
+    const price = "0.000000291666666666";
+    assertEquals(writes.filter(([q]) => q.startsWith("insert into lite.moment_pool_prices")).map(([, p]) => p.slice(0, 7)),
+      [["0005-1", NFT, POOL, price, coins.toString(), usdc.toString(), "ab".repeat(32)]], `coin first: ${coinFirst}`);
+    const latest = writes.find(([q]) => q.startsWith("update lite.moments set pool_price = ?"))!;
+    assert(latest[0].includes("(pool_event is null or pool_event < ?)"), "a later event already applied stands");
+    assertEquals(latest[1], [price, "0005-1", NFT, "0005-1"]);
+    // The same event read again moves nothing; a swap is priced by its sync and isn't recorded itself.
+    writes.length = 0;
+    assert(await ev.handleWatchedV2(pairEvent("0005-1", "sync", map(reserves)), members));
+    assert(await ev.handleWatchedV2(pairEvent("0005-2", "swap", map({ to: addr(HOLDER), amount_0_in: i128(1n), amount_0_out: i128(0n), amount_1_in: i128(0n), amount_1_out: i128(1n) })), members));
+    assertEquals(writes.filter(([q]) => q.startsWith("update lite.moments") || q.startsWith("insert into lite.moment_pool_prices")).length, 1, "only the repeated sync's insert, which found it");
+    assertFalse(await ev.handleWatchedV2(pairEvent("0005-3", "skim", map({})), members));
+  }
+});
+
+Deno.test("watched: the pools of graduated Moments join the watch from their coins' first ledger, once the migration is in", async () => {
+  const ran: string[] = [];
+  let migrated = false;
+  replaceSql(fakeSql((q) => {
+    ran.push(q);
+    if (q.startsWith("select to_regclass(")) return [{ present: migrated }];
+    if (q.startsWith("insert into lite.watch_v2_contracts (contract, role, ref, from_ledger) select m.pool, 'pool', m.nft, w.from_ledger")) return [{ contract: POOL }];
+    return [];
+  }));
+  assertEquals(await ev.watchMomentPools(), 0, "before migration 20261018000014");
+  assertFalse(ran.some((q) => q.startsWith("insert")));
+  migrated = true;
+  assertEquals(await ev.watchMomentPools(), 1);
+  const q = ran.find((q) => q.startsWith("insert into lite.watch_v2_contracts"))!;
+  for (const part of ["join lite.watch_v2_contracts w on w.contract = m.coin and w.role = 'coin'", "m.state = 'graduated' and m.pool is not null",
+                      "not exists (select 1 from lite.watch_v2_contracts p where p.contract = m.pool)", "on conflict (contract) do nothing"]) {
+    assert(q.includes(part), part);
+  }
+});
+
 // ------------------------------------------------------------------------------------------------ keeper decisions
 
 const graduated = (pool = POOL): Sim => ({ ok: true, value: ["Graduated", pool], auth: 0 });

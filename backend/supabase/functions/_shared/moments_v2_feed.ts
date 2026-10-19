@@ -13,15 +13,20 @@
 // - The name and ticker are the NFT's (on chain); the title, description, place, date and media come from the
 //   metadata, as v1's feed gives them. The coin and its pool are named once the Moment graduated: the coin's address is
 //   fixed at publish, but the contract exists only from graduation.
-import type { MomentDetailV2, MomentHoldingV2, MomentRowV2, MyMomentsV2, View } from "./contract.ts";
+// - A Moment's coin is a token like any other where the app names one (§6.6): Markets answer its page and its price
+//   from its Soroswap pool (momentCoinMarket, momentCoinHistory); search, an account's balances and the asset lookup
+//   name it from moment_coins.ts.
+import type { MarketDetail, MarketRow, MomentDetailV2, MomentHoldingV2, MomentRowV2, MyMomentsV2, Period, PriceHistory, View } from "./contract.ts";
 import { num, sql } from "./db.ts";
 import { env } from "./env.ts";
 import { bad, notFound } from "./http.ts";
 import { type MomentViewer, takenText } from "./moments.ts";
-import { durationsOf, type MomentsV2Durations, momentsV2Id, type MomentV2State, pinnedDurations } from "./moments_v2.ts";
+import { durationsOf, type MomentsV2Durations, momentsV2Id, type MomentV2State, pinnedDurations, SUPPLY } from "./moments_v2.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
-import { isContractId } from "./stellar.ts";
+import { besides } from "./moment_coins.ts";
+import { isContractId, view } from "./stellar.ts";
+import { symbolLooksReserved } from "./symbols.ts";
 
 type Row = Record<string, any>;
 type Prices = Record<PriceRef, RefPrice>;
@@ -35,6 +40,8 @@ const isoOrNull = (v: unknown): string | null => (known(v) ? iso(v) : null);
 const big = (v: unknown): bigint => BigInt(num(v).split(".")[0]);
 /** A USD amount: to the cent. */
 const usdAmount = (v: number): number => Math.round(v * 100) / 100 || 0;
+/** A change as Markets write one (`Fraction`): six decimals. */
+const fraction = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
 
 const STATES: MomentV2State[] = ["collecting", "graduation_pending", "graduated", "expired"];
 
@@ -82,12 +89,17 @@ function mediaTypeOf(r: Row): "image" | "video" | null {
   return r.media_type === "image" || r.media_type === "video" ? r.media_type : null;
 }
 
-/** A lite.moments row of generation 2 as the API's MomentRowV2. */
+/** A lite.moments row of generation 2 as the API's MomentRowV2; a graduated Moment whose pool the indexer has read
+ *  also gives its coin's FDV (`fdvUsd`: the whole supply at the pool's latest price, in USD). */
 export function momentRowV2Of(r: Row, prices: Prices, now: number, net: NetworkConfig = env.network): MomentRowV2 {
   const quote = assetById(net, String(r.quote));
   const state = stateOf(r.state);
   const graduated = state === "graduated";
   const price = num(r.price);
+  const usdcUsd = usdOf(quote, prices);
+  const fdv = graduated && known(r.pool_price)
+    ? { fdvUsd: usdcUsd === null ? null : usdAmount(Number(num(r.pool_price)) * (Number(SUPPLY) / 1e7) * usdcUsd) }
+    : {};
   return {
     generation: 2,
     nft: String(r.nft),
@@ -127,6 +139,7 @@ export function momentRowV2Of(r: Row, prices: Prices, now: number, net: NetworkC
     completedAt: isoOrNull(r.completed_at),
     graduatedAt: isoOrNull(r.graduated_at),
     expiredAt: isoOrNull(r.expired_at),
+    ...fdv,
   };
 }
 
@@ -334,4 +347,252 @@ export async function mineV2(user: string, now: number = Date.now(), net: Networ
       earnedByQuote,
     },
   };
+}
+
+// ------------------------------------------------------------------------------------------------ the coin's market
+
+/** A day, in milliseconds: a coin graduated less than a day ago is new (it has no 24h change yet). */
+const DAY = 86_400_000;
+/** How long a pool's reserves and the coin's supply, read live, are kept. */
+export const POOL_TTL_MS = 30_000;
+
+/** A graduated Moment's pool as it stands: USDC per coin (human units, as a decimal string) and the coins in circulation
+ *  (base units); null when the pool can't be read. */
+export interface CoinPool {
+  usdcPerCoin: string;
+  supply: bigint | null;
+}
+
+/** The coin's price at an earlier time, as the indexer recorded it from its pool: USDC a coin, and USDC's reference
+ *  price in USD then. */
+export interface CoinPriceThen {
+  usdcPerCoin: number;
+  usdcUsd: number;
+}
+
+/** The Moment `nft`'s coin's price at `at` (its 24h change, momentCoinMarket): the last the indexer recorded from its
+ *  pool by then (lite.moment_pool_prices, migration 20261018000014), with USDC's reference price then (`ref`); null when
+ *  none was recorded by then, either price is unknown, or the prices can't be read (before the migration). */
+export async function coinPriceAt(nft: string, ref: PriceRef, at: Date): Promise<CoinPriceThen | null> {
+  try {
+    const [p] = await sql()`
+      select p.price, lite.ref_usd_at(${ref}, ${at}::timestamptz) as quote_usd from lite.moment_pool_prices p
+       where p.nft = ${nft} and p.ts <= ${at} order by p.ts desc, p.event_id desc limit 1`;
+    if (!p || !known(p.price) || !known(p.quote_usd)) return null;
+    return { usdcPerCoin: Number(num(p.price)), usdcUsd: Number(num(p.quote_usd)) };
+  } catch (err) {
+    console.warn("moment coin: the pool's recorded price couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    return null;
+  }
+}
+
+const SCALE = 10n ** 18n;
+
+/** a / b as a decimal string of up to 18 decimals, rounded down: a price from two reserves of 7-decimal assets. */
+export function ratioText(a: bigint, b: bigint): string {
+  const v = (a * SCALE) / b;
+  const frac = (v % SCALE).toString().padStart(18, "0").replace(/0+$/, "");
+  return `${v / SCALE}${frac ? `.${frac}` : ""}`;
+}
+
+/** A USD price as Markets write one: six significant digits. */
+const usdPrice = (v: number): number => Number(v.toPrecision(6));
+
+const pools = new Map<string, { at: number; pool: CoinPool | null }>();
+
+/** Forgets the pools read so far (tests). */
+export function forgetCoinPools(): void {
+  pools.clear();
+}
+
+/** The pool `pool` of the coin `coin`, read live (its reserves, and which of its two tokens is the coin) with the coin's
+ *  supply, kept POOL_TTL_MS; null, also kept, when the pool can't be read or is empty. A supply that can't be read is
+ *  null on its own: the price still stands. */
+export async function coinPool(pool: string, coin: string, now: number = Date.now(), read: typeof view = view): Promise<CoinPool | null> {
+  const hit = pools.get(pool);
+  if (hit && now - hit.at < POOL_TTL_MS && now >= hit.at) return hit.pool;
+  let out: CoinPool | null = null;
+  try {
+    const [reserves, token0, supply] = await Promise.all([
+      read(pool, "get_reserves"),
+      read(pool, "token_0"),
+      read(coin, "total_supply").catch(() => null),
+    ]);
+    const coinFirst = String(token0) === coin;
+    const coins = BigInt(reserves[coinFirst ? 0 : 1]);
+    const usdc = BigInt(reserves[coinFirst ? 1 : 0]);
+    out = coins > 0n && usdc > 0n ? { usdcPerCoin: ratioText(usdc, coins), supply: supply === null || supply === undefined ? null : BigInt(supply) } : null;
+  } catch (err) {
+    console.warn("moment coin: the pool couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+  }
+  if (pools.size >= 500) pools.clear();
+  pools.set(pool, { at: now, pool: out });
+  return out;
+}
+
+/** The poster (the photo, or the video's poster) a Moment's coin shows as its logo; null without one. */
+function coinImage(r: Row): string | null {
+  if (known(r.poster_url)) return String(r.poster_url);
+  return r.media_type === "image" && known(r.media_url) ? String(r.media_url) : null;
+}
+
+/** A v2 Moment's coin as exactly a MarketRow (§6.6): named by the Moment's ticker and name, its art for a logo, a
+ *  DyorHQ Moment's coin (`badges` ["moment"]), priced from its pool (`pool`, read live) in USDC and so in USD once the
+ *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). A ticker that reads as
+ *  a reserved one (symbols.ts) is not verified and carries the lookAlike badge, as a launch's does (launchpad.ts): the
+ *  contract takes any ticker. With USDC's reference price unknown, the pool's price stands in USDC with no USD price,
+ *  and the row is stale, as a launch's is when its quote's price is. New for a day after graduation, with no 24h change;
+ *  after that its 24h change is in USD against the price the indexer recorded a day before (`dayAgo`, coinPriceAt),
+ *  as a launch's is. No 24h volume. */
+export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, now: number, net: NetworkConfig = env.network,
+                                dayAgo: CoinPriceThen | null = null): MarketRow {
+  const usdc = assetById(net, String(r.quote));
+  const usdcUsd = usdOf(usdc, prices);
+  const graduated = stateOf(r.state) === "graduated";
+  const priced = graduated && pool !== null;
+  const priceUsd = priced && usdcUsd !== null ? usdPrice(Number(pool!.usdcPerCoin) * usdcUsd) : null;
+  const graduatedAt = known(r.graduated_at) ? new Date(r.graduated_at).getTime() : null;
+  const lookAlike = symbolLooksReserved(String(r.symbol ?? ""), net);
+  const isNew = graduatedAt !== null && now - graduatedAt < DAY;
+  const then = dayAgo === null ? 0 : dayAgo.usdcPerCoin * dayAgo.usdcUsd;
+  const change24h = !isNew && priced && usdcUsd !== null && then > 0 ? fraction((Number(pool!.usdcPerCoin) * usdcUsd) / then - 1) : null;
+  return {
+    id: String(r.coin),
+    kind: "moment",
+    contract: String(r.coin),
+    classic: null,
+    code: String(r.symbol ?? ""),
+    name: String(r.name ?? ""),
+    decimals: 7,
+    logo: null,
+    image: coinImage(r),
+    verified: !lookAlike,
+    badges: lookAlike ? ["moment", "lookAlike"] : ["moment"],
+    note: null,
+    priceUsd,
+    change24h,
+    isNew,
+    volume24hUsd: null,
+    marketCapUsd: priceUsd !== null && pool!.supply !== null ? usdAmount((Number(pool!.supply) / 1e7) * priceUsd) : null,
+    priceSource: priced ? { kind: "pool", quote: usdc?.code ?? "USDC", quotePrice: pool!.usdcPerCoin, at: new Date(now).toISOString() } : { kind: "none", at: null },
+    stale: priced && (usdcUsd === null || prices[usdc!.priceRef!].stale === true),
+    launch: null,
+  };
+}
+
+/** The main stack's v2 Moment whose coin is `coin`, or null: its coin's address is fixed at publish, so a Moment that
+ *  hasn't graduated names it too. Null too when the database can't say: the id is then unknown, as a launch the
+ *  launch rows can't list is. */
+async function momentOfCoin(coin: string, net: NetworkConfig): Promise<Row | null> {
+  if (!isContractId(coin) || !net.deploymentV2 || !net.contracts.momentsV2) return null;
+  const contract = momentsV2Id(net);
+  const rows = await besides("the coin's Moment", () => sql()`select m.* from lite.moments m where m.coin = ${coin} and ${ofTheStack(contract)} limit 1`);
+  return rows[0] ?? null;
+}
+
+/** GET /v1/markets/:id for a v2 Moment's coin: its row, its About (a Soroban token of 7 decimals) and its Moment; null
+ *  for any other id, which Markets answer themselves. A coin graduated more than a day ago is priced a day ago too, for
+ *  its 24h change. */
+export async function momentCoinMarket(coin: string, net: NetworkConfig = env.network, now: number = Date.now()): Promise<MarketDetail | null> {
+  const r = await momentOfCoin(coin, net);
+  if (!r) return null;
+  const graduated = stateOf(r.state) === "graduated" && known(r.pool);
+  const ref = assetById(net, String(r.quote))?.priceRef;
+  const dayOld = graduated && ref !== undefined && known(r.graduated_at) && new Date(r.graduated_at).getTime() <= now - DAY;
+  const [pool, prices, dayAgo] = await Promise.all([
+    graduated ? coinPool(String(r.pool), coin, now) : Promise.resolve(null),
+    referencePrices(now, net),
+    dayOld ? coinPriceAt(String(r.nft), ref!, new Date(now - DAY)) : Promise.resolve(null),
+  ]);
+  return {
+    row: momentCoinRowOf(r, pool, prices, now, net, dayAgo),
+    about: { contract: coin, classic: null, issuer: null, decimals: 7, homeDomain: null },
+    moment: momentRowV2Of(r, prices, now, net),
+  };
+}
+
+/** How far back each range reaches (§6.6); `all` from graduation. */
+const RANGE_MS: Record<Period, number | null> = { day: DAY, week: 7 * DAY, month: 30 * DAY, all: null };
+
+/** A range's prices the indexer recorded, at most this many one by one; past that, one a bucket. */
+export const COIN_POINTS_MAX = 300;
+
+/** The coin's prices the indexer recorded from its pool over `range` (lite.moment_pool_prices, migration
+ *  20261018000014), in USD, oldest first: every recorded price from the later of the range's start and the graduation,
+ *  each at its time (a ledger's last), when there are at most COIN_POINTS_MAX of them, else per bucket of `intervalS` the last price by the
+ *  bucket's end, carried forward, as launchHistory gives a launch's; each times USDC's reference price then (a price
+ *  either is unknown for is left out). A range that starts after the graduation starts with the price it carries in.
+ *  `complete` once the pool was read from its graduation. Null when the prices can't be read (before the migration). */
+export async function indexedCoinPoints(r: Row, range: Period, intervalS: number, now: number, net: NetworkConfig = env.network): Promise<{ points: PriceHistory["points"]; complete: boolean } | null> {
+  const ref = assetById(net, String(r.quote))?.priceRef;
+  if (!ref || !known(r.graduated_at)) return { points: [], complete: false };
+  const nft = String(r.nft);
+  const graduated = new Date(r.graduated_at);
+  const reach = RANGE_MS[range];
+  const start = reach === null || now - reach < graduated.getTime() ? graduated : new Date(now - reach);
+  const until = new Date(now);
+  const usd = (rows: readonly Row[], at: string) =>
+    rows.flatMap((p) => (known(p.price) && known(p.quote_usd) ? [{ t: iso(p[at]), usd: usdPrice(Number(num(p.price)) * Number(num(p.quote_usd))) }] : []));
+  try {
+    const [recorded, carried, first] = await Promise.all([
+      // The last of a ledger's events: a graduation's deposit and sync, or a trade's sync, are one price at one time.
+      sql()`
+        select distinct on (p.ts) p.ts, p.price, lite.ref_usd_at(${ref}, p.ts) as quote_usd from lite.moment_pool_prices p
+         where p.nft = ${nft} and p.ts >= ${start} and p.ts <= ${until}
+         order by p.ts, p.event_id desc limit ${COIN_POINTS_MAX + 1}`,
+      start > graduated
+        ? sql()`
+            select ${start}::timestamptz as ts, p.price, lite.ref_usd_at(${ref}, ${start}::timestamptz) as quote_usd from lite.moment_pool_prices p
+             where p.nft = ${nft} and p.ts < ${start} order by p.ts desc, p.event_id desc limit 1`
+        : Promise.resolve([]),
+      sql()`select min(ts) as first from lite.moment_pool_prices where nft = ${nft}`,
+    ]);
+    const complete = known(first[0]?.first) && new Date(first[0].first).getTime() <= graduated.getTime();
+    if (recorded.length <= COIN_POINTS_MAX) return { points: [...usd(carried, "ts"), ...usd(recorded, "ts")], complete };
+    const width = `${intervalS} seconds`;
+    const buckets = await sql()`
+      select b.bucket,
+             (select p.price from lite.moment_pool_prices p
+               where p.nft = ${nft} and p.ts <= least(b.bucket + ${width}::interval, ${until}::timestamptz)
+               order by p.ts desc, p.event_id desc limit 1) as price,
+             lite.ref_usd_at(${ref}, b.bucket) as quote_usd
+        from generate_series(date_bin(${width}::interval, ${start}::timestamptz, timestamptz 'epoch'), ${until}::timestamptz, ${width}::interval) as b(bucket)
+       order by b.bucket`;
+    return { points: usd(buckets, "bucket"), complete };
+  } catch (err) {
+    console.warn("moment coin: the pool's recorded prices couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    return null;
+  }
+}
+
+/** The price points a Moment's coin has (USD, oldest first): those the indexer recorded from its pool (`indexed`), else
+ *  its pool's opening price at graduation, when that falls in the range (the USDC and coins the graduation seeded it
+ *  with); then its price now, read live, after the last of them. */
+export function momentCoinPoints(r: Row, pool: CoinPool | null, usdcUsd: number | null, range: Period, now: number, indexed: PriceHistory["points"] = []): PriceHistory["points"] {
+  if (stateOf(r.state) !== "graduated") return [];
+  const points: PriceHistory["points"] = [...indexed];
+  const reach = RANGE_MS[range];
+  const at = known(r.graduated_at) ? new Date(r.graduated_at).getTime() : null;
+  const seeded = big(r.usdc_used) > 0n && big(r.pool_coins) > 0n;
+  if (!points.length && usdcUsd !== null && at !== null && seeded && (reach === null || at >= now - reach) && at < now) {
+    points.push({ t: new Date(at).toISOString(), usd: usdPrice(Number(ratioText(big(r.usdc_used), big(r.pool_coins))) * usdcUsd) });
+  }
+  const last = points.length ? new Date(points[points.length - 1].t).getTime() : null;
+  if (pool && usdcUsd !== null && (last === null || last < now)) points.push({ t: new Date(now).toISOString(), usd: usdPrice(Number(pool.usdcPerCoin) * usdcUsd) });
+  return points;
+}
+
+/** GET /v1/markets/:id/history for a v2 Moment's coin (momentCoinPoints over indexedCoinPoints); null for any other id.
+ *  Complete once its pool was read from its graduation. */
+export async function momentCoinHistory(coin: string, range: Period, intervalS: number, net: NetworkConfig = env.network, now: number = Date.now()): Promise<PriceHistory | null> {
+  const r = await momentOfCoin(coin, net);
+  if (!r) return null;
+  const graduated = stateOf(r.state) === "graduated" && known(r.pool);
+  const [pool, prices, indexed] = await Promise.all([
+    graduated ? coinPool(String(r.pool), coin, now) : Promise.resolve(null),
+    referencePrices(now, net),
+    graduated ? indexedCoinPoints(r, range, intervalS, now, net) : Promise.resolve(null),
+  ]);
+  const usdcUsd = usdOf(assetById(net, String(r.quote)), prices);
+  return { id: coin, range, intervalS, source: "pool", complete: indexed?.complete ?? false, points: momentCoinPoints(r, pool, usdcUsd, range, now, indexed?.points ?? []) };
 }

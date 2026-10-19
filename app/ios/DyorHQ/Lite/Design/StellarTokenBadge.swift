@@ -3,16 +3,19 @@
 // What a Stellar asset's row says about where it came from (docs/DESIGN-stellar-parity.md §3.5, §8.2.6, §8.3). Internal
 // builds only (STELLAR_LITE).
 #if STELLAR_LITE
+import DyorKit
 import SwiftUI
 
-/// What a Stellar asset's row says about it, from the server's `badges` and `verified` (§6.5): "DyorHQ Launch" in the
-/// brand colour, or a warning in the attention colour — a look-alike's "Not the real USDC", or "Unverified" for an asset
+/// What a Stellar asset's row says about it, from the server's `badges` and `verified` (§6.5): "DyorHQ Launch" or "DyorHQ
+/// Moment" in the brand colour, or a warning in the attention colour — a look-alike's "Not the real USDC", or "Unverified" for an asset
 /// DyorHQ doesn't list — or "Blend test" in grey for Blend's test USDC, and nothing for XLM and the listed assets. `.new`
 /// is the "New" capsule that stands in for a coin's 24h change while it has none, in the change's place and size.
 struct StellarTokenBadge: View {
     enum Kind: Hashable {
         /// A DyorHQ launch's coin.
         case launch
+        /// A DyorHQ Moment's coin.
+        case moment
         /// An asset DyorHQ doesn't list (a classic trustline outside the registry, or a contract found by its id).
         case unverified
         /// A look-alike: its code reads as a listed asset's without being it. The value is that code.
@@ -35,6 +38,7 @@ struct StellarTokenBadge: View {
         if badges.contains("lookAlike") { return .imitation(code) }
         if badges.contains("testAsset") { return .testAsset }
         if badges.contains("launch") { return .launch }
+        if badges.contains("moment") { return .moment }
         if badges.contains("unverified") || !verified { return .unverified }
         return nil
     }
@@ -64,6 +68,9 @@ struct StellarTokenBadge: View {
         switch kind {
         case .launch:
             Text("DyorHQ Launch", tableName: "StellarCommon", comment: "[tight] A Stellar coin's badge: launched on the DyorHQ launchpad. DyorHQ is never translated")
+        case .moment:
+            // Monad's own badge for a Moment's coin, in its words.
+            Text(verbatim: TokenBadge.dyorMoment.title ?? "")
         case .unverified:
             Text("Unverified")
         case .imitation(let code):
@@ -77,7 +84,7 @@ struct StellarTokenBadge: View {
 
     private var tint: Color {
         switch kind {
-        case .launch, .new: return .brand
+        case .launch, .moment, .new: return .brand
         case .unverified, .imitation: return .attention
         case .testAsset: return .secondary
         }
