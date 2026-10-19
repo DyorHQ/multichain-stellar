@@ -2009,7 +2009,7 @@ Every one of these hangs off `AppNetwork.stellar.isTestnet`, so pinning mainnet 
 | Saved line | `SavedLine(date:reading:)` | §3.9 |
 | Total Volume (right column) | Copy of `totalVolume` (:217-259): button "Total Volume" (key) with the figure, which sets `router.presented = .portfolio` (AppCovers shows the Stellar Portfolio); its own SavedLine; the period `Menu` chip bound to `router.period`. There is no "Reading your history… %" line, because the figure is one server call. | `store.portfolio[period].totals.volume` |
 | Avail. Balance / In Use | `statColumn` "Avail. Balance" (key) = `totals.spot`; "In Use" (key) = `totals.earn`, tinted positive when above 0 | §6.5 (R23) |
-| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key) | totals |
+| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key); two rows of two at the accessibility text sizes, where Total Volume also goes under the total and every dollar figure stays on one line (WP-53) | totals |
 | Testnet caption | Paragraph, footnote, secondary (§8.1) | |
 
 **Variants.** The chip row always stays. The rest of the card is replaced only when **paused** (maintenance, an update
@@ -2056,6 +2056,8 @@ under it) only in the passkey public-view case of §8.
 - **Rows.** Six ranked rows. Dividers are inset by the text inset; `@ScaledMetric(relativeTo: .footnote) rankWidth = 16`.
   Each row: rank, `StellarTokenLogo` 34, code (subheadline semibold) plus badge, name (caption, one line),
   `USDText(price:)` and `ChangeBadge` (or `StellarNewBadge` under 24 h). A row pushes `StellarTokenDetailView(asset:)`.
+  The code is always whole; its badge takes the room left beside it, cut down to "Dyor…", then left out (a warning
+  never is). At the accessibility text sizes the price and its change go under the code and name (WP-53).
 - **Data.** `session.publicReads.markets`, so the card shows with or without a session, as Monad's always does.
   Tabs are sorted with `StellarMarketRanking`.
 - **States.** Empty: "Loading markets…" (key). Failed: `InlineError("Markets couldn't be loaded just now.")` + Retry (key).
@@ -2080,7 +2082,9 @@ or a spinner while it reloads (Monad :482-525).
   first read.
 - **Pull to refresh.** `.refreshable { await Task { async let h = model.load(force: true); async let p = portfolio
   .load(force: true); _ = await (h, p) }.value }`. It never calls `env.history.kick`.
-- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session).
+- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session). Back
+  on screen, the first read waits only for what is left of the 30 s since Home's own last read: after them, at once,
+  as Monad's Home (WP-53).
 - **After any settled action:** the store refreshes the account, holdings, Earn and portfolio.
 
 ### 8.3 Token page: `StellarTokenDetailView(asset:)` (WP-30; copy of TokenDetailView, HomeView.swift:1273-1455)
