@@ -154,7 +154,7 @@ private struct StellarMomentPage: View {
         }
         .refreshable {
             async let page: Void = load()
-            async let market: Void = readCoinMarket(attempts: 1)
+            async let market: Void = readCoinMarket(once: true)
             _ = await (page, market)
         }
         .task { await clock.run(showing: { face(at: $0) }) }
@@ -736,16 +736,14 @@ private struct StellarMomentPage: View {
         }
     }
 
-    /// The graduated Moment's coin's market, for its price: again every 20 seconds while it has none, `attempts` reads at
-    /// most (a minute by default). The market is the API's indexer's, which records a graduation up to a minute after the
-    /// page has read it from the contract. Nothing before graduation: the coin has no market.
-    private func readCoinMarket(attempts: Int = 4) async {
+    /// The graduated Moment's coin's market, for its price: at once, then again every 20 seconds while it has none, until
+    /// the page closes (`once`: one read, for a pull). The market is the API's indexer's, which records a graduation a
+    /// minute or more after the page has read it from the contract. Nothing before graduation: the coin has no market.
+    private func readCoinMarket(once: Bool = false) async {
         guard phase == .graduated, let coin = status?.coin else { return }
-        for attempt in 0..<attempts {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(20)) }
-            guard !Task.isCancelled else { return }
+        await StellarMomentText.read(every: once ? nil : .seconds(20)) {
             if let row = (try? await session?.publicReads.market(coin))?.row { coinMarket = row }
-            if StellarMomentText.usdcPerCoin(coinMarket) != nil { return }
+            return StellarMomentText.usdcPerCoin(coinMarket) != nil
         }
     }
 
@@ -1280,6 +1278,17 @@ enum StellarMomentText {
         guard !over else { return requested }
         let needed = (scaled + Int64(status.reserveBps) - 1) / Int64(status.reserveBps)
         return min(requested, needed)
+    }
+
+    /// Runs `read` at once, then again every `interval` until it says it has what it needs (true) or its task ends; once
+    /// only without an interval.
+    @MainActor
+    static func read(every interval: Duration?, _ read: @MainActor () async -> Bool) async {
+        while !Task.isCancelled {
+            if await read() { return }
+            guard let interval else { return }
+            try? await Task.sleep(for: interval)
+        }
     }
 
     /// The coins the account is still owed in a Moment, in coin base units: as its collector, what it was promised less

@@ -270,6 +270,28 @@ final class StellarMomentsTests: XCTestCase {
         withExtendedLifetime(session) {}
     }
 
+    /// Reviewer: the pool's "Coin price" stayed "—" while the coin's page had the price. The page gave up after a minute
+    /// of reads, and the API's indexer can record a graduation later than that. It reads again every interval until the
+    /// coin is priced, for as long as the page is open; a pull reads once.
+    func testTheCoinsPriceIsReadAgainUntilItIsKnown() async throws {
+        var reads = 0
+        await StellarMomentText.read(every: .milliseconds(10)) {
+            reads += 1
+            return reads == 6
+        }
+        XCTAssertEqual(reads, 6, "read until priced, past a minute's worth of reads")
+        reads = 0
+        await StellarMomentText.read(every: nil) {
+            reads += 1
+            return false
+        }
+        XCTAssertEqual(reads, 1, "a pull reads once")
+        let following = Task { @MainActor in await StellarMomentText.read(every: .milliseconds(10)) { false } }
+        try await Task.sleep(for: .milliseconds(50))
+        following.cancel()
+        await following.value
+    }
+
     /// `GET /v1/markets/<coin>` for the graduated Moment `status(…)` describes: priced from its pool.
     static let coinMarket = """
         {"row": {"id": "\(coin)", "kind": "moment", "contract": "\(coin)", "classic": null, "code": "DUSK", "name": "Dusk", "decimals": 7, "logo": null,
