@@ -1263,6 +1263,27 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(StellarBoundRows.recipient(PlanBindings(destination: .unchecked), intents: [send]), friend)
     }
 
+    /// A swap that enables the asset it buys has its swap step built only once the Enable step confirmed, so the review had
+    /// no swap intent to read and showed no "Minimum received", which Monad's review always shows, though the run holds the
+    /// swap to the minimum the quotes footer showed. The review shows that bound minimum until the step that names its own
+    /// is built, then that one; never a minimum the run doesn't hold any step to.
+    func testTheReviewShowsTheBoundMinimumOfASwapBuiltAfterItsEnableStep() throws {
+        let me = FakeSwapSource().address
+        let trust = try decode(Intent.self, """
+            {"kind": "trust", "summary": "Enable EURC", "spend": {}, "trust": ["\(eurcClassic)"], "to": "\(me)"}
+            """)
+        let bindings = PlanBindings(minimums: [eurcContract: 891_000_000])
+        XCTAssertEqual(StellarBoundRows.minimums(bindings, intents: [trust]), [eurcContract: 891_000_000], "the swap isn't built yet: its bound minimum")
+        let swap = try decode(Intent.self, """
+            {"kind": "swap", "summary": "Swap 10 XLM for at least 89.1000005 EURC", "spend": {"\(xlmContract)": "100000000"},
+             "receive": {"\(eurcContract)": "891000005"}, "to": "\(me)"}
+            """)
+        XCTAssertEqual(StellarBoundRows.minimums(bindings, intents: [trust, swap]), [eurcContract: 891_000_005], "once built, the step's own")
+        XCTAssertEqual(StellarBoundRows.minimums(PlanBindings(minimums: [PlanBindings.anyAsset: 5]), intents: [trust]), [:],
+                       "a minimum for whatever a step brings names no asset to show")
+        XCTAssertEqual(StellarBoundRows.minimums(.none, intents: [trust]), [:])
+    }
+
     /// Monad's review rows in Monad's order (§8.6.1, SwapView.swift's SwapConfirmation): You pay, You receive, Minimum
     /// received, Venue, Route, Slippage. You pay and Minimum received are the plan's own rows (`receives` puts them).
     func testTheReviewListsMonadsRowsInMonadsOrder() throws {
