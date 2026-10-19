@@ -225,6 +225,61 @@ final class StellarMomentsTests: XCTestCase {
         XCTAssertTrue(share.isEnabled)
     }
 
+    /// Reviewer: a graduated Moment's "Coin price" read "—" where its coin's own page had the price. The page read the
+    /// coin's market only from the pool section's row, once that row was on screen, far below the strip at the top that
+    /// shows the price first. It reads it with the page, the pool off screen.
+    func testAGraduatedMomentsPageReadsItsCoinsPriceWithThePoolOffScreen() async throws {
+        URLProtocol.registerClass(PortfolioStub.self)
+        defer { URLProtocol.unregisterClass(PortfolioStub.self) }
+        let host = "moment-\(UUID().uuidString.lowercased()).stellar-portfolio.test"
+        let asked = Asked()
+        let (nft, coin, status, market) = (Self.nft, Self.coin, Self.statusJSON(reserve: "0", state: "graduated"), Self.coinMarket)
+        PortfolioStub.serve(host: host) { request in
+            asked.add(request.path)
+            switch request.path {
+            case "/v1/moments/\(nft)/status": return (200, Data(status.utf8))
+            case "/v1/markets/\(coin)": return (200, Data(market.utf8))
+            default: return (404, Data(#"{"error":{"code":"not_found","message":"Not found."}}"#.utf8))
+            }
+        }
+        defer { PortfolioStub.serve(host: host, nil) }
+        // An account read in the public view: no key, nothing that prompts.
+        let address = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) }).address
+        UserDefaults.standard.set(true, forKey: LiteSession.activatedKey(address))
+        defer { UserDefaults.standard.removeObject(forKey: LiteSession.activatedKey(address)) }
+        let session = LiteSession(env: LiteEnvironment(apiURL: URL(string: "https://\(host)/lite")!, pinned: .testnet, buildNumber: 1000),
+                                  stellarAddress: address, monad: nil, keys: nil)
+        await session.resumeAtLaunch()
+        XCTAssertNotNil(session.store)
+        asked.clear()
+
+        // A window no taller than the page's header: the pool section is far off screen.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 320)
+        defer { window.isHidden = true }
+        window.rootViewController = UIHostingController(rootView: NavigationStack { StellarMomentDetailView(nft: Self.nft) }
+            .environment(\.stellarSession, session)
+            .environment(Router()))
+        window.makeKeyAndVisible()
+        let deadline = Date().addingTimeInterval(10)
+        while !asked.paths.contains("/v1/markets/\(Self.coin)"), Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(asked.paths.contains("/v1/moments/\(Self.nft)/status"), "the page read its Moment")
+        XCTAssertTrue(asked.paths.contains("/v1/markets/\(Self.coin)"), "the coin's price is read with the pool off screen")
+        XCTAssertTrue(asked.paths.contains("/v1/account"), "and the account's balances, which list the coins it holds")
+        withExtendedLifetime(session) {}
+    }
+
+    /// `GET /v1/markets/<coin>` for the graduated Moment `status(…)` describes: priced from its pool.
+    static let coinMarket = """
+        {"row": {"id": "\(coin)", "kind": "moment", "contract": "\(coin)", "classic": null, "code": "DUSK", "name": "Dusk", "decimals": 7, "logo": null,
+                 "image": null, "verified": true, "badges": ["moment"], "note": null, "priceUsd": 2.59233e-7, "change24h": null, "isNew": true,
+                 "volume24hUsd": null, "marketCapUsd": null,
+                 "priceSource": {"kind": "pool", "quote": "USDC", "quotePrice": "0.000000259259260987", "at": "2026-10-17T19:23:57.004Z"},
+                 "stale": false, "launch": null},
+         "about": {"contract": "\(coin)", "classic": null, "issuer": null, "decimals": 7, "homeDomain": null}}
+        """
+
     /// The preview is the picture the page's header keeps: the header's art box is a page header's size on every iPhone,
     /// so the Share button looks up the header's own sources.
     func testSharesPreviewIsTheHeadersPicture() {
@@ -318,6 +373,20 @@ final class StellarMomentsTests: XCTestCase {
         XCTAssertEqual(StellarMomentText.expiry(afterFailureOf: pending, stuckExpiry: 300, at: try XCTUnwrap(StellarFormat.date("2026-10-15T08:00:00.000Z"))),
                        StellarFormat.date("2026-10-15T11:00:00.000Z"), "never before the deadline")
         XCTAssertNil(StellarMomentText.expiry(afterFailureOf: try Self.status(reserve: "0"), stuckExpiry: 300, at: now), "only while it waits to graduate")
+    }
+
+    /// Reviewer: "Coins owed" was everything the account was promised, the coins it had claimed included. It is what is
+    /// still owed: promised less claimed, as the vesting read (else the page's own read) says, and nothing once all are
+    /// claimed.
+    func testCoinsOwedAreThoseNotClaimedYet() throws {
+        let vesting = { (claimed: String) in
+            try JSONDecoder().decode(StellarMomentVestingV2.self, from: Data(Self.vesting(vests: true).replacingOccurrences(of: #""claimed":"0""#, with: #""claimed":"\#(claimed)""#).utf8))
+        }
+        XCTAssertEqual(StellarMomentText.owedCoins(vesting: try vesting("600000000"), you: nil, phase: .graduated), "400000000", "1,000,000,000 promised, 600,000,000 claimed")
+        XCTAssertNil(StellarMomentText.owedCoins(vesting: try vesting("1000000000"), you: nil, phase: .graduated), "all claimed")
+        let you = try JSONDecoder().decode(StellarMomentDetailV2.You.self, from: Data(#"{"editions":[3],"entitlement":"514285716857142","claimed":"308571430114285","spent":null}"#.utf8))
+        XCTAssertEqual(StellarMomentText.owedCoins(vesting: nil, you: you, phase: .graduated), "205714286742857", "the page's read while the vesting is unread")
+        XCTAssertEqual(StellarMomentText.owedCoins(vesting: try vesting("0"), you: you, phase: .collecting), "1000000000", "the vesting read first")
     }
 
     /// An expired Moment's coins never exist: nothing is owed.
@@ -457,8 +526,15 @@ final class StellarMomentsTests: XCTestCase {
 
     static func status(reserve: String, state: String = "collecting", completedAt: String? = nil, expiresAt: String? = nil,
                        backstopAt: String? = nil, rate: (num: String, den: String) = ("1", "1")) throws -> StellarMomentStatusV2 {
+        let json = statusJSON(reserve: reserve, state: state, completedAt: completedAt, expiresAt: expiresAt, backstopAt: backstopAt, rate: rate)
+        return try JSONDecoder().decode(StellarMomentStatusV2.self, from: Data(json.utf8))
+    }
+
+    /// `GET /v1/moments/:nft/status` for `status(…)`; its coin is `coin`.
+    static func statusJSON(reserve: String, state: String = "collecting", completedAt: String? = nil, expiresAt: String? = nil,
+                           backstopAt: String? = nil, rate: (num: String, den: String) = ("1", "1")) -> String {
         let quoted = { (text: String?) in text.map { "\"\($0)\"" } ?? "null" }
-        let json = """
+        return """
         {"generation":2,"nft":"\(nft)","creator":"GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
          "coin":"CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6","pool":null,"state":"\(state)","price":"10000000",
          "threshold":"100000000","reserve":"\(reserve)","totalGross":"0","progress":0,"collects":0,"editions":0,"entitlements":"0",
@@ -468,8 +544,10 @@ final class StellarMomentsTests: XCTestCase {
          "expiresBy":null,"backstopAt":\(quoted(backstopAt)),"failureExpiresAt":null,"expirable":false,"graduatable":false,"failure":null,
          "proceeds":{"creator":"0","platform":"0","treasury":"0"}}
         """
-        return try JSONDecoder().decode(StellarMomentStatusV2.self, from: Data(json.utf8))
     }
+
+    /// The coin of the Moment `status(…)` describes.
+    static let coin = "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6"
 
     static func vesting(vests: Bool) -> String {
         """
@@ -492,4 +570,14 @@ final class StellarMomentsTests: XCTestCase {
       "publishedAt":"2026-10-15T09:41:00.000Z","completedAt":null,"graduatedAt":null,"expiredAt":null},
      "collectors":[],"collectorsSummary":{"count":0,"largest":null},"you":null,"creatorEarned":"0","view":"public"}
     """
+}
+
+/// The paths a stubbed server was asked for, in order, from any thread.
+private final class Asked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [String] = []
+
+    func add(_ path: String) { lock.withLock { seen.append(path) } }
+    func clear() { lock.withLock { seen.removeAll() } }
+    var paths: [String] { lock.withLock { seen } }
 }
