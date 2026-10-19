@@ -140,6 +140,78 @@ final class StellarLaunchTests: XCTestCase {
         await reading.value
     }
 
+    /// Reviewer: while the coin's page read hung, the page stopped reading launchpad v2's state, since its 20-second
+    /// follow read every part together and waited for them all. Each part now follows on its own: a read that hangs holds
+    /// no other part's next read.
+    func testAHungPageReadHoldsNoOtherPartsNextRead() async throws {
+        let state = Reads()
+        let page = Gate()
+        let following = Task { @MainActor in
+            await StellarLaunchDetailView.followSideBySide(every: .milliseconds(40), [{ await page.wait() }, { state.count += 1 }])
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertGreaterThanOrEqual(state.count, 3, "the state read at once, then again every interval, while the page's read hangs")
+        following.cancel()
+        page.open()
+        await following.value
+        let read = state.count
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(state.count, read, "nothing read once the task ends")
+    }
+
+    /// Reviewer: Retry or a settled action cancels the page's read, but its request runs on (LiteAPI lets a request it
+    /// sent answer), and the read's 10-second deadline, a task of its own, then said "This coin's trades couldn't be read
+    /// just now" over the figures the next read brought. The deadline ends with its read.
+    func testAPageReadCutShortNeverSaysItIsLate() async throws {
+        let late = Reads()
+        let request = Gate() // ignores the cancel, as LiteAPI's request does
+        let reading = Task { @MainActor in
+            await StellarLaunchDetailView.read(within: .milliseconds(100), late: { late.count += 1 }) { await request.wait() }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        reading.cancel()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(late.count, 0, "past the deadline of a read cut short: nothing said")
+        request.open()
+        await reading.value
+        XCTAssertEqual(late.count, 0)
+
+        // A read still running at its deadline says so once, and goes on to land.
+        let slow = Gate()
+        let landed = Reads()
+        let running = Task { @MainActor in
+            await StellarLaunchDetailView.read(within: .milliseconds(50), late: { late.count += 1 }) {
+                await slow.wait()
+                landed.count += 1
+            }
+        }
+        for _ in 0..<100 where late.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(late.count, 1)
+        slow.open()
+        await running.value
+        XCTAssertEqual(landed.count, 1)
+
+        // One that answers in time says nothing.
+        await StellarLaunchDetailView.read(within: .milliseconds(100), late: { late.count += 1 }) {}
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(late.count, 1)
+    }
+
+    /// Reviewer: with no board row and the page's read slow, the stats said the coin couldn't be read while the header named
+    /// it from launchpad v2's state. With the state read, what is missing is the page's price, chart and trades.
+    func testAnUnreadPageSaysWhatIsMissing() throws {
+        let state = try decode(StellarLaunchStateV2.self, """
+            {"name": "Gig", "symbol": "VHV", "status": \(Self.statusJSON("curve")), "quote": {"id": "XLM", "code": "XLM", "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"},
+             "recipient": "GBMH746BTRG2GBEC6KAKDE4NZLXTGLF5553ECYPRYELGTSUSUKBB6MZW", "pendingTakeover": null, "creatorFees": "0",
+             "rewards": {"sharing": false, "eligible": null, "queuedQuote": "0", "queuedToken": "0", "releasableFromLedger": null, "pendingQuote": "0", "pendingToken": "0"},
+             "you": null}
+            """)
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: nil, state: nil), .coin, "nothing names the coin")
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: nil, state: state), .figures, "the header names it from the state")
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: try row(), state: nil), .trades)
+        XCTAssertEqual(StellarLaunchDetailView.pageGap(row: try row(), state: state), .trades)
+    }
+
     /// What a sale may take is launchpad v2's live balance, so a buy that just settled sells at once and the ticket needs
     /// no page read; the page's (the indexer's, in the public view) only while the state doesn't say.
     func testTheCoinsHeldAreTheStatesLiveBalance() throws {

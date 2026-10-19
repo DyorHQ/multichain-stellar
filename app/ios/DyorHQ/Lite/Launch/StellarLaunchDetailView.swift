@@ -22,9 +22,10 @@ import SwiftUI
 /// Each part's read keeps its last good figures when a later one fails, and says so with Retry (`reloads`). While the
 /// page is on screen and the app is active it reads them again every `refresh`, so anyone's trade moves its price, its
 /// chart and its recent trades without a pull, and the user's own the moment it settles. The parts are read side by side
-/// and each lands on its own: the ticket needs only launchpad v2's state (the coin's ticker, its phase, its quote asset
-/// and the coins the viewer holds) and its quote, so a slow or failed read of the coin's page (its figures, chart and
-/// trades) never holds a trade, and says so with Retry after `pageDeadline`.
+/// and each lands and refreshes on its own (`followSideBySide`): the ticket needs only launchpad v2's state (the coin's
+/// ticker, its phase, its quote asset and the coins the viewer holds) and its quote, so a slow or failed read of the
+/// coin's page (its figures, chart and trades) never holds a trade nor the state's next read, and says so with Retry
+/// after `pageDeadline`.
 struct StellarLaunchDetailView: View {
     let token: String
     @Environment(\.stellarSession) private var session
@@ -257,10 +258,15 @@ struct StellarLaunchDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { reloads += 1 }
         // The store too: a page opened before the session has one (a Stellar destination at a cold start) reads once it
-        // does. Then again every `refresh` while the app is active (`follow`).
+        // does. Then each part again every `refresh` while the app is active, each on its own (`followSideBySide`).
         .task(id: Reading(reloads: reloads, store: store.map(ObjectIdentifier.init), active: scenePhase == .active)) {
-            guard scenePhase == .active else { return }
-            await Self.follow(every: Self.refresh) { await load() }
+            guard scenePhase == .active, let store else { return }
+            let launches = launchStore(for: store)
+            await Self.followSideBySide(every: Self.refresh, [
+                { await store.refreshAccount() },
+                { await readState(launches) },
+                { await readPage(store) },
+            ])
         }
         // A new coin's page reads it again until its row exists (`awaitingRow`).
         .task(id: "\(awaitingRow)-\(reloads)") { await waitForRow() }
@@ -361,10 +367,12 @@ struct StellarLaunchDetailView: View {
             }
             if detailUnread {
                 HStack(alignment: .firstTextBaseline) {
-                    // With no board row either, the page has none of the coin's own figures: its name and ticker included.
-                    if coin == nil {
+                    switch Self.pageGap(row: coin, state: state) {
+                    case .coin:
                         InlineError(message: LocalizedStringResource("This coin couldn't be read just now.", table: "StellarLaunch", comment: "On a Stellar coin's page, with Retry: its name, price and other figures couldn't be read"))
-                    } else {
+                    case .figures:
+                        InlineError(message: LocalizedStringResource("This coin's price and trades couldn't be read just now.", table: "StellarLaunch", comment: "On a Stellar coin's page, with Retry: its price, chart and recent trades couldn't be read (its name and ticker are shown)"))
+                    case .trades:
                         InlineError(message: "This coin's trades couldn't be read just now.")
                     }
                     Spacer(minLength: 8)
@@ -376,6 +384,21 @@ struct StellarLaunchDetailView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// What the stats say while the coin's page can't be read, with Retry.
+    enum PageGap: Equatable {
+        /// Neither the coin's row nor launchpad v2's state is read: none of the coin's own words, its name included.
+        case coin
+        /// No row, but launchpad v2's state names the coin (the header's name and ticker): its figures, chart and trades.
+        case figures
+        /// Its row is read (the board's, or the page's last): its trades.
+        case trades
+    }
+
+    static func pageGap(row: StellarLaunch?, state: StellarLaunchStateV2?) -> PageGap {
+        if row != nil { return .trades }
+        return state == nil ? .coin : .figures
     }
 
     private func stat(_ label: LocalizedStringKey, _ value: String) -> some View {
@@ -1083,17 +1106,18 @@ struct StellarLaunchDetailView: View {
 
     // MARK: Reading
 
-    /// Reads the coin's page, launchpad v2's state and the account side by side, each landing as it answers
-    /// (`readSideBySide`): the ticket waits only for the state, never for the page's figures, chart and trades.
-    private func load() async {
-        guard let store else { return }
+    /// launchpad v2's store for the session's `store`: the page's own, or a new one once the session's store changed.
+    private func launchStore(for store: LiteStore) -> LaunchV2Store {
         let launches = self.launches.flatMap { $0.store === store ? $0 : nil } ?? LaunchV2Store(store: store)
         self.launches = launches
-        await Self.readSideBySide([
-            { await store.refreshAccount() },
-            { await readState(launches) },
-            { await readPage(store) },
-        ])
+        return launches
+    }
+
+    /// Follows each of `reads` on its own (`follow`), all side by side, until the task is cancelled: the account, launchpad
+    /// v2's state and the coin's page each land as they answer and are read again `interval` after, so a read that hangs
+    /// (the coin's page on a slow API) holds neither another's read nor its next one. The ticket waits only for the state.
+    static func followSideBySide(every interval: Duration, _ reads: [@MainActor @Sendable () async -> Void]) async {
+        await readSideBySide(reads.map { read -> @MainActor @Sendable () async -> Void in { await follow(every: interval) { await read() } } })
     }
 
     /// Runs `reads` at once and returns when all have: none waits for another to answer.
@@ -1117,36 +1141,46 @@ struct StellarLaunchDetailView: View {
     /// The coin's page. Still unanswered after `pageDeadline`, it says so with Retry, and lands whenever it answers.
     private func readPage(_ store: LiteStore) async {
         let justLaunched = Self.justLaunched.contains(token)
-        let slow = Task { @MainActor in
-            try await Task.sleep(for: Self.pageDeadline)
-            detailUnread = true
-        }
-        defer { slow.cancel() }
-        do {
-            // The chart is drawn from the page's price points: no candles.
-            let read = try await store.launchDetail(token, candles: nil)
-            slow.cancel()
-            detail = read
-            row = read.launch
-            detailUnread = false
-            awaitingRow = false
-            Self.justLaunched.remove(token)
-        } catch LiteAPIError.server(404, _, _, _) where Self.waitsForRow(justLaunched: justLaunched, hasRow: coin != nil, waits: rowWaits) {
-            // Just launched: the indexer records the coin within seconds, and the page reads it again until it has.
-            slow.cancel()
-            awaitingRow = true
-            detailUnread = false
-        } catch {
-            // A read cut short because the page went away isn't a failure.
-            if !Task.isCancelled {
+        await Self.read(within: Self.pageDeadline, late: { detailUnread = true }) {
+            do {
+                // The chart is drawn from the page's price points: no candles.
+                let read = try await store.launchDetail(token, candles: nil)
+                detail = read
+                row = read.launch
+                detailUnread = false
                 awaitingRow = false
-                detailUnread = true
+                Self.justLaunched.remove(token)
+            } catch LiteAPIError.server(404, _, _, _) where Self.waitsForRow(justLaunched: justLaunched, hasRow: coin != nil, waits: rowWaits) {
+                // Just launched: the indexer records the coin within seconds, and the page reads it again until it has.
+                awaitingRow = true
+                detailUnread = false
+            } catch {
+                // A read cut short because the page went away isn't a failure.
+                if !Task.isCancelled {
+                    awaitingRow = false
+                    detailUnread = true
+                }
             }
         }
     }
 
     /// How long the coin's page may take before it says it couldn't be read (with Retry); its read goes on.
     static let pageDeadline: Duration = .seconds(10)
+
+    /// Runs `read`, and once `deadline` has passed with it still running, `late` (the page says so, with Retry) while the
+    /// read goes on. The deadline is a child task of the read's own: a read cut short (Retry, a settled action, the page
+    /// closing) never calls `late` afterwards, however long it then takes to stop (`LiteAPI` lets a request it sent run
+    /// until it answers).
+    static func read(within deadline: Duration, late: @escaping @MainActor @Sendable () -> Void, _ read: () async -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                do { try await Task.sleep(for: deadline) } catch { return }
+                if !Task.isCancelled { late() }
+            }
+            await read()
+            group.cancelAll()
+        }
+    }
 
     /// How often the page reads its coin again while it is on screen and the app is active: as often as Monad's launch
     /// board reads its coins (`LaunchpadModel.poll`).

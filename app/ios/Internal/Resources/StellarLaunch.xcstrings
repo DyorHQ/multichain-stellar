@@ -1759,6 +1759,35 @@
         }
       }
     },
+    "This coin's price and trades couldn't be read just now." : {
+      "comment" : "On a Stellar coin's page, with Retry: its price, chart and recent trades couldn't be read (its name and ticker are shown)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer el precio ni las operaciones de esta moneda en este momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le prix et les transactions de ce jeton n'ont pas pu être lus pour le moment."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 이 코인의 가격과 거래를 읽을 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法读取此币的价格和交易。"
+          }
+        }
+      }
+    },
     "This version of DyorHQ can't launch on Stellar's new launchpad yet. Update DyorHQ." : {
       "comment" : "On Stellar's Launch a Coin screen: this build of the app can't sign for the new launchpad. DyorHQ and Stellar are never translated",
       "localizations" : {
