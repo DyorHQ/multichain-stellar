@@ -379,11 +379,8 @@ struct NetworkSheetContent: View {
                 NetworkMark(network: network, size: min(rowMark, 52))
                     .opacity(reason == nil ? 1 : 0.5)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: network.name).font(.body.weight(.semibold))
-                        if network.isTestnet { TestnetBadge() }
-                    }
-                    .opacity(reason == nil ? 1 : 0.5)
+                    NetworkNameLine(network: network)
+                        .opacity(reason == nil ? 1 : 0.5)
                     Paragraph(verbatim: reason?.message ?? network.summary)
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

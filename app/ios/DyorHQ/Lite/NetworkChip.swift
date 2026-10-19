@@ -57,6 +57,28 @@ struct TestnetBadge: View {
     }
 }
 
+/// A network's name as the network sheet's row heads it, with Stellar's Testnet badge beside it; where that doesn't fit
+/// (the accessibility sizes), the badge goes on its own line just below, as in the chip, and the name is never broken
+/// ("Stel / lar").
+struct NetworkNameLine: View {
+    let network: AppNetwork
+
+    var body: some View {
+        if network.isTestnet {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { name; TestnetBadge() }
+                VStack(alignment: .leading, spacing: 4) { name; TestnetBadge() }
+            }
+        } else {
+            name
+        }
+    }
+
+    private var name: some View {
+        Text(verbatim: network.name).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+    }
+}
+
 /// The network control, "◉ Monad ⌄": the first row of Home's balance card on both networks' Homes, and inside Profile's
 /// Network row. A filled capsule, so it reads as a control, matching the Total Volume period chip beside it. A tap opens
 /// the network sheet from Home (`Router.networkSheet`); `interactive: false` draws the same look without a button, for the
