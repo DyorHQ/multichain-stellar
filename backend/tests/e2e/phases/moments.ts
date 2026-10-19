@@ -5,13 +5,15 @@
 // poster, and no Moment without a title served; a second account collects 2, then 20 editions, each collect's fee
 // within the network's cap (config.fees.maxFee); its editions, with no session too, are exactly the ones owner_of
 // names on chain; the Moment's page counts them; My Moments needs a session and adds up the spending and the
-// earnings; a collect past the cap is refused before signing (moment.sold_out).
+// earnings; a collect past the cap is refused before signing (moment.sold_out). It runs only on testnet-qa
+// (qa_only.ts): the live deployment's Moments are the ones every phone's feed reads; anywhere else it is skipped.
 import { Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { friendbotFund } from "../../../supabase/functions/_shared/account.ts";
 import { hex, SEP53_PREFIX, sha256 } from "../../../supabase/functions/_shared/auth.ts";
 import { sv, view } from "../../../supabase/functions/_shared/stellar.ts";
 import { verifyTransaction } from "../../../supabase/functions/_shared/verify.ts";
 import type { E2E } from "../lite_e2e.ts";
+import { notOnTestnetQa } from "./qa_only.ts";
 
 /** A 1×1 PNG for the photo, and a 1×1 JPEG for the video's poster (the phone uploads a frame as a JPEG). */
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -153,8 +155,9 @@ async function published(t: E2E, uri: string, maxEditions: number, windowSecs: n
 export default async function moments(t: E2E): Promise<string | null> {
   t.config ??= await api(t, null, "GET", "/config");
   const contract: string | null = t.config.contracts?.moments ?? null;
-  if (!contract) {
-    console.log("  Moments isn't deployed on this network");
+  const elsewhere = notOnTestnetQa(t.config, contract, "test Moments");
+  if (elsewhere !== null || contract === null) {
+    console.log(`  ${elsewhere ?? "Moments isn't deployed on this network"}`);
     return null;
   }
   if (!t.token) t.token = await account(t, t.user);

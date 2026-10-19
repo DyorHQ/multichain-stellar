@@ -8,13 +8,14 @@
 // the search (§9): those indexed, and this coin while it is marked as a smoke launch is. The economics and the board
 // need no session.
 //
-// Before the owner's redeploy (O-1) it runs on the current deployment, whose feed that redeploy retires; after it,
-// only on testnet-qa (Q3), and anywhere else it is skipped. E2E_NO_MEDIA=1 is for a stack without media storage
+// It runs only on testnet-qa (qa_only.ts): the live deployment's launchpad is the one every phone's board reads, so its
+// coin would be shown to everyone; anywhere else it is skipped. E2E_NO_MEDIA=1 is for a stack without media storage
 // (before the local media stand-in): the coin is then launched without metadata, and the summary says so.
 import { Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { hex, SEP53_PREFIX, sha256 } from "../../../supabase/functions/_shared/auth.ts";
 import { verifyTransaction } from "../../../supabase/functions/_shared/verify.ts";
 import type { E2E } from "../lite_e2e.ts";
+import { notOnTestnetQa } from "./qa_only.ts";
 
 const NAME = "E2E Cat";
 const SYMBOL = "ECAT";
@@ -22,8 +23,6 @@ const DESCRIPTION = "A cat that runs end-to-end tests.";
 const WEBSITE = "https://dyorhq.fun/";
 const X = "https://x.com/dyorhq";
 const CREATOR_FEE_BPS = 100;
-/** The live testnet's launchpad until O-1: the redeploy retires it, and the test coins with its feed. */
-const BEFORE_O1_LAUNCHPAD = "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I";
 /** A 1×1 PNG. */
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 
@@ -121,9 +120,9 @@ async function trade(t: E2E, kp: Keypair, token: string, launch: string, quote: 
 
 export default async function launch(t: E2E): Promise<string | null> {
   t.config ??= await api(t, null, "GET", "/config");
-  const deployment = t.config.deployment;
-  if (deployment?.id !== "testnet-qa" && deployment?.launchpad !== BEFORE_O1_LAUNCHPAD) {
-    console.log(`  not on ${deployment?.id ?? "this network"}: after O-1, test coins are launched on testnet-qa only (Q3)`);
+  const elsewhere = notOnTestnetQa(t.config, t.config.deployment?.launchpad, "test coins");
+  if (elsewhere) {
+    console.log(`  ${elsewhere}`);
     return null;
   }
   if (!t.token) t.token = await account(t, t.user);

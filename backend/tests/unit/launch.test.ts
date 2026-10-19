@@ -1,8 +1,9 @@
 // The launchpad (docs/DESIGN-stellar-parity.md §6.9, §6.11, §6.13, §12.5):
 // - decoding of the launchpad's events, from events recorded on testnet on 2026-10-13 (ECAT's launch, a buy, a sell,
 //   its graduation and its creator's claim): launch, trade, graduate and claim_creator;
-// - what the indexer adds to a launch: listed (never a smoke launch), look_alike, metadata joined by URI (only what its
-//   creator wrote for its name and ticker, or an image its creator uploaded);
+// - what the indexer adds to a launch: listed (only on DyorHQ's own metadata, never a smoke launch, and never listed
+//   again once unlisted), look_alike, metadata joined by URI (only what its creator wrote for its name and ticker, or
+//   an image its creator uploaded);
 // - the launchpad's own refusals get their stable codes, from simulation errors recorded on testnet: a failure further
 //   down (a missing account) and another contract's get none;
 // - economics are read live from the contracts (a fake RPC), kept 5 minutes, served from the last read when RPC fails,
@@ -246,7 +247,7 @@ Deno.test("decode: graduate, the pool's opening reserves priced at the curve's f
   assertEquals(h.decodeClaim(contractEvent(RECORDED.claim)), { token: ECAT, creator: CREATOR, amount: 665_022_071n });
 });
 
-Deno.test("recording a launch: listed unless the deployment made it as a smoke test, look_alike, the metadata by URI, its token watched", async () => {
+Deno.test("recording a launch: listed on its own metadata unless the deployment made it as a smoke test, look_alike, the metadata by URI, its token watched", async () => {
   const uri = `${STORAGE}/storage/v1/object/public/lite-media/launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
   const written = { address: CREATOR, name: "E2E Cat", symbol: "ECAT", image: `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`, description: "A cat.", links: { website: "https://ecat.dyorhq.fun" } };
   respond = (q, p) => (q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && p[0] === uri ? [written] : []);
@@ -259,7 +260,7 @@ Deno.test("recording a launch: listed unless the deployment made it as a smoke t
     description: "A cat.",
     links: { website: "https://ecat.dyorhq.fun", x: null, telegram: null },
   });
-  assertEquals((await h.launchFacts({ ...ecat, symbol: "U5DC", uri: "" }, TESTNET)).listed, true);
+  assertEquals((await h.launchFacts(ecat, TESTNET)).listed, true);
   assertEquals((await h.launchFacts({ ...ecat, symbol: "U5DC", uri: "" }, TESTNET)).lookAlike, true);
   // Create's rule, for a launch made on the contract directly too: someone else's metadata, or the creator's for
   // another name or ticker, shows nothing.
@@ -286,13 +287,51 @@ Deno.test("recording a launch: listed unless the deployment made it as a smoke t
   const [insert, watch] = writes;
   assert(insert[0].startsWith("insert into lite.launches"), insert[0]);
   assertEquals(insert[1].slice(0, 6), [ECAT, CREATOR, XLM, "E2E Cat", "ECAT", ""]);
-  assertEquals(insert[1].slice(15, 19), [100, 5000, true, false]);
+  // ECAT's launch carries no metadata (its URI is empty): recorded, never listed; a row read again keeps an unlisting.
+  assertEquals(insert[1].slice(15, 19), [100, 5000, false, false]);
+  assert(insert[0].includes("on conflict (token) do update set listed = lite.launches.listed and excluded.listed,"), insert[0]);
   assertEquals([watch[0].startsWith("insert into lite.watch_contracts"), watch[1]], [true, [ECAT, "token", ECAT, 5173895]]);
   // Fee terms that can't be read are left for the watch job, never the event unrecorded.
   answer = () => ({ error: "HostError: Error(Contract, #1)" });
   writes.length = 0;
   await h.launchpadEvent(contractEvent(RECORDED.launch));
   assertEquals(writes[0][1].slice(15, 17), [null, null]);
+});
+
+Deno.test("listed only on DyorHQ's own metadata: a launch whose URI is another stack's, elsewhere or empty never is", async () => {
+  const own = `${STORAGE}/storage/v1/object/public/lite-media/launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
+  const ecat = { token: ECAT, creator: CREATOR, name: "E2E Cat", symbol: "ECAT", uri: own };
+  respond = () => [];
+  const listed = async (uri: string) => (await h.launchFacts({ ...ecat, uri }, TESTNET)).listed;
+  assertEquals(await listed(own), true, "the metadata the API wrote, on this deployment's bucket");
+  assertEquals(await listed(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/c1.jpg`), true, "an older app's image, uploaded here");
+  // The test coins on the live board (2026-10-19): launched from agents' local stacks against the shared testnet
+  // contracts, their metadata and picture on 127.0.0.1, or none at all.
+  assertEquals(await listed(`http://127.0.0.1:7550/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), false);
+  assertEquals(await listed(`http://127.0.0.1:21409/storage/v1/object/public/lite-media/launches/${CREATOR}/x.json`), false);
+  assertEquals(await listed(""), false);
+  assertEquals(await listed("https://elsewhere.example/storage/v1/object/public/lite-media/launches/x.json"), false);
+  assertEquals(await listed(`https://example.supabase.co.evil.example/storage/v1/object/public/lite-media/launches/${CREATOR}/x.json`), false);
+  // A local stack's own launches are on its own media base (its stand-in under LITE_PUBLIC_BASE): listed there.
+  const dir = await Deno.makeTempDir();
+  Deno.env.set("LITE_LOCAL_STORAGE_DIR", dir);
+  Deno.env.set("LITE_PUBLIC_BASE", "http://127.0.0.1:7550/lite");
+  try {
+    assertEquals(await listed(`http://127.0.0.1:7550/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), true);
+    assertEquals(await listed(`http://127.0.0.1:7540/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), false, "another stack's");
+    assertEquals(await listed(own), false, "the bucket isn't a local stack's media");
+  } finally {
+    Deno.env.delete("LITE_LOCAL_STORAGE_DIR");
+    Deno.env.delete("LITE_PUBLIC_BASE");
+    await Deno.remove(dir, { recursive: true });
+  }
+  // With no media base (no storage configured), nothing is DyorHQ's own.
+  Deno.env.delete("SUPABASE_URL");
+  try {
+    assertEquals(await listed(own), false);
+  } finally {
+    Deno.env.set("SUPABASE_URL", STORAGE);
+  }
 });
 
 Deno.test("recording a trade, a graduation and a claim: each once, by event id", async () => {

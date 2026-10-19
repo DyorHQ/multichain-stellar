@@ -15,11 +15,14 @@
 //   into the pair: on a route through more than one pool the swap's `to` is the next pool.
 // - Launches indexed before migration 07 have no watched token: they are taken up here (their facts, fee terms and,
 //   once graduated, the pool's fee and their pair's side), and launches whose fee terms couldn't be read are retried.
-//   The deployment's smoke launches are unlisted.
+//   The deployment's smoke launches are unlisted, and so is every launch whose metadata isn't on this deployment's own
+//   media base (handlers/launchpad.ts onOwnMedia): a test coin another stack launched against the same contracts. A
+//   launch unlisted is never listed again.
 import type { rpc } from "@stellar/stellar-sdk";
 import { sql } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
 import { ratio, SOROSWAP_POOL_FEE_BPS } from "../../_shared/launchpad.ts";
+import { mediaBase } from "../../_shared/media.ts";
 import { NetworkConfig } from "../../_shared/networks.ts";
 import { native, rpcServer } from "../../_shared/stellar.ts";
 import { launchFacts, launchTerms, pairSide, watchContract } from "../handlers/launchpad.ts";
@@ -259,10 +262,13 @@ async function handleWatched(e: Event, members: Map<string, Member>): Promise<bo
 
 /** Launches indexed before migration 07, or whose fee terms couldn't be read, taken up: their facts, fee terms, the pool
  *  fee and pair side once graduated, the time of their last curve trade, and their token and pair watched from their
- *  first ledgers. A launch whose reads fail waits for the next run. Also unlists the deployment's smoke launches. */
+ *  first ledgers. A launch whose reads fail waits for the next run. Also unlists the deployment's smoke launches and
+ *  the launches recorded before onOwnMedia whose metadata isn't on this deployment's media base; it lists none. */
 export async function takeUp(net: NetworkConfig = env.network): Promise<number> {
   const smoke = net.deployment?.smoke?.launches ?? [];
   if (smoke.length) await sql()`update lite.launches set listed = false where listed and token = any(${smoke}::text[])`;
+  const base = mediaBase();
+  if (base) await sql()`update lite.launches set listed = false where listed and not starts_with(coalesce(uri, ''), ${base})`;
   const rows = await sql()`
     select l.token, l.creator, l.name, l.symbol, l.uri, l.created_ledger, l.graduated, l.pair, l.graduated_ledger, l.pair_token0_is_launch,
            exists (select 1 from lite.watch_contracts w where w.contract = l.token) as watched
@@ -283,7 +289,7 @@ export async function takeUp(net: NetworkConfig = env.network): Promise<number> 
       await tx`update lite.launches set fee_bps = ${terms.feeBps}, protocol_share_bps = ${terms.protocolShareBps}, updated_at = now() where token = ${token}`;
       if (facts === null) return;
       await tx`
-        update lite.launches set listed = ${facts.listed}, look_alike = ${facts.lookAlike}, image_url = ${facts.image},
+        update lite.launches set listed = listed and ${facts.listed}, look_alike = ${facts.lookAlike}, image_url = ${facts.image},
                description = ${facts.description}, links = ${facts.links === null ? null : tx.json(facts.links)},
                last_trade_at = coalesce(last_trade_at, (select max(t.ts) from lite.launch_trades t where t.token = ${token})),
                pair_token0_is_launch = coalesce(pair_token0_is_launch, ${side}),

@@ -13,7 +13,8 @@
 //   while a run reads), marks the holders of the tokens made before that start incomplete, and two such groups are read
 //   in one run; a refused request is retried once, a group still refused is left for the next run while the others
 //   are read, and a run where every group fails fails;
-// - the take-up of launches indexed before migration 07, and the smoke launches unlisted;
+// - the take-up of launches indexed before migration 07, the smoke launches unlisted, and every launch whose metadata
+//   isn't on the deployment's own media base unlisted, none listed again;
 // - reconcile: each balance read live is handed to lite.reconcile_balance with the ledger it was read at, and counted
 //   by what that answers.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
@@ -472,7 +473,7 @@ Deno.test("gaps: a refused request is retried once from the window RPC keeps the
 
 // ------------------------------------------------------------------------------------------------ taking up older launches
 
-Deno.test("take-up: launches indexed before migration 07 get their terms, facts and watches; one whose reads fail waits; smoke launches are unlisted", async () => {
+Deno.test("take-up: launches indexed before migration 07 get their terms, facts and watches; one whose reads fail waits; smoke launches and launches off the media base are unlisted", async () => {
   const [CURVE, GRADUATED, UNREADABLE, GRAD_PAIR] = [token(21), token(22), token(23), token(24)];
   const creator = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(5) as any).publicKey();
   const uri = `${STORAGE}/storage/v1/object/public/lite-media/launches/${creator}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
@@ -517,15 +518,20 @@ Deno.test("take-up: launches indexed before migration 07 get their terms, facts 
   };
   const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [UNREADABLE], moments: [] } } };
   assertEquals(await w.takeUp(smoke), 2);
-  const kinds = writes.map(([q, p]) => [q.split(" set ")[0].split(" (")[0], q.includes("listed = false") ? "unlist" : q.includes("fee_bps") ? "terms" : q.includes("listed = ?") ? "facts" : "watch", p]);
-  // The smoke launch is unlisted first, then each launch whose reads answered: terms, facts, then its watches.
+  const kinds = writes.map(([q, p]) => [q.split(" set ")[0].split(" (")[0], q.includes("listed = false") ? "unlist" : q.includes("fee_bps") ? "terms" : q.includes("listed = listed and ?") ? "facts" : "watch", p]);
+  // The smoke launch is unlisted first, then every launch whose metadata isn't on this deployment's media base (the
+  // test coins local stacks launched against the shared contracts: 33 of the live board's 35 on 2026-10-19), then each
+  // launch whose reads answered: terms, facts, then its watches.
   assertEquals(kinds[0], ["update lite.launches", "unlist", [[UNREADABLE]]]);
+  assertEquals(kinds[1], ["update lite.launches", "unlist", [`${STORAGE}/storage/v1/object/public/lite-media/`]]);
+  assertEquals(writes[1][0], "update lite.launches set listed = false where listed and not starts_with(coalesce(uri, ''), ?)");
   const terms = writes.filter(([q]) => q.includes("set fee_bps")).map(([, p]) => p);
   assertEquals(terms, [[100, 5000, CURVE], [100, 5000, GRADUATED]]);
-  const facts = writes.filter(([q]) => q.includes("set listed = ?")).map(([, p]) => p);
-  // The curve's metadata is its creator's, for its name and ticker: image, description and links; the other has none.
+  const facts = writes.filter(([q]) => q.includes("set listed = listed and ?")).map(([, p]) => p);
+  // The curve's metadata is its creator's, for its name and ticker: image, description and links, and it is listed
+  // (unless it was unlisted before: `listed and`); the other has no metadata at all, and isn't.
   assertEquals(facts[0].slice(0, 5), [true, false, image, "A cat.", { website: null, x: null, telegram: null }]);
-  assertEquals(facts[1].slice(0, 5), [true, false, null, null, null]);
+  assertEquals(facts[1].slice(0, 5), [false, false, null, null, null]);
   // The graduated launch's pair side was read (token_0 is the launch token) and its pair is watched from graduation.
   assertEquals(facts[1].slice(6, 7), [true]);
   const watches = writes.filter(([q]) => q.startsWith("insert into lite.watch_contracts")).map(([, p]) => p);
