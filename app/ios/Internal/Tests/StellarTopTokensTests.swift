@@ -1,5 +1,5 @@
 // Stellar Home's Top Tokens (docs/DESIGN-stellar-parity.md §8.2.5, §11): a row never grows past its card at any text
-// size, its code stays whole beside its badge, and a tab with no row says why.
+// size, its code stays whole beside its badge, a tab with no row says why, and every row opens its token page.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -85,5 +85,27 @@ final class StellarTopTokensTests: XCTestCase {
         XCTAssertEqual(StellarHomeView.noTopTokens(.losers).key, "No token has fallen in the past 24 hours.")
         XCTAssertEqual(StellarHomeView.noTopTokens(.popular).key, "No markets to show just now.")
         XCTAssertEqual(StellarHomeView.noTopTokens(.hot).key, "No markets to show just now.")
+    }
+
+    /// Every token page on Home is pushed by value on one path, whatever opens it: a Top Tokens or My Holdings row, or the
+    /// search's pick. On 2026-10-19 no row opened anything: beside the value destination, an item destination of the same
+    /// type (the search's) hid it, and SwiftUI said "A NavigationLink is presenting a value of type “StellarAssetPage” but
+    /// there is no matching navigationDestination declaration visible from the location of the link." The path is
+    /// type-erased, as a stack's own is: on a path typed `[StellarAssetPage]`, XLM's page, which pushes a value of another
+    /// type, stopped the app (`AnyNavigationPath.Error.comparisonTypeMismatch`). The search's pick is pushed once the sheet
+    /// has closed: pushed while it was going down, the page never showed.
+    func testEveryRowAndTheSearchPushATokenPageOnOnePath() throws {
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarTopTokensTests.swift → Tests → Internal → ios
+        let view = try String(contentsOf: ios.appending(path: "DyorHQ/Lite/Home/StellarHomeView.swift"), encoding: .utf8)
+        XCTAssertTrue(view.contains("NavigationStack(path: $pages)"), "one path for every token page")
+        XCTAssertEqual(view.components(separatedBy: ".navigationDestination(").count - 1, 1, "one destination")
+        XCTAssertTrue(view.contains(".navigationDestination(for: StellarAssetPage.self)"))
+        XCTAssertFalse(view.contains(".navigationDestination(item:"), "no item destination beside the value one")
+        XCTAssertGreaterThanOrEqual(view.components(separatedBy: "NavigationLink(value: ").count - 1, 2, "Top Tokens' and My Holdings' rows")
+        XCTAssertTrue(view.contains("@State private var pages = NavigationPath()"), "type-erased: a page may push values of other types")
+        XCTAssertTrue(view.contains(".sheet(isPresented: $showSearch, onDismiss: {"), "the pick is pushed once the search has closed")
+        let pages = StellarHomeView.open("USDC", on: StellarHomeView.open("XLM", on: NavigationPath()))
+        XCTAssertEqual(pages.count, 2, "the search's pick, pushed over what is there")
     }
 }

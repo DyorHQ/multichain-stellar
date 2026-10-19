@@ -39,7 +39,14 @@ struct StellarHomeView: View {
     @State private var showSend = false
     @State private var showTransfer = false
     @State private var showSearch = false
-    @State private var searchTarget: StellarAssetPage?
+    /// What the search picked, pushed once it has closed.
+    @State private var picked: String?
+    /// Home's stack: the token pages, whatever opened them (a Top Tokens or My Holdings row by value, or the search's pick,
+    /// `open`), and whatever a page pushes in turn. One destination for the pages: on iOS 26 an item destination of the
+    /// same type beside the value one hides it, and every row's link went nowhere ("no matching navigationDestination
+    /// declaration visible"). Type-erased, as a stack without a path is: a page that pushes a value of another type onto a
+    /// typed path stops the app (`AnyNavigationPath.Error.comparisonTypeMismatch`).
+    @State private var pages = NavigationPath()
     /// The Top Tokens rank column: 16 pt at the default text size, grown with the rank's footnote text so a digit never
     /// shows as "…" at the accessibility sizes. The dividers are inset by it too (`StellarTokenListRow.textInset`).
     @ScaledMetric(relativeTo: .footnote) private var rankWidth: CGFloat = 16
@@ -50,7 +57,7 @@ struct StellarHomeView: View {
     private var canSign: Bool { session?.canSign ?? false }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $pages) {
             ScrollView {
                 VStack(spacing: 16) {
                     if isReady, funding.phase.isVisible, let store, let address = StellarAccountID(store.address) {
@@ -76,7 +83,6 @@ struct StellarHomeView: View {
                            updatedAt: model.updatedAt)
             }
             .navigationDestination(for: StellarAssetPage.self) { page in StellarTokenDetailView(asset: page.asset) }
-            .navigationDestination(item: $searchTarget) { page in StellarTokenDetailView(asset: page.asset) }
             // A pull awaits Home's own reads and Total Volume's, side by side, in a task of their own: SwiftUI cancels a
             // pull's action when the list redraws under it. A paused or idle session is looked at again first, without a
             // prompt.
@@ -135,10 +141,15 @@ struct StellarHomeView: View {
             .sheet(isPresented: $showReceive) { StellarReceiveSheet() }
             .sheet(isPresented: $showSend) { StellarSendSheet() }
             .sheet(isPresented: $showTransfer) { StellarTransferSheet(direction: .toEarn, market: nil) }
-            .sheet(isPresented: $showSearch) {
+            // The pick's page is pushed once the search has closed: a push asked for while the sheet is still going down
+            // is dropped.
+            .sheet(isPresented: $showSearch, onDismiss: {
+                if let picked { pages = Self.open(picked, on: pages) }
+                picked = nil
+            }) {
                 StellarSearchSheet(purpose: .browse) { asset in
+                    picked = asset
                     showSearch = false
-                    searchTarget = StellarAssetPage(asset: asset)
                 }
             }
         }
@@ -161,6 +172,13 @@ struct StellarHomeView: View {
         let period: VolumePeriod
         let ready: Bool
         let access: LiteSession.Access?
+    }
+
+    /// Home's stack once the search picked `asset`: its token page pushed over what is there, as Monad's search opens one.
+    static func open(_ asset: String, on pages: NavigationPath) -> NavigationPath {
+        var pages = pages
+        pages.append(StellarAssetPage(asset: asset))
+        return pages
     }
 
     /// The store's last reads, taken in (a store kept across network switches has them already).
