@@ -68,6 +68,21 @@ final class StellarTopTokensTests: XCTestCase {
         XCTAssertFalse(StellarCodeLine.isWarning(.moment))
     }
 
+    /// A ten-character ticker (the longest a launch takes) reads whole beside a dust price and its change at the default
+    /// text size: the code shrinks a little before it is cut. On 2026-10-19 Losers and Hot showed "QALIVE3…".
+    func testATenCharacterTickerReadsWholeBesideADustPrice() throws {
+        let code = "QALIVE3370"
+        let row = try market("CLONG", code: code, price: 0.000000531832, change: -0.0243, badges: [])
+        let line = Text(verbatim: code).font(.subheadline.weight(.semibold)).environment(\.dynamicTypeSize, .large)
+        let name = Text(verbatim: row.name).font(.caption).environment(\.dynamicTypeSize, .large)
+        let column = max(width(line), width(name))
+        // What the row gives its code and name: the card, less what the rest of the row takes at its ideal width.
+        let rest = width(StellarTokenListRow(rank: 6, row: row, rankWidth: 16).environment(\.dynamicTypeSize, .large)) - column
+        let room = card - rest
+        XCTAssertLessThan(room, width(line), "the column is narrower than the code drawn at full size")
+        XCTAssertLessThanOrEqual(width(line) * StellarCodeLine.codeMinimumScale, room, "shrunk, the code fits its column")
+    }
+
     /// A tab with no row says why: Retry when no market could be read, "Loading markets…" until one is, and once they
     /// are, that the tab has none. On 2026-10-18 the hosted markets had no gainer (XLM and every launch priced in it down,
     /// USDC −0.01%), and Gainers said "Loading markets…" for good.

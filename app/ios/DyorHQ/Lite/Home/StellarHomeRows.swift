@@ -119,7 +119,8 @@ struct StellarTokenListRow: View {
 /// A code and its badge on one line, as Monad's rows give a badge only the room its symbol leaves: the code always whole,
 /// and beside it the badge in full, else cut to its first word and a letter ("DyorHQ L…"), else left out, never a hard
 /// width that squeezes the code to a letter or pushes the row past its card. A warning (Unverified, a look-alike) is
-/// never left out: the code gives way to it instead.
+/// never left out: the code gives way to it instead. A code longer than its column shrinks a little before it is cut, so
+/// a ten-character ticker beside a dust price reads whole ("QALIVE337", never "QALIVE3…").
 struct StellarCodeLine: View {
     let code: String
     let badge: StellarTokenBadge.Kind?
@@ -142,8 +143,11 @@ struct StellarCodeLine: View {
         }
     }
 
+    /// The smallest a code is drawn before it is cut, as a part of its size.
+    static let codeMinimumScale: CGFloat = 0.75
+
     private var codeText: some View {
-        Text(verbatim: code).font(.subheadline.weight(.semibold)).lineLimit(1)
+        Text(verbatim: code).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(Self.codeMinimumScale)
     }
 
     /// A badge that warns about the asset, which a row always shows.
