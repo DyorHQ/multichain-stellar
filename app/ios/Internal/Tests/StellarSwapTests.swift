@@ -467,6 +467,69 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertFalse(model.needsEnable)
     }
 
+    /// A classic asset nothing names, picked by its CODE:ISSUER (pasted into the search), is that classic asset before any
+    /// quote: its trustline is part of the review, so Max holds back the reserve and the trustline's fee at once. It held
+    /// back neither until a quote said so, and then called the Max it had filled "Insufficient XLM". No market is asked
+    /// for it: `/v1/markets/:id` answers a CODE:ISSUER 404, whatever the asset.
+    func testAPastedClassicAssetIsEnabledInTheReviewAndMaxHoldsItsReserveBeforeAnyQuote() async throws {
+        let source = FakeSwapSource()
+        let model = try model(source)
+        var lookedUp: [String] = []
+        model.attach(source) { id in
+            lookedUp.append(id)
+            throw FakeSwapSource.NoRoute()
+        }
+        model.markets = try markets().filter { $0.id != "EURC" }
+        model.select(eurcClassic, for: .receive)
+        await model.learnSides()
+        XCTAssertEqual(lookedUp, [], "no market lists a classic asset by its CODE:ISSUER")
+        XCTAssertEqual(model.tokenOut.code, "EURC")
+        XCTAssertEqual(model.tokenOut.classic, eurcClassic, "its logo and its trustline, by what it is")
+        XCTAssertEqual(model.tokenOut.contract, eurcContract, "its Stellar Asset Contract")
+        XCTAssertFalse(model.tokenOut.verified)
+        // A registry asset by its CODE:ISSUER is the registry's, whether Top Tokens and the account list it or not: the
+        // registry names it by its id and contract, never by its classic form.
+        let markets = model.markets
+        let account = source.account
+        model.markets = []
+        source.account = try self.account(usdcEnabled: false)
+        source.config = try config()
+        let usdc = model.token(usdcClassic)
+        XCTAssertEqual([usdc.code, usdc.name, usdc.contract], ["USDC", "USDC", usdcContract], "the registry's entry")
+        XCTAssertTrue(usdc.verified)
+        model.markets = markets
+        source.account = account
+        XCTAssertTrue(model.needsEnable, "EURC isn't enabled: its trustline is part of the review")
+        model.applyMax()
+        XCTAssertEqual(model.maxIn, 99_985_000_000 - 625_000 - 5_000_000 - 12_500, "the swap's fee, the new reserve, and the trustline's fee")
+        XCTAssertEqual(source.maxAsked.last?.newReserves, 1)
+
+        // The quote for that amount says EURC is enabled in the review too: the Max filled still fits.
+        source.quotes = [try quote([("sdex", 900_000_000_000, 891_000_000_000)], needsEnable: [eurcClassic], paths: ["sdex": ["native", eurcClassic]],
+                                   buy: eurcClassic, amountIn: model.amountIn)]
+        await quoteOnce(model)
+        XCTAssertNotNil(model.currentResult)
+        XCTAssertFalse(model.insufficient)
+        XCTAssertEqual(model.actionTitle, tr("Review Swap"))
+        XCTAssertNotNil(model.review)
+    }
+
+    /// Only a code Stellar allows (1 to 12 ASCII letters and digits) with an issuer's G… makes a CODE:ISSUER a classic
+    /// asset with a Stellar Asset Contract. Any other is named by what it says, with neither, and never derived: a code of
+    /// more than 12 bytes has no contract to derive.
+    func testOnlyAStellarAssetCodeMakesAClassicAsset() throws {
+        let model = try model(FakeSwapSource())
+        let issuer = String(try XCTUnwrap(usdcClassic.split(separator: ":").last))
+        XCTAssertTrue(StellarSwapModel.isClassic(eurcClassic))
+        for id in ["ÉÉÉÉÉÉÉ:\(issuer)", "US-D:\(issuer)", "ABCDEFGHIJKLM:\(issuer)", "EURC:GNOTANISSUER", ":\(issuer)"] {
+            XCTAssertFalse(StellarSwapModel.isClassic(id), id)
+            let token = model.token(id)
+            XCTAssertNil(token.classic, id)
+            XCTAssertNil(token.contract, id)
+            XCTAssertFalse(token.verified, id)
+        }
+    }
+
     func testPercentsAreSharesOfTheSpendableXLMAndOfOtherBalances() throws {
         let source = FakeSwapSource()
         source.account = try account(usdc: 250_000_000)
@@ -786,6 +849,21 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(model.review?.slippageBps, 1_000)
     }
 
+    /// A custom 0, or the field emptied, is Monad's rule on Stellar: Monad's sheet takes a custom value only above 0
+    /// (SwapView.swift's `pct > 0`), so the tolerance picked before stays, a preset's checkmark with it. Stellar's sheet,
+    /// as its field's change does it, keeps it the same way for every way of typing nothing or zero.
+    func testACustomZeroOrAnEmptyFieldKeepsTheToleranceAsMonadsDoes() {
+        for range in [nil, StellarSwapModel.slippageRange] as [ClosedRange<Int>?] {
+            for picked in [10, 50, 100, 250] {
+                for text in ["", "0", "00", "0.0", "0.", ".0", "0,0", "0,", "-0"] {
+                    var slippage = picked
+                    if let bps = SlippageSheet.customBps(text, range: range) { slippage = bps }
+                    XCTAssertEqual(slippage, picked, "\(range == nil ? "Monad" : "Stellar"): \"\(text)\" after \(picked) bps")
+                }
+            }
+        }
+    }
+
     func testSlippageIsKeptPerAddressUnderLite() throws {
         let defaults = try temporaryDefaults()
         let source = FakeSwapSource()
@@ -953,6 +1031,63 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(store.status(.activity), sharedStatus)
     }
 
+    /// Swap's other assets end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API), each of
+    /// TEST_RUNNER_LITE_SWAP_ASSETS (comma-separated: a classic asset outside the registry by its CODE:ISSUER, a graduated
+    /// DyorHQ coin and a graduated Moment's coin by contract): bought with 10 XLM on Swap as the search picks it, named by its
+    /// code, enabled in the same review when it is a classic asset, then all of it sold back for XLM with Max once the
+    /// account lists it (a coin once DyorHQ's index has the swap: run the stack's indexer meanwhile); each swap through the
+    /// venue on screen, settled and paid by the account, and Swap History lists both by the asset's code. It spends
+    /// Friendbot's test XLM on an account it makes itself.
+    func testOtherAssetsSwapBothWaysOnTestnet() async throws {
+        let variables = ProcessInfo.processInfo.environment
+        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let assets = (variables["LITE_SWAP_ASSETS"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !assets.isEmpty else { throw XCTSkip("LITE_SWAP_ASSETS not set") }
+        let (session, store, address) = try await liveAccount(base: base)
+        let horizon = try XCTUnwrap(store.config?.horizonUrl)
+        let reads = session.publicReads
+        let model = StellarSwapModel(defaults: try temporaryDefaults())
+        model.attach(store) { try await reads.market($0).row }
+        model.markets = reads.markets
+        var evidence: [String] = []
+        for asset in assets {
+            // 10 XLM for it, picked as the search picks it.
+            model.select("XLM", for: .pay)
+            model.select(asset, for: .receive)
+            model.amountText = "10"
+            await model.learnSides()
+            let code = model.tokenOut.code
+            XCTAssertNotEqual(code, StellarAccountID(asset)?.short, "\(asset): named by its code, never its short id")
+            XCTAssertNil(model.curveToken, "\(code) trades on Swap")
+            XCTAssertEqual(model.needsEnable, asset.contains(":"), "\(code): a classic asset (CODE:ISSUER) is enabled in the same review")
+            var account = try XCTUnwrap(store.account)
+            let (bought, buy) = try await swapOnTestnet(model, store: store)
+            XCTAssertEqual(bought.buy.code, code)
+            try await expectFeePaidBy(address, hash: buy.hash, horizon: horizon)
+            account = try await settledAccount(store, after: account)
+
+            // All of it back to XLM: Max is the whole balance.
+            model.select(asset, for: .pay)
+            model.select("XLM", for: .receive)
+            let held = try await heldBalance(asset, model: model, store: store)
+            XCTAssertGreaterThanOrEqual(held, bought.route.minimum, "\(code): what the swap brought, in the balance")
+            model.applyMax()
+            XCTAssertEqual(model.amountIn, held, "Max of \(code): the whole balance")
+            let (_, sell) = try await swapOnTestnet(model, store: store)
+            try await expectFeePaidBy(address, hash: sell.hash, horizon: horizon)
+            account = try await settledAccount(store, after: account)
+            XCTAssertEqual(model.balance(asset), 0, "\(code): all of it sold")
+
+            // Swap History: both, by the asset's code.
+            await model.loadHistory(.day)
+            let rows = model.history.filter { [buy.hash, sell.hash].contains($0.hash) }
+            XCTAssertEqual(rows.count, 2, "\(model.history)")
+            XCTAssertTrue(rows.allSatisfy { $0.text.contains(code) }, "\(rows.map(\.text))")
+            evidence.append("\(code) buy \(buy.hash) sell \(sell.hash)")
+        }
+        print("WP55-EVIDENCE swap account \(address) \(evidence.joined(separator: "; "))")
+    }
+
     /// The starter swap (§4.3, §8.6.2) against a Lite server that rehearses mainnet's setup (TEST_RUNNER_LITE_API_SPONSORED, a
     /// local stack started with --activation sponsored). DyorHQ sets a fresh account up with no XLM of its own; a funder
     /// of the test's own (Friendbot made it) buys USDC on Swap and sends it 3. Swap, opened as the add-funds card opens it
@@ -1086,6 +1221,18 @@ final class StellarSwapTests: XCTestCase {
             try await Task.sleep(for: .seconds(1))
         }
         return try XCTUnwrap(store.account)
+    }
+
+    /// The account's balance of `asset` once `/v1/account` lists it: a classic asset's at once (its trustline), a DyorHQ
+    /// coin once DyorHQ's index has the swap that brought it (`lite.token_balances`, which the indexer brings up to date
+    /// every minute; a --no-loop stack only when its indexer is run by hand).
+    private func heldBalance(_ asset: String, model: StellarSwapModel, store: LiteStore) async throws -> Int64 {
+        for _ in 0..<40 {
+            if let held = model.balance(asset), held > 0 { return held }
+            try await Task.sleep(for: .seconds(3))
+            await store.refreshAccount()
+        }
+        return try XCTUnwrap(model.balance(asset))
     }
 
     /// Horizon says `address` paid the transaction's fee.

@@ -530,6 +530,133 @@ final class StellarEarnTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - On testnet
+
+    /// Earn end to end, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack). A fresh account, set
+    /// up as the app sets one up (a silent sign-in, Friendbot), supplies 100 XLM to Blend through the review's own plan
+    /// (`LiteStore.earnPlan`, run as the review runs it), takes 40 of it back from the ticket, then the whole position from
+    /// the Position card (`all`: what it earned until then comes too, and nothing stays in the pool). Each is verified,
+    /// signed and settled, its fee paid by the account. Earn's figures follow each: Supplied, Earned (DyorHQ's record, at the
+    /// market's price), the History tab's rows and Portfolio's "Earned so far". It spends Friendbot's test XLM on an account
+    /// it makes itself.
+    func testEarnSettlesOnTestnet() async throws {
+        let variables = ProcessInfo.processInfo.environment
+        guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let (session, store, address) = try await liveAccount(base: base)
+        let horizon = try XCTUnwrap(store.config?.horizonUrl)
+        let model = StellarEarnModel()
+        await model.load(store: store)
+        let xlm = try XCTUnwrap(store.asset("XLM"))
+        let market = try XCTUnwrap(StellarEarnModel.defaultMarket(store.earnMarkets, positions: [], requested: "XLM", assets: store.config?.assets ?? []))
+        XCTAssertEqual(market.asset, xlm.contract, "Blend's XLM market, named by its asset's registry id")
+        XCTAssertTrue(StellarEarnModel.canDeposit(market, canSign: session.canSign), "\(market.poolName) takes deposits")
+        XCTAssertNil(StellarEarnModel.position(in: store.holdings?.earn ?? [], for: market), "a fresh account supplies nothing")
+        let one: Int64 = 10_000_000
+
+        // Deposit 100 XLM: within what the account can spend and still pay the fee and keep its minimum balance.
+        let available = store.maxAmount(asset: market.asset, stepKind: StellarEarnModel.depositStepKind)
+        XCTAssertNil(StellarEarnModel.problem(.deposit, amount: 100 * one, available: available, supplied: 0))
+        let deposit = try await settle(try await store.earnPlan(deposit: true, market: market, amount: 100 * one), store: store, address: address,
+                                       horizon: horizon)
+        var held = try await position(market, store: store, model: model) { $0.deposited == "\(100 * one)" }
+        XCTAssertGreaterThanOrEqual(StellarEarnModel.units(held.supplied), 100 * one, "Supplied: the deposit")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(StellarEarnModel.earned(held)), 0, "Earned: what Blend holds now, less the deposit")
+        XCTAssertTrue(StellarEarnModel.canWithdraw(held, canSign: session.canSign))
+
+        // Withdraw 40 XLM from the ticket: part of the position.
+        var supplied = StellarEarnModel.units(held.supplied)
+        XCTAssertNil(StellarEarnModel.problem(.withdraw, amount: 40 * one, available: available, supplied: supplied))
+        XCTAssertFalse(StellarEarnModel.takesEverything(.withdraw, amount: 40 * one, supplied: supplied))
+        let partial = try await settle(try await store.earnPlan(deposit: false, market: market, amount: 40 * one), store: store, address: address,
+                                       horizon: horizon)
+        held = try await position(market, store: store, model: model) { $0.withdrawn == "\(40 * one)" }
+        supplied = StellarEarnModel.units(held.supplied)
+        XCTAssertGreaterThanOrEqual(supplied, 60 * one, "Supplied: what is left")
+        XCTAssertEqual(StellarEarnModel.earned(held), supplied + 40 * one - 100 * one, "Earned: supplied + withdrawn − deposited")
+        if let price = market.priceUsd {
+            XCTAssertEqual(try XCTUnwrap(StellarEarnModel.earnedUsd(held, market: market)), Double(supplied + 40 * one - 100 * one) / 1e7 * price,
+                           accuracy: 1e-9, "in dollars at the market's price")
+        }
+
+        // The History tab: this market's deposit and withdrawal, read on their own.
+        await model.loadActivity(store: store, market: market)
+        let history = model.activity(for: market)
+        XCTAssertEqual(history.status, .read)
+        XCTAssertTrue(Set(history.items.compactMap(\.hash)).isSuperset(of: [deposit, partial]), "\(history.items.map(\.hash))")
+
+        // Withdraw from the Position card: the whole position, with what it earns until then; nothing stays in the pool.
+        let before = try XCTUnwrap(store.account).balance("XLM")
+        let everything = try await settle(try await store.earnPlan(deposit: false, market: market, amount: supplied, all: true), store: store,
+                                          address: address, horizon: horizon)
+        await model.load(store: store)
+        XCTAssertNil(StellarEarnModel.position(in: store.holdings?.earn ?? [], for: market), "nothing left in the pool")
+        var after = before
+        for _ in 0..<15 where after <= before { // Horizon, which /v1/account reads, can trail the settled transaction
+            await store.refreshAccount()
+            after = try XCTUnwrap(store.account).balance("XLM")
+            if after <= before { try await Task.sleep(for: .seconds(1)) }
+        }
+        XCTAssertGreaterThan(after, before + supplied - one, "the position back in the wallet, less the network fee")
+
+        // Portfolio's "Earned so far": the all-time Earn P&L, the market withdrawn in full counted.
+        await store.refreshPortfolio(.all)
+        let lifetime = try XCTUnwrap(store.portfolio[.all]?.sections.earn)
+        XCTAssertTrue(lifetime.pnlComplete, "every deposit recorded")
+        XCTAssertGreaterThanOrEqual(lifetime.pnl, 0, "what it earned, never less than nothing")
+        print("WP55-EVIDENCE earn account \(address) deposit \(deposit) partial \(partial) all \(everything) earnedUsd \(lifetime.pnl)")
+    }
+
+    /// Runs `action` as the review runs it and answers its transaction's hash, settled and paid for by `address` (Horizon's
+    /// fee_account).
+    private func settle(_ action: PreparedAction, store: LiteStore, address: String, horizon: String) async throws -> String {
+        let results = try await store.run(action, reason: "Confirm")
+        let settled = try XCTUnwrap(results.last)
+        XCTAssertEqual([settled.status, settled.feePayer], ["success", "user"])
+        let (data, _) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "\(horizon)/transactions/\(settled.hash)")))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(body["fee_account"] as? String, address, "Horizon's fee_account")
+        return settled.hash
+    }
+
+    /// The account's position in `market` once `ready` holds for it and its earnings are at least 0 (Blend rounds a deposit's
+    /// worth down by up to a stroop, and interest makes that up within seconds at testnet's rates), read as Earn reads it.
+    private func position(_ market: EarnMarket, store: LiteStore, model: StellarEarnModel, ready: (EarnPosition) -> Bool) async throws -> EarnPosition {
+        for _ in 0..<15 {
+            await model.load(store: store)
+            if let held = StellarEarnModel.position(in: store.holdings?.earn ?? [], for: market), ready(held),
+               (StellarEarnModel.earned(held) ?? -1) >= 0 {
+                return held
+            }
+            try await Task.sleep(for: .seconds(2))
+        }
+        return try XCTUnwrap(StellarEarnModel.position(in: store.holdings?.earn ?? [], for: market), "no position in \(market.code)")
+    }
+
+    /// A fresh account, set up as the app sets one up: a silent sign-in, then Friendbot.
+    private func liveAccount(base: URL) async throws -> (LiteSession, LiteStore, String) {
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let address = try StellarSigner(seed: seed).address
+        let activated = LiteSession.activatedKey(address)
+        let signedOut = LiteSession.signedOutKey(address)
+        addTeardownBlock {
+            StellarKeychain.erase(account: address)
+            UserDefaults.standard.removeObject(forKey: activated)
+            UserDefaults.standard.removeObject(forKey: signedOut)
+        }
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
+                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+                                  keys: keys)
+        await session.run()
+        await session.setUp(invite: nil)
+        XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
+        let store = try XCTUnwrap(session.store)
+        async let account: Void = store.refreshAccount()
+        async let fees: Void = store.refreshFees()
+        _ = await (account, fees)
+        return (session, store, address)
+    }
 }
 
 /// A Lite server for one test, on a host of its own under `.stellar-earn.test`: the config, the fees, a seed account's
