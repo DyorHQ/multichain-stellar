@@ -117,8 +117,9 @@ final class ApiFixtureTests: XCTestCase {
         "earn-positions.legacy": (roundTrip(Listed<EarnPosition>.self), []),
         "earn-positions.public": (roundTrip(Listed<EarnPosition>.self), []),
         "earn-history": (roundTrip(StellarEarnHistory.self), []),
-        "activity": (roundTrip(Listed<StellarActivityItem>.self), []),
-        "activity.legacy": (roundTrip(Listed<StellarActivityItem>.self), []),
+        "activity": (roundTrip(StellarActivityPage.self), []),
+        "activity.legacy": (roundTrip(StellarActivityPage.self), []),
+        "activity.onchain": (roundTrip(StellarActivityPage.self), []),
         "bridge-quote": (roundTrip(StellarBridgeQuote.self), []),
         "bridge-quote.legacy": (roundTrip(StellarBridgeQuote.self), []),
         "bridge-start-in": (roundTrip(BridgeStart.self), []),
@@ -263,6 +264,17 @@ final class ApiFixtureTests: XCTestCase {
         let oldActivity = try ApiFixtures.decode("activity.legacy", as: Listed<StellarActivityItem>.self).items ?? []
         XCTAssertEqual(oldActivity.compactMap(\.section), [])
         XCTAssertNotNil(oldActivity.first?.display)
+        // A page: the last one has no next; a server before paging says nothing of it either.
+        XCTAssertNil(try ApiFixtures.decode("activity", as: StellarActivityPage.self).next)
+        XCTAssertNil(try ApiFixtures.decode("activity.legacy", as: StellarActivityPage.self).next)
+        // With the ledger's payments: a deposit from another wallet, its transaction to verify, and the next page.
+        let onchain = try ApiFixtures.decode("activity.onchain", as: StellarActivityPage.self)
+        XCTAssertEqual(onchain.onchain, "read")
+        XCTAssertNotNil(onchain.next)
+        XCTAssertEqual(onchain.items.map(\.type), ["chain", "tx"])
+        XCTAssertEqual(onchain.items.first?.kind, "deposit")
+        XCTAssertEqual(onchain.items.first?.hash?.count, 64)
+        XCTAssertEqual(onchain.items.first?.feePayer, "external")
 
         let history = try ApiFixtures.decode("market-history", as: StellarPriceHistory.self)
         XCTAssertEqual(history.range, .day)
@@ -480,6 +492,12 @@ final class LiteAPIRouteTests: XCTestCase {
             let items = try await $0.activity(section: "launch", period: .day, limit: 50)
             XCTAssertEqual(items.count, 4)
         }
+        // Recent Activity's pages: several kinds in one, the ledger's payments, the page before's cursor.
+        try await expect("GET", "/v1/activity?kind=deposit,faucet&onchain=1&cursor=eyJ2IjoxfQ&limit=40", fixture: "activity.onchain") {
+            let page = try await $0.activityPage(kinds: ["deposit", "faucet"], onchain: true, cursor: "eyJ2IjoxfQ", limit: 40)
+            XCTAssertEqual(page.items.count, 2)
+        }
+        try await expect("GET", "/v1/activity?section=earn", fixture: "activity") { _ = try await $0.activityPage(section: "earn") }
         try await expect("GET", "/v1/tx/abc", fixture: "tx-status") { _ = try await $0.txStatus("abc") }
         try await expect("GET", "/v1/launches/CTOKEN", fixture: "launch") { _ = try await $0.launch("CTOKEN", candles: nil) }
     }

@@ -500,6 +500,14 @@ public actor LiteAPI {
         return r.items
     }
 
+    /// A page of the account's activity, newest first: `cursor` is the `next` of the page before (the first page without
+    /// one); `kinds` any of these kinds ("deposit", "faucet"); with `onchain`, the account's payments on the ledger that
+    /// DyorHQ didn't make too (a deposit from another wallet), each transaction once.
+    public func activityPage(section: String? = nil, kinds: [String]? = nil, onchain: Bool = false, cursor: String? = nil, limit: Int? = nil) async throws -> StellarActivityPage {
+        try await request("GET", Self.path("activity", ["section": section, "kind": kinds.map { $0.joined(separator: ",") }, "onchain": onchain ? "1" : nil,
+                                                        "cursor": cursor, "limit": limit.map(String.init)]))
+    }
+
     /// Public, like `earnMarkets`.
     public func prices() async throws -> StellarPrices { try await request("GET", "prices", access: .publicPending) }
 
