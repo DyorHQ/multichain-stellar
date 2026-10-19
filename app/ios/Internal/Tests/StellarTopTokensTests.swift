@@ -75,6 +75,66 @@ final class StellarTopTokensTests: XCTestCase {
         XCTAssertFalse(StellarCodeLine.isWarning(.moment))
     }
 
+    /// At the accessibility text sizes the price and its change go under the code and name, which then have the row's whole
+    /// text column: on 2026-10-19 at AX-XL every row read "1 ·  $0.…" and "6 W V $0.0₆3… New", the code cut to a letter.
+    /// The column holds a ten-character ticker (shrunk at most to its smallest) and the dust price, at every such size.
+    func testAtTheAccessibilitySizesThePriceGoesUnderTheCodeWhichStaysWhole() throws {
+        XCTAssertFalse(StellarTokenListRow.stacks(.large))
+        XCTAssertFalse(StellarTokenListRow.stacks(.xxxLarge))
+        for size in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] { XCTAssertTrue(StellarTokenListRow.stacks(size), "\(size)") }
+        let row = try market("CLONG", code: "QALIVE3370", price: 0.000000348188, change: nil, badges: ["launch"], isNew: true)
+        for size in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+            let rank = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: 16, compatibleWith: traits)
+            let column = card - StellarTokenListRow.textInset(rankWidth: rank)
+            let code = width(Text(verbatim: row.code).font(.subheadline.weight(.semibold)).environment(\.dynamicTypeSize, size))
+            let price = width(USDText(price: row.priceUsd, font: .subheadline.weight(.medium)).environment(\.dynamicTypeSize, size))
+            XCTAssertLessThanOrEqual(code * StellarCodeLine.codeMinimumScale, column, "\(size): the code fits its column")
+            // `USDText` shrinks to three quarters of its size before it cuts the price.
+            XCTAssertLessThanOrEqual(price * 0.75, column, "\(size): so does the price")
+            // Laid out in the card, the row is as tall as the code, the name and the price one under the other.
+            let lines = [Text(verbatim: row.code).font(.subheadline.weight(.semibold)), Text(verbatim: row.name).font(.caption)]
+                .map { height($0.environment(\.dynamicTypeSize, size)) }.reduce(0, +)
+            let priceHeight = height(USDText(price: row.priceUsd, font: .subheadline.weight(.medium)).environment(\.dynamicTypeSize, size))
+            let laidOut = height(StellarTokenListRow(rank: 6, row: row, rankWidth: rank).environment(\.dynamicTypeSize, size), card)
+            XCTAssertGreaterThanOrEqual(laidOut, lines + priceHeight, "\(size): the price is under the code and name")
+        }
+    }
+
+    /// The balance card at the accessibility sizes: its split goes two by two, each cell holding its whole label and
+    /// figure, and every dollar figure stays on one line. On 2026-10-19 at AX-XL the split read "$2,0…", "Lau / nch",
+    /// "Mo- / men / ts", and Total Volume and Avail. Balance broke inside their digits ("$139.2" over "8").
+    func testTheBalanceCardSplitsTwoByTwoAndKeepsEachFigureOnOneLineAtTheAccessibilitySizes() throws {
+        XCTAssertFalse(StellarHomeView.splitsInTwoRows(.large))
+        XCTAssertFalse(StellarHomeView.splitsInTwoRows(.xxxLarge))
+        for size in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] {
+            XCTAssertTrue(StellarHomeView.splitsInTwoRows(size), "\(size)")
+            let cell = (card - 10) / 2 - 12 // the dot and its gap before the label
+            for category in StellarHoldingCategory.allCases {
+                let label = width(Text(verbatim: category.label).font(.caption).environment(\.dynamicTypeSize, size))
+                XCTAssertLessThanOrEqual(label * 0.7, cell, "\(size): \(category.label) fits its cell")
+            }
+            let figure = width(Text(verbatim: PriceFormat.usdValue(12_345.67)).font(.subheadline.weight(.medium)).monospacedDigit()
+                .environment(\.dynamicTypeSize, size))
+            XCTAssertLessThanOrEqual(figure * StellarHomeView.figureMinimumScale, cell + 12, "\(size): a five-figure part fits its cell")
+        }
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarTopTokensTests.swift → Tests → Internal → ios
+        let view = try String(contentsOf: ios.appending(path: "DyorHQ/Lite/Home/StellarHomeView.swift"), encoding: .utf8)
+        XCTAssertEqual(view.components(separatedBy: ".figureLine()").count - 1, 4, "the day's change, Total Volume, the stat columns, the split")
+        XCTAssertTrue(view.contains("lineLimit(1).minimumScaleFactor(StellarHomeView.figureMinimumScale)"))
+        // Total Volume beside the total, as Monad's, and under it at the accessibility sizes: beside it, the day's move
+        // read "−0.7…".
+        XCTAssertTrue(view.contains("total\n                totalVolume(alignment: .leading)"))
+        XCTAssertTrue(view.contains("Spacer(minLength: 8)\n                totalVolume(alignment: .trailing)"))
+        XCTAssertEqual(StellarHomeView.figureMinimumScale, 0.5)
+    }
+
+    /// The height `view` takes when offered `width` (unbounded: its ideal width).
+    private func height(_ view: some View, _ width: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
+        UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
+
     /// A ten-character ticker (the longest a launch takes) reads whole beside a dust price and its change at the default
     /// text size: the code shrinks a little before it is cut. On 2026-10-19 Losers and Hot showed "QALIVE3…".
     func testATenCharacterTickerReadsWholeBesideADustPrice() throws {

@@ -77,12 +77,14 @@ struct StellarHomeAction: View {
 /// A ranked market row for Top Tokens: rank, logo, code with its badge, name, the price and its 24h change ("New" for a
 /// coin under a day old, which has none yet). The change stays on one line, written compactly (`StellarChangeBadge`),
 /// and the code is always whole, its badge taking only the room left beside it (`StellarCodeLine`): the name column
-/// takes the squeeze, and the row never grows wider than the card at any text size.
+/// takes the squeeze, and the row never grows wider than the card at any text size. At the accessibility text sizes the
+/// price and its change go under the name (`stacks`): beside them the code and the price were cut to a letter and "$0…".
 struct StellarTokenListRow: View {
     let rank: Int
     let row: StellarMarketRow
     /// The rank column's width (`StellarHomeView.rankWidth`).
     let rankWidth: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let spacing: CGFloat = 12
     private static let logoSize: CGFloat = 34
@@ -90,30 +92,70 @@ struct StellarTokenListRow: View {
     /// Where the row's text starts, for the divider under it: rank, gap, logo, gap (74 pt at the default text size).
     static func textInset(rankWidth: CGFloat) -> CGFloat { rankWidth + spacing + logoSize + spacing }
 
+    /// Whether the price and its change go under the code and name, at `typeSize`: at the accessibility sizes.
+    static func stacks(_ typeSize: DynamicTypeSize) -> Bool { typeSize.isAccessibilitySize }
+
     var body: some View {
-        HStack(spacing: Self.spacing) {
-            Text(verbatim: "\(rank)").font(.footnote.monospacedDigit()).foregroundStyle(.tertiary).frame(width: rankWidth, alignment: .center)
-            stellarLogo(code: row.code, classic: row.classic, image: row.image, size: Self.logoSize)
-            VStack(alignment: .leading, spacing: 1) {
-                StellarCodeLine(code: row.code, badge: StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code))
-                Text(verbatim: row.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            USDText(price: row.priceUsd, font: .subheadline.weight(.medium))
-                .layoutPriority(1) // the price keeps its width; the name truncates first
-            Group {
-                if row.isNew {
-                    StellarTokenBadge(.new)
-                } else {
-                    StellarChangeBadge(value: row.change24hPercent)
+        Group {
+            if Self.stacks(typeSize) {
+                HStack(alignment: .top, spacing: Self.spacing) {
+                    rankText
+                    logo
+                    VStack(alignment: .leading, spacing: 4) {
+                        names
+                        // The price and its change, side by side where they fit, else one under the other.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { price; change }
+                            VStack(alignment: .leading, spacing: 4) { price; change }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                HStack(spacing: Self.spacing) {
+                    rankText
+                    logo
+                    names
+                    Spacer(minLength: 8)
+                    price.layoutPriority(1) // the price keeps its width; the name truncates first
+                    change
                 }
             }
-            .lineLimit(1)
-            .fixedSize()
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var rankText: some View {
+        Text(verbatim: "\(rank)").font(.footnote.monospacedDigit()).foregroundStyle(.tertiary).frame(width: rankWidth, alignment: .center)
+    }
+
+    private var logo: some View {
+        stellarLogo(code: row.code, classic: row.classic, image: row.image, size: Self.logoSize)
+    }
+
+    private var names: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            StellarCodeLine(code: row.code, badge: StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code))
+            Text(verbatim: row.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    private var price: some View {
+        USDText(price: row.priceUsd, font: .subheadline.weight(.medium))
+    }
+
+    private var change: some View {
+        Group {
+            if row.isNew {
+                StellarTokenBadge(.new)
+            } else {
+                StellarChangeBadge(value: row.change24hPercent)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
