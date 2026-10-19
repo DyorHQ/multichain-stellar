@@ -36,6 +36,35 @@ final class StellarSignInTests: XCTestCase {
         XCTAssertNil(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()))
     }
 
+    /// A wallet imported on a build that kept its Stellar seed but didn't name the account beside it (build 30 and before):
+    /// the first look at its address after the update names it, so a reinstall after that finds it too. An address
+    /// without its seed here (a passkey or Privy account's) is never named.
+    func testAWalletImportedOnAnEarlierBuildIsFoundAfterAReinstallToo() throws {
+        let evm = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let stellar = try StellarSigner(seed: seed).address
+        let updated = try freshDefaults()
+        addTeardownBlock { @MainActor in
+            StellarKeychain.eraseAccount(owner: evm.checksummed)
+            StellarKeychain.erase(account: stellar)
+        }
+        // What the earlier build's import left: the seed in the Keychain and the address in the preferences.
+        try StellarKeychain.saveSeed(seed, account: stellar, network: "testnet")
+        DyorHQLiteKeys.store(stellar, for: evm, defaults: updated)
+        XCTAssertNil(StellarKeychain.account(owner: evm.checksummed))
+
+        XCTAssertEqual(DyorHQLiteKeys.stellarAddress(for: evm, defaults: updated), stellar)
+        XCTAssertEqual(StellarKeychain.account(owner: evm.checksummed), stellar, "named beside its seed")
+        XCTAssertEqual(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()), stellar, "found after a reinstall")
+
+        let passkey = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
+        let passkeyStellar = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) }).address
+        let defaults = try freshDefaults()
+        DyorHQLiteKeys.store(passkeyStellar, for: passkey, defaults: defaults)
+        XCTAssertEqual(DyorHQLiteKeys.stellarAddress(for: passkey, defaults: defaults), passkeyStellar)
+        XCTAssertNil(StellarKeychain.account(owner: passkey.checksummed), "no seed, never named")
+    }
+
     /// A Stellar account the Keychain names for an account is used only with its seed beside it, and only as the exact
     /// G… it was kept as: an address without its seed can't sign, and the network row would offer what can't be used.
     func testAKeptAccountWithoutItsSeedIsNeverOffered() throws {

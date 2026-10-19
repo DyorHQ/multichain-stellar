@@ -1,6 +1,7 @@
 // Another account's view (docs/DESIGN-stellar-parity.md §8.10, §8.11; owner reports 2026-10-17): a coin and a Moment
 // one account makes, with their pictures, are on every other account's Launch board and Moments feed, open on their
-// pages there, and can be bought and collected from there.
+// pages there, and can be bought and collected from there. It creates and publishes, so it runs only on the testnet-qa
+// deployment (§12.6, Q3, RK7): what it makes never reaches the live deployment's board and feed.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -10,19 +11,27 @@ import XCTest
 
 @MainActor
 final class StellarSecondAccountTests: XCTestCase {
-    /// Against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local stack, with its indexer's read jobs run
-    /// meanwhile): a first account, set up as the app sets one up, launches a coin with a picture and publishes a Moment
-    /// with a photo, as Create and Publish do. A second account then finds the coin on its Launch board and the Moment in
-    /// its Moments feed, each with its picture, which the app's image policy loads from the build's media base and which
-    /// the server serves as an image; it opens the coin's page and the Moment's page, buys the coin as the ticket does and
-    /// collects one edition as Collect does (its USDC bought on Swap's route), and each shows in its holdings and on the
-    /// Moment's page. It spends Friendbot's test XLM on accounts it makes itself, and prints each transaction's hash.
+    /// Against a Lite server on testnet-qa (TEST_RUNNER_LITE_API, a package's local stack started with `--deployment
+    /// testnet-qa`, with its indexer's read jobs run meanwhile), in a build that has testnet-qa's pins (STELLAR_QA_PINS),
+    /// every call signed only to those contracts; skipped anywhere else, before anything is written. A first account, set
+    /// up as the app sets one up, launches a coin with a picture and publishes a Moment with a photo, as Create and
+    /// Publish do. A second account then finds the coin on its Launch board and the Moment in its Moments feed, each with
+    /// its picture, which the app's image policy loads from the build's media base and which the server serves as an
+    /// image; it opens the coin's page and the Moment's page, buys the coin as the ticket does and collects one edition as
+    /// Collect does (its USDC bought on Swap's route), and each shows in its holdings and on the Moment's page. It spends
+    /// Friendbot's test XLM on accounts it makes itself, and prints each transaction's hash.
     func testASecondAccountSeesAndActsOnTheFirstAccountsCoinAndMomentWithTheirPictures() async throws {
         guard let base = ProcessInfo.processInfo.environment["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let pinned = LiteGate.pins(for: "testnet-qa", debug: true)
+        guard pinned != .testnet else { throw XCTSkip("needs testnet-qa's pins: it creates and publishes, never on the live deployment") }
+        let deployment = try await LiteAPI(baseURL: base).config(timeout: 20).deployment?.id
+        guard deployment == "testnet-qa" else {
+            throw XCTSkip("\(base) serves \(deployment ?? "no deployment"): it creates and publishes on testnet-qa only")
+        }
         // The local stack's stand-in for the media bucket: what a Debug build pins as LITE_MEDIA_BASE for this server.
         let mediaBase = try XCTUnwrap(URL(string: base.absoluteString + "/v1/local-media/lite-media/"))
-        let (creatorSession, creatorStore, creator) = try await liveAccount(base: base)
-        let (collectorSession, collectorStore, collector) = try await liveAccount(base: base)
+        let (creatorSession, creatorStore, creator) = try await liveAccount(base: base, pinned: pinned)
+        let (collectorSession, collectorStore, collector) = try await liveAccount(base: base, pinned: pinned)
         defer { withExtendedLifetime((creatorSession, collectorSession)) {} }
         print("WP-56 creator \(creator), second account \(collector)")
         let picture = try XCTUnwrap(Self.jpeg(), "a test picture")
@@ -85,7 +94,7 @@ final class StellarSecondAccountTests: XCTestCase {
         XCTAssertEqual(detail.moment.creator, creator)
         XCTAssertEqual(detail.you?.editions ?? [], [])
         let usdcQuote = try await collectorStore.swapQuote(sell: "XLM", buy: "USDC", amount: 150_000_000, slippageBps: 300)
-        let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: PinnedContracts.testnet.allContracts).first)
+        let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: pinned.allContracts).first)
         let swapped = try await collectorStore.run(try await collectorStore.swapPlan(usdcQuote, venue: route.venue), reason: "Confirm Swap")
         XCTAssertEqual(swapped.last?.status, "success")
         let price = try XCTUnwrap(Int64(row.price))
@@ -150,8 +159,9 @@ final class StellarSecondAccountTests: XCTestCase {
     }
 
     /// A fresh account on the Lite server at `base`, set up as the app sets one up: a silent sign-in, the account (Friendbot
-    /// on testnet) and Enable USDC, then its figures read. Removed from this iPhone when the test ends.
-    private func liveAccount(base: URL) async throws -> (LiteSession, LiteStore, String) {
+    /// on testnet) and Enable USDC, then its figures read, its calls signed only to `pinned`'s contracts. Removed from
+    /// this iPhone when the test ends.
+    private func liveAccount(base: URL, pinned: PinnedContracts) async throws -> (LiteSession, LiteStore, String) {
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         let notes = [LiteSession.activatedKey(address), LiteSession.signedOutKey(address)]
@@ -159,9 +169,9 @@ final class StellarSecondAccountTests: XCTestCase {
             StellarKeychain.erase(account: address)
             for note in notes { UserDefaults.standard.removeObject(forKey: note) }
         }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Imported wallet", network: "testnet", appLockApplies: { false },
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Imported wallet", network: pinned.network.name, appLockApplies: { false },
                                         seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: pinned, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
                                   keys: keys)
         await session.run()
         XCTAssertEqual(session.state, .waiting(.setUp))

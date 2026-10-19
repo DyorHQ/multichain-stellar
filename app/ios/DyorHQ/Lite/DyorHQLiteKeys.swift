@@ -13,11 +13,25 @@ enum DyorHQLiteKeys {
     /// the app's preferences and keeps its Keychain (the account's Monad key with it), it is the seed's account the
     /// Keychain still holds for `evm` (`keptSeedAccount`), stored again here.
     static func stellarAddress(for evm: Address, defaults: UserDefaults = .standard) -> String? {
-        if let stellar = defaults.string(forKey: key(evm)) { return stellar }
+        if let stellar = defaults.string(forKey: key(evm)) {
+            keepSeedAccount(stellar, for: evm)
+            return stellar
+        }
         guard let stellar = keptSeedAccount(for: evm) else { return nil }
         store(stellar, for: evm, defaults: defaults)
         return stellar
     }
+
+    /// A seed kept before the Keychain also named its account (an import or a password sign-in on an earlier build):
+    /// named now, beside it, so that a reinstall finds it as it finds one kept since (`LiteKeyBootstrap.save`). Looked at
+    /// once per account each launch; an address with no seed here (a passkey or Privy account's) is never named.
+    private static func keepSeedAccount(_ stellar: String, for evm: Address) {
+        let owner = evm.checksummed
+        guard SeedAccountChecks.shared.first(owner), StellarKeychain.account(owner: owner) == nil,
+              StellarKeychain.hasSeed(account: stellar, network: network) else { return }
+        try? StellarKeychain.saveAccount(stellar, owner: owner)
+    }
+
     static func store(_ stellar: String, for evm: Address, defaults: UserDefaults = .standard) { defaults.set(stellar, forKey: key(evm)) }
     fileprivate static func key(_ evm: Address) -> String { "lite.stellar.\(evm)" }
 
@@ -262,6 +276,17 @@ enum StellarSigningFailure: Error, Equatable, LocalizedError {
         case .noDevicePasscode: tr("App Lock needs a device passcode. Set one in iOS Settings, then try again.")
         }
     }
+}
+
+/// The accounts `DyorHQLiteKeys.stellarAddress(for:)` has looked at for a seed the Keychain doesn't name yet, this launch.
+final class SeedAccountChecks: @unchecked Sendable {
+    static let shared = SeedAccountChecks()
+
+    private let lock = NSLock()
+    private var checked: Set<String> = []
+
+    /// True the first time `owner` is asked about this launch.
+    func first(_ owner: String) -> Bool { lock.withLock { checked.insert(owner).inserted } }
 }
 
 /// Hooks for the two sign-in paths that hold their secret only briefly (docs/INTEGRATION-ios.md §4): the email v2 log-in
