@@ -41,9 +41,11 @@ struct StellarSendAsset: Identifiable, Equatable {
     /// An asset DyorHQ doesn't list.
     var unverified: Bool { badge == .unverified }
     /// Its code reads as a listed asset's without being it.
-    var looksAlike: Bool {
-        if case .imitation = badge { return true }
-        return false
+    var looksAlike: Bool { imitated != nil }
+    /// The listed code a look-alike reads as ("U5DC" reads as "USDC"), which its warning names; nil for any other asset.
+    var imitated: String? {
+        if case .imitation(let code) = badge { return code }
+        return nil
     }
     /// Its code shows as what it is (`SymbolSafety`): no hidden character, no letter drawn like another.
     var plainCode: Bool { SymbolSafety.isDisplaySafe(code) }
@@ -69,7 +71,8 @@ enum StellarSendAssets {
             guard let units = Int64(row.balance), units > 0 else { return nil }
             return StellarSendAsset(id: row.token, code: row.symbol, name: row.name, contract: row.token, classic: nil,
                                     decimals: StellarFormat.decimals, units: units, valueUsd: row.valueUsd, image: row.image,
-                                    badge: .launch, isRegistry: false)
+                                    // A look-alike someone sent the account keeps the server's warning, as Search and Swap show it.
+                                    badge: row.lookAlike == true ? .imitation(row.imitates ?? row.symbol) : .launch, isRegistry: false)
         }
         var seen = Set<String>()
         return (spot + coins).filter { seen.insert($0.id).inserted }.sorted(by: precedes)
@@ -649,7 +652,7 @@ struct StellarSendSheet: View {
                 DetailRow("Token contract", review.asset.contract, spellsOut: true)
             }
             if review.asset.looksAlike {
-                DetailRow(Text("Token"), Text("Not the real \(review.asset.code)", tableName: "StellarCommon", comment: "[tight] A warning badge on a Stellar look-alike token: the value is the code it imitates (USDC), never translated"), tint: .attention)
+                DetailRow(Text("Token"), Text("Not the real \(review.asset.imitated ?? review.asset.code)", tableName: "StellarCommon", comment: "[tight] A warning badge on a Stellar look-alike token: the value is the code it imitates (USDC), never translated"), tint: .attention)
             } else if review.asset.unverified {
                 DetailRow("Token", "Unverified", tint: .attention)
             }
