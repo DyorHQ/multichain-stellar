@@ -147,6 +147,7 @@ public struct TxVerifier {
     static let arguments = "The call's arguments are not as expected."
     static let belowMinimum = "The minimum received is lower than quoted."
     static let outOfRange = "Amount out of range."
+    static let assetCode = "The transaction names an asset code Stellar doesn't allow."
     static let anyone = "A call anyone may make carries your authorization."
     static let claimSpends = "A claim must not spend anything."
     static let ticker = "The ticker is not 2 to 10 letters or digits."
@@ -232,7 +233,7 @@ public struct TxVerifier {
                 try outflow.add(sac(sendAsset), sendAmount)
                 // The intent must quote the minimum: a path payment without one is refused, not let through.
                 guard destMin > 0 else { throw fail(Self.noMinimum) }
-                guard let want = Self.minimum(intent, for: sac(destAsset)), destMin >= want else { throw fail(Self.belowMinimum) }
+                guard let want = try Self.minimum(intent, for: sac(destAsset)), destMin >= want else { throw fail(Self.belowMinimum) }
             case let .changeTrust(asset, limit):
                 guard (intent.trust ?? []).contains(asset.spec) else { throw fail("Unexpected trustline \(asset.spec).") }
                 guard limit > 0 else { throw fail("The transaction removes a trustline.") }
@@ -361,9 +362,11 @@ public struct TxVerifier {
         for sub in inv.subInvocations { try walkSpends(sub, outflow: &outflow) }
     }
 
-    /// The Stellar Asset Contract id of a classic asset on this network.
-    public func sac(_ asset: Asset) -> String {
-        AssetContract.id(asset, network: pinned.network)
+    /// The Stellar Asset Contract id of a classic asset on this network. An asset whose code Stellar doesn't allow
+    /// (`Asset.isCode`) is refused: it names no asset, and `AssetContract.id` can't write it.
+    public func sac(_ asset: Asset) throws -> String {
+        if case let .credit(code, _) = asset, !Asset.isCode(code) { throw fail(Self.assetCode) }
+        return AssetContract.id(asset, network: pinned.network)
     }
 
     /// Base units written as a decimal string: digits only, within Int64. Anything else is nil.
@@ -751,7 +754,7 @@ extension TxVerifier {
             for v in [venue, fallback] {
                 guard let executor = v["executor"]?.addressString, v2.executors.contains(executor) else { throw fail(TxVerifier.launchVenue) }
             }
-            let xlm = verifier.sac(.native)
+            let xlm = try verifier.sac(.native)
             let pinnedTerms = t["locker"]?.addressString == v2.locker
                 && TxVerifier.hash32(t["token_wasm_hash"]) == v2.launchTokenWasm
                 && TxVerifier.sameDurations(t["durations"], v2.durations.launch.fields)
@@ -918,6 +921,8 @@ func hex(_ bytes: [UInt8]) -> String {
 
 /// Deterministic Stellar Asset Contract ids: sha256(HashIDPreimage{ENVELOPE_TYPE_CONTRACT_ID, networkID, fromAsset}).
 public enum AssetContract {
+    /// The id of `asset`'s contract. A credit asset's code must be one Stellar allows (`Asset.isCode`): its caller checks
+    /// first, as `TxVerifier.sac` and `LiteStore.assetContract` do, since a code over 12 bytes can't be written.
     public static func id(_ asset: Asset, network: StellarNetwork) -> String {
         var w = XDRWriter()
         w.uint32(8) // HashIDPreimage: ENVELOPE_TYPE_CONTRACT_ID

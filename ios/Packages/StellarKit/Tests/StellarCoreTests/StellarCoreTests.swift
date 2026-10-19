@@ -311,6 +311,48 @@ final class VerifierVectorTests: XCTestCase {
         }
     }
 
+    /// A payment whose asset carries a code Stellar doesn't allow is refused, never a crash: 12 bytes that aren't UTF-8
+    /// read as 36 (a replacement character for each), past the 12 a code holds, and `AssetContract.id` can't write that.
+    func testAPaymentInAnAssetCodeStellarDoesntAllowIsRefused() throws {
+        let vectors: [VerifierVector] = try loadVectors("verifier")
+        let v = try XCTUnwrap(vectors.first { $0.name == "payment ok" })
+        let bytes = try XCTUnwrap(Data(base64Encoded: v.envelope)).map { $0 }
+        // The payment's destination (KEY_TYPE_ED25519, then the key), then its asset: native.
+        let destination = [0, 0, 0, 0] + (try StrKey.decode(.accountID, try XCTUnwrap(v.intent.to)))
+        let at = try XCTUnwrap((0...(bytes.count - destination.count)).first { Array(bytes[$0..<($0 + destination.count)]) == destination })
+        let asset = at + destination.count
+        XCTAssertEqual(Array(bytes[asset..<(asset + 4)]), [0, 0, 0, 0], "a payment of XLM")
+        let issuer = [0, 0, 0, 0] + (try StrKey.decode(.accountID, v.user))
+        func payment(type: UInt8, code: [UInt8]) throws -> TransactionEnvelope {
+            var edited = bytes
+            edited.replaceSubrange(asset..<(asset + 4), with: [0, 0, 0, type] + code + issuer)
+            return try TransactionEnvelope(base64: Data(edited).base64EncodedString())
+        }
+        let verifier = try v.verifier()
+        func reason(_ envelope: TransactionEnvelope) -> String? {
+            do {
+                try verifier.verify(envelope, intent: v.intent)
+                return nil
+            } catch {
+                return (error as? VerificationFailure)?.reason
+            }
+        }
+        let refused = "The transaction names an asset code Stellar doesn't allow."
+        let alphanum12 = try payment(type: 2, code: [UInt8](repeating: 0xC3, count: 12))
+        guard case let .payment(_, decoded, _)? = alphanum12.transaction.operations.first?.body, case let .credit(code, _) = decoded else {
+            return XCTFail("a payment of a credit asset")
+        }
+        XCTAssertEqual(code.utf8.count, 36)
+        XCTAssertEqual(reason(alphanum12), refused)
+        XCTAssertEqual(reason(try payment(type: 1, code: [UInt8](repeating: 0xC3, count: 4))), refused, "4 such bytes read as 12")
+        XCTAssertEqual(reason(try payment(type: 1, code: Array("U$D".utf8) + [0])), refused, "not a letter or a digit")
+        // A code Stellar allows is judged as any payment is: its asset isn't what the intent spends.
+        let allowed = try XCTUnwrap(reason(try payment(type: 2, code: Array("LONGCODE12".utf8) + [0, 0])))
+        XCTAssertNotEqual(allowed, refused)
+        XCTAssertTrue(Asset.isCode("USDC") && Asset.isCode("aqua2") && Asset.isCode("ABCDEFGHIJ12"))
+        XCTAssertFalse(Asset.isCode("") || Asset.isCode("ABCDEFGHIJ123") || Asset.isCode("ÉÉÉÉÉÉÉ") || Asset.isCode("US DC"))
+    }
+
     /// So are v2's bindings (DESIGN-stellar-contracts-v2 §20.4; verify.test.ts keeps the same list, with their verdicts).
     func testCoversTheV2Cases() throws {
         let vectors: [VerifierVector] = try loadVectors("verifier")

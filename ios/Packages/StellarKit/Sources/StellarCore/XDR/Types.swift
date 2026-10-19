@@ -14,6 +14,14 @@ public enum Asset: Equatable, Hashable {
         case .credit(let code, let issuer): return "\(code):\(issuer)"
         }
     }
+
+    /// Whether `code` is an asset code as Stellar allows one: 1 to 12 ASCII letters or digits. Anything else names no
+    /// asset and has no Stellar Asset Contract (`AssetContract.id` takes only these): a code read from a transaction
+    /// whose bytes aren't UTF-8 is read with a 3-byte replacement character for each, past the 12 a code holds.
+    public static func isCode(_ code: String) -> Bool {
+        let bytes = Array(code.utf8)
+        return (1...12).contains(bytes.count) && bytes.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+    }
 }
 
 public enum SCAddress: Equatable, Hashable {
