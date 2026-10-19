@@ -708,13 +708,12 @@ public final class LiteStore {
     }
 
     /// A classic asset's contract ("native", or CODE:ISSUER), as Stellar derives it; nil for anything else. A code is 1 to
-    /// 12 ASCII letters or digits, as Stellar's asset codes are: anything else typed or pasted (seven two-byte letters
-    /// are 14 bytes, past the 12 an asset code holds) names no asset, and never reaches `AssetContract.id`.
+    /// 12 ASCII letters or digits, as Stellar's asset codes are (`Asset.isCode`): anything else typed or pasted (seven
+    /// two-byte letters are 14 bytes, past the 12 an asset code holds) names no asset, and never reaches `AssetContract.id`.
     public nonisolated static func assetContract(_ classic: String, network: StellarNetwork) -> String? {
         if classic == "native" { return AssetContract.id(.native, network: network) }
         let parts = classic.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2, (1...12).contains(parts[0].count), parts[0].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
-              StrKey.isValid(.accountID, parts[1]) else { return nil }
+        guard parts.count == 2, Asset.isCode(parts[0]), StrKey.isValid(.accountID, parts[1]) else { return nil }
         return AssetContract.id(.credit(code: parts[0], issuer: parts[1]), network: network)
     }
 
