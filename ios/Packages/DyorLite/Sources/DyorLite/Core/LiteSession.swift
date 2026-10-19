@@ -1160,10 +1160,10 @@ public final class LiteSession {
         return try? PlanFees(plan: view, pinned: pinned)
     }
 
-    /// The fees the setup plan runs with: no step above the fee the user saw before the Set Up tap. A step built at
-    /// once that costs more is refused before anything is signed; one built later must fit the figure that was shown.
-    nonisolated static func confirmed(_ priced: PlanFees, plan: PlanView, by shown: PlanFees?, pinned: PinnedContracts) throws -> PlanFees {
-        guard let shown else { return priced }
+    /// The fees the setup plan runs with: no step above the fee the user saw before the Set Up tap, which is always
+    /// shown (`priceSetUp`). A step built at once that costs more is refused before anything is signed; one built later
+    /// must fit the figure that was shown.
+    nonisolated static func confirmed(_ priced: PlanFees, plan: PlanView, by shown: PlanFees, pinned: PinnedContracts) throws -> PlanFees {
         let cap: (String?) -> Int64? = { kind in kind.flatMap { k in shown.steps.first { $0.stepKind == k }?.maxFee } }
         for step in priced.steps where step.built {
             if let max = cap(step.stepKind), step.maxFee > max {

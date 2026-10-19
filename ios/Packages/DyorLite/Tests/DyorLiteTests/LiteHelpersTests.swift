@@ -367,7 +367,6 @@ final class LiteHelpersTests: XCTestCase {
         XCTAssertThrowsError(try LiteSession.confirmed(priced, plan: built, by: try fees([unbuilt(99)], pinned: pinned), pinned: pinned)) { error in
             XCTAssertEqual(error as? PlanRunner.Failure, .feeAboveConfirmed(step: "user-paid trust ok"))
         }
-        XCTAssertEqual(try LiteSession.confirmed(priced, plan: built, by: nil, pinned: pinned), priced, "nothing shown: the plan's own figures")
     }
 
     // MARK: - LiteMediaPolicy
