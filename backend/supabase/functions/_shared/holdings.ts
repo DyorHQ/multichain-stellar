@@ -7,7 +7,9 @@
 // - launch: the DyorHQ launch tokens it holds, counted here only. For the owner, the indexed balance
 //   (lite.token_balances, and every launch it traded) is confirmed by a live balance(), at most 50 at once; when that
 //   read fails, the indexed one stands, marked stale. The public view reads the indexed balances only: no RPC call for
-//   an unauthenticated caller. Each is valued at its launch's price (launchpad.ts).
+//   an unauthenticated caller. Each is valued at its launch's price (launchpad.ts), and says whether its ticker reads as
+//   a reserved one (`lookAlike`, with the ticker it reads as: `imitates`), as its launch's row does: a launch token
+//   moves without a trustline, so anyone can send one to any account.
 // - moments: the editions it holds (moments.ts), worth 0: an edition has no market (as Monad counts "no market yet").
 // Each part is read on its own: one that fails is "failed" in `parts`, its total null, and so is the account's total.
 // Whether the account exists is never a guess: Horizon's answer (the spot part's) or, when Horizon couldn't read it,
@@ -31,6 +33,7 @@ import { AssetInfo, assetById, NetworkConfig, PriceRef } from "./networks.ts";
 import { pricingOf, referencePrices, RefPrice, REFS } from "./refprices.ts";
 import { usd4 } from "./stats.ts";
 import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, xdr } from "./stellar.ts";
+import { imitates } from "./symbols.ts";
 
 type Row = postgres.Row;
 
@@ -209,6 +212,8 @@ async function launchRows(address: string, owner: boolean, refs: Record<PriceRef
       change24h: launch.isNew ? null : launch.change24h,
       phase: launch.phase,
       progress: launch.progress,
+      lookAlike: launch.lookAlike,
+      ...imitates(launch.symbol, launch.lookAlike, net),
       costBasisUsd: position ? inUsd(position.costBasis) : null,
       pnlUsd: position ? inUsd(position.pnl) : null,
       stale,

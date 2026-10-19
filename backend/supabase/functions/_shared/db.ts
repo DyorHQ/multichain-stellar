@@ -6,11 +6,12 @@ import { env } from "./env.ts";
 
 let client: postgres.Sql | null = null;
 
+/** The pool's settings. */
+export const POOL_OPTIONS = { prepare: false, max: 3, idle_timeout: 20, connect_timeout: 10, onnotice: () => {} };
+
 export function sql(): postgres.Sql {
   if (!client) {
-    client = unpipelined(
-      postgres(env.dbUrl, { prepare: false, max: 3, idle_timeout: 20, connect_timeout: 10, onnotice: () => {} }),
-    );
+    client = unpipelined(postgres(env.dbUrl, POOL_OPTIONS));
   }
   return client;
 }

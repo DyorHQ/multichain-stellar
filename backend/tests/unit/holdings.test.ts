@@ -9,6 +9,7 @@
 // - launch: the owner's balances read live, at most 50 at once, the indexed one (stale) when a read fails, a token
 //   whose live balance is 0 left out; the public view reads the indexed ones only, with no balance() call, and is kept
 //   15 s. Its one read over RPC is Earn's: what the account supplies to each Blend pool, an on-chain fact §6.5 keeps;
+//   a look-alike (anyone can send a launch token to any account) says so, with the ticker it reads as;
 // - exists: Horizon's answer, or RPC's when Horizon can't read the account, and a 502 when neither can tell.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
@@ -51,6 +52,8 @@ const world = {
   momentsDown: false,
   /** Launch tokens held: their count, and the live reads that fail (every tenth) or answer 0 (the second). */
   launches: 1,
+  /** The first launch token held is a look-alike: its ticker, U5DC, reads as USDC. */
+  lookAlike: false,
   manyReads: false,
   /** RPC requests: the launch tokens' balance() reads and, when Horizon is down, the account's. */
   rpcCalls: 0,
@@ -62,7 +65,7 @@ const world = {
 };
 
 function reset(): void {
-  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0 });
+  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, lookAlike: false, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0 });
   forgetReferencePrices();
   forgetPublicHoldings();
 }
@@ -166,12 +169,13 @@ replacePools({
 
 /** A launch on its curve at 0.025 XLM, 0.02 a day ago, made two days ago; the account holds 1,000 of it, indexed. */
 function launchRow(n: number): Row {
+  const lookAlike = world.lookAlike && n === 0;
   return {
     token: token(n),
     creator: OTHER.publicKey(),
     quote: XLM.contract,
     name: `Coin ${n}`,
-    symbol: `CN${n}`,
+    symbol: lookAlike ? "U5DC" : `CN${n}`,
     uri: "",
     supply: "10000000000000000",
     burned: "0",
@@ -186,7 +190,7 @@ function launchRow(n: number): Row {
     volume_quote: "0",
     trades: 1,
     image_url: null,
-    look_alike: false,
+    look_alike: lookAlike,
     created_at: new Date(NOW - 2 * DAY),
     indexed_balance: "10000000000",
     price_24h: "0.02",
@@ -311,6 +315,17 @@ Deno.test("launch: the owner's balances are read live, at most 50 at once; a fai
   assertEquals(h.launch.length, 59);
   assertEquals(h.launch.filter((l) => l.stale).map((l) => l.symbol), Array.from({ length: 6 }, (_, i) => `CN${i * 10 + 9}`));
   assert(h.launch.every((l) => l.balance === "10000000000"));
+});
+
+Deno.test("launch: a look-alike someone sent the account says so, with the ticker it reads as, in both views; any other coin says it isn't one", async () => {
+  reset();
+  world.launches = 2;
+  world.lookAlike = true;
+  const views = [await holdings(ME, "owner", NOW), await publicHoldings(ME, NOW)];
+  for (const h of views) {
+    assertEquals(h.launch.map((l) => [l.symbol, l.lookAlike, l.imitates]), [["U5DC", true, "USDC"], ["CN1", false, undefined]], h.view);
+    assert(!("imitates" in h.launch[1]), `${h.view}: only a look-alike names what it imitates`);
+  }
 });
 
 Deno.test("the public view reads indexed balances only, with no balance() call, leaves DyorHQ's history out, and is kept 15 s", async () => {

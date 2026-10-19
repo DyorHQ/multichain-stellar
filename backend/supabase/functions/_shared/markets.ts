@@ -49,8 +49,10 @@ const ROW_KEYS = [
   "stale",
   "launch",
 ] as const satisfies readonly (keyof MarketRow)[];
-// Every key of MarketRow is in ROW_KEYS: a key added to the contract fails here until it is written.
-const _everyKey: [Exclude<keyof MarketRow, typeof ROW_KEYS[number]>] extends [never] ? true : never = true;
+/** The keys a row carries only when it says them: a look-alike's `imitates`. */
+const OPTIONAL_KEYS = ["imitates"] as const satisfies readonly (keyof MarketRow)[];
+// Every key of MarketRow is in ROW_KEYS or OPTIONAL_KEYS: a key added to the contract fails here until it is written.
+const _everyKey: [Exclude<keyof MarketRow, typeof ROW_KEYS[number] | typeof OPTIONAL_KEYS[number]>] extends [never] ? true : never = true;
 
 /** A registry asset's row, priced through its reference. An unlisted asset (Blend's test USDC, the registry's only
  *  one) is a test asset with no market of its own: it shows its reference's price but no volume. */
@@ -81,11 +83,12 @@ export function registryRow(asset: AssetInfo, prices: Record<PriceRef, RefPrice>
   };
 }
 
-/** A launch row from launchpad.ts as exactly a MarketRow (its keys, in order, nothing else), with no 24h change while
- *  it is new; null for anything that isn't a launch row. */
+/** A launch row from launchpad.ts as exactly a MarketRow (its keys, in order, then a look-alike's `imitates`, nothing
+ *  else), with no 24h change while it is new; null for anything that isn't a launch row. */
 export function launchRow(raw: Record<string, unknown>): MarketRow | null {
   if (raw.kind !== "launch" || typeof raw.id !== "string") return null;
   const row = Object.fromEntries(ROW_KEYS.map((k) => [k, raw[k] ?? null])) as unknown as MarketRow;
+  if (typeof raw.imitates === "string") row.imitates = raw.imitates;
   row.badges = Array.isArray(raw.badges) ? raw.badges : [];
   row.verified = raw.verified === true;
   row.isNew = raw.isNew === true;

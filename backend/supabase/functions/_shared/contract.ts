@@ -620,6 +620,9 @@ export interface MarketRow {
   image: string | null;
   verified: boolean;
   badges: Badge[];
+  /** Added. On a look-alike (`badges` has "lookAlike"), the reserved ticker its code reads as, in upper case ("U5DC"
+   *  reads as USDC): what its warning names. Absent on every other row, and when the reserved list no longer has it. */
+  imitates?: string;
   note: string | null;
   priceUsd: Usd;
   /** Null while `isNew`. */
@@ -661,17 +664,34 @@ export interface PriceHistory {
 
 export interface AssetResult {
   id: AssetId;
-  /** "moment" (added): a v2 Moment's coin. */
+  /** "moment" (added): a graduated v2 Moment's coin. */
   kind: "registry" | "launch" | "moment" | "classic" | "contract";
   code: string;
   name: string | null;
   contract: ContractAddress;
   classic: string | null;
-  /** Added. A launch's image on DyorHQ's media storage, as its board and market rows carry it: null when it has none,
-   *  and absent for every other kind. */
+  /** Added. The picture a launch or a Moment's coin wears for a logo: a launch's image on DyorHQ's media storage, as its
+   *  board and market rows carry it; a Moment's coin's, its Moment's (the photo, or the video's poster), as its Moment's
+   *  page shows it. null when it has none, and absent for every other kind. */
   image?: string | null;
   verified: boolean;
+  /** Added. On a look-alike launch or Moment's coin (`verified` false), the reserved ticker its code reads as, as
+   *  MarketRow.imitates says it. */
+  imitates?: string;
   held: boolean;
+  /** Added. A launch's phase: until it graduates, it trades on its Launch page, never in Swap. */
+  phase?: LaunchPhase;
+  /** Added. A Moment coin's Moment, by its NFT's address. */
+  nft?: ContractAddress;
+  /** Added. A token found by its contract (kind "contract"): its own decimals(), read live; a Moment's coin: 7. */
+  decimals?: number;
+  /** Added. A launch's creator, or a Moment coin's: its Moment's. */
+  creator?: AccountAddress;
+  /** Added. A launch's launchpad: 1 (the retired v1 launchpad) or 2 (launchpad-v2). */
+  generation?: 1 | 2;
+  /** Added. A registry asset DyorHQ doesn't list (Blend's test USDC): ["testAsset"], as its market and holdings rows
+   *  say it. */
+  badges?: Badge[];
 }
 
 export interface AssetSearch {
@@ -742,6 +762,11 @@ export interface LaunchHolding {
   change24h: Fraction | null;
   phase: LaunchPhase;
   progress: Fraction;
+  /** Added. Its ticker reads as a reserved one, as its launch's row says (LaunchRow.lookAlike): anyone can send a launch
+   *  token to any account, so a held coin can be a look-alike. */
+  lookAlike?: boolean;
+  /** Added. On a look-alike, the reserved ticker it reads as, as MarketRow.imitates says it. */
+  imitates?: string;
   /** Null in the public view (DyorHQ's history), as is `pnlUsd`. */
   costBasisUsd: Usd;
   pnlUsd: Usd;
