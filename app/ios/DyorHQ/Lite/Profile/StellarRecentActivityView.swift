@@ -79,9 +79,10 @@ struct StellarRecentActivityView: View {
                 }
                 Section {
                     ForEach(model.items) { item in
-                        // The last row on screen reads the next page, until it leaves the screen.
+                        // The last row on screen reads the next page. Not with `.task`: in this List the row's task
+                        // ended before the page landed (simulator, WP-43), and the list stopped at its first page.
                         StellarActivityRow(item: item)
-                            .task { if item.id == model.items.last?.id { await model.loadMore(store) } }
+                            .onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }
                     }
                     if model.loadingMore {
                         HStack(spacing: 8) {

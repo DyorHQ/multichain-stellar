@@ -336,9 +336,10 @@ final class StellarActivityTests: XCTestCase {
         for (name, text) in [("view", view), ("row", row)] {
             XCTAssertNil(text.range(of: #"Text\("[^"]*\b(Lite|Pro)\b"#, options: .regularExpression), name)
         }
-        // The list's reads are the screen's: the last row's next page ends as it leaves the screen, a filter's read as
-        // a newer pick comes or the screen closes.
-        XCTAssertTrue(view.contains(".task { if item.id == model.items.last?.id { await model.loadMore(store) } }"))
+        // A filter's read is the screen's: a newer pick or closing the screen ends it. The last row's next page is
+        // read by a task of its own: a row's `.task` in this List ended before the page landed.
+        XCTAssertTrue(view.contains(".onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }"))
+        XCTAssertFalse(view.contains(".task { if item.id"))
         XCTAssertTrue(view.contains("chip(filter.title, selected: picked == filter) { picked = filter }"))
         XCTAssertFalse(view.contains("Task { await model.select("))
         // No Bridge filter (WP-48); a bridge transfer from before still has its row's words ("Bridged USDC").
