@@ -406,16 +406,19 @@ struct StellarTokenDetailView: View {
         return (minimum + selling, spendable)
     }
 
-    /// The account's balance of an asset, in base units, with its decimals: XLM's whole balance, else its row in the
-    /// account's balances or its holdings (a launch coin's too, which the balances list only once the account traded it
-    /// on its curve: not one someone sent it, nor one bought in its pool), by id or contract; nil when the account
-    /// doesn't hold it.
+    /// The account's balance of an asset, in base units, with its decimals, by id or contract: XLM's whole balance; a
+    /// DyorHQ coin's as its holdings list it (the launch's, or the Moment coin's in the account), which My Holdings and
+    /// the search show, else its row in the account's balances; any other asset's row in the account's balances, else
+    /// its holdings'. Nil when the account doesn't hold it.
     static func balance(of id: String, contract: String?, isXLM: Bool, account: AccountView?, holdings: StellarHoldings?) -> (units: Int64, decimals: Int)? {
         if isXLM, let xlm = account?.xlm ?? holdings?.xlm, let units = Int64(xlm.balance) { return (units, StellarFormat.decimals) }
         func same(_ asset: String, _ token: String) -> Bool { asset == id || (contract != nil && token == contract) }
+        if let coin = holdings?.launch.first(where: { same($0.token, $0.token) }), let units = Int64(coin.balance) { return (units, StellarFormat.decimals) }
+        // A Moment's holding with no coin in the account (only editions, or coins owed) leaves it to the balances.
+        if let moment = holdings?.moments.holdings?.first(where: { $0.coin.map { same($0, $0) } ?? false }),
+           let units = Int64(moment.balance), units > 0 { return (units, StellarFormat.decimals) }
         if let row = account?.balances.first(where: { same($0.asset, $0.contract) }) { return (row.units, row.decimals) }
         if let row = holdings?.spot.first(where: { same($0.id, $0.contract) }) { return (row.units, row.decimals) }
-        if let coin = holdings?.launch.first(where: { same($0.token, $0.token) }), let units = Int64(coin.balance) { return (units, StellarFormat.decimals) }
         return nil
     }
 

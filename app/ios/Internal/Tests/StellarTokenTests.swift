@@ -25,6 +25,9 @@ final class StellarTokenTests: XCTestCase {
     private let pasted = StrKey.encode(.contract, [UInt8](repeating: 9, count: 32))
     private let eurcContract = StrKey.encode(.contract, [UInt8](repeating: 5, count: 32))
     private let blendContract = StrKey.encode(.contract, [UInt8](repeating: 6, count: 32))
+    /// Two graduated Moments' coins: Sunset's, called USDC (the Moments contract takes any ticker), and Dusk's, WPMOM.
+    private let sunset = StrKey.encode(.contract, [UInt8](repeating: 21, count: 32))
+    private let dusk = StrKey.encode(.contract, [UInt8](repeating: 22, count: 32))
 
     private typealias Page = StellarTokenDetailView
 
@@ -59,9 +62,11 @@ final class StellarTokenTests: XCTestCase {
     }
 
     /// `/v1/holdings`: 100 XLM, 25 USDC, none of Blend's test USDC, an unverified classic asset, a coin on its curve and a
-    /// graduated one, then `moreLaunches` (each row after a comma).
-    private func holdings(moreLaunches: String = "") throws -> StellarHoldings {
-        try decode(StellarHoldings.self, """
+    /// graduated one, then `moreLaunches` (each row after a comma), and the v2 Moments it has a stake in (`moments`, none
+    /// by default).
+    private func holdings(moreLaunches: String = "", moments: [String] = []) throws -> StellarHoldings {
+        let stakes = moments.isEmpty ? "" : #", "holdings": [\#(moments.joined(separator: ", "))]"#
+        return try decode(StellarHoldings.self, """
             {"address": "\(stellar)", "exists": true, "asOf": "2026-10-16T09:41:00.000Z",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": \(xlmPosition()),
              "spot": [
@@ -81,21 +86,46 @@ final class StellarTokenTests: XCTestCase {
                {"token": "\(graduated)", "symbol": "GRAD", "name": "Graduate", "image": null, "balance": "5000000000", "priceUsd": 0.001,
                 "valueUsd": 0.5, "change24h": 0.01, "phase": "graduated", "progress": 1, "costBasisUsd": null, "pnlUsd": null, "stale": false}
                \(moreLaunches)],
-             "moments": {"count": 0, "editions": []},
+             "moments": {"count": 0, "editions": []\(stakes)},
              "totals": {"spot": 44, "earn": 0, "launch": 0.87, "moments": 0, "total": 44.87, "complete": true},
              "change24h": {"usd": 0.1, "pct": 0.002, "complete": true}, "parts": {"spot": "ok", "earn": "ok", "launch": "ok", "moments": "ok"},
              "view": "public"}
             """)
     }
 
-    private func account() throws -> AccountView {
+    /// A v2 Moment the account has a stake in, as its holdings list it: `balance` of its coin (`coin`, nil before it
+    /// graduated) in the account, and whether its ticker reads as a reserved one (`lookAlike`, with the USDC it reads as)
+    /// as a server with the flag says it; nil, from one without.
+    private func momentStake(_ coin: String?, symbol: String, title: String, balance: String, lookAlike: Bool? = nil) -> String {
+        let flag = lookAlike.map { "\"lookAlike\": \($0), \"imitates\": \($0 ? "\"USDC\"" : "null"), " } ?? ""
+        return """
+            {"nft": "\(StrKey.encode(.contract, [UInt8](repeating: UInt8(40 + title.count), count: 32)))", "number": 4, "title": "\(title)",
+             "symbol": "\(symbol)", \(flag)"image": null, "mediaType": "image", "state": "\(coin == nil ? "collecting" : "graduated")",
+             "progress": 1, "editions": [], "coin": \(text(coin)), "pool": null, "balance": "\(balance)", "owed": "0", "priceUsd": null,
+             "change24h": null, "valueUsd": null, "stale": false}
+            """
+    }
+
+    /// The account's balances' row of a Moment's coin, after a comma: unverified, naming the USDC it reads as, when
+    /// `lookAlike`.
+    private func momentRow(_ coin: String, symbol: String, balance: String, lookAlike: Bool) -> String {
+        """
+        , {"asset": "\(coin)", "code": "\(symbol)", "name": "\(symbol) Moment", "contract": "\(coin)", "classic": null, "decimals": 7,
+           "balance": "\(balance)", "enabled": true, "note": null, "kind": "moment", "verified": \(!lookAlike), "logo": null,
+           "imitates": \(lookAlike ? "\"USDC\"" : "null")}
+        """
+    }
+
+    /// `/v1/account`: 100 XLM and 25 USDC, then `more` (each row after a comma).
+    private func account(more: String = "") throws -> AccountView {
         try decode(AccountView.self, """
             {"address": "\(stellar)", "exists": true, "network": "testnet", "activation": "friendbot", "sponsor": "\(stellar)",
              "balances": [
                {"asset": "XLM", "code": "XLM", "name": "Stellar Lumens", "contract": "\(xlmContract)", "classic": "native", "decimals": 7,
                 "balance": "1000000000", "enabled": true, "note": null, "kind": "native", "verified": true, "logo": "XLM"},
                {"asset": "USDC", "code": "USDC", "name": "USD Coin", "contract": "\(usdcContract)", "classic": "USDC:\(circle)",
-                "decimals": 7, "balance": "250000000", "enabled": true, "note": null, "kind": "classic", "verified": true, "logo": "USDC"}],
+                "decimals": 7, "balance": "250000000", "enabled": true, "note": null, "kind": "classic", "verified": true, "logo": "USDC"}
+               \(more)],
              "xlm": \(xlmPosition())}
             """)
     }
@@ -303,7 +333,7 @@ final class StellarTokenTests: XCTestCase {
     func testALaunchCoinTheBalancesDontListHasItsBalanceFromTheHoldings() throws {
         let account = try account()
         let holdings = try holdings()
-        XCTAssertNil(account.balances.first { $0.asset == graduated }, "the balances list only a launch the account traded on its curve")
+        XCTAssertNil(account.balances.first { $0.asset == graduated }, "balances that don't list it: an older server's, which listed only the launches the account traded on their curve")
         let held = try XCTUnwrap(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: holdings))
         XCTAssertEqual(held.units, 5_000_000_000)
         XCTAssertEqual(held.decimals, 7, "every launch coin has 7")
@@ -315,6 +345,31 @@ final class StellarTokenTests: XCTestCase {
         let sent = try self.holdings(moreLaunches: lookAlikeHolding().replacingOccurrences(of: pasted, with: sentCoin))
         XCTAssertEqual(Page.balance(of: sentCoin, contract: sentCoin, isXLM: false, account: account, holdings: sent)?.units, 9_000_000_000,
                        "a look-alike someone sent the account: its page says what the account holds of it too")
+    }
+
+    /// A launch coin's page said Your Balance 100 GH0, the account's balances' figure (an older server's: the net of its
+    /// curve trades), while the search and My Holdings said 700, its holdings' (every move of the coin). A DyorHQ coin's
+    /// balance is its holding's, as they show it: a launch's, or a Moment coin's in the account. The account's row stands
+    /// when the holdings don't list it.
+    func testADyorHQCoinsBalanceIsItsHoldingsAsTheSearchAndMyHoldingsShowIt() throws {
+        let account = try account(more: """
+            , {"asset": "\(graduated)", "code": "GRAD", "name": "Graduate", "contract": "\(graduated)", "classic": null, "decimals": 7,
+               "balance": "1000000000", "enabled": true, "note": null, "kind": "launch", "verified": true, "logo": null}
+            """ + momentRow(sunset, symbol: "USDC", balance: "1000000000", lookAlike: true))
+        let holdings = try holdings(moments: [momentStake(sunset, symbol: "USDC", title: "Sunset", balance: "5000000000", lookAlike: true),
+                                              momentStake(dusk, symbol: "WPMOM", title: "Dusk", balance: "0", lookAlike: false)])
+        XCTAssertEqual(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: holdings)?.units, 5_000_000_000,
+                       "its holding's 500, as the search and My Holdings show it, never the balances' 100")
+        XCTAssertEqual(Page.balance(of: sunset, contract: sunset, isXLM: false, account: account, holdings: holdings)?.units, 5_000_000_000,
+                       "a Moment's coin: its holding's")
+        XCTAssertEqual(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: nil)?.units, 1_000_000_000,
+                       "the account's row while the holdings are unread")
+        XCTAssertEqual(Page.balance(of: sunset, contract: sunset, isXLM: false, account: account, holdings: try self.holdings())?.units,
+                       1_000_000_000, "and from holdings that don't list the account's Moments")
+        XCTAssertNil(Page.balance(of: dusk, contract: dusk, isXLM: false, account: account, holdings: holdings),
+                     "a Moment with none of its coin in the account (an edition, coins owed): no balance")
+        XCTAssertEqual(Page.balance(of: "USDC", contract: usdcContract, isXLM: false, account: account, holdings: holdings)?.units, 250_000_000,
+                       "any other asset: the account's row")
     }
 
     func testSwapLandsOnTheEarnTabsSwapSideWithThePairSet() {
@@ -474,6 +529,66 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(badge(results: [try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: false)]), .launch,
                        "another coin's answer says nothing of this one")
         XCTAssertEqual(badge(launches: [try launchRead(pasted, phase: "graduated", graduated: true)]), .launch)
+    }
+
+    /// A Moment's coin the account held never listed with what it holds: a look-alike (a coin called USDC, which the
+    /// Moments contract takes) was missing from the unverified assets and look-alikes, and the server's row for it said no
+    /// balance. A held Moment coin lists as a held launch does: in the main list after the launches, or, a look-alike,
+    /// with the unverified when a search matches it, never in the main list; the server's row for one it holds says what
+    /// it holds.
+    func testAHeldMomentCoinListsWithWhatItHoldsAndALookAlikeWithTheUnverified() throws {
+        let holdings = try holdings(moments: [momentStake(sunset, symbol: "USDC", title: "Sunset", balance: "5000000000", lookAlike: true),
+                                              momentStake(dusk, symbol: "WPMOM", title: "Dusk", balance: "3000000000", lookAlike: false),
+                                              momentStake(nil, symbol: "SOON", title: "Not yet", balance: "0", lookAlike: false)])
+        let moments = StellarSearchList.heldMoments(holdings)
+        XCTAssertEqual(moments.map(\.id), [sunset, dusk], "a coin in the account only: never a Moment still collecting")
+        XCTAssertEqual(moments.map(\.units), [5_000_000_000, 3_000_000_000])
+        XCTAssertEqual(moments.map(\.detail), ["Sunset", "Dusk"], "named by its Moment")
+        XCTAssertEqual(moments.map(\.badge), [.imitation("USDC"), .moment])
+        XCTAssertEqual(moments.map(\.onCurve), [false, false], "a graduated Moment's coin swaps")
+
+        let registry = StellarSearchList.registry(try registryAssets(), holdings: holdings, account: nil)
+        let launches = StellarSearchList.heldLaunches(holdings)
+        XCTAssertEqual(StellarSearchList.main(registry: registry, launches: launches + moments, query: "").map(\.id),
+                       ["XLM", "USDC", coin, graduated, dusk, "EURC"], "held first, after the launches it holds; never the look-alike")
+        for query in ["usd", "usdc", "sunset", sunset] {
+            XCTAssertFalse(StellarSearchList.main(registry: registry, launches: launches + moments, query: query).contains { $0.id == sunset },
+                           "never in the main list: \(query)")
+        }
+        let held = StellarSearchList.heldOthers(holdings, registry: Set(registry.map(\.id))) + launches + moments
+        XCTAssertEqual(StellarSearchList.unverified(held, query: "", excluding: []), [], "never without a search")
+        let found = StellarSearchList.unverified(held, query: "usdc", excluding: [])
+        XCTAssertEqual(found.map(\.id), [sunset], "with the account's unverified assets and look-alikes")
+        XCTAssertEqual(found.first?.units, 5_000_000_000, "saying what the account holds")
+        XCTAssertEqual(StellarSearchList.check(found), .contract, "a Moment's coin has no issuer: its contract")
+        XCTAssertEqual(StellarSearchList.unverified(held, query: "sunset", excluding: []).map(\.id), [sunset], "by its Moment's name")
+        XCTAssertEqual(StellarSearchList.unverified(held, query: sunset.lowercased(), excluding: []).map(\.id), [sunset], "pasted")
+
+        // The server's DyorHQ Moments: one the account holds is its own row, with what it holds.
+        let answer = try result(dusk, kind: "moment", code: "WPMOM", contract: dusk, verified: true, nft: eurcContract)
+        XCTAssertEqual(StellarSearchList.moments([answer], shown: [], held: moments).map(\.units), [3_000_000_000])
+        XCTAssertEqual(StellarSearchList.moments([answer], shown: []).map(\.units), [0], "one it doesn't hold")
+
+        let source = try Self.source("StellarSearchSheet.swift")
+        XCTAssertTrue(source.contains("let main = StellarSearchList.main(registry: registry + others, launches: heldLaunches + heldMoments, query: query)"))
+        XCTAssertTrue(source.contains("let held = others + heldLaunches + heldMoments"))
+        XCTAssertTrue(source.contains("let moments = StellarSearchList.moments(current, shown: listed, held: heldMoments)"))
+    }
+
+    /// A server whose holdings don't say a Moment's coin is a look-alike: the account's balances or the search's answer
+    /// for it still warn, naming what it reads as.
+    func testAHeldMomentCoinIsALookAlikeWhenTheBalancesOrTheSearchSaySoThoughItsHoldingDoesnt() throws {
+        let holdings = try holdings(moments: [momentStake(sunset, symbol: "USDC", title: "Sunset", balance: "5000000000")])
+        func badge(results: [StellarAssetResult] = [], account: AccountView? = nil) -> StellarTokenBadge.Kind? {
+            StellarSearchList.heldMoments(holdings, results: results, account: account).first?.badge
+        }
+        XCTAssertEqual(badge(), .moment, "nothing the phone read says it")
+        XCTAssertEqual(badge(account: try account(more: momentRow(sunset, symbol: "USDC", balance: "5000000000", lookAlike: true))), .imitation("USDC"),
+                       "the account's balances")
+        let answer = try result(sunset, kind: "moment", code: "USDC", contract: sunset, verified: false, nft: eurcContract, imitates: "USDC")
+        XCTAssertEqual(badge(results: [answer]), .imitation("USDC"), "the search's answer for it")
+        XCTAssertEqual(badge(account: try account(more: momentRow(dusk, symbol: "USDC", balance: "1", lookAlike: true))), .moment,
+                       "another coin's row says nothing of this one")
     }
 
     /// Review 4, problem 2: a folded look-alike was warned of under its own code ("Not the real U5DC"); its warning names
