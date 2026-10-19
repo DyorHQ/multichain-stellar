@@ -36,6 +36,41 @@
         }
       }
     },
+    "Deposits" : {
+      "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: assets that came into the wallet from another account, and the test XLM Friendbot gave",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deposits"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depósitos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dépôts"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입금"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "充值"
+          }
+        }
+      }
+    },
     "Import it into any Stellar wallet (Freighter, LOBSTR, xBull) to reach the same account." : {
       "comment" : "Under Show Stellar secret key, on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: the key opens the same account in another Stellar wallet app. Stellar, Freighter, LOBSTR and xBull are never translated",
       "localizations" : {
@@ -767,6 +802,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "이 iPhone에서 가져온 키와 그 키에서 나온 Stellar 지갑이 제거돼요. DyorHQ에서 두 지갑을 모두 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요. 저장해 두지 않았다면 먼저 각 지갑의 키를 내보내세요(지갑 관리 → 지갑 내보내기). Stellar에서는 Stellar 비밀 키를, Monad에서는 개인 키를 내보내면 돼요."
+          }
+        }
+      }
+    },
+    "Transfers" : {
+      "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: moves between the wallet (Spot) and Earn, as Home's Transfer makes them",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Transfers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transferencias"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transferts"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이체"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "划转"
+          }
+        }
+      }
+    },
+    "Withdrawals" : {
+      "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: assets sent from the wallet to another account, as Home's Withdraw sends them",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Withdrawals"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retiros"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retraits"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출금"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提取"
           }
         }
       }

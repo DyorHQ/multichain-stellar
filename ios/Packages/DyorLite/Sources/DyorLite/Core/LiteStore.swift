@@ -186,6 +186,24 @@ public final class LiteStore {
         }
     }
 
+    /// A page of the account's whole history for Recent Activity (DyorHQ's, with its payments on the ledger that DyorHQ
+    /// didn't make: a deposit from another wallet), filtered by section or kinds, from `cursor` (the page before's
+    /// `next`): read as `refreshActivity` reads it but kept out of `activity` and its status, so what another screen lists
+    /// stays that screen's read. `.needsSignIn`: a passkey account with no session, and nothing asks; `.failed`:
+    /// `lastError` says why.
+    public func readActivityPage(section: String?, kinds: [String]?, cursor: String?, limit: Int) async
+        -> (page: StellarActivityPage?, status: LiteReadStatus) {
+        do {
+            return (try await history(nil) {
+                try await self.api.activityPage(section: section, kinds: kinds, onchain: true, cursor: cursor, limit: limit)
+            }, .read)
+        } catch LiteAPIError.notSignedIn where session?.needsSignIn == true {
+            return (nil, .needsSignIn)
+        } catch {
+            return (nil, .failed)
+        }
+    }
+
     /// One Earn market's deposits and withdrawals (DyorHQ's history), for Earn's History tab: read on their own, so the
     /// account's activity (`activity`, which every other screen words its rows from) stays as it was.
     public func earnActivity(pool: String, asset: String) async throws -> [StellarActivityItem] {

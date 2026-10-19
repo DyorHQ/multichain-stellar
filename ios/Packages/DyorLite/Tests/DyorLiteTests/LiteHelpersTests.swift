@@ -193,7 +193,8 @@ final class LiteHelpersTests: XCTestCase {
         let kinds = ["launch_buy", "launch_sell", "launch_create", "launch_claim", "launch_graduate", "moment_publish", "moment_collect", "swap",
                      "payment", "trust", "earn_deposit", "earn_withdraw", "blend_borrow", "launch_claim_rewards", "launch_claim_owed", "launch_refund",
                      "launch_graduate_fallback", "launch_mark_stuck", "launch_rescue", "launch_harvest", "launch_recipient_transfer",
-                     "launch_recipient_execute", "launch_recipient_cancel"]
+                     "launch_recipient_execute", "launch_recipient_cancel", "deposit", "moment_claim", "moment_claim_all", "moment_withdraw",
+                     "moment_graduate", "moment_expire"]
         for raw in LiteFormat.standIns.sorted() + [""] {
             for kind in kinds {
                 let shown = StellarActivityPresenter.present(try item(#"{"type":"tx","id":"t","kind":"\#(kind)","summary":"Buy \#(raw) with 2 XLM","status":"success","at":"2026-10-14T09:41:00.000Z","title":"Bought \#(raw)","subtitle":"\#(raw)","symbol":"\#(raw)","name":"\#(raw)","display":{"symbol":"\#(raw)","asset":"\#(raw)","sell":"\#(raw)","buy":"\#(raw)","quote":"\#(raw)","amount":"1","amountIn":"1","price":"1","total":"1","name":"\#(raw)","title":"\#(raw)"},"result":{"amountOut":"3"}}"#))
@@ -257,6 +258,63 @@ final class LiteHelpersTests: XCTestCase {
         XCTAssertEqual(try shown(#""kind":"launch_claim_rewards","display":{"symbol":"ECAT"}"#).title, .launchV2("Récompenses de détenteur ECAT récupérées"))
         XCTAssertEqual(try shown(#""kind":"launch_refund","display":{"symbol":"ECAT"}"#).title, .launchV2("ECAT remboursé"))
         XCTAssertEqual(try shown(#""kind":"launch_claim_owed","display":{}"#).title, .launchV2("Frais de créateur dus récupérés"))
+    }
+
+    /// WP-43: Recent Activity lists the account's whole history. A payment on the ledger that DyorHQ didn't make (the
+    /// server's `chain` items) reads as DyorHQ's own of its kind: a deposit from another wallet ("Received XLM", from
+    /// whom), a send ("Sent USDC", to whom, a contract too), a swap. A v2 Moment's claim, proceeds, graduation and expiry
+    /// are worded as the phone titles them when they settle (MomentsV2Store's MomentsV2 table), about the Moment the server
+    /// named, never the intent's imperative summary; a v2 publish and collect name the Moment.
+    func testActivityWordsTheLedgersPaymentsAndAV2MomentsActions() throws {
+        func shown(_ fields: String, type: String = "tx") throws -> StellarActivityPresentation {
+            StellarActivityPresenter.present(try item(#"{"type":"\#(type)","id":"x","summary":"Claim 12.3 vested coins","status":"success","at":"2026-10-19T09:41:00.000Z",\#(fields)}"#))
+        }
+        let saved = LiteL10n.locale
+        defer { LiteL10n.locale = saved }
+        LiteL10n.locale = Locale(identifier: "en_US")
+        let friend = "GAMX62ZD4FWIKMWGVPEDR6WNL2TYTPQMO2ZJEAZUAON7VCZ5G2GWDF7W"
+        let pool = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+
+        let deposit = try shown(#""kind":"deposit","feePayer":"external","symbol":"XLM","display":{"asset":"XLM","amount":"25","from":"\#(friend)"}"#, type: "chain")
+        XCTAssertEqual([deposit.symbol], ["arrow.down"])
+        XCTAssertEqual(deposit.title, .received(code: "XLM"))
+        XCTAssertEqual(deposit.subtitle, .from(address: friend, amount: StellarActivityAmount(units: 250_000_000, code: "XLM")))
+        XCTAssertNil(deposit.feeStroops, "the sender paid its fee")
+        XCTAssertFalse(deposit.paidByDyorHQ)
+        // A merge into the account: no amount on the ledger's record.
+        XCTAssertEqual(try shown(#""kind":"deposit","display":{"asset":"XLM","amount":null,"from":"\#(friend)"}"#, type: "chain").subtitle, .from(address: friend, amount: nil))
+        // Another issuer's look-alike, as the server names it: never the real code alone.
+        XCTAssertEqual(try shown(#""kind":"deposit","display":{"asset":"USDC:GAMX…DF7W","amount":"100"}"#, type: "chain").title, .received(code: "USDC:GAMX…DF7W"))
+        let sent = try shown(#""kind":"payment","feePayer":"user","display":{"asset":"USDC","amount":"3","to":"\#(pool)"}"#, type: "chain")
+        XCTAssertEqual(sent.title, .sent(code: "USDC"))
+        XCTAssertEqual(sent.subtitle, .to(address: pool, amount: StellarActivityAmount(units: 30_000_000, code: "USDC")), "to a contract too")
+        let swap = try shown(#""kind":"swap","display":{"sell":"XLM","buy":"USDC","amountIn":"100000000"},"result":{"amountOut":"20000000"}"#, type: "chain")
+        XCTAssertEqual(swap.subtitle, .swap(StellarActivityAmount(units: 100_000_000, code: "XLM"), to: StellarActivityAmount(units: 20_000_000, code: "USDC")))
+
+        let moment = #""symbol":"HRBR","name":"Harbour lights""#
+        let nft = "CB54TKBKDG5JVCBIUZAULN3TX5O5CJBFTSBVCHUDR2BDC2LHKMLA6AB7"
+        let cases: [(String, StellarActivityPresentation.Title, StellarActivityPresentation.Subtitle?)] = [
+            (#""kind":"moment_claim",\#(moment),"display":{"generation":2,"nft":"\#(nft)","total":"1234500000000"}"#, .momentV2("Claimed $HRBR"), .words("123,450 vested coins")),
+            (#""kind":"moment_claim_all","display":{"generation":2,"moments":3,"total":"1"}"#, .momentV2("Claimed vested coins"), .words("across 3 Moments")),
+            (#""kind":"moment_withdraw",\#(moment),"display":{"generation":2,"nft":"\#(nft)","amount":"47500000","quote":"USDC"}"#,
+             .momentV2("Collected $HRBR proceeds"), .words("4.75 USDC creator proceeds")),
+            (#""kind":"moment_graduate",\#(moment),"display":{"generation":2,"nft":"\#(nft)","outcome":"graduated"}"#, .momentV2("Graduated $HRBR"), nil),
+            (#""kind":"moment_graduate",\#(moment),"display":{"generation":2,"nft":"\#(nft)","outcome":"failed"}"#, .momentV2("Recorded a failed graduation of $HRBR"), nil),
+            (#""kind":"moment_expire",\#(moment),"display":{"generation":2,"nft":"\#(nft)","reserve":"80000000","quote":"USDC"}"#,
+             .momentV2("Expired Harbour lights"), .words("8 USDC reserve wound down")),
+            (#""kind":"moment_publish",\#(moment),"display":{"generation":2,"nft":"\#(nft)","name":"Harbour lights","price":"50000000","quote":"USDC"}"#,
+             .published(title: "Harbour lights"), .perEdition(StellarActivityAmount(units: 50_000_000, code: "USDC"))),
+            (#""kind":"moment_collect",\#(moment),"display":{"generation":2,"nft":"\#(nft)","quantity":2,"total":"100000000","quote":"USDC"}"#,
+             .collected(title: "Harbour lights"), .editions(2, total: StellarActivityAmount(units: 100_000_000, code: "USDC"))),
+        ]
+        for (fields, title, subtitle) in cases {
+            let words = try shown(fields)
+            XCTAssertEqual(words.symbol, "camera.aperture", fields)
+            XCTAssertEqual(words.title, title, fields)
+            XCTAssertEqual(words.subtitle, subtitle, fields)
+        }
+        // A claim the server named no Moment for: its words, never "Claim …" in the imperative or an empty name.
+        XCTAssertEqual(try shown(#""kind":"moment_claim","title":"Claimed a Moment","display":{"generation":2,"total":"1"}"#).title, .other("Claimed a Moment"))
     }
 
     /// An item a newer server words in a way this build doesn't know, or one that doesn't name what its words need: the

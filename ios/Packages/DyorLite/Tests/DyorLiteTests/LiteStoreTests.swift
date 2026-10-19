@@ -416,6 +416,31 @@ final class LiteStoreTests: XCTestCase {
         XCTAssertEqual(tally.prompts, 0, "reads never prompt")
     }
 
+    /// Recent Activity's pages (WP-43): read with the account's payments on the ledger, the filter's section or kinds and
+    /// the page before's cursor, each page a read of its own that leaves the shared list alone; a passkey account with no
+    /// session gets the sign-in row and is asked nothing.
+    func testRecentActivityPagesAreReadsOfTheirOwnWithTheLedgersPayments() async throws {
+        let (_, store) = try await readySession(keys: TestAccount.seedKeys(appLock: false, tally: tally))
+        let first = await store.readActivityPage(section: nil, kinds: ["deposit", "faucet"], cursor: nil, limit: 40)
+        XCTAssertEqual(first.status, .read)
+        XCTAssertEqual(first.page?.items.isEmpty, false)
+        XCTAssertNil(first.page?.next, "the fixture's one page")
+        let more = await store.readActivityPage(section: "earn", kinds: nil, cursor: "eyJ2IjoxfQ", limit: 40)
+        XCTAssertEqual(more.status, .read)
+        let routes = server.seen.filter { $0.path == "/v1/activity" }.map(\.route)
+        XCTAssertEqual(routes, ["/v1/activity?kind=deposit,faucet&onchain=1&limit=40", "/v1/activity?section=earn&onchain=1&cursor=eyJ2IjoxfQ&limit=40"])
+        XCTAssertTrue(store.activity.isEmpty, "the shared list wasn't read")
+        XCTAssertEqual(store.status(.activity), .unread, "and doesn't say it was")
+
+        server.forget()
+        let (passkey, publicStore) = try await readySession(keys: TestAccount.passkeyKeys(tally: tally), saved: false)
+        XCTAssertEqual(passkey.access, .publicView)
+        let none = await publicStore.readActivityPage(section: nil, kinds: nil, cursor: nil, limit: 40)
+        XCTAssertEqual(none.status, .needsSignIn)
+        XCTAssertNil(none.page)
+        XCTAssertEqual(tally.prompts, 0, "reads never prompt")
+    }
+
     /// Today's screens, hosted by the app's seams, in the public view: Home's Activity card offers the sign-in instead of
     /// reading forever, asks nothing until it is tapped, and lists the history once signed in.
     func testTheActivityCardOffersTheSignInInThePublicView() async throws {

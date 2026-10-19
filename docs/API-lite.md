@@ -113,7 +113,7 @@ one, **session** routes need one. *Owner* is the package that serves the parity 
 | `GET /v1/assets?q=[&address=]` *added* | viewer | | `AssetSearch` | `assets` | WP-18 |
 | `GET /v1/holdings[?address=]` *added* | viewer | | `Holdings` | `holdings`, `holdings.partial`, `holdings.public` | WP-18 |
 | `GET /v1/portfolio?period=` *added* | session | | `Portfolio` | `portfolio` | WP-18 |
-| `GET /v1/activity?section=&kind=&period=&market=&limit=` | session | | `Activity` | `activity`, `activity.legacy` | WP-18 |
+| `GET /v1/activity?section=&kind=&period=&market=&limit=&cursor=&onchain=` | session | | `Activity` | `activity`, `activity.legacy`, `activity.onchain` | WP-18, WP-43 |
 | `GET /v1/launches?section=&sort=&q=&limit=&cursor=[&address=]` | viewer | | `LaunchBoard` | `launches`, `launches.legacy` | WP-14 |
 | `GET /v1/launches/:token?candles=[&address=]` | viewer | | `LaunchDetail` | `launch`, `launch.legacy`, `launch.public` | WP-14 |
 | `POST /v1/launches/:token/quote` | session | `{side, amount}` | `TradeQuote` | `launch-quote`, `launch-quote.legacy`, `launch-quote-sell.legacy` | WP-14 |
@@ -649,12 +649,23 @@ when the asset isn't enabled).
 
 ## 14. Activity
 
-**`GET /v1/activity?section=&kind=&period=&market=&limit=`** → `{items: [ActivityItem]}`, newest first. Every filter is
-*added* and optional; `market` is a market row id or an Earn market as `<pool>:<asset>`.
+**`GET /v1/activity?section=&kind=&period=&market=&limit=&cursor=&onchain=`** → `{items: [ActivityItem], next, onchain?}`,
+newest first. Every filter is *added* and optional; `market` is a market row id or an Earn market as `<pool>:<asset>`;
+`kind` is one kind or several separated by commas (`deposit,faucet`).
+
+- **Pages** (WP-43): `next` is the next page's `?cursor=`, null after the last page. Each page starts where the one
+  before stopped, so an item lists once; a malformed cursor is 400 `bad_arg`.
+- **`onchain=1`** (Recent Activity, WP-43): the account's payments on the ledger that DyorHQ didn't make are merged in
+  time order, read from Horizon's `/accounts/{G}/payments` (a payment or path payment, an account created or merged
+  into it, a Soroban call that moved a classic asset's contract): items of `type: "chain"`, kind `deposit` (in from
+  another account, section `account`), `payment` (out, section `spot`) or `swap` (both, section `spot`). A transaction
+  DyorHQ logged for the account (by its hash, or a fee bump's inner hash) or a bridge transfer's Stellar side is listed
+  as DyorHQ's item only. `onchain: "failed"` when Horizon didn't answer: the rest of the listing is DyorHQ's alone.
+  Portfolio's read never includes the ledger's payments.
 
 | Field | Notes |
 |---|---|
-| `type` | `tx \| bridge \| cash`. `cash`: only transfers from before cash was removed until mainnet, titled "Transaction". |
+| `type` | `tx \| bridge \| cash \| chain`. `cash`: only transfers from before cash was removed until mainnet, titled "Transaction". `chain`: a payment on the ledger DyorHQ didn't make (`onchain=1`); its `id` is Horizon's operation id, `display` is `{asset, amount, from}` (deposit), `{asset, amount, to}` (payment) or `{sell, buy, amountIn}` with `result.amountOut` (swap). |
 | `id`, `kind`, `status`, `at` | `kind`: an intent kind (§6), a bridge direction, or `deposit`/`withdraw`. |
 | `summary` | The server's English words. |
 | `amount` | Bridge: base units of the sending side's USDC; cash: the amount as its provider wrote it. |

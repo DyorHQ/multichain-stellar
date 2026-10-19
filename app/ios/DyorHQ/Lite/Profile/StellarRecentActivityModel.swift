@@ -1,0 +1,165 @@
+// What Recent Activity on Stellar lists, a page at a time, under each of its filters (docs/DESIGN-stellar-parity.md
+// §8.12.3; WP-43). Internal builds only (STELLAR_LITE).
+#if STELLAR_LITE
+import DyorKit
+import DyorLite
+import Foundation
+import StellarKit
+
+/// What Recent Activity reads from the account's store: a page of its whole history (`LiteStore.readActivityPage`, with
+/// the account's payments on the ledger), never the shared `LiteStore.activity`. `LiteStore` in the app; a stand-in in
+/// tests.
+@MainActor
+protocol StellarActivitySource: AnyObject {
+    /// The last read's failure, in the current language.
+    var lastError: String? { get }
+    func readActivityPage(section: String?, kinds: [String]?, cursor: String?, limit: Int) async -> (page: StellarActivityPage?, status: LiteReadStatus)
+}
+
+extension LiteStore: StellarActivitySource {}
+
+/// Recent Activity's filters: the notification center's chips (Monad), for Stellar's sections and Home's Deposit,
+/// Withdraw and Transfer. Each is a read of its own, so every page of it holds only its kind of activity. There is no
+/// Bridge filter (the Bridge is removed from Stellar for now, WP-48); a bridge transfer from before lists under All.
+enum StellarActivityFilter: String, CaseIterable, Identifiable {
+    case all, swaps, earn, launch, moments, transfers, withdrawals, deposits
+
+    var id: String { rawValue }
+
+    /// The chip's name, in the app's language: Monad's own where Monad has the word.
+    var title: String {
+        switch self {
+        case .all: tr(LocalizedStringResource("notificationFilter.all", defaultValue: "All", comment: "Notification center filter: every kind of notification [tight]"))
+        case .swaps: tr(LocalizedStringResource("Swaps", comment: "A notification center filter [tight]"))
+        case .earn: MenuItem.earnTitle
+        case .launch: tr(LocalizedStringResource("Launch", comment: "A noun: the Launch tab, the launchpad's coins [tight]"))
+        case .moments: tr(LocalizedStringResource("Moments", comment: "The Moments feature's name [tight]"))
+        case .transfers:
+            liteTr(LocalizedStringResource("Transfers", table: "StellarProfile", comment: "[tight] A filter of Recent Activity on Stellar, in Profile: moves between the wallet (Spot) and Earn, as Home's Transfer makes them"))
+        case .withdrawals:
+            liteTr(LocalizedStringResource("Withdrawals", table: "StellarProfile", comment: "[tight] A filter of Recent Activity on Stellar, in Profile: assets sent from the wallet to another account, as Home's Withdraw sends them"))
+        case .deposits:
+            liteTr(LocalizedStringResource("Deposits", table: "StellarProfile", comment: "[tight] A filter of Recent Activity on Stellar, in Profile: assets that came into the wallet from another account, and the test XLM Friendbot gave"))
+        }
+    }
+
+    /// What the filter asks `/v1/activity` for: a section, or any of some kinds.
+    /// - Swaps: every swap, a launch coin's or a Moment coin's too, and one made outside DyorHQ;
+    /// - Earn, Launch, Moments: the section's whole history (a launch coin's swaps count in Launch);
+    /// - Transfers: supplies to Earn and withdrawals back to the wallet, Home's Transfer between Spot and Earn;
+    /// - Withdrawals: sends to another account, from DyorHQ or from another wallet app;
+    /// - Deposits: payments from another account, and Friendbot's test XLM.
+    var query: (section: String?, kinds: [String]?) {
+        switch self {
+        case .all: (nil, nil)
+        case .swaps: (nil, ["swap"])
+        case .earn: ("earn", nil)
+        case .launch: ("launch", nil)
+        case .moments: ("moments", nil)
+        case .transfers: (nil, ["earn_deposit", "earn_withdraw"])
+        case .withdrawals: (nil, ["payment"])
+        case .deposits: (nil, ["deposit", "faucet"])
+        }
+    }
+}
+
+/// Recent Activity's list under its filter: the first page on opening, a pull to refresh or a new filter, and the next
+/// one as the list reaches its end. Pages are newest first, each starting where the one before stopped (the server's
+/// cursor), so a row shows once. A read for a filter no longer shown, or overtaken by a newer one, never lands.
+@MainActor
+@Observable
+final class StellarRecentActivityModel {
+    /// Rows asked for per page.
+    static let pageSize = 40
+
+    private(set) var filter: StellarActivityFilter = .all
+    private(set) var items: [StellarActivityItem] = []
+    /// How the first page's last read went: `.unread` until it answers for this filter.
+    private(set) var status: LiteReadStatus = .unread
+    /// Why the last read of the first page failed, in the current language.
+    private(set) var failure: String?
+    /// A first page is being read (the first one, a pull to refresh, Retry or a new filter).
+    private(set) var reading = false
+    /// The next page is being read.
+    private(set) var loadingMore = false
+    /// Why the next page couldn't be read; Retry reads it again.
+    private(set) var moreFailure: String?
+    /// The account's payments on the ledger couldn't be read for this list: DyorHQ's own rows show, and some may be
+    /// missing.
+    private(set) var ledgerUnread = false
+    /// The next page's cursor; nil after the last page.
+    private(set) var next: String?
+
+    /// Counts first-page reads: only the newest one, and the pages that follow it, publish what they read.
+    private var loads = 0
+
+    /// Whether more rows follow the ones listed.
+    var hasMore: Bool { next != nil }
+
+    /// Shows `filter`, read from its first page; its rows replace the last filter's at once.
+    func select(_ filter: StellarActivityFilter, source: StellarActivitySource?) async {
+        guard filter != self.filter else { return }
+        self.filter = filter
+        items = []
+        next = nil
+        status = .unread
+        failure = nil
+        moreFailure = nil
+        ledgerUnread = false
+        await load(source)
+    }
+
+    /// The first page of the filter's rows: on opening, a pull to refresh and Retry. The rows shown stay until it answers.
+    func load(_ source: StellarActivitySource?) async {
+        guard let source else { return }
+        loads += 1
+        let load = loads
+        let filter = self.filter
+        reading = true
+        defer { if load == loads { reading = false } }
+        let read = await source.readActivityPage(section: filter.query.section, kinds: filter.query.kinds, cursor: nil, limit: Self.pageSize)
+        guard load == loads, filter == self.filter, !Task.isCancelled else { return }
+        status = read.status
+        switch read.status {
+        case .read:
+            let page = read.page ?? StellarActivityPage(items: [])
+            items = Self.unique(page.items)
+            next = page.next
+            ledgerUnread = page.onchain == "failed"
+            failure = nil
+            moreFailure = nil
+        case .needsSignIn:
+            items = []
+            next = nil
+        default:
+            // The rows read before stay, under what went wrong.
+            failure = source.lastError
+        }
+    }
+
+    /// The page after the rows listed, when there is one and none is being read.
+    func loadMore(_ source: StellarActivitySource?) async {
+        guard let source, let cursor = next, !loadingMore, !reading else { return }
+        let load = loads
+        let filter = self.filter
+        loadingMore = true
+        moreFailure = nil
+        defer { loadingMore = false }
+        let read = await source.readActivityPage(section: filter.query.section, kinds: filter.query.kinds, cursor: cursor, limit: Self.pageSize)
+        guard load == loads, filter == self.filter, cursor == next, !Task.isCancelled else { return }
+        guard read.status == .read, let page = read.page else {
+            moreFailure = source.lastError ?? liteTr(LocalizedStringResource("Your Stellar activity couldn't be read just now. Pull to refresh.", table: "StellarProfile", comment: "Recent Activity on Stellar, in Profile: the account's activity couldn't be read (the service didn't answer). Stellar is never translated"))
+            return
+        }
+        items = Self.unique(items + page.items)
+        next = page.next
+        if page.onchain == "failed" { ledgerUnread = true }
+    }
+
+    /// `items` with each row once, the first kept: pages never overlap, and a row the server listed twice still shows once.
+    static func unique(_ items: [StellarActivityItem]) -> [StellarActivityItem] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0.id).inserted }
+    }
+}
+#endif

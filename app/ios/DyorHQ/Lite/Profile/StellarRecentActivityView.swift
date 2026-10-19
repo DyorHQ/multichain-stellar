@@ -1,41 +1,46 @@
 // Stellar copy of ios/DyorHQ/Profile/RecentActivityView.swift RecentActivityView (42cd8c7 sha256:9510ad0290c3)
-// The account's Stellar activity in Profile (docs/DESIGN-stellar-parity.md §8.12.3; decision 6). Internal builds only
-// (STELLAR_LITE).
+// The account's Stellar activity in Profile (docs/DESIGN-stellar-parity.md §8.12.3; decision 6; WP-43). Internal builds
+// only (STELLAR_LITE).
 #if STELLAR_LITE
 import DyorKit
 import DyorLite
 import StellarKit
 import SwiftUI
 
-/// Recent Activity on Stellar, pushed in Profile as Monad's is: everything the account did on Stellar through DyorHQ
-/// (`/v1/activity`: swaps, launches, Moments, Earn, sends, the account's setup), newest first, each row with its
-/// network fee and who paid it (`StellarActivityRow`), linking to its transaction on StellarExpert. A transaction not
-/// seen confirmed yet, or one that failed, says so as Monad's pending rows do. The activity is DyorHQ's history, a session
-/// read: a passkey account whose session is gone gets "Sign in with your passkey" in its place (decision 6), never a
-/// locked state, and nothing prompts until it is tapped.
+/// Recent Activity on Stellar, pushed in Profile as Monad's is: everything the account did on Stellar (`/v1/activity`:
+/// swaps, launches, Moments, Earn, sends, the account's setup) and the payments on the ledger it didn't make through
+/// DyorHQ (a deposit from another wallet), newest first, a page at a time, under the notification center's filter chips
+/// (Monad's) for Stellar's sections (`StellarActivityFilter`). Each row has its network fee and who paid it
+/// (`StellarActivityRow`) and opens its transaction on StellarExpert, so the user can verify it on chain. A transaction
+/// not seen confirmed yet, or one that failed, says so as Monad's pending rows do. The activity is DyorHQ's history, a
+/// session read: a passkey account whose session is gone gets "Sign in with your passkey" in its place (decision 6),
+/// never a locked state, and nothing prompts until it is tapped.
 struct StellarRecentActivityView: View {
     @Environment(\.stellarSession) private var session
     @Environment(Router.self) private var router
-    /// A read of the activity is under way (the first one, a pull to refresh or Retry).
-    @State private var reading = false
+    @State private var model = StellarRecentActivityModel()
 
     private var store: LiteStore? { session?.store }
 
     private var listing: Listing {
         guard let session else { return .loading }
-        guard let store else {
+        guard store != nil else {
             // No store while the session opens; a paused service says why.
             if case .paused(let failure) = session.home {
                 return .failed(failure.errorDescription ?? LiteErrorText.describe(failure))
             }
             return .loading
         }
-        return Self.listing(status: store.status(.activity), hasItems: !store.activity.isEmpty, reading: reading,
-                            failure: store.lastError)
+        return Self.listing(status: model.status, hasItems: !model.items.isEmpty, reading: model.reading, failure: model.failure)
     }
 
     var body: some View {
         List {
+            if listing != .signIn, store != nil {
+                Section {
+                    chips.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+            }
             switch listing {
             case .signIn:
                 Section { StellarSignInRow() }
@@ -52,18 +57,41 @@ struct StellarRecentActivityView: View {
                     Button("Retry") { Task { await retry() } }.font(.footnote.weight(.semibold))
                 }
             case .empty:
-                ContentUnavailableView {
-                    Label("No Activity Yet", systemImage: "clock.arrow.circlepath")
-                } description: {
-                    Paragraph(LocalizedStringResource("Your swaps, launches, Moments and Earn deposits on Stellar show up here.", table: "StellarProfile", comment: "Recent Activity on Stellar, in Profile, before the account has done anything on Stellar. Stellar is never translated"))
-                } actions: {
-                    Button("Start Trading") { Haptics.tap(); router.openStellarSwap() }
+                if model.filter == .all {
+                    ContentUnavailableView {
+                        Label("No Activity Yet", systemImage: "clock.arrow.circlepath")
+                    } description: {
+                        Paragraph(LocalizedStringResource("Your swaps, launches, Moments and Earn deposits on Stellar show up here.", table: "StellarProfile", comment: "Recent Activity on Stellar, in Profile, before the account has done anything on Stellar. Stellar is never translated"))
+                    } actions: {
+                        Button("Start Trading") { Haptics.tap(); router.openStellarSwap() }
+                    }
+                } else {
+                    // A filter with none of its kind: the chips stay to pick another.
+                    Text("Nothing here yet").foregroundStyle(.secondary)
                 }
             case .list(let warning):
                 // The rows last read stay when a new read fails, under what went wrong.
                 if let warning { InlineError(message: warning) }
+                if model.ledgerUnread {
+                    InlineError(message: tr("Part of your history couldn't be read just now, so some activity may be missing. Pull to refresh."))
+                }
                 Section {
-                    ForEach(store?.activity ?? []) { StellarActivityRow(item: $0) }
+                    ForEach(model.items) { item in
+                        StellarActivityRow(item: item)
+                            .onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }
+                    }
+                    if model.loadingMore {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading…").foregroundStyle(.secondary)
+                        }
+                    } else if let failure = model.moreFailure {
+                        HStack(alignment: .firstTextBaseline) {
+                            InlineError(message: failure)
+                            Spacer(minLength: 8)
+                            Button("Retry") { Task { await model.loadMore(store) } }.font(.footnote.weight(.semibold))
+                        }
+                    }
                 } footer: {
                     if let page = session?.address.flatMap(StellarAccountID.init)?.explorerURL() {
                         Link(destination: page) {
@@ -81,10 +109,34 @@ struct StellarRecentActivityView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(tr("Recent Activity"))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .refreshable { await model.load(store) }
         // Read on opening, once the session's store is there, and again once a passkey account signs in from the sign-in
         // row (the activity needs a session).
-        .task(id: ReadKey(store: store.map(ObjectIdentifier.init), signedIn: session?.access == .session)) { await load() }
+        .task(id: ReadKey(store: store.map(ObjectIdentifier.init), signedIn: session?.access == .session)) { await model.load(store) }
+    }
+
+    /// The filter chips: the notification center's (Monad's), one per filter, the one shown filled.
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(StellarActivityFilter.allCases) { filter in
+                    chip(filter.title, selected: model.filter == filter) { Task { await model.select(filter, source: store) } }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+        }
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button { Haptics.selection(); action() } label: {
+            Text(verbatim: title)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(selected ? Color.brand : Color(.secondarySystemGroupedBackground), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// What one read waits for.
@@ -93,20 +145,13 @@ struct StellarRecentActivityView: View {
         let signedIn: Bool
     }
 
-    private func load() async {
-        guard let store else { return }
-        reading = true
-        defer { reading = false }
-        await store.refreshActivity()
-    }
-
     /// Retry: the session looked at again when it is paused, else the activity read again.
     private func retry() async {
         Haptics.tap()
         if store == nil {
             await session?.refreshHome()
         } else {
-            await load()
+            await model.load(store)
         }
     }
 }
@@ -120,15 +165,14 @@ extension StellarRecentActivityView {
         case loading
         /// Nothing read, and the read failed: why, with Retry.
         case failed(String)
-        /// Read, and the account has done nothing on Stellar yet.
+        /// Read, and the account has done nothing on Stellar yet (or nothing of the filter's kind).
         case empty
         /// The rows, with what went wrong when the last read failed over rows read before.
         case list(warning: String?)
     }
 
-    /// The list's content, from how the activity's last read went (`LiteStore.status(.activity)`), whether it holds rows,
-    /// whether a read is under way, and the last read's failure. Never "No Activity Yet" ahead of a first read or after a
-    /// failed one.
+    /// The list's content, from how the first page's last read went, whether it holds rows, whether a read is under way,
+    /// and the last read's failure. Never "No Activity Yet" ahead of a first read or after a failed one.
     static func listing(status: LiteReadStatus, hasItems: Bool, reading: Bool, failure: String?) -> Listing {
         if status == .needsSignIn { return .signIn }
         if hasItems { return .list(warning: status == .failed ? failure ?? unread : nil) }
