@@ -15,8 +15,9 @@ import SwiftUI
 ///
 /// A DyorHQ launch's coin, from Home's rows and the search alike, keeps this page, as Monad's does: its price on its
 /// curve or in its Soroswap pool, where it was made, its phase and creator, and the way to its launch page on the Launch
-/// tab, where a coin still on its curve is bought ("Buy on its Launch Page", never Swap). A DyorHQ Moment's coin has its
-/// own page (`StellarMomentCoinView`), opened in this one's place once its market or the search says what it is.
+/// tab, where a coin still on its curve is bought and sold ("Trade … on its Launch page", never Swap). A DyorHQ Moment's
+/// coin has its own page (`StellarMomentCoinView`), opened in this one's place once its market or the search says what
+/// it is.
 ///
 /// Figures are public reads (`/v1/markets/:id` and its history) and the account's viewer reads (`LiteStore.account` and
 /// `holdings`), so the page fills with or without a session (decision 6). An asset no market lists (an unverified classic
@@ -450,16 +451,9 @@ struct StellarTokenDetailView: View {
     private var actionsSection: some View {
         Section {
             if onCurve {
-                // Never Swap: no venue routes a coin still on its curve. It trades on its launch page.
-                Button {
-                    openLaunchPage()
-                } label: {
-                    Label {
-                        Text("Buy on its Launch Page", tableName: "StellarToken", comment: "A Stellar launch coin's page: opens its launch page, where a coin still on its bonding curve is bought")
-                    } icon: {
-                        Image(systemName: "arrow.up.right.circle")
-                    }
-                }
+                // Never Swap: no venue routes a coin still on its curve. It trades on its launch page, bought and sold there,
+                // as Monad's token page says (`launchAction`).
+                Button(launchAction.title, systemImage: "arrow.up.right.circle") { openLaunchPage() }
             } else {
                 Button("Swap \(code)", systemImage: "arrow.left.arrow.right") {
                     let pair = Self.swapPair(id)
@@ -477,7 +471,40 @@ struct StellarTokenDetailView: View {
                     }
                 }
             }
+        } footer: {
+            if onCurve, let notice = launchAction.notice { Paragraph(verbatim: notice) }
         }
+    }
+
+    private var launchAction: LaunchAction { Self.launchAction(phase: launch.phase, retired: launch.retired, code: code) }
+
+    /// A launch's coin not yet in its pool: its launch page's button and what the page says under it.
+    struct LaunchAction: Equatable {
+        let title: String
+        let notice: String?
+    }
+
+    /// Where a launch's coin trades until it is in its pool, as Monad's token page says it (`CurveRoute.actionTitle` and
+    /// `notice`): on its curve, bought and sold on its launch page, or sold only there on the retired v1 launchpad; with
+    /// its curve full, nothing until it graduates. In refund mode (holders redeem their coins pro rata there, which is no
+    /// curve sale), and in a phase nothing says, its launch page, which serves every phase, and no line.
+    static func launchAction(phase: String?, retired: Bool?, code: String) -> LaunchAction {
+        switch phase {
+        case "curve" where retired == true:
+            return LaunchAction(title: liteTr(LocalizedStringResource("Sell \(code) on its Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin on the retired launchpad's bonding curve: opens its launch page, where it can be sold but not bought. The value is the coin's ticker, never translated")),
+                                notice: RetiredLaunchpad.sellOnLaunchPage)
+        case "curve":
+            return LaunchAction(title: liteTr(LocalizedStringResource("Trade \(code) on its Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin still on its bonding curve: opens its launch page, where it is bought and sold. The value is the coin's ticker, never translated")),
+                                notice: LaunchpadCurve.tradeOnLaunchPage)
+        case "completed":
+            return LaunchAction(title: openLaunchPageTitle(code), notice: retired == true ? RetiredLaunchpad.graduationPending : LaunchpadCurve.graduationPending)
+        default:
+            return LaunchAction(title: openLaunchPageTitle(code), notice: nil)
+        }
+    }
+
+    private static func openLaunchPageTitle(_ code: String) -> String {
+        liteTr(LocalizedStringResource("Open \(code)'s Launch page", table: "StellarToken", comment: "A Stellar launch coin's page, for a coin that can't be traded on its curve just now (its curve is full and waits to graduate, or it is in refund mode): opens its launch page. The value is the coin's ticker, never translated"))
     }
 
     /// What Swap opens with for an asset: bought with USDC, or USDC bought with XLM.

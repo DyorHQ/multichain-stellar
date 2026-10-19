@@ -1,35 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Buy on its Launch Page" : {
-      "comment" : "A Stellar launch coin's page: opens its launch page, where a coin still on its bonding curve is bought",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Comprar en su página del lanzamiento"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Acheter sur sa page du lancement"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "런칭 페이지에서 구매"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在发射页面购买"
-          }
-        }
-      }
-    },
     "Code" : {
       "comment" : "[tight] A Stellar token's page, About: the asset's code, its ticker (XLM, USDC)",
       "localizations" : {
@@ -500,6 +471,35 @@
         }
       }
     },
+    "Open %@'s Launch page" : {
+      "comment" : "A Stellar launch coin's page, for a coin that can't be traded on its curve just now (its curve is full and waits to graduate, or it is in refund mode): opens its launch page. The value is the coin's ticker, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir la página de lanzamiento de %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir la page de lancement de %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 런칭 페이지 열기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@ 的发射页面"
+          }
+        }
+      }
+    },
     "Price on Soroswap, in %@." : {
       "comment" : "A graduated Stellar launch coin's page, under its price: the price is its Soroswap pool's. The value is the asset it is priced in (XLM, USDC), never translated. Soroswap is never translated",
       "localizations" : {
@@ -587,6 +587,35 @@
         }
       }
     },
+    "Sell %@ on its Launch page" : {
+      "comment" : "A Stellar launch coin's page, for a coin on the retired launchpad's bonding curve: opens its launch page, where it can be sold but not bought. The value is the coin's ticker, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vender %@ en su página de lanzamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vendre %@ sur sa page de lancement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "런칭 페이지에서 %@ 매도"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在其发射页面上卖出 %@"
+          }
+        }
+      }
+    },
     "Stellar keeps %@ XLM of your balance as your account's minimum balance and for open offers. It's returned when you remove an asset or close an offer." : {
       "comment" : "Under the XLM balance on its page: the part of it the Stellar network keeps (its minimum balance, and XLM held by open offers). The value is an amount (1.5). Stellar and XLM are never translated",
       "localizations" : {
@@ -670,6 +699,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此代币使用了其他代币的名称。交易前先检查它的合约。"
+          }
+        }
+      }
+    },
+    "Trade %@ on its Launch page" : {
+      "comment" : "A Stellar launch coin's page, for a coin still on its bonding curve: opens its launch page, where it is bought and sold. The value is the coin's ticker, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Operar %@ en su página de lanzamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trader %@ sur sa page de lancement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "런칭 페이지에서 %@ 거래"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在其发射页面上交易 %@"
           }
         }
       }

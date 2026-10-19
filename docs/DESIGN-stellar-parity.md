@@ -2113,7 +2113,10 @@ or a spinner while it reloads (Monad :482-525).
 4. **About** (key): "Name"; "Code"; "Issuer" (`StellarAddressRow`, classic only); "Contract" (key; `StellarAddressRow`);
    "Decimals" (key).
 5. **Actions.**
-   - A launch on its curve: "Buy on its Launch Page" → launch page. Never Swap.
+   - A launch not in its pool, as Monad's token page (`CurveRoute.actionTitle`, `notice`) → launch page, never Swap: on
+     its curve "Trade %@ on its Launch page" (the retired v1 launchpad's: "Sell %@ on its Launch page"), with Monad's
+     line under it; its curve full, "Open %@'s Launch page" and "…its graduation is pending…"; in refund mode or a phase
+     nothing says, "Open %@'s Launch page" (WP-53).
    - Otherwise: "Swap %@" (key) → `router.openStellarSwap(sell: id == "USDC" ? "XLM" : "USDC", buy: id)`, which
      dismisses the page and opens the Earn tab in Swap mode.
    - "View on StellarExpert" (`safari` symbol) → `StellarExplorer.asset/contract`.
