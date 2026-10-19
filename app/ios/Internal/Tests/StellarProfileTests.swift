@@ -598,9 +598,9 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertTrue(texts[1].contains("to back it up"), "the secret key is this wallet's backup")
     }
 
-    /// Signing out of an imported account on Stellar erases the imported key and the Stellar wallet that comes from it:
-    /// only what was imported brings both back in DyorHQ, and without it each wallet's own key is the backup, exported on
-    /// its network. Every other account's dialog is build 23's, which holds for it on Stellar too.
+    /// Signing out of an imported account that has a Stellar wallet erases the imported key and that wallet, whichever
+    /// network is on screen: only what was imported brings both back in DyorHQ, and without it each wallet's own key is the
+    /// backup, exported on its network. Every other account's dialog is build 23's, which holds for it on Stellar too.
     func testOnStellarSigningOutOfAnImportedAccountSaysWhatBringsItsWalletsBack() throws {
         let imported = try XCTUnwrap(ProfileView.stellarSignOutMessage(.imported))
         XCTAssertEqual(imported, "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad.")
@@ -612,9 +612,11 @@ final class StellarProfileTests: XCTestCase {
         for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
         let profile = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Profile/ProfileView.swift"), encoding: .utf8)
         XCTAssertTrue(Self.contains(profile, lines: ["private var signOutMessage: String {", "#if STELLAR_LITE",
-                                                     "if router.network == .stellar, let message = Self.stellarSignOutMessage(session.account?.method) { return message }",
+                                                     "// Whichever network is on screen: signing out erases the account's Stellar wallet too.",
+                                                     "if let account = session.account, DyorHQLiteKeys.stellarAddress(for: account.address) != nil,",
+                                                     "let message = Self.stellarSignOutMessage(account.method) { return message }",
                                                      "#endif", "switch session.account?.method {"]),
-                      "the dialog's text follows the network, build 23's after the block")
+                      "the dialog's text follows the account's Stellar wallet on either network, build 23's after the block")
     }
 
     /// A Stellar address the screen tests show: SEP-5's first test vector's, whose short form ("GDRX…JUJ6") Vision reads
