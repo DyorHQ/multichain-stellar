@@ -472,8 +472,7 @@ public final class LiteSession {
                 await passkeyRun(invite: nil, gen)
             } else {
                 // A passkey account's first setup waits for the Set Up tap; nothing is held while it waits.
-                await readMissingFees()
-                guard gen == generation else { return }
+                guard await priceSetUp(gen) else { return }
                 if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
                 set(.setUp, .needsYou)
                 state = .waiting(.setUp)
@@ -528,9 +527,13 @@ public final class LiteSession {
     }
 
     /// The fees `/v1/fees` gives (public): the setup's estimate and the base reserve. Without them the setup has no
-    /// price before its plan is built, and the plan's own transaction prices it.
+    /// price, and the run doesn't wait for the Set Up tap (`priceSetUp`).
     private func readFees() async {
-        guard let fees = try? await api.fees(timeout: Self.readTimeout) else { return }
+        try? await loadFees()
+    }
+
+    private func loadFees() async throws {
+        let fees = try await api.fees(timeout: Self.readTimeout)
         self.fees = fees
         store?.adopt(fees: fees)
         baseReserve = Int64(fees.baseReserve)
@@ -539,11 +542,26 @@ public final class LiteSession {
         }
     }
 
-    /// Before the run waits for the Set Up tap: the fees again when the check couldn't read them (a slow or failed
-    /// `/v1/fees`), so the account step shows the price its tap confirms (§8.14) instead of none.
-    private func readMissingFees() async {
-        guard fees == nil else { return }
-        await readFees()
+    /// Before the run waits for the Set Up tap, which confirms the price the account step shows (§8.14): the fees
+    /// again when the check couldn't read them (a slow or failed `/v1/fees`). Still no price: the run fails as a check
+    /// that couldn't read the server does, and Try again reads it all again; it never waits unpriced. True when the
+    /// step has its price.
+    private func priceSetUp(_ gen: Int) async -> Bool {
+        if setupFee == nil || baseReserve == nil {
+            do {
+                try await loadFees()
+            } catch {
+                guard gen == generation else { return false }
+                fail(nil, Self.failure(for: error))
+                return false
+            }
+        }
+        guard gen == generation else { return false }
+        guard setupFee != nil, baseReserve != nil else {
+            fail(nil, .setUpFailed)
+            return false
+        }
+        return true
     }
 
     /// A Privy account's first run: its provider, from the host's `resolveKeys` (the wallet looked up and checked, no
@@ -662,15 +680,21 @@ public final class LiteSession {
     }
 
     /// Creates the account (Friendbot on testnet, DyorHQ's sponsor on mainnet) and runs the plan that enables USDC, at
-    /// no more than the fee shown before the tap; then the account must read as set up.
+    /// no more than the fee shown before the tap; then the account must read as set up. Without a price shown, nothing
+    /// is asked of the server: Try again reads the price first.
     private func activate(signer: @escaping @Sendable () async throws -> any StellarHashSigner, _ gen: Int) async {
         guard let address else { return }
+        guard let confirmed = setupFee else {
+            fail(nil, .setUpFailed)
+            return
+        }
         set(.setUp, .running)
         isSending = true
         defer { isSending = false }
-        let confirmed = setupFee
         let sent = SentFlag()
         do {
+            await claimFriendbot()
+            guard gen == generation else { return }
             // Friendbot can take 20 s on testnet: the activation keeps the API's long timeout.
             let result = try await api.activate()
             if let plan = result.plan {
@@ -694,14 +718,23 @@ public final class LiteSession {
         }
     }
 
+    /// The account step's "Fund with Friendbot" (§8.14) for an account that already existed (an imported wallet) and has
+    /// never claimed: the address's one claim, made as Deposit's is (`POST /v1/account/faucet`, decision 7), since the
+    /// activation funds only an account it creates (§4.3). A claim that doesn't go through (Friendbot slow or down, a
+    /// claim made meanwhile) stops nothing: USDC is enabled from the account's own XLM, and Deposit still offers the claim
+    /// while it is open.
+    private func claimFriendbot() async {
+        guard let account = store?.account, account.exists, account.firstFunding?.faucet?.claimed == false else { return }
+        _ = try? await api.faucet()
+    }
+
     /// The account, after the sign-in: set up already (the run ends), or waiting for the user's tap on Set Up.
     private func readAccount(_ gen: Int) async {
         guard let account = await setupAccount(gen) else { return }
         if Self.isSetUp(account) {
             completeSetUp()
         } else {
-            await readMissingFees()
-            guard gen == generation else { return }
+            guard await priceSetUp(gen) else { return }
             if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
             set(.setUp, .needsYou)
             state = .waiting(.setUp)

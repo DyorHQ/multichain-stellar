@@ -1,8 +1,7 @@
 // Friendbot's test XLM is one claim per Stellar address, ever (docs/DESIGN-stellar-parity.md §1.1 decision 7, §4.1,
 // §6.4): the truth table. A new account's activation by Friendbot is its claim, logged as a faucet row; a second
-// activate call funds nothing; an account that existed before claims once, through POST /v1/account/faucet or its
-// setup's activation, then 429 faucet_used; two claims at once claim once; a merge the network refused leaves the
-// claim to make. GET /v1/account
+// activate call funds nothing; an account that existed before claims once through POST /v1/account/faucet, then 429
+// faucet_used; two claims at once claim once; a merge the network refused leaves the claim to make. GET /v1/account
 // answers firstFunding.faucet {amount, claimed} to the owner, and claimed null in the public view. Friendbot, Horizon,
 // RPC and the database are stand-ins that keep their own ledger.
 import { Keypair, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
@@ -325,26 +324,23 @@ Deno.test("an account that existed and never claimed: the faucet once (Friendbot
   assertEquals([friendbotAsked.length, sent.length, txLog.length], [1, 1, 1]);
 });
 
-Deno.test("an account that existed and never claimed, set up: its Fund with Friendbot tap is its claim, then USDC's trust plan", async () => {
+Deno.test("an account that existed and never claimed: its activation is USDC's trust plan alone, and its claim stays the faucet's", async () => {
   reset();
   const me = Keypair.random().publicKey();
-  ledger.set(me, 12_000_000n); // 1.2 XLM: too little to hold USDC's reserve and pay its fee
+  ledger.set(me, 1_000_000_000n); // 100 XLM, no USDC
   const token = await tokenFor(me);
 
+  // §4.3: an account that exists gets the user-paid trust plan if it needs one; Friendbot isn't asked, nothing is
+  // claimed or sent, so neither Friendbot nor a merge can stand in the setup's way.
   const act = await ask("POST", "/account/activate", token);
-  assertEquals([act.status, act.body.kind], [200, "trust"], "USDC's trust plan, once the grant is in");
-  // Friendbot funded a temporary account, merged into the user's: the address's one claim.
-  assertEquals(friendbotAsked.length, 1);
-  assert(friendbotAsked[0] !== me);
-  assertEquals((sent[0].operations[0] as any).destination, me);
-  assertEquals(ledger.get(me), 12_000_000n + GRANT);
-  assertEquals(claimRows(me).map((r) => [r.status, r.fee_payer, r.intent.summary]), [["success", "external", "Funded with Friendbot"]]);
-  assertEquals(await faucetOf(me), { amount: "10000", claimed: true });
+  assertEquals([act.status, act.body.kind], [200, "trust"]);
+  assertEquals([friendbotAsked.length, sent.length, claimRows(me).length], [0, 0, 0]);
+  assertEquals(ledger.get(me), 1_000_000_000n);
+  assertEquals(await faucetOf(me), { amount: "10000", claimed: false });
 
-  // Nothing claims again: not the faucet, not a second activation.
-  assertEquals((await ask("POST", "/account/faucet", token)).body.error.code, "faucet_used");
-  assertEquals((await ask("POST", "/account/activate", token)).body.kind, "trust");
-  assertEquals([friendbotAsked.length, sent.length, claimRows(me).length], [1, 1, 1]);
+  // Decision 7: its one claim is POST /v1/account/faucet's.
+  assertEquals((await ask("POST", "/account/faucet", token)).status, 200);
+  assertEquals(await faucetOf(me), { amount: "10000", claimed: true });
 });
 
 Deno.test("two claims at once claim once: the second finds the first's row under the lock", async () => {
