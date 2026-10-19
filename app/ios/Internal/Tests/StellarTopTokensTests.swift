@@ -1,5 +1,6 @@
 // Stellar Home's Top Tokens (docs/DESIGN-stellar-parity.md §8.2.5, §11): a row never grows past its card at any text
-// size, its code stays whole beside its badge, a tab with no row says why, and every row opens its token page.
+// size, its code stays whole with its badge beside it or under it, a tab with no row says why, and every row opens its
+// token page. Also Home's balance card and allocation ring at the accessibility sizes (§8.2.2, §8.2.4).
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -26,7 +27,12 @@ final class StellarTopTokensTests: XCTestCase {
 
     /// The width `view` takes when offered `width` (unbounded: its ideal width).
     private func width(_ view: some View, _ width: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
-        UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).width
+        fitted(view, width).width
+    }
+
+    /// The size `view` takes when offered `width`.
+    private func fitted(_ view: some View, _ width: CGFloat) -> CGSize {
+        UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
     }
 
     /// A row is never wider than its card, whatever the text size: at the accessibility sizes a badge held at a fixed
@@ -50,29 +56,126 @@ final class StellarTopTokensTests: XCTestCase {
         }
     }
 
-    /// The code is always whole: its badge shows in full where it fits, cut to the room left beside the code where only
-    /// part of it does, down to "Dyor…", and is left out where not even that fits. A warning is never left out: the code
-    /// gives way.
-    func testTheCodeStaysWholeAndItsBadgeTakesWhatIsLeft() {
-        func line(_ badge: StellarTokenBadge.Kind) -> some View {
+    /// The code is always whole and its badge always shows: in full beside the code where it fits, cut to the room left
+    /// beside it where only part of it does, down to "Dyor…", and under the code where not even that fits. A warning is
+    /// never cut beside the code: it goes under it, whole.
+    func testTheCodeStaysWholeAndItsBadgeIsBesideItOrUnderIt() {
+        func line(_ badge: StellarTokenBadge.Kind?) -> some View {
             StellarCodeLine(code: "WP45ICON", badge: badge).environment(\.dynamicTypeSize, .large)
         }
         let code = width(Text(verbatim: "WP45ICON").font(.subheadline.weight(.semibold)).environment(\.dynamicTypeSize, .large))
         let full = width(StellarTokenBadge(.launch).environment(\.dynamicTypeSize, .large))
         let narrowest = 6 + StellarCodeLine.minimumBadgeWidth
+        let oneLine = height(line(nil))
         XCTAssertEqual(width(line(.launch)), code + 6 + full, accuracy: 0.5, "room for all of it: the badge in full")
         for room in [narrowest, narrowest + 10, 6 + full - 1] {
-            let cut = width(line(.launch), code + room)
-            XCTAssertGreaterThanOrEqual(cut, code + narrowest - 0.5, "the badge, cut to the \(room - 6) pt left beside the code")
-            XCTAssertLessThanOrEqual(cut, code + room + 0.5, "never wider than the room")
+            let cut = fitted(line(.launch), code + room)
+            XCTAssertGreaterThanOrEqual(cut.width, code + narrowest - 0.5, "the badge, cut to the \(room - 6) pt left beside the code")
+            XCTAssertLessThanOrEqual(cut.width, code + room + 0.5, "never wider than the room")
+            XCTAssertEqual(cut.height, oneLine, accuracy: 0.5, "on the code's line")
         }
-        XCTAssertEqual(width(line(.launch), code + narrowest - 1), code, accuracy: 0.5, "no room for \"Dyor…\": the code alone, whole")
-        XCTAssertEqual(width(line(.launch), code + 30), code, accuracy: 0.5)
-        let warned = width(line(.unverified), code + 30)
-        XCTAssertGreaterThan(warned, code + 6, "a warning stays beside the code, which gives way to it")
-        XCTAssertLessThanOrEqual(warned, code + 30.5)
+        for room in [narrowest - 1, 30, 0] {
+            let under = fitted(line(.launch), code + room)
+            XCTAssertGreaterThan(under.height, oneLine + 5, "no room for \"Dyor…\" beside the code (\(room) pt): the badge under it")
+            XCTAssertLessThanOrEqual(under.width, code + room + 0.5, "never wider than the room")
+        }
+        XCTAssertEqual(width(line(.launch), code + narrowest - 1), full, accuracy: 0.5, "whole under the code, which is narrower")
+        // A warning is never cut: where it doesn't fit beside the code whole, it goes under it whole.
+        let warning = width(StellarTokenBadge(.unverified).environment(\.dynamicTypeSize, .large))
+        let warned = fitted(line(.unverified), code + 6 + warning - 1)
+        XCTAssertGreaterThan(warned.height, oneLine + 5, "under the code")
+        XCTAssertEqual(warned.width, max(code, warning), accuracy: 0.5, "the code and the warning, each whole")
         XCTAssertTrue(StellarCodeLine.isWarning(.imitation("USDC")))
         XCTAssertFalse(StellarCodeLine.isWarning(.moment))
+    }
+
+    /// Every launch row of Top Tokens shows its badge, laid out in the row: beside its code where the row leaves room, and
+    /// under it, the row a line taller, where it doesn't, at every text size. On 2026-10-19 at the default text size
+    /// TESLA, WPHBR, WX39780 and WX42743 lost "DyorHQ Launch" beside a dust price and its change, and at AX-XL all but
+    /// TESLA did, while My Holdings showed it: the code line was only ever measured on its own.
+    func testEveryLaunchRowShowsItsBadge() throws {
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility3, .accessibility5] {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+            let rank = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: 16, compatibleWith: traits)
+            func row(_ market: StellarMarketRow) -> some View {
+                StellarTokenListRow(rank: 6, row: market, rankWidth: rank).environment(\.dynamicTypeSize, size)
+            }
+            for code in ["TESLA", "WPHBR", "WX39780", "WX42743", "QT"] {
+                for isNew in [false, true] {
+                    let change = isNew ? nil : -0.0109
+                    let launch = try market("C\(code)", code: code, price: 0.000000383, change: change, badges: ["launch"], isNew: isNew)
+                    let plain = try market("C\(code)", code: code, price: 0.000000383, change: change, badges: [], isNew: isNew)
+                    let label = "\(code)\(isNew ? " (New)" : "") at \(size)"
+                    // The room the row gives its code line: its whole text column at the accessibility sizes, else the
+                    // card less what the rest of the row takes.
+                    let codeText = width(Text(verbatim: code).font(.subheadline.weight(.semibold)).environment(\.dynamicTypeSize, size))
+                    let name = width(Text(verbatim: plain.name).font(.caption).environment(\.dynamicTypeSize, size))
+                    let room = StellarTokenListRow.stacks(size) ? card - StellarTokenListRow.textInset(rankWidth: rank)
+                        : card - (width(row(plain)) - max(codeText, name))
+                    let alone = fitted(StellarCodeLine(code: code, badge: nil).environment(\.dynamicTypeSize, size), room)
+                    let line = fitted(StellarCodeLine(code: code, badge: .launch).environment(\.dynamicTypeSize, size), room)
+                    let grown = height(row(launch), card) - height(row(plain), card)
+                    if line.height > alone.height + 5 {
+                        XCTAssertGreaterThan(grown, 5, "\(label): the row holds the badge under the code")
+                    } else {
+                        XCTAssertGreaterThanOrEqual(line.width, alone.width + 6 + StellarCodeLine.minimumBadgeWidth - 0.5, "\(label): beside the code")
+                        XCTAssertEqual(grown, 0, accuracy: 0.5, "\(label): on the code's line")
+                    }
+                    if size == .large, !isNew, code != "QT" {
+                        XCTAssertGreaterThan(grown, 5, "\(label): beside a dust price and its change, under the code")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The allocation ring reads whole at every text size: beside its legend, as Monad's, where every label and share
+    /// fits there on one line, else over the legend, grown with the text; and the total always in the ring's hole. On
+    /// 2026-10-19 at AX-XL the legend read "Launc / hpad", "Mo- / ment / s" and "97.5 / %", and "$2,096.97" ran across
+    /// the ring.
+    func testTheAllocationRingReadsWholeAtEveryTextSize() throws {
+        let segments: [StellarAllocationDonut.Segment] = [
+            .init(label: tr("Spot"), value: 2_044.62, color: .allocationSpot),
+            .init(label: MenuItem.earnTitle, value: 35.65, color: .allocationPerps),
+            .init(label: tr("Launchpad"), value: 18.87, color: .allocationLaunchpad),
+            .init(label: tr("Moments"), value: 0, color: .allocationMoments),
+        ]
+        let total = 2_099.14
+        XCTAssertEqual(height(StellarAllocationDonut(segments: segments, total: total).environment(\.dynamicTypeSize, .large), card),
+                       StellarAllocationDonut.ring, accuracy: 0.5, "at the default text size, Monad's ring beside its legend")
+        for size in [DynamicTypeSize.large, .xxLarge, .xxxLarge, .accessibility1, .accessibility3, .accessibility5] {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+            let grown = min(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: StellarAllocationDonut.ring, compatibleWith: traits),
+                            StellarAllocationDonut.largestRing)
+            let donut = StellarAllocationDonut(segments: segments, total: total).environment(\.dynamicTypeSize, size)
+            let laid = fitted(donut, card)
+            XCTAssertLessThanOrEqual(laid.width, card + 1, "\(size): within the card")
+            // Beside the legend where the ring and the legend's whole lines fit the card (their ideal width), else over it.
+            let beside = width(donut) <= card
+            if size.isAccessibilitySize { XCTAssertFalse(beside, "\(size): no room beside the ring") }
+            let line = height(Text(verbatim: "Launchpad").font(.subheadline).environment(\.dynamicTypeSize, size))
+            if beside {
+                XCTAssertLessThan(laid.height, grown + 16, "\(size): the ring beside its legend")
+            } else {
+                XCTAssertGreaterThanOrEqual(laid.height, grown + 16 + 4 * line + 3 * 10 - 1, "\(size): the grown ring over its legend")
+            }
+            // Each label and share whole on one line: the dot and its gap, the label, and the share beside it or under it.
+            let share = width(Text(verbatim: NumberStyle.percent(100, fractionDigits: 1, signed: false)).font(.subheadline.weight(.medium))
+                .monospacedDigit().environment(\.dynamicTypeSize, size))
+            let legend = beside ? card - StellarAllocationDonut.ring - 20 : card
+            for segment in segments {
+                let label = width(Text(segment.label).font(.subheadline).environment(\.dynamicTypeSize, size))
+                XCTAssertLessThanOrEqual(17 + label + (beside ? 8 + share : 0), legend + 0.5, "\(size): \(segment.label) whole")
+            }
+            XCTAssertLessThanOrEqual(17 + share, legend + 0.5, "\(size): the share whole")
+            // The total in the ring's hole, shrunk at most to its smallest.
+            let ring = beside ? StellarAllocationDonut.ring : grown
+            let amount = width(Text(PriceFormat.usdValue(total)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                .environment(\.dynamicTypeSize, size))
+            XCTAssertLessThanOrEqual(amount * StellarAllocationDonut.totalMinimumScale, StellarAllocationDonut.totalWidth(ring: ring),
+                                     "\(size): the total fits the hole")
+            XCTAssertLessThan(StellarAllocationDonut.totalWidth(ring: ring), ring * StellarAllocationDonut.hole, "inside the hole")
+        }
     }
 
     /// At the accessibility text sizes the price and its change go under the code and name, which then have the row's whole

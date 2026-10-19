@@ -4,11 +4,13 @@
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift LaunchHoldingRow (42cd8c7 sha256:ec989ee1a371)
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift PositionSummaryRow (42cd8c7 sha256:5aedeb469e1d)
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift MomentHoldingRow (42cd8c7 sha256:e69fe20eac3c)
+// Stellar copy of ios/DyorHQ/Home/HomeView.swift AllocationDonut (42cd8c7 sha256:482109effd1d)
 // Stellar copy of ios/DyorHQ/Design/Components.swift ChangeBadge (42cd8c7 sha256:f82993ba2554)
-// Stellar Home's building blocks: its tiles, Top Tokens' rows and My Holdings' four tabs (docs/DESIGN-stellar-parity.md
-// §8.2.2, §8.2.5, §8.2.6). Internal builds only (STELLAR_LITE).
+// Stellar Home's building blocks: its tiles, the allocation ring, Top Tokens' rows and My Holdings' four tabs
+// (docs/DESIGN-stellar-parity.md §8.2.2, §8.2.4, §8.2.5, §8.2.6). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import BigInt
+import Charts
 import DyorKit
 import DyorLite
 import StellarKit
@@ -74,11 +76,105 @@ struct StellarHomeAction: View {
     }
 }
 
+/// The allocation ring, as Monad's: a donut of the value split with a centered total and a legend of shares beside it.
+/// Where the legend doesn't fit beside the ring whole, as at the accessibility text sizes, it goes under a ring grown
+/// with the text: beside it at AX-XL, Monad's broke its labels and shares ("Launc / hpad", "97.5 / %") and its total ran
+/// across the ring. Every label and share stays on one line, and the total stays in the ring's hole.
+struct StellarAllocationDonut: View {
+    typealias Segment = AllocationDonut.Segment
+
+    let segments: [Segment]
+    let total: Double
+    /// The ring's size over the legend: Monad's, grown with the text up to `largestRing`.
+    @ScaledMetric(relativeTo: .subheadline) private var grownRing: CGFloat = Self.ring
+
+    /// The ring's size beside the legend, Monad's.
+    static let ring: CGFloat = 128
+    /// The largest the ring grows to over the legend.
+    static let largestRing: CGFloat = 240
+    /// The hole's part of the ring's width (the sectors' inner radius).
+    static let hole: CGFloat = 0.66
+    /// The smallest the total is drawn before it is cut, as a part of its size.
+    static let totalMinimumScale: CGFloat = 0.5
+
+    /// The width the total has in the hole of a ring `ring` wide.
+    static func totalWidth(ring: CGFloat) -> CGFloat { ring * hole - 8 }
+
+    private var hasValue: Bool { total > 0 && segments.contains { $0.value > 0 } }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) {
+                donut(Self.ring)
+                legend
+            }
+            VStack(spacing: 16) {
+                donut(min(grownRing, Self.largestRing))
+                legend
+            }
+        }
+    }
+
+    private func donut(_ size: CGFloat) -> some View {
+        Chart(hasValue ? segments : placeholder) { segment in
+            SectorMark(angle: .value("Value", segment.value), innerRadius: .ratio(Self.hole), angularInset: 1.5)
+                .cornerRadius(3)
+                .foregroundStyle(segment.color)
+        }
+        .chartLegend(.hidden)
+        .frame(width: size, height: size)
+        .overlay {
+            VStack(spacing: 1) {
+                Text("Total").font(.caption2).foregroundStyle(.secondary)
+                Text(PriceFormat.usdValue(total)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .minimumScaleFactor(Self.totalMinimumScale).lineLimit(1)
+            }
+            .frame(width: Self.totalWidth(ring: size))
+        }
+    }
+
+    /// Each share's dot, label and percent on one line where they fit, else the percent under the label.
+    private var legend: some View {
+        VStack(spacing: 10) {
+            ForEach(segments) { segment in
+                let label = Text(segment.label).font(.subheadline).lineLimit(1)
+                let share = Text(NumberStyle.percent(hasValue ? segment.value / total * 100 : 0, fractionDigits: 1, signed: false))
+                    .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        dot(segment.color)
+                        label
+                        Spacer(minLength: 8)
+                        share
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            dot(segment.color)
+                            label.minimumScaleFactor(0.7)
+                        }
+                        share.padding(.leading, 17)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func dot(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 9, height: 9)
+    }
+
+    private var placeholder: [Segment] {
+        segments.map { Segment(label: $0.label, value: 1, color: $0.color.opacity(0.28)) }
+    }
+}
+
 /// A ranked market row for Top Tokens: rank, logo, code with its badge, name, the price and its 24h change ("New" for a
 /// coin under a day old, which has none yet). The change stays on one line, written compactly (`StellarChangeBadge`),
-/// and the code is always whole, its badge taking only the room left beside it (`StellarCodeLine`): the name column
-/// takes the squeeze, and the row never grows wider than the card at any text size. At the accessibility text sizes the
-/// price and its change go under the name (`stacks`): beside them the code and the price were cut to a letter and "$0…".
+/// and the code is always whole, its badge beside it where there is room and under it where there isn't
+/// (`StellarCodeLine`): the name column takes the squeeze, and the row never grows wider than the card at any text size.
+/// At the accessibility text sizes the price and its change go under the name (`stacks`): beside them the code and the
+/// price were cut to a letter and "$0…".
 struct StellarTokenListRow: View {
     let rank: Int
     let row: StellarMarketRow
@@ -159,16 +255,17 @@ struct StellarTokenListRow: View {
     }
 }
 
-/// A code and its badge on one line, as Monad's rows give a badge only the room its symbol leaves: the code always whole,
-/// and beside it the badge in full, else cut to the room left ("DyorHQ L…", "Dyor…"), as Monad's Top Tokens show a
-/// launch's badge beside a dust price, and left out only where not even "Dyor…" fits; never a hard width that squeezes
-/// the code to a letter or pushes the row past its card. A warning (Unverified, a look-alike) is never left out: the
-/// code gives way to it instead. A code longer than its column shrinks a little before it is cut, so a ten-character
-/// ticker beside a dust price reads whole ("QALIVE337", never "QALIVE3…").
+/// A code and its badge, as Monad's rows show a symbol's badge beside it: the code always whole, and beside it the badge
+/// in full, else cut to the room left ("DyorHQ L…", "Dyor…"); where not even "Dyor…" fits, the badge goes under the
+/// code, whole where the column holds it. A badge is never left out: on 2026-10-19 every launch row of Top Tokens beside
+/// a dust price and its change lost its "DyorHQ Launch" (TESLA, WPHBR, WX39780), which My Holdings showed. Never a hard
+/// width that squeezes the code to a letter or pushes the row past its card. A warning (Unverified, a look-alike) is
+/// never cut beside the code: it goes under it whole. A code longer than its column shrinks a little before it is cut,
+/// so a ten-character ticker beside a dust price reads whole ("QALIVE337", never "QALIVE3…").
 struct StellarCodeLine: View {
     let code: String
     let badge: StellarTokenBadge.Kind?
-    /// The narrowest a badge is cut to: its first letters, "Dyor…", at the default text size.
+    /// The narrowest a badge is cut to beside the code: its first letters, "Dyor…", at the default text size.
     @ScaledMetric(relativeTo: .caption2) private var minimumBadgeWidth: CGFloat = Self.minimumBadgeWidth
 
     /// `minimumBadgeWidth` at the default text size.
@@ -178,17 +275,16 @@ struct StellarCodeLine: View {
         if let badge {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { codeText; StellarTokenBadge(badge) }
-                // Fits where the code and the narrowest badge do (its ideal width is that minimum); laid out, the code
-                // keeps its width and the badge takes the rest of the line, cut to it.
-                HStack(spacing: 6) {
-                    codeText.layoutPriority(1)
-                    StellarTokenBadge(badge).frame(minWidth: minimumBadgeWidth, idealWidth: minimumBadgeWidth, alignment: .leading)
+                if !Self.isWarning(badge) {
+                    // Fits where the code and the narrowest badge do (its ideal width is that minimum); laid out, the
+                    // code keeps its width and the badge takes the rest of the line, cut to it.
+                    HStack(spacing: 6) {
+                        codeText.layoutPriority(1)
+                        StellarTokenBadge(badge).frame(minWidth: minimumBadgeWidth, idealWidth: minimumBadgeWidth, alignment: .leading)
+                    }
                 }
-                if Self.isWarning(badge) {
-                    HStack(spacing: 6) { codeText; StellarTokenBadge(badge).layoutPriority(1) }
-                } else {
-                    codeText
-                }
+                // No room beside the code: the badge under it, cut only where the column is narrower than the badge.
+                VStack(alignment: .leading, spacing: 2) { codeText; StellarTokenBadge(badge) }
             }
         } else {
             codeText
@@ -202,7 +298,7 @@ struct StellarCodeLine: View {
         Text(verbatim: code).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(Self.codeMinimumScale)
     }
 
-    /// A badge that warns about the asset, which a row always shows.
+    /// A badge that warns about the asset, which a row never cuts beside its code.
     static func isWarning(_ badge: StellarTokenBadge.Kind) -> Bool {
         switch badge {
         case .unverified, .imitation: true

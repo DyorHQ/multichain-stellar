@@ -439,7 +439,7 @@ struct StellarHomeView: View {
     private func allocationCard(_ split: StellarHomeModel.Split) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Allocation").font(.headline)
-            AllocationDonut(
+            StellarAllocationDonut(
                 segments: [
                     .init(label: tr("Spot"), value: split.spot, color: .allocationSpot),
                     .init(label: MenuItem.earnTitle, value: split.earn, color: .allocationPerps),
