@@ -353,7 +353,7 @@ final class StellarHomeTests: XCTestCase {
                "holdings": [
                {"nft": "\(nft1)", "number": 5, "title": "Harbour lights", "symbol": "HRBR", "image": "\(image)", "mediaType": "image",
                 "state": "graduated", "progress": 1, "editions": [1, 2], "coin": "\(coin)", "pool": "\(pool)",
-                "balance": "300000000000000", "owed": "200000000000000", "priceUsd": 0.000001, "valueUsd": 50, "stale": false},
+                "balance": "300000000000000", "owed": "200000000000000", "priceUsd": 0.000001, "change24h": 0.25, "valueUsd": 50, "stale": false},
                {"nft": "\(nft2)", "number": 6, "title": "Own", "symbol": "OWN", "image": null, "mediaType": null,
                 "state": "collecting", "progress": 0.4567, "editions": [], "coin": null, "pool": null,
                 "balance": "0", "owed": "100000000000000", "priceUsd": null, "valueUsd": null, "stale": false}]},
@@ -409,7 +409,10 @@ final class StellarHomeTests: XCTestCase {
 
         model.take(read, statuses: Self.allRead)
         XCTAssertEqual(model.holdings.map(\.id), ["spot-XLM", "coin-\(coin)"], "the most valuable first: XLM ($12.30), then ECAT ($0.37)")
-        XCTAssertEqual(model.holdings.map(StellarHomeModel.page), [StellarAssetPage(asset: "XLM"), StellarAssetPage(asset: coin)])
+        // An asset's page is pushed on Home; a launch coin opens its Launch page, as Home's Launch tab and Portfolio open it.
+        XCTAssertEqual(model.holdings.map(StellarHomeModel.page), [StellarAssetPage(asset: "XLM"), nil])
+        XCTAssertEqual(model.holdings.map(\.destination), [nil, .launch(token: coin)])
+        XCTAssertEqual(model.holdings.map(\.change24hPercent), [-1.23, 12], "each row's 24h change, in percent")
         XCTAssertEqual(model.spotValue, 12.3, "the launch coin counts under Launch only")
         XCTAssertEqual(model.launchValue, 0.37)
         XCTAssertEqual(try XCTUnwrap(model.total), 31.68, accuracy: 1e-9, "counted once")
@@ -422,7 +425,11 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(moments.holdings.map(\.id), ["moment-\(coin)"])
         XCTAssertEqual(row.code, "HRBR")
         XCTAssertEqual(row.valueUsd, 30, "the coins in the account; those owed aren't in it")
-        XCTAssertEqual(StellarHomeModel.page(row), StellarAssetPage(asset: coin), "its coin page, by the coin's contract")
+        // Its coin page, by the coin's contract, as a Moment's holdings know it: never a page told apart by a read that
+        // can fail, which would open a launch's.
+        XCTAssertNil(StellarHomeModel.page(row))
+        XCTAssertEqual(row.destination, .momentCoin(coin: coin))
+        XCTAssertEqual(row.change24hPercent, 25, "its coin's 24h change, as its coin page gives it")
         XCTAssertEqual(moments.spotValue, 0, "the Moment's coins count under Moments only")
         XCTAssertEqual(moments.momentsValue, 50)
         XCTAssertEqual(moments.total, 50, "never 80: the coins in Spot's list aren't counted again")

@@ -297,6 +297,8 @@ final class StellarPortfolioTests: XCTestCase {
         let moment = try XCTUnwrap(holdings.moments.holdings?.first)
         XCTAssertEqual(StellarPortfolioModel.heldValue(moment), 17.63)
         XCTAssertEqual(assets[1].id, "moment-\(try XCTUnwrap(moment.coin))", "listed by its coin, which its row opens")
+        // A DyorHQ coin opens its own page by its contract: a Moment coin its coin page, a launch coin its Launch page.
+        XCTAssertEqual(assets.map(\.destination), [nil, .momentCoin(coin: try XCTUnwrap(moment.coin)), .launch(token: holdings.launch[0].token), nil, nil])
         XCTAssertEqual(StellarPortfolioModel.tokensValue(holdings) ?? 0, 1906.2295 + 9.48 + 17.63, accuracy: 1e-9,
                        "the server's Spot and Launch totals and the Moment coins in the account")
         XCTAssertEqual(StellarPortfolioModel.unpricedCodes(assets), ["AQUA"], "an unverified asset has no price, and the total says so")
@@ -360,11 +362,15 @@ final class StellarPortfolioTests: XCTestCase {
         for (name, text) in try sources() + holdings {
             XCTAssertFalse(text.contains("Freighter"), "\(name): no way into Freighter")
         }
-        // A Moment's coin is pushed by its contract onto the token page Home's search opens; an edition opens its Moment.
+        // An edition opens its Moment and a Moment's coin its coin page, both by their contracts (`Asset.destination`):
+        // never the token page, which tells a Moment coin from a launch's by a read that can fail.
         let view = try source("StellarPortfolioView.swift")
-        XCTAssertTrue(view.contains("NavigationLink(value: StellarAssetPage(asset: coin))"))
-        XCTAssertTrue(view.contains(".navigationDestination(for: StellarAssetPage.self) { page in StellarTokenDetailView(asset: page.asset) }"))
+        XCTAssertFalse(view.contains("StellarAssetPage"))
+        XCTAssertTrue(view.contains("if let destination = asset.destination {\n                            Button { open(destination) }"))
         XCTAssertTrue(view.contains("router.openStellar(destination)"))
+        let homeView = try XCTUnwrap(holdings.first { $0.0 == "StellarHomeView.swift" }?.1)
+        XCTAssertTrue(homeView.contains("} else if let destination = row.destination {\n                                Button { router.openStellar(destination) }"),
+                      "Home's Spot opens a DyorHQ coin where the rest of the app does")
     }
 
     func testEditionsAreKeyedByTheirNFTContractAndNumber() throws {

@@ -64,8 +64,6 @@ struct StellarPortfolioView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tr("Portfolio"))
             .navigationBarTitleDisplayMode(.inline)
-            // A Moment's coin, pushed here by its contract: the token page Home's search opens it on.
-            .navigationDestination(for: StellarAssetPage.self) { page in StellarTokenDetailView(asset: page.asset) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { Haptics.tap(); dismiss() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
@@ -561,9 +559,10 @@ private struct StellarAssetsCard: View {
                         }
                         .buttonStyle(.plain)
                     case .momentCoin(let moment):
-                        // A Moment's coin opens its own coin page in DyorHQ, by its contract, here in the Portfolio.
-                        if let coin = moment.coin {
-                            NavigationLink(value: StellarAssetPage(asset: coin)) {
+                        // A Moment's coin opens its own coin page in DyorHQ, by its contract, as a Moment's NFT opens its
+                        // Moment: Portfolio closes, then the page opens over the Moments tab.
+                        if let destination = asset.destination {
+                            Button { open(destination) } label: {
                                 tokenRow(code: moment.symbol, classic: nil, image: moment.image, momentBadge: true, note: Text(verbatim: moment.title),
                                          balance: moment.balance, decimals: StellarFormat.decimals, value: StellarPortfolioModel.heldValue(moment))
                             }
@@ -648,7 +647,7 @@ private struct StellarAssetsCard: View {
         if !editions.isEmpty {
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(editions) { row in
-                    Button { open(row.edition) } label: { editionTile(row.edition) }
+                    Button { open(StellarPortfolioModel.destination(row.edition, v1Moments: v1Moments)) } label: { editionTile(row.edition) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(verbatim: tileLabel(row.edition)))
                 }
@@ -693,10 +692,10 @@ private struct StellarAssetsCard: View {
         return ([name, retired, "#\(edition.tokenId)"] as [String?]).compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// Portfolio closes, then the Moment opens over the Moments tab: a v2 Moment by its NFT, a retired one by its number.
-    private func open(_ edition: StellarEdition) {
+    /// Portfolio closes, then `destination` opens over the Moments tab: an edition's Moment (a v2 Moment by its NFT, a
+    /// retired one by its number), or a Moment coin's page by its contract.
+    private func open(_ destination: StellarDestination) {
         Haptics.tap()
-        let destination = StellarPortfolioModel.destination(edition, v1Moments: v1Moments)
         dismiss()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))

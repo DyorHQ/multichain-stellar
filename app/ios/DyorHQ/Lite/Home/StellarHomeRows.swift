@@ -154,8 +154,8 @@ struct StellarChangeBadge: View {
 
 /// A Spot holding, as Monad's Spot rows show every token in the wallet: logo, code with its badge (a DyorHQ coin's
 /// DyorHQ Launch or DyorHQ Moment, Blend's test USDC, an Unverified classic asset) and the amount; its value, price and
-/// 24h change. A Moment's coin is the coins in the account, at its pool's price, with no 24h change (the server has
-/// none).
+/// 24h change. A Moment's coin is the coins in the account, at its pool's price, with its coin's 24h change (none in its
+/// first day after graduation).
 struct StellarHoldingRow: View {
     let asset: StellarPortfolioModel.Asset
 
@@ -177,7 +177,7 @@ struct StellarHoldingRow: View {
                 // Always the per-unit price next to the 24h change, even for a small balance.
                 HStack(spacing: 5) {
                     USDText(price: price, font: .caption2).foregroundStyle(.secondary)
-                    ChangeText(value: change, style: .caption2)
+                    ChangeText(value: asset.change24hPercent, style: .caption2)
                 }
             }
         }
@@ -229,14 +229,6 @@ struct StellarHoldingRow: View {
         case .spot(let row): return row.priceUsd
         case .coin(let coin): return coin.priceUsd
         case .momentCoin(let moment): return moment.priceUsd
-        }
-    }
-
-    private var change: Double? {
-        switch asset {
-        case .spot(let row): return row.change24hPercent
-        case .coin(let coin): return coin.change24hPercent
-        case .momentCoin: return nil
         }
     }
 }

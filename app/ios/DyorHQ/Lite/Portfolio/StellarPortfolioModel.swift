@@ -181,6 +181,28 @@ final class StellarPortfolioModel {
             case .momentCoin(let moment): return moment.symbol
             }
         }
+
+        /// Its 24h change in percent (1.23 for +1.23%), as Spot's rows show it; nil while unknown (a Moment coin in its
+        /// first day after graduation, say).
+        var change24hPercent: Double? {
+            switch self {
+            case .spot(let row): return row.change24hPercent
+            case .coin(let coin): return coin.change24hPercent
+            case .momentCoin(let moment): return StellarPercent(moment.change24h)?.value
+            }
+        }
+
+        /// Where a DyorHQ coin opens, by its contract, wherever it is listed (Home's Spot, Portfolio's Assets): the page the
+        /// rest of the app opens it on, a launch coin's Launch page and a Moment coin's own coin page, never told apart by
+        /// a read that can fail. Nil for an asset, which each screen opens its own way, and for a Moment with no coin,
+        /// which no list shows.
+        var destination: StellarDestination? {
+            switch self {
+            case .spot: return nil
+            case .coin(let coin): return .launch(token: coin.token)
+            case .momentCoin(let moment): return moment.coin.map { .momentCoin(coin: $0) }
+            }
+        }
     }
 
     /// An edition the NFTs grid shows, keyed by its NFT contract and its number: every v2 Moment has a contract of its

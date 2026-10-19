@@ -138,15 +138,12 @@ final class StellarHomeModel {
         return StellarPortfolioModel.assets(spot: spot, launch: launch, moments: moments)
     }
 
-    /// The page a Spot row opens, as Monad's Spot rows open the token's page: an asset by its id, a DyorHQ coin by its
-    /// contract (a launch coin's page leads to its Launch page, a Moment coin's is its coin page). Nil for a Moment with no
-    /// coin, which Spot never lists.
+    /// The page a Spot row pushes on Home, as Monad's Spot rows push the token's page: an asset's, by its id. Nil for a
+    /// DyorHQ coin, which opens where the rest of the app opens it (`StellarPortfolioModel.Asset.destination`): a launch
+    /// coin its Launch page, a Moment coin its coin page.
     static func page(_ asset: StellarPortfolioModel.Asset) -> StellarAssetPage? {
-        switch asset {
-        case .spot(let row): return StellarAssetPage(asset: row.id)
-        case .coin(let coin): return StellarAssetPage(asset: coin.token)
-        case .momentCoin(let moment): return moment.coin.map { StellarAssetPage(asset: $0) }
-        }
+        guard case .spot(let row) = asset else { return nil }
+        return StellarAssetPage(asset: row.id)
     }
 
     /// Each part's figure, nil until it can be told for the account (`HomeReadState.showsValue`).
