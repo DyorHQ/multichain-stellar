@@ -254,13 +254,15 @@ export function usdcAsset(): AssetInfo {
 }
 
 /** POST /v1/account/activate (§4.3): a missing account is funded by Friendbot (testnet), which is the address's one
- *  claim of test XLM (decision 7), or gets DyorHQ's sponsored setup plan, offered only while DyorHQ could send it;
- *  then USDC, if not enabled yet, is a trust plan the user pays for (409 not_enough_xlm_for_reserve when the account
- *  can't hold it). A missing account is always created, claimed or not: Stellar can't be used without one, and a
- *  testnet reset removes every account. */
+ *  claim of test XLM (decision 7), or gets DyorHQ's sponsored setup plan, offered only while DyorHQ could send it; on
+ *  testnet an account that already existed but isn't set up claims Friendbot's grant here too while its claim is open,
+ *  as its setup's "Fund with Friendbot" says; then USDC, if not enabled yet, is a trust plan the user pays for (409
+ *  not_enough_xlm_for_reserve when the account can't hold it). A missing account is always created, claimed or not:
+ *  Stellar can't be used without one, and a testnet reset removes every account. */
 export async function activate(user: string, ip: string): Promise<ActivationResult> {
   const net = env.network;
   const usdc = usdcAsset();
+  const holdsUsdc = (a: ClassicAccount) => a.balances.some((b) => b.asset === usdc.classic);
   let acct = await classicBalances(user);
   if (!acct) {
     if (net.activation === "sponsored") {
@@ -275,8 +277,18 @@ export async function activate(user: string, ip: string): Promise<ActivationResu
       if (funded) await logFaucet(q, user, funded.hash, { status: "success", ledger: funded.ledger, maxFee: funded.maxFee ?? "0", feeCharged: funded.feeCharged });
     });
     acct = await classicBalances(user);
+  } else if (net.activation === "friendbot" && net.faucet && !holdsUsdc(acct) && !(await faucetClaimed(user))) {
+    // An account that existed before its setup (an imported wallet), isn't set up yet and never claimed: the setup's
+    // account step reads "Fund with Friendbot" for it too (§8.14), so its tap is the address's one claim, made as the
+    // faucet makes it. A claim made meanwhile (a faucet tap) claims nothing more.
+    try {
+      await testnetFaucet(user);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "faucet_used")) throw err;
+    }
+    acct = await classicBalances(user);
   }
-  if (acct && !acct.balances.some((b) => b.asset === usdc.classic)) {
+  if (acct && !holdsUsdc(acct)) {
     return await createPlan(user, "trust", [{ label: "Enable USDC", spec: { kind: "trust", asset: usdc.classic } }]);
   }
   return { status: "active", account: await accountView(user) };

@@ -16,7 +16,7 @@ struct StellarAccountRow: View {
         if let address = DyorHQLiteKeys.stellarAddress(for: owner) {
             if let stellar {
                 NavigationLink {
-                    LiteAccountView(session: stellar).environment(\.liteStyle, .dyorHQ)
+                    StellarAccountPage(session: stellar)
                 } label: {
                     row(address)
                 }
@@ -36,6 +36,21 @@ struct StellarAccountRow: View {
             SettingsRow(liteTr(LocalizedStringResource("Stellar account", table: "Lite", comment: "Profile › Network, when Stellar is the network: the row of the account's Stellar address, which opens its Stellar account details")),
                         symbol: "person.text.rectangle", tint: .accent)
         }
+    }
+}
+
+/// The account screen as Profile pushes it. Sign out of Stellar there switches the app to Monad under Profile (§8.12.2),
+/// whose Network section then has no Stellar account, so the screen goes back to Profile with it.
+private struct StellarAccountPage: View {
+    let session: LiteSession
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        LiteAccountView(session: session)
+            .environment(\.liteStyle, .dyorHQ)
+            .onChange(of: session.store == nil) { _, signedOut in
+                if signedOut { dismiss() }
+            }
     }
 }
 

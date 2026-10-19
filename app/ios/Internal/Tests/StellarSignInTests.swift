@@ -85,6 +85,103 @@ final class StellarSignInTests: XCTestCase {
 
     // MARK: - Against a Lite server on testnet
 
+    /// An imported wallet whose Stellar account already exists (made outside DyorHQ, with Friendbot's XLM) and has never
+    /// claimed DyorHQ's grant, against a Lite server on testnet (TEST_RUNNER_LITE_API): its setup's account step reads
+    /// "Fund with Friendbot" and promises Friendbot's test XLM as a new account's does, so its tap claims that grant, once,
+    /// before USDC is enabled; nothing offers test XLM again.
+    func testAnImportedWalletsExistingAccountGetsWhatFundWithFriendbotSays() async throws {
+        guard let base = ProcessInfo.processInfo.environment["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
+        let evm = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
+        addTeardownBlock { @MainActor in LiteKeyBootstrap.forget(evm: evm) }
+        LiteKeyBootstrap.didImport(privateKey: Data((0..<32).map { _ in UInt8.random(in: 0...255) }), evm: evm)
+        let stellar = try XCTUnwrap(DyorHQLiteKeys.stellarAddress(for: evm))
+        let friendbot = try XCTUnwrap(URL(string: "https://friendbot.stellar.org/?addr=\(stellar)"))
+        let (_, response) = try await URLSession.shared.data(from: friendbot)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Friendbot made the account outside DyorHQ")
+        let keys = try XCTUnwrap(DyorHQLiteKeys.make(method: .imported, stellar: stellar, appLockApplies: { false }, phrase: { _ in "" }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: stellar, monad: nil,
+                                  keys: keys)
+        await session.run()
+        XCTAssertEqual(session.state, .waiting(.setUp), "steps: \(session.steps)")
+        let store = try XCTUnwrap(session.store)
+        let before = try XCTUnwrap(store.account)
+        XCTAssertTrue(before.exists)
+        XCTAssertEqual(before.firstFunding?.faucet?.claimed, false)
+        let step = NetworkSheetContent.accountStep(testnet: true, friendbotAmount: session.friendbotAmount)
+        XCTAssertEqual(step.button, "Fund with Friendbot")
+        XCTAssertTrue(step.line.hasPrefix("Get 10,000 free test XLM from Stellar's Friendbot"), step.line)
+        let held = Int64(before.xlm?.balance ?? "") ?? 0
+
+        await session.setUp(invite: nil)
+        XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
+        await store.refreshAccount()
+        let after = try XCTUnwrap(store.account)
+        XCTAssertGreaterThanOrEqual(Int64(after.xlm?.balance ?? "") ?? 0, held + 9_999 * 10_000_000, "Friendbot's grant, as the button said")
+        XCTAssertEqual(after.balances.first { $0.asset == "USDC" }?.enabled, true)
+        XCTAssertEqual(after.firstFunding?.faucet?.claimed, true)
+        XCTAssertNil(StellarDeposit.friendbot(isTestnet: true, account: after, config: store.config), "never offered again")
+    }
+
+    /// Session renewal against a server whose sessions are short (TEST_RUNNER_LITE_API_SHORT_SESSIONS, a local stack started
+    /// with --short-sessions: access tokens last 120 s, refresh tokens 600 s), for an imported wallet through the app's own
+    /// glue, and never with a prompt (decision 6, §6.18): while the app is in front the session renews half-way through
+    /// its token; away, nothing renews and the token ends; back in front, it renews at once, and DyorHQ's own history reads
+    /// again. App Lock is never even consulted: nothing was signed but the sign-in challenges.
+    func testASessionRenewsWithNoPromptInFrontAndAfterTheBackground() async throws {
+        guard let base = ProcessInfo.processInfo.environment["LITE_API_SHORT_SESSIONS"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("LITE_API_SHORT_SESSIONS not set")
+        }
+        let evm = try XCTUnwrap(Address(data: Data((0..<20).map { _ in UInt8.random(in: 0...255) })))
+        addTeardownBlock { @MainActor in LiteKeyBootstrap.forget(evm: evm) }
+        LiteKeyBootstrap.didImport(privateKey: Data((0..<32).map { _ in UInt8.random(in: 0...255) }), evm: evm)
+        let stellar = try XCTUnwrap(DyorHQLiteKeys.stellarAddress(for: evm))
+        let appLock = AppLockReads()
+        let keys = try XCTUnwrap(DyorHQLiteKeys.make(method: .imported, stellar: stellar, appLockApplies: { appLock.count += 1; return false },
+                                                     phrase: { _ in "" }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: stellar, monad: nil,
+                                  keys: keys)
+        await session.run()
+        await session.setUp(invite: nil)
+        XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
+        let setUpReads = appLock.count
+        func saved() throws -> (token: String, expiresAt: Date) { try XCTUnwrap(StellarKeychain.session(account: stellar, network: "testnet")) }
+        let first = try saved()
+        XCTAssertLessThanOrEqual(first.expiresAt.timeIntervalSinceNow, 125, "a short-lived session")
+
+        // In front: renewed half-way through the token, with no prompt.
+        try await Task.sleep(for: .seconds(80))
+        let renewed = try saved()
+        XCTAssertNotEqual(renewed.token, first.token, "renewed in front")
+        XCTAssertGreaterThan(renewed.expiresAt, first.expiresAt)
+        XCTAssertEqual(session.access, .session)
+
+        // Away past the token's end: nothing renews.
+        session.appDidEnterBackground()
+        try await Task.sleep(for: .seconds(renewed.expiresAt.timeIntervalSinceNow + 10))
+        XCTAssertEqual(try saved().token, renewed.token, "nothing renews in the background")
+
+        // Back in front: renewed at once, and the history reads with the new session.
+        session.appDidBecomeActive()
+        var back = try saved()
+        for _ in 0..<20 where back.token == renewed.token {
+            try await Task.sleep(for: .seconds(1))
+            back = try saved()
+        }
+        XCTAssertNotEqual(back.token, renewed.token, "renewed on becoming active")
+        XCTAssertGreaterThan(back.expiresAt, Date())
+        let store = try XCTUnwrap(session.store)
+        await store.refreshActivity()
+        XCTAssertEqual(store.status(.activity), .read)
+        XCTAssertEqual(session.access, .session)
+        XCTAssertEqual(appLock.count, setUpReads, "no renewal consults App Lock")
+    }
+
+    /// How many times App Lock's setting was read.
+    @MainActor
+    private final class AppLockReads {
+        var count = 0
+    }
+
     /// An imported wallet's first use of Stellar, against a Lite server on testnet (TEST_RUNNER_LITE_API, a package's local
     /// stack), through the app's own glue: the import keeps the Stellar seed in the Keychain (`LiteKeyBootstrap`), the
     /// account's provider reads it from there (`DyorHQLiteKeys.make`), and Setup signs in with no prompt, then waits for
