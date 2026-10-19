@@ -62,6 +62,11 @@ public struct StellarHoldings: Codable, Equatable, Sendable {
         public let title: String
         /// The coin's ticker.
         public let symbol: String
+        /// Its ticker reads as a reserved one, as its coin's market row says: the Moments contract takes any ticker. Nil
+        /// from older servers.
+        public let lookAlike: Bool?
+        /// A look-alike's: the reserved ticker it reads as ("U5DC" reads as "USDC"); nil otherwise.
+        public let imitates: String?
         /// The photo, or the video's cover frame.
         public let image: String?
         public let mediaType: String?

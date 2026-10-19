@@ -558,29 +558,89 @@ final class StellarSwapTests: XCTestCase {
     }
 
     /// A graduated look-alike launch coin someone sent the account (called U5DC, it reads as USDC), named by its holding
-    /// while its market isn't read: Swap keeps the server's warning, as it does any other held coin's label.
+    /// while its market isn't read: Swap keeps the server's warning, naming the USDC it reads as (review 5, problem 2: it
+    /// said "Not the real U5DC"), as it does any other held coin's label.
     func testAHeldLookAlikeLaunchKeepsItsWarningInSwap() throws {
         let source = FakeSwapSource()
-        func holdings(lookAlike: Bool) throws -> StellarHoldings {
+        func holdings(lookAlike: Bool, imitates: String? = nil) throws -> StellarHoldings {
             try decode(StellarHoldings.self, """
                 {"address": "\(source.address)", "exists": true, "asOf": "2026-10-16T09:41:00.000Z",
                  "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": null, "spot": [], "earn": [],
                  "launch": [{"token": "\(coin)", "symbol": "U5DC", "name": "USD Coin", "image": null, "balance": "9000000000", "priceUsd": 0.001,
                              "valueUsd": 0.9, "change24h": null, "phase": "graduated", "progress": 1, "lookAlike": \(lookAlike),
-                             "costBasisUsd": null, "pnlUsd": null, "stale": false}],
+                             \(imitates.map { #""imitates": "\#($0)","# } ?? "") "costBasisUsd": null, "pnlUsd": null, "stale": false}],
                  "moments": {"count": 0, "editions": []}, "totals": {"spot": 0, "earn": 0, "launch": 0.9, "moments": 0, "total": 0.9, "complete": true},
                  "change24h": {"usd": null, "pct": null, "complete": false}, "parts": {"spot": "ok", "earn": "ok", "launch": "ok", "moments": "ok"}}
                 """)
         }
-        source.holdings = try holdings(lookAlike: true)
+        source.holdings = try holdings(lookAlike: true, imitates: "USDC")
         let model = try model(source)
         let fake = model.token(coin)
         XCTAssertEqual(fake.badges, ["launch", "lookAlike"])
         XCTAssertFalse(fake.verified)
-        XCTAssertEqual(StellarTokenBadge.kind(badges: fake.badges, verified: fake.verified, code: fake.code), .imitation("U5DC"))
-        source.holdings = try holdings(lookAlike: false)
+        XCTAssertEqual(fake.imitates, "USDC")
+        XCTAssertEqual(fake.badge, .imitation("USDC"), "the side's row names the asset it reads as, never its own code")
+        source.holdings = try holdings(lookAlike: true)
+        XCTAssertEqual(model.token(coin).badge, .imitation("U5DC"), "from a server that doesn't name it: its own code")
+        source.holdings = try holdings(lookAlike: false, imitates: "USDC")
         let held = model.token(coin)
-        XCTAssertEqual(StellarTokenBadge.kind(badges: held.badges, verified: held.verified, code: held.code), .launch, "any other coin: DyorHQ Launch")
+        XCTAssertEqual(held.badge, .launch, "any other coin: DyorHQ Launch")
+        XCTAssertNil(held.imitates, "only a look-alike names what it reads as")
+        // The row Swap draws is the side's badge.
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }?.text)
+        XCTAssertTrue(view.contains("if let badge = token.badge { StellarTokenBadge(badge) }"))
+        XCTAssertFalse(view.contains("StellarTokenBadge.kind("), "never a badge worked out apart from the side's")
+    }
+
+    /// Review 5, problem 2: from a look-alike's token page, "Swap U5DC" opened Swap on a side named by its market, which
+    /// answers `imitates`, and the side read "U5DC · Not the real U5DC". Its warning names the USDC it reads as.
+    func testALookAlikeLookedUpByItsMarketIsWarnedOfAsTheAssetItReadsAs() async throws {
+        let source = FakeSwapSource()
+        source.account = try account()
+        source.fees = try fees()
+        let model = StellarSwapModel(defaults: try temporaryDefaults())
+        let market = try decode(StellarMarketRow.self, """
+            {"id": "\(coin)", "kind": "launch", "contract": "\(coin)", "classic": null, "code": "U5DC", "name": "USD Coin", "decimals": 7,
+             "logo": null, "image": null, "verified": false, "badges": ["launch", "lookAlike"], "imitates": "USDC", "note": null, "priceUsd": 0.001,
+             "change24h": null, "isNew": false, "volume24hUsd": null, "marketCapUsd": null, "priceSource": {"kind": "pool", "quote": "XLM"},
+             "stale": false, "launch": {"phase": "graduated", "progress": 1}}
+            """)
+        model.attach(source) { _ in market }
+        model.markets = try markets()
+        model.apply(StellarSwapRequest(sell: "USDC", buy: coin))
+        await model.learnSides()
+        XCTAssertEqual(model.tokenOut.code, "U5DC")
+        XCTAssertEqual(model.tokenOut.badge, .imitation("USDC"))
+    }
+
+    /// Review 5, problem 3: a side named only by the account's balances (Top Tokens doesn't list it, it isn't looked up yet,
+    /// and the holdings, or their launch part, aren't read) read "U5DC · DyorHQ Launch": the badge was written in, whatever
+    /// the server said. A DyorHQ coin the server doesn't vouch for keeps its warning, naming what it reads as.
+    func testASideNamedByTheAccountsBalancesKeepsTheServersWarning() throws {
+        let source = FakeSwapSource()
+        func balances(_ kind: String, code: String, verified: Bool, imitates: String? = nil) throws -> AccountView {
+            try decode(AccountView.self, """
+                {"address": "\(source.address)", "exists": true, "network": "testnet", "activation": "friendbot", "sponsor": "",
+                 "balances": [{"asset": "\(coin)", "code": "\(code)", "name": "\(code) name", "contract": "\(coin)", "classic": null, "decimals": 7,
+                               "balance": "9000000000", "enabled": true, "kind": "\(kind)", "verified": \(verified), "logo": null,
+                               "imitates": \(imitates.map { "\"\($0)\"" } ?? "null")}]}
+                """)
+        }
+        let model = try model(source)
+        source.account = try balances("launch", code: "U5DC", verified: false, imitates: "USDC")
+        XCTAssertEqual(model.token(coin).badges, ["launch", "lookAlike"])
+        XCTAssertEqual(model.token(coin).badge, .imitation("USDC"))
+        source.account = try balances("launch", code: "ECAT", verified: true)
+        XCTAssertEqual(model.token(coin).badge, .launch)
+        XCTAssertNil(model.token(coin).imitates)
+        source.account = try balances("moment", code: "U5DC", verified: false, imitates: "USDC")
+        XCTAssertEqual(model.token(coin).badge, .imitation("USDC"), "a Moment's coin, as a launch's")
+        source.account = try balances("moment", code: "SGDD", verified: true)
+        XCTAssertEqual(model.token(coin).badge, .moment, "a DyorHQ Moment's coin, as its market row says it")
+        source.account = try balances("launch", code: "U5DC", verified: false)
+        XCTAssertEqual(model.token(coin).badge, .imitation("U5DC"), "from a server that doesn't name it: its own code")
+        let text = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapModel.swift" }?.text)
+        XCTAssertFalse(text.contains(#"badges: row.kind == "launch" ? ["launch"] : []"#), "never a badge written in")
     }
 
     /// A side Top Tokens doesn't list (a coin pasted into the search) is looked up once, then read again on Top Tokens'

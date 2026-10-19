@@ -10,7 +10,7 @@ import { num, sql } from "./db.ts";
 import { env } from "./env.ts";
 import { NetworkConfig } from "./networks.ts";
 import { isContractId, sv, view } from "./stellar.ts";
-import { symbolLooksReserved } from "./symbols.ts";
+import { imitates, symbolLooksReserved } from "./symbols.ts";
 
 type Row = Record<string, any>;
 
@@ -61,7 +61,8 @@ export async function momentCoinsHeld(address: string): Promise<Set<string>> {
  *  (`live`) also the coins of graduated Moments it collected or published, each read live with balance() (the indexed
  *  balance when that read fails), so coins just claimed or bought show before the indexer has read them. The public
  *  view's are the indexed ones, with no RPC call. Rows with nothing left are dropped; none when the database can't
- *  say, and the account's other balances stand. A coin whose ticker reads as a reserved one is not verified. */
+ *  say, and the account's other balances stand. A coin whose ticker reads as a reserved one is not verified and names
+ *  the ticker it reads as (`imitates`), as its market row does. */
 export async function momentCoinBalances(address: string, live: boolean, net: NetworkConfig = env.network, read: typeof view = view): Promise<BalanceRow[]> {
   const contract = stackOf(net);
   if (!contract) return [];
@@ -87,6 +88,7 @@ export async function momentCoinBalances(address: string, live: boolean, net: Ne
   rows.forEach((r, i) => {
     if (balances[i] <= 0n) return;
     const coin = String(r.coin);
+    const lookAlike = symbolLooksReserved(String(r.symbol), net);
     out.push({
       asset: coin,
       code: String(r.symbol),
@@ -97,8 +99,9 @@ export async function momentCoinBalances(address: string, live: boolean, net: Ne
       balance: balances[i].toString(),
       enabled: true,
       kind: "moment",
-      verified: !symbolLooksReserved(String(r.symbol), net),
+      verified: !lookAlike,
       logo: null,
+      ...imitates(String(r.symbol), lookAlike, net),
     });
   });
   return out;

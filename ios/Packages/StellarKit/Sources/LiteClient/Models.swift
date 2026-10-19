@@ -122,10 +122,14 @@ public struct BalanceRow: Codable, Equatable, Sendable, Identifiable {
     public let balance: String
     public let enabled: Bool
     public let note: String?
-    /// "native", "classic", "sac" or "launch".
+    /// "native", "classic", "sac", "launch" or "moment" (a Moment's coin).
     public let kind: String?
+    /// False for an asset DyorHQ doesn't list, and for a launch's or a Moment's coin whose ticker reads as a reserved one.
     public let verified: Bool?
     public let logo: String?
+    /// A look-alike coin's: the reserved ticker it reads as ("U5DC" reads as "USDC"); nil otherwise, and from a server
+    /// that doesn't say.
+    public let imitates: String?
     public var id: String { asset }
     public var units: Int64 { Int64(balance) ?? 0 }
 }

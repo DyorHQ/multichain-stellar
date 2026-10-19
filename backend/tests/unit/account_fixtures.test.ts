@@ -124,7 +124,9 @@ const STORED_QUOTE = {
 
 replaceSql(fakeSql((q, ps) => {
   if (q === "select 1 from lite.testers where address = ? and revoked_at is null") return [{ "?column?": 1 }];
-  if (q.includes("from lite.launch_trades t join lite.launches l")) return [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", net: "12000000000000" }];
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed from lite.launches l")) {
+    return [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", indexed: "12000000000000" }];
+  }
   if (q.startsWith("select 1 from lite.tx_log where address = ? and kind = 'faucet'")) return [];
   if (q.startsWith("select step_kind, percentile_disc(0.9)")) {
     const at = (t: string) => new Date(`2026-10-14T${t}.000Z`);

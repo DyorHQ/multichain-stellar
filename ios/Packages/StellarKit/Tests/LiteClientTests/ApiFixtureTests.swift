@@ -248,6 +248,8 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(stake.editions, [1, 2])
         XCTAssertEqual(stake.valueUsd, 29.38)
         XCTAssertEqual(stake.change24h, 0.142857, "its coin's 24h change, a fraction")
+        XCTAssertEqual(stake.lookAlike, false, "its ticker doesn't read as a reserved one")
+        XCTAssertNil(stake.imitates)
         XCTAssertEqual(moments.editions.filter { $0.contract == stake.nft }.map(\.tokenId), [1, 2])
         XCTAssertEqual(moments.count, 4)
 

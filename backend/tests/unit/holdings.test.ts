@@ -89,6 +89,8 @@ const world = {
   claimLag: false,
   /** The graduated Moment is the account's own (its creator, 2M of its allocation claimed on chain). */
   ownMoment: false,
+  /** The graduated Moment's coin is a look-alike: its ticker, U5DC, reads as USDC. */
+  lookAlikeMoment: false,
   /** The next balance() reads of the coin answer at a later ledger than the vesting reads beside them. */
   laterBalanceReads: 0,
   /** A Moment published without DyorHQ's metadata, of which the account holds an edition. */
@@ -101,7 +103,7 @@ const world = {
 };
 
 function reset(): void {
-  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, lookAlike: false, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0, momentsV2: false, coinReadFails: false, claimLag: false, ownMoment: false, laterBalanceReads: 0, unlisted: false, vestingReads: 0, pairReads: 0, pairDown: false });
+  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, lookAlike: false, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0, momentsV2: false, coinReadFails: false, claimLag: false, ownMoment: false, lookAlikeMoment: false, laterBalanceReads: 0, unlisted: false, vestingReads: 0, pairReads: 0, pairDown: false });
   forgetReferencePrices();
   forgetPublicHoldings();
   forgetPoolPrices();
@@ -279,8 +281,9 @@ function momentV2Row(n: number, state: string, more: Row = {}): Row {
 }
 
 /** The account's v2 Moments, newest first:
- *  1. graduated, OTHER's (or, `ownMoment`, its own): it holds editions 1 and 2 and 25M coins (indexed; 30M live), was
- *     promised 50M as a collector and claimed 30M (indexed: 20M while the index trails the last claim);
+ *  1. graduated, OTHER's (or, `ownMoment`, its own), its coin MO1 (or, `lookAlikeMoment`, U5DC): it holds editions 1
+ *     and 2 and 25M coins (indexed; 30M live), was promised 50M as a collector and claimed 30M (indexed: 20M while the
+ *     index trails the last claim);
  *  2. collecting, its own: no edition, its 10M coins as the creator (10% of the supply) owed, not trading yet;
  *  3. expired, OTHER's: it holds edition 7, and is owed nothing (the coin never existed);
  *  4. expired, its own, with nothing left: not listed;
@@ -289,7 +292,7 @@ function momentsV2World(q: string): Row[] | null {
   if (q.startsWith("select m.* from lite.moments m where m.generation = 2 and m.contract = ? and ") && q.includes("(m.creator = ?")) {
     if (!world.momentsV2) return [];
     const rows = [
-      momentV2Row(1, "graduated", world.ownMoment ? { creator: ME } : {}),
+      momentV2Row(1, "graduated", { ...(world.ownMoment ? { creator: ME } : {}), ...(world.lookAlikeMoment ? { symbol: "U5DC" } : {}) }),
       momentV2Row(2, "collecting", { creator: ME, pool: null }),
       momentV2Row(3, "expired"),
       momentV2Row(4, "expired", { creator: ME }),
@@ -502,6 +505,17 @@ Deno.test("moments: every v2 Moment with a stake, its editions beside v1's, and 
   // For the graduated Moment, its coin's balance() and its position read live together, and one read of its pool
   // (get_reserves and token_0), besides the launch's balance(). No vesting read for a Moment with no coin yet.
   assertEquals([world.vestingReads, world.pairReads, world.rpcCalls], [1, 2, 5]);
+});
+
+Deno.test("moments: a Moment whose coin's ticker reads as a reserved one says so, with the ticker it reads as, in both views; any other says it isn't one", async () => {
+  reset();
+  world.momentsV2 = true;
+  world.lookAlikeMoment = true;
+  const views = [await holdings(ME, "owner", NOW), await publicHoldings(ME, NOW)];
+  for (const h of views) {
+    assertEquals(h.moments.holdings!.map((m) => [m.symbol, m.lookAlike, m.imitates]), [["U5DC", true, "USDC"], ["MO2", false, undefined], ["MO3", false, undefined]], h.view);
+    assert(!("imitates" in h.moments.holdings![1]), `${h.view}: only a look-alike names what it imitates`);
+  }
 });
 
 Deno.test("moments: right after a claim the index trails, the owner's coins in the account and owed are read live together, never counted twice", async () => {
