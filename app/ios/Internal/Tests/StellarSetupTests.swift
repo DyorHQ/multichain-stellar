@@ -41,6 +41,19 @@ final class StellarSetupTests: XCTestCase {
         XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: "plenty"), unknown)
     }
 
+    func testTheAccountStepPromisesFriendbotsXLMOnlyWhileTheClaimIsOpen() {
+        // An account that has had its one claim: the step enables USDC from the XLM it has, and says so.
+        let made = Sheet.accountStep(testnet: true, friendbotAmount: "10000", claimOpen: false)
+        XCTAssertEqual(made.line, "Your account already had its free test XLM from Stellar's Friendbot. Enabling USDC holds 0.5 XLM and costs a small "
+                       + "network fee, paid from your test XLM.")
+        XCTAssertEqual(made.button, "Set up")
+        XCTAssertFalse(made.line.contains("10,000"))
+        XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: nil, claimOpen: false), made)
+        // While it is open, as before; mainnet has no faucet.
+        XCTAssertTrue(Sheet.accountStep(testnet: true, friendbotAmount: "10000", claimOpen: true).line.hasPrefix("Get 10,000 free test XLM"))
+        XCTAssertEqual(Sheet.accountStep(testnet: false, friendbotAmount: nil, claimOpen: false), Sheet.accountStep(testnet: false, friendbotAmount: nil))
+    }
+
     func testOnMainnetTheAccountStepIsTheSetupDyorHQPays() {
         let step = Sheet.accountStep(testnet: false, friendbotAmount: nil)
         XCTAssertEqual(step.button, "Set up")
@@ -170,6 +183,29 @@ final class StellarSetupTests: XCTestCase {
     }
 
     // MARK: - Runs against a Lite server
+
+    /// An imported wallet's account, on the ledger already without USDC: its Set Up promises Friendbot's 10,000 test XLM
+    /// only while the account hasn't had its one claim (its Set Up then claims it); once it has, the step offers none. An
+    /// account the setup creates is always funded by Friendbot, whatever an earlier claim (before a testnet reset) says.
+    func testAnExistingAccountsSetupPromisesFriendbotsXLMOnlyWhileItsClaimIsOpen() async throws {
+        for (exists, claimed) in [(true, false), (true, true), (true, nil), (false, true)] as [(Bool, Bool?)] {
+            let open = !exists || claimed != true
+            let server = SetupServer(inviteRequired: false, friendbot: "10000", exists: exists, claimed: claimed)
+            let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+            let address = try StellarSigner(seed: seed).address
+            defer { server.stop(); Self.forget(address) }
+            let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
+                                            seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+            let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+            await session.run()
+            let name = "exists \(exists), claimed \(String(describing: claimed))"
+            XCTAssertEqual(session.state, .waiting(.setUp), name)
+            XCTAssertEqual(session.friendbotClaimOpen, open, name)
+            let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount, claimOpen: session.friendbotClaimOpen)
+            XCTAssertEqual(step.line.hasPrefix("Get 10,000 free test XLM"), open, "\(name): \(step.line)")
+            XCTAssertEqual(step.button, open ? "Fund with Friendbot" : "Set up", name)
+        }
+    }
 
     func testASeedRunSignsInWithNoPromptAndAsksAppLockOnlyAtSetUpWhenItApplies() async throws {
         for appLock in [false, true] {
@@ -411,6 +447,8 @@ final class SetupServer: @unchecked Sendable {
     private let trustFee: UInt32
     private let lock = NSLock()
     private var exists = false
+    /// Whether the address has had Friendbot's one claim (`firstFunding.faucet.claimed`); nil: no firstFunding.
+    private let claimed: Bool?
     private var usdc = false
     private var invited = false
     private var codes: [String?] = []
@@ -419,11 +457,15 @@ final class SetupServer: @unchecked Sendable {
     private var holds: [String: Hold] = [:]
     private var issued = 0
 
-    /// `trustFee`: Enable USDC's fee as the server builds it; `/v1/fees` estimates 10,000 stroops (0.001 XLM).
-    init(inviteRequired: Bool, friendbot: String, trustFee: UInt32 = 5_000) {
+    /// `trustFee`: Enable USDC's fee as the server builds it; `/v1/fees` estimates 10,000 stroops (0.001 XLM). `exists`:
+    /// the account is on the ledger already (an imported wallet's), without USDC; `claimed`: whether it has had
+    /// Friendbot's one claim (nil: an older server's account, with no firstFunding).
+    init(inviteRequired: Bool, friendbot: String, trustFee: UInt32 = 5_000, exists: Bool = false, claimed: Bool? = nil) {
         self.inviteRequired = inviteRequired
         self.friendbot = friendbot
         self.trustFee = trustFee
+        self.exists = exists
+        self.claimed = claimed
         SetupStub.serve(host: host) { [self] request in answer(request) }
     }
 
@@ -478,7 +520,7 @@ final class SetupServer: @unchecked Sendable {
                                         "refreshExpiresAt": Self.time(30 * 86_400)], tester: true))
             }
         case ("GET", "/v1/account"):
-            return (200, lock.withLock { Self.account(exists: exists, usdc: usdc) })
+            return (200, lock.withLock { Self.account(exists: exists, usdc: usdc, claimed: claimed, friendbot: friendbot) })
         case ("POST", "/v1/account/activate"):
             // Friendbot creates the account; USDC waits for the user's own trust transaction.
             let address = lock.withLock { exists = true; return self.address }
@@ -519,13 +561,15 @@ final class SetupServer: @unchecked Sendable {
     /// The hash the server gives the one transaction it is sent.
     private static let hash = String(repeating: "5e", count: 32)
 
-    /// An account not on the ledger yet, or one Friendbot created (10,000 XLM), with USDC enabled or not.
-    private static func account(exists: Bool, usdc: Bool) -> Data {
-        Data("""
+    /// An account not on the ledger yet, or one Friendbot created (10,000 XLM), with USDC enabled or not, and whether it
+    /// has had Friendbot's one claim (`claimed`, in DyorHQ's record; nil: no firstFunding).
+    private static func account(exists: Bool, usdc: Bool, claimed: Bool?, friendbot: String) -> Data {
+        let funding = claimed.map { #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","starterSwap":"unavailable","faucet":{"amount":"\#(friendbot)","claimed":\#($0)}}"# } ?? ""
+        return Data("""
         {"address":"G","exists":\(exists),"network":"testnet","activation":"friendbot","sponsor":"G","reserves":null,"view":"owner",
          "balances":[{"asset":"XLM","code":"XLM","name":"Stellar Lumens","contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","decimals":7,"balance":"\(exists ? "100000000000" : "0")","enabled":\(exists)},
                      {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","decimals":7,"balance":"0","enabled":\(usdc)}],
-         "xlm":null}
+         "xlm":null\(funding)}
         """.utf8)
     }
 

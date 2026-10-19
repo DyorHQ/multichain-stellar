@@ -354,6 +354,35 @@
           }
         }
       }
+    },
+    "Your account already had its free test XLM from Stellar's Friendbot. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM." : {
+      "comment" : "The network sheet's account step on Stellar's test network, before its tap, for an account that already exists and has had its one claim of free test XLM from Friendbot, Stellar's testnet faucet: the step only enables USDC, which keeps 0.5 XLM back and costs a small fee in that XLM. Friendbot, Stellar, XLM and USDC are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu cuenta ya recibió sus XLM de prueba gratis del Friendbot de Stellar. Activar USDC retiene 0.5 XLM y cuesta una pequeña comisión de red, que se paga con tus XLM de prueba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre compte a déjà reçu ses XLM de test gratuits du Friendbot de Stellar. Activer USDC immobilise 0.5 XLM et coûte de petits frais de réseau, payés avec vos XLM de test."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 계정은 이미 Stellar의 Friendbot에서 무료 테스트 XLM을 받았어요. USDC를 사용 설정하면 0.5 XLM이 묶이고, 적은 네트워크 수수료가 테스트 XLM에서 나가요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的账户已从 Stellar 的 Friendbot 领取过免费测试 XLM。启用 USDC 会预留 0.5 XLM，并收取少量网络费，从你的测试 XLM 中支付。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
