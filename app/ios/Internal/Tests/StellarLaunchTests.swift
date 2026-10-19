@@ -339,6 +339,24 @@ final class StellarLaunchTests: XCTestCase {
         XCTAssertTrue(Create.linkAccepted("dyorhq.fun/" + String(repeating: "a", count: 181), .website))
     }
 
+    /// Only a site's name gets https in front of it. A mistyped scheme became "https://https:/dyorhq.fun" and a bare word
+    /// "https://dyorhq", links to hosts named "https" and "dyorhq" that the form and the server took, and the coin's page
+    /// then showed as links to nowhere (Monad's page shows neither: they aren't links).
+    func testOnlyASiteTypedWithoutItsSchemeGetsHttps() {
+        typealias Create = StellarCreateLaunchView
+        for typed in ["https:/dyorhq.fun", "https:dyorhq.fun", "http:/dyorhq.fun", "dyorhq", "dyorhq.", ".fun", "dyorhq .fun", "mailto:team@dyorhq.fun",
+                      "@dyorhq", "localhost:8080"] {
+            XCTAssertEqual(Create.link(typed), typed, "\(typed): sent as typed")
+            XCTAssertFalse(Create.linkAccepted(typed, .website), "\(typed): refused under the field")
+        }
+        XCTAssertFalse(Create.linkAccepted("https:/x.com/dyorhq", .x))
+        XCTAssertFalse(Create.linkAccepted("t.me", .telegram), "a group, not the site")
+        XCTAssertEqual(Create.link("dyorhq.fun:8443/coin?ref=1#top"), "https://dyorhq.fun:8443/coin?ref=1#top")
+        XCTAssertEqual(Create.link("www.dyorhq.fun"), "https://www.dyorhq.fun")
+        XCTAssertEqual(Create.link("Twitter.com/dyorhq"), "https://Twitter.com/dyorhq")
+        XCTAssertTrue(Create.linkAccepted("Twitter.com/dyorhq", .x))
+    }
+
     func testTickersAreTwoToTenASCIILettersOrDigits() {
         XCTAssertEqual(StellarTickerV2.normalized("ecat"), "ECAT")
         XCTAssertNil(StellarTickerV2.normalized("É"))

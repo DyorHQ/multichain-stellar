@@ -628,12 +628,22 @@ struct StellarCreateLaunchView: View {
     }
 
     /// A link as the launch sends it: trimmed, and https in front of a site typed without its scheme ("dyorhq.fun",
-    /// "x.com/dyorhq"), as Monad's Create takes one; nil when empty. A link typed with another scheme is sent as typed,
-    /// and refused on the form (`linkAccepted`).
+    /// "x.com/dyorhq"), as Monad's Create takes one; nil when empty. Anything else is sent as typed, and refused on the
+    /// form unless it is an https link (`linkAccepted`): one with another scheme, one whose scheme is mistyped
+    /// ("https:/dyorhq.fun"), and a word that names no site ("dyorhq"), which would otherwise go out as a link to nowhere.
     static func link(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        return trimmed.contains("://") ? trimmed : "https://" + trimmed
+        return isBareSite(trimmed) ? "https://" + trimmed : trimmed
+    }
+
+    /// `text` reads as a site typed without its scheme: what comes before its path is a host name of two labels or more
+    /// ("dyorhq.fun", "x.com"), with no scheme, user name or password in front of it.
+    private static func isBareSite(_ text: String) -> Bool {
+        guard !text.contains("://"), let url = URL(string: "https://" + text), url.user == nil, url.password == nil,
+              let host = url.host(percentEncoded: false), !host.contains(where: \.isWhitespace) else { return false }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty }
     }
 
     /// `text` cut to at most `bytes` UTF-8 bytes, whole characters only.
