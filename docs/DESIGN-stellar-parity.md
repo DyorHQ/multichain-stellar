@@ -1417,7 +1417,8 @@ The admin is never exposed. `treasury` is shown only in the publish review.
   "activity": [ StellarActivityItem ] }
 ```
 
-`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s.
+`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s. A quote asset's `received` counts the creator
+fees claimed on the launches created and the owed fees launchpad-v2 paid the user (`owed_claim`).
 
 **Moments** (WP-16):
 

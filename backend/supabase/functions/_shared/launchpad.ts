@@ -1148,15 +1148,19 @@ export async function launchSearch(q: string): Promise<Record<string, unknown>[]
 
 /** GET /v1/launchpad/me (§6.9): launches held (indexed balances, cost basis and P&L over curve trades and pool swaps),
  *  launches created with their creator fees (unclaimed read live, from each launch's own launchpad), fees by quote
- *  asset, and the launch activity. Both generations, each launch with its own. */
+ *  asset, and the launch activity. Both generations, each launch with its own. A quote asset's `received` counts the
+ *  creator fees claimed on the launches created and the fees launchpad-v2 owed the user from before a recipient change
+ *  and paid it (owed_claim): both are creator fees the user claimed, as the app's Claimable counted the owed ones. */
 export async function myLaunchpad(user: string, now: number = Date.now()): Promise<MyLaunchpad> {
   const net = env.network;
   const dayAgo = new Date(now - DAY);
   const order = sql()`order by l.created_at desc, l.token`;
-  const [held, created, balances] = await Promise.all([
+  const padV2 = net.contracts.launchpadV2;
+  const [held, created, balances, owedPaid] = await Promise.all([
     launchQuery(sql()`where l.token in (select tb.token from lite.token_balances tb where tb.address = ${user} and tb.balance > 0)`, order, 200, 0, dayAgo),
     launchQuery(sql()`where l.creator = ${user}`, order, 200, 0, dayAgo),
     sql()`select token, balance from lite.token_balances where address = ${user} and balance > 0`,
+    padV2 ? sql()`select asset, paid from lite.creator_owed where contract = ${padV2} and account = ${user} and paid > 0 order by asset` : [],
   ]);
   const p = await priceContext([...held, ...created], net, now);
   const balance = new Map(balances.map((b) => [String(b.token), big(b.balance)]));
@@ -1196,6 +1200,12 @@ export async function myLaunchpad(user: string, now: number = Date.now()): Promi
     totals.set(key, { asset: quote, received: t.received + claimed, claimable: t.claimable + unclaimed });
     return { launch, creatorFees: creatorFeesOf(quote, launch.quote, unclaimed, claimed, quoteUsd(quote, p).now) };
   });
+  for (const r of owedPaid) {
+    const quote = assetById(net, String(r.asset));
+    const key = quote?.id ?? String(r.asset);
+    const t = totals.get(key) ?? { asset: quote, received: 0n, claimable: 0n };
+    totals.set(key, { ...t, received: t.received + big(r.paid) });
+  }
   const rank = (id: string) => (QUOTES.includes(id) ? QUOTES.indexOf(id) : QUOTES.length);
   const byQuote = [...totals].sort(([a], [b]) => rank(a) - rank(b)).map(([id, t]) => {
     const fees = creatorFeesOf(t.asset, id, t.claimable, t.received, quoteUsd(t.asset, p).now);

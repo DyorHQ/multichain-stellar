@@ -116,9 +116,14 @@ function momentsFor(q: string, p: unknown[]): Row[] {
 
 let queries: string[] = [];
 let asked: [string, unknown[]][] = [];
+/** lite.creator_owed's rows (lite-indexer/v2_events.ts moveOwed): what a contract owes an account in an asset, and has paid. */
+let owed: Row[] = [];
 replaceSql(fakeSql((q, p) => {
   queries.push(q);
   asked.push([q, p]);
+  if (q.startsWith("select asset, paid from lite.creator_owed where contract = ? and account = ? and paid > 0")) {
+    return owed.filter((r) => r.contract === p[0] && r.account === p[1] && BigInt(String(r.paid)) > 0n);
+  }
   if (q.startsWith("select l.*, greatest(l.burned, coalesce(b.burned, 0)) as burned_total")) return launchesFor(q, p);
   if (q.startsWith("select count(*) filter (where not l.graduated)::int as explore")) {
     const rows = launchesFor(q, p);
@@ -237,6 +242,34 @@ Deno.test("My Launchpad: coins of both generations held and created, each with i
   assertEquals(mine.held.map((h) => [h.token, h.launch.generation]), [[V1_TOKEN, 1], [V2_TOKEN, 2]]);
   assertEquals(mine.created.map((c) => [c.launch.token, c.launch.generation, c.creatorFees.unclaimed]), [[V2_TOKEN, 2, "2500000"]]);
   assertEquals(calls, ["launchpad-v2 get_curve"], "never the v1 launchpad, which doesn't know it");
+});
+
+Deno.test("My Launchpad's Received: the creator fees claimed on my launches and the owed fees launchpad-v2 paid me, per quote asset", async () => {
+  lp.forgetLaunchReads();
+  const USDC = TESTNET.assets.find((a) => a.id === "USDC")!.contract;
+  const LOCKER = env.network.contracts.lpLocker!;
+  owed = [
+    // Fees booked for me before a recipient change, then claimed (owed_claim): 0.07 XLM, and 1.5 USDC, an asset none of
+    // my launches is in.
+    { contract: PAD_V2, account: ME, asset: XLM, owed: "0", paid: "700000" },
+    { contract: PAD_V2, account: ME, asset: USDC, owed: "0", paid: "15000000" },
+    // Still owed, never paid: Claimable's (the app reads it live), not Received's.
+    { contract: PAD_V2, account: ME, asset: C(41), owed: "300000", paid: "0" },
+    // The locker's payouts and another account's owed fees aren't my creator fees.
+    { contract: LOCKER, account: ME, asset: XLM, owed: "0", paid: "9000000" },
+    { contract: PAD_V2, account: SOMEONE, asset: XLM, owed: "0", paid: "9000000" },
+  ];
+  asked = [];
+  try {
+    const mine = await lp.myLaunchpad(ME, NOW);
+    // My v2 launch: none of its creator fees claimed yet, 0.25 XLM booked.
+    assertEquals(mine.fees.byQuote.map((f) => [f.quote, f.received, f.claimable]), [["XLM", "700000", "2500000"], ["USDC", "15000000", "0"]]);
+    assertEquals(mine.created.map((c) => c.creatorFees.claimed), ["0"], "a launch's own figure is its creator fees claimed");
+    const [, params] = asked.find(([q]) => q.startsWith("select asset, paid from lite.creator_owed"))!;
+    assertEquals(params, [PAD_V2, ME]);
+  } finally {
+    owed = [];
+  }
 });
 
 Deno.test("v1's plans: a v2 token isn't v1's to graduate (404), and claim all leaves v2's launches out", async () => {

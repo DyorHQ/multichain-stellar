@@ -195,6 +195,8 @@ function database(board: Row[] = [FULL_ROW, ECAT_ROW, GRAD_ROW]): void {
     if (q.startsWith("select token, side, quote_amount, token_amount from (")) return MY_FILLS;
     if (q === "select balance from lite.token_balances where token = ? and address = ?") return [{ balance: "12000000000000" }];
     if (q === "select token, balance from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT, balance: "12000000000000" }];
+    // No owed fees paid to me: Received is my launches' creator fees claimed.
+    if (q === "select asset, paid from lite.creator_owed where contract = ? and account = ? and paid > 0 order by asset") return [];
     if (q.startsWith("select t.hash, t.kind, t.intent, t.status, t.fee_charged, t.created_at")) {
       if (activityRows) return activityRows;
       return [{
