@@ -124,7 +124,7 @@ struct StellarMomentCoinView: View {
     private func imitationSection(_ row: StellarMarketRow) -> some View {
         Section {
             Label {
-                Text("Not the real \(row.code)", tableName: "StellarCommon", comment: "[tight] A warning badge on a Stellar look-alike token: the value is the code it imitates (USDC), never translated")
+                Text("Not the real \(StellarMomentCoinText.imitated(row))", tableName: "StellarCommon", comment: "[tight] A warning badge on a Stellar look-alike token: the value is the code it imitates (USDC), never translated")
             } icon: {
                 Image(systemName: "exclamationmark.shield")
             }
@@ -274,6 +274,12 @@ enum StellarMomentCoinText {
     /// ticker, so a Moment published on it directly can be called USDC).
     static func isImitation(_ row: StellarMarketRow) -> Bool {
         row.badges.contains("lookAlike")
+    }
+
+    /// The code a look-alike reads as, which its warning names: the server's (`imitates`: "U5DC" reads as USDC), else its
+    /// own code, from a server that doesn't name it.
+    static func imitated(_ row: StellarMarketRow) -> String {
+        row.imitates ?? row.code
     }
 
     /// The account's coins (base units) as its balances list them; 0 when they don't.

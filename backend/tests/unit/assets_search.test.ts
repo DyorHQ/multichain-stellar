@@ -123,7 +123,7 @@ const MOMENTS: Row[] = [
     contract: STACK, state: "graduated", coin: COIN, symbol: "QAHOST", name: "DyorHQ Hosted Moment", title: "Accra at dusk", nft: NFT, listed: true,
     creator: ARTIST, media_type: "image", media_url: `${MEDIA}/dusk.jpg`, poster_url: `${MEDIA}/dusk.jpg`,
   },
-  { contract: STACK, state: "collecting", coin: null, symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
+  { contract: STACK, state: "collecting", coin: C(58), symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
   { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true, creator: ARTIST },
   { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false, creator: ARTIST },
   {
@@ -157,6 +157,10 @@ replaceSql(fakeSql((q, ps) => {
     ).map((m) => ({ poster_url: null, media_url: null, media_type: null, ...m }));
   }
   if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return ps[0] === ME ? [{ coin: COIN }] : [];
+  // The asset lookup (assets.ts resolveAsset) names any of the main stack's Moment coins, a predicted one included.
+  if (q === "select symbol, name from lite.moments where coin = ? and generation = 2 and contract = ? limit 1") {
+    return MOMENTS.filter((m) => m.coin === ps[0] && m.contract === ps[1]).map((m) => ({ symbol: m.symbol, name: m.name }));
+  }
   if (q === "select token, symbol, name from lite.launches where token = ?") return LAUNCHES.filter((l) => l.token === ps[0]);
   throw new Error(`unexpected query: ${q}`);
 }));
@@ -396,6 +400,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 
 type Result = {
   id: string; kind: string; code: string; name: string | null; contract: string; classic: string | null; image?: string | null; verified: boolean;
+  imitates?: string;
   held: boolean; phase?: string; nft?: string; decimals?: number; creator?: string; generation?: number; badges?: string[];
 };
 
@@ -620,11 +625,27 @@ Deno.test("a Moment's coin wears its Moment's picture: a video's poster, never t
 Deno.test("a Moment's coin whose ticker reads as a listed asset's is a look-alike, as a launch's is: never verified", async () => {
   for (const q of ["USDC", "usdc", "Circle Dollar", FAKE_USDC]) {
     const coin = (await search(q)).find((r) => r.kind === "moment");
-    assertEquals([coin?.id, coin?.code, coin?.verified], [FAKE_USDC, "USDC", false], q);
+    assertEquals([coin?.id, coin?.code, coin?.verified, coin?.imitates], [FAKE_USDC, "USDC", false, "USDC"], q);
   }
   assertEquals((await search("USDC")).filter((r) => r.kind === "registry").map((r) => [r.id, r.verified]), [["USDC", true], ["BUSDC", true]],
     "the registry's own stay verified");
   assertEquals((await search("SGDD")).map((r) => [r.id, r.verified]), [[SGDD, true]], "any other ticker is verified");
+  assert(!("imitates" in (await search("SGDD"))[0]), "and imitates nothing");
+});
+
+Deno.test("a look-alike names the ticker it reads as, not its own: a folded Moment coin's and a launch's alike", async () => {
+  MOMENTS.push({ ...MOMENTS[0], coin: C(55), nft: C(56), symbol: "U5DC", name: "Accra Dollars", title: "Market day" });
+  world.moreLaunches = [{ ...LAUNCHES[1], token: C(57), symbol: "X1M", name: "Stellar Lumens Two", look_alike: true }];
+  try {
+    const coin = (await search("U5DC")).find((r) => r.kind === "moment");
+    assertEquals([coin?.code, coin?.verified, coin?.imitates], ["U5DC", false, "USDC"], "U5DC reads as USDC");
+    const launch = (await search("X1M")).find((r) => r.kind === "launch");
+    assertEquals([launch?.code, launch?.verified, launch?.imitates], ["X1M", false, "XLM"], "the indexer's verdict, naming XLM");
+    assert((await search("CAT")).every((r) => !("imitates" in r)), "a launch that isn't one names nothing");
+  } finally {
+    MOMENTS.pop();
+    world.moreLaunches = [];
+  }
 });
 
 Deno.test("a Moment's coin is found however many launches match too: each kind lists up to the search's most", async () => {
@@ -643,6 +664,7 @@ Deno.test("a Moment's coin is found however many launches match too: each kind l
   }
 });
 
-Deno.test("never a Moment still collecting (no coin yet), another stack's, or one without DyorHQ's metadata", async () => {
+Deno.test("never a Moment still collecting (its coin's address is only predicted), another stack's, or one without DyorHQ's metadata", async () => {
   for (const q of ["WAIT", "Still Collecting", "OLDSTK", "BARE"]) assertEquals(await search(q), [], q);
+  assertEquals(await search(C(58)), [], "the predicted address of a coin that doesn't exist yet, pasted");
 });

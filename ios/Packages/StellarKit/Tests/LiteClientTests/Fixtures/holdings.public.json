@@ -106,6 +106,7 @@
       "change24h": 0.12,
       "phase": "curve",
       "progress": 0.4193,
+      "lookAlike": false,
       "costBasisUsd": null,
       "pnlUsd": null,
       "stale": false

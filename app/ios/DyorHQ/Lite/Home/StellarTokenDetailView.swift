@@ -114,7 +114,8 @@ struct StellarTokenDetailView: View {
     private var unlisted: Bool { read == .unlisted }
 
     private var warning: Warning? {
-        Self.warning(row: row, found: found, holding: holding, unlisted: unlisted, classic: classic != nil)
+        Self.warning(row: row, found: found, holding: holding, unlisted: unlisted, classic: classic != nil,
+                     launch: store?.holdings?.launch.first { $0.token == id })
     }
 
     /// What the phone read of the asset as a DyorHQ launch: its market row, the launch board's or a launch page's read, the
@@ -302,27 +303,31 @@ struct StellarTokenDetailView: View {
         }
     }
 
-    /// The page's warning: a look-alike's first, whatever else it is, then Unverified for an asset DyorHQ doesn't list
-    /// (a classic trustline outside the registry, a token found by its contract, or anything no market lists), then Blend's
-    /// test USDC, from what the server said about it (`StellarTokenBadge.kind`); none for XLM, the listed registry assets,
-    /// a launch and a Moment's coin, which say where they were made instead.
+    /// The page's warning: a look-alike's first, whatever else it is, named as the code it reads as when the server names
+    /// it, then Unverified for an asset DyorHQ doesn't list (a classic trustline outside the registry, a token found by its
+    /// contract, or anything no market lists), then Blend's test USDC, from what the server said about it
+    /// (`StellarTokenBadge.kind`); none for XLM, the listed registry assets, a launch and a Moment's coin, which say where
+    /// they were made instead. The account's holding of a launch coin (`launch`) that says it is a look-alike warns
+    /// whatever else was read: anyone can send a launch coin to any account.
     static func warning(row: StellarMarketRow?, found: StellarAssetResult?, holding: StellarHoldings.SpotHolding?, unlisted: Bool,
-                        classic: Bool) -> Warning? {
+                        classic: Bool, launch: StellarHoldings.LaunchHolding? = nil) -> Warning? {
         let said: StellarTokenBadge.Kind?
         if let row {
-            said = StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code)
+            said = StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code, imitates: row.imitates)
         } else if let found {
-            said = StellarTokenBadge.kind(badges: StellarSearchList.badges(of: found), verified: found.verified, code: found.code)
+            said = StellarTokenBadge.kind(badges: StellarSearchList.badges(of: found), verified: found.verified, code: found.code,
+                                          imitates: found.imitates)
         } else if let holding {
             said = StellarTokenBadge.kind(badges: holding.badges, verified: holding.verified, code: holding.code)
         } else {
             said = unlisted ? .unverified : nil
         }
+        if case .imitation(let code)? = said { return .imitation(code) }
+        if let launch, launch.lookAlike == true { return .imitation(launch.imitates ?? launch.symbol) }
         switch said {
-        case .imitation(let code)?: return .imitation(code)
         case .unverified?: return .unverified(classic: classic)
         case .testAsset?: return .testAsset
-        case .launch?, .moment?, .new?, nil: return nil
+        case .imitation?, .launch?, .moment?, .new?, nil: return nil
         }
     }
 

@@ -29,8 +29,23 @@ export function reservedSymbols(net: NetworkConfig = env.network): string[] {
   return [...new Set([...net.reservedSymbols, ...net.assets.map((a) => a.code)].map((s) => s.toUpperCase()))];
 }
 
+/** The reserved ticker `symbol` reads as (the reserved ones themselves included), in upper case: what a look-alike's
+ *  warning names ("U5DC" reads as USDC, so it is "Not the real USDC"); null when it reads as none. */
+export function imitatedSymbol(symbol: string, net: NetworkConfig = env.network): string | null {
+  const folded = foldSymbol(symbol);
+  if (folded === "") return null;
+  return reservedSymbols(net).find((r) => foldSymbol(r) === folded) ?? null;
+}
+
 /** Whether `symbol` reads as a reserved ticker (the reserved ones themselves included). */
 export function symbolLooksReserved(symbol: string, net: NetworkConfig = env.network): boolean {
-  const folded = foldSymbol(symbol);
-  return folded !== "" && reservedSymbols(net).some((r) => foldSymbol(r) === folded);
+  return imitatedSymbol(symbol, net) !== null;
+}
+
+/** What a look-alike's row says it imitates (`imitates`, the code its warning names), or nothing for any other row:
+ *  `lookAlike` is the row's own verdict (a launch's as the indexer recorded it), and the code is the reserved ticker its
+ *  symbol reads as now. */
+export function imitates(symbol: string, lookAlike: boolean, net: NetworkConfig = env.network): { imitates?: string } {
+  const code = lookAlike ? imitatedSymbol(symbol, net) : null;
+  return code === null ? {} : { imitates: code };
 }

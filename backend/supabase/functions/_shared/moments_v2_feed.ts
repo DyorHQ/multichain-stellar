@@ -26,7 +26,7 @@ import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
 import { besides } from "./moment_coins.ts";
 import { isContractId, view } from "./stellar.ts";
-import { symbolLooksReserved } from "./symbols.ts";
+import { imitates, symbolLooksReserved } from "./symbols.ts";
 
 type Row = Record<string, any>;
 type Prices = Record<PriceRef, RefPrice>;
@@ -439,12 +439,12 @@ export function coinImage(r: Row): string | null {
 
 /** A v2 Moment's coin as exactly a MarketRow (§6.6): named by the Moment's ticker and name, its art for a logo, a
  *  DyorHQ Moment's coin (`badges` ["moment"]), priced from its pool (`pool`, read live) in USDC and so in USD once the
- *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). A ticker that reads as
- *  a reserved one (symbols.ts) is not verified and carries the lookAlike badge, as a launch's does (launchpad.ts): the
- *  contract takes any ticker. With USDC's reference price unknown, the pool's price stands in USDC with no USD price,
- *  and the row is stale, as a launch's is when its quote's price is. New for a day after graduation, with no 24h change;
- *  after that its 24h change is in USD against the price the indexer recorded a day before (`dayAgo`, coinPriceAt),
- *  as a launch's is. No 24h volume. */
+ *  Moment graduated; before that, or with its pool unread, it has no market (`priceSource` none). A ticker that reads
+ *  as a reserved one (symbols.ts) is not verified and carries the lookAlike badge with the ticker it reads as
+ *  (`imitates`), as a launch's does (launchpad.ts): the contract takes any ticker. With USDC's reference price unknown,
+ *  the pool's price stands in USDC with no USD price, and the row is stale, as a launch's is when its quote's price is.
+ *  New for a day after graduation, with no 24h change; after that its 24h change is in USD against the price the
+ *  indexer recorded a day before (`dayAgo`, coinPriceAt), as a launch's is. No 24h volume. */
 export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, now: number, net: NetworkConfig = env.network,
                                 dayAgo: CoinPriceThen | null = null): MarketRow {
   const usdc = assetById(net, String(r.quote));
@@ -469,6 +469,7 @@ export function momentCoinRowOf(r: Row, pool: CoinPool | null, prices: Prices, n
     image: coinImage(r),
     verified: !lookAlike,
     badges: lookAlike ? ["moment", "lookAlike"] : ["moment"],
+    ...imitates(String(r.symbol ?? ""), lookAlike, net),
     note: null,
     priceUsd,
     change24h,

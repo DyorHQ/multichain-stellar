@@ -40,6 +40,11 @@ public struct StellarHoldings: Codable, Equatable, Sendable {
         /// "curve", "completed" or "graduated".
         public let phase: String
         public let progress: Double
+        /// Its ticker reads as a reserved one, as its launch's row says: anyone can send a launch token to any account.
+        /// Nil from a server that doesn't say.
+        public let lookAlike: Bool?
+        /// A look-alike's: the reserved ticker it reads as ("U5DC" reads as "USDC"); nil otherwise.
+        public let imitates: String?
         public let costBasisUsd: Double?
         public let pnlUsd: Double?
         /// The live balance couldn't be read; this is the indexed one.

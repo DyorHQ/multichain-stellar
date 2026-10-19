@@ -39,6 +39,9 @@ struct StellarSearchEntry: Identifiable, Hashable {
     let verified: Bool
     /// The server's words about it ("launch", "moment", "lookAlike", "unverified", "testAsset").
     let badges: [String]
+    /// A look-alike's: the code it reads as, as the server names it ("U5DC" reads as USDC); nil for anything else, and
+    /// from a server that doesn't name it (its warning then names its own code).
+    let imitates: String?
     /// What the account holds, in base units (0 when nothing, or not known).
     let units: Int64
     let decimals: Int
@@ -50,7 +53,7 @@ struct StellarSearchEntry: Identifiable, Hashable {
 
     /// The label its row shows: a look-alike's warning, Unverified, DyorHQ Launch or Moment, or Blend test
     /// (`StellarTokenBadge`).
-    var badge: StellarTokenBadge.Kind? { StellarTokenBadge.kind(badges: badges, verified: verified, code: code) }
+    var badge: StellarTokenBadge.Kind? { StellarTokenBadge.kind(badges: badges, verified: verified, code: code, imitates: imitates) }
 
     /// The second line of its row: its name, else the account that issues it, else its contract.
     var detail: String {
@@ -63,7 +66,7 @@ struct StellarSearchEntry: Identifiable, Hashable {
 /// The search's lists, worked out on the phone from what it has read, as Monad's `TokenPickerList` works out the token
 /// picker's: the main list of the registry's assets and the launches the account holds (the held ones first, each group in
 /// its own order), a pasted address's assets and the server's DyorHQ launches and Moment coins while searching, and the
-/// account's unverified assets only when a search matches them.
+/// account's unverified assets and look-alikes only when a search matches them.
 enum StellarSearchList {
     /// What is searched for: the query trimmed, and an address in capitals, as Stellar writes one (a token's contract, an
     /// account, or a classic asset's issuer), so a pasted address is found in any case. A code keeps the case it was
@@ -161,8 +164,8 @@ enum StellarSearchList {
         }.map(\.element)
     }
 
-    /// The account's assets DyorHQ doesn't list (and look-alikes) that a search matches (none without a search), but
-    /// `excluding`, those a pasted address already shows.
+    /// The account's assets DyorHQ doesn't list and its look-alikes (a launch coin someone sent it included) that a search
+    /// matches (none without a search), but `excluding`, those a pasted address already shows.
     static func unverified(_ held: [StellarSearchEntry], query: String, excluding: Set<String>) -> [StellarSearchEntry] {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         return held.filter { isWarned($0) && !excluding.contains($0.id) && matches($0, query: query) }
@@ -224,7 +227,8 @@ enum StellarSearchList {
         let phase = kind == .launch ? result.phase ?? phases[result.id] : nil
         return StellarSearchEntry(id: result.id, kind: kind, code: result.code, name: result.name, contract: result.contract,
                                   classic: result.classic, image: result.image, verified: result.verified, badges: badges(of: result),
-                                  units: 0, decimals: StellarFormat.decimals, onCurve: phase.map { $0 != "graduated" } ?? false)
+                                  imitates: result.imitates, units: 0, decimals: StellarFormat.decimals,
+                                  onCurve: phase.map { $0 != "graduated" } ?? false)
     }
 
     /// The launches' phases the phone has read, by token: Top Tokens' rows and the launch board's.
@@ -244,7 +248,7 @@ enum StellarSearchList {
             guard listed || units > 0 else { return nil }
             return StellarSearchEntry(id: asset.id, kind: .registry, code: asset.code, name: asset.name, contract: asset.contract,
                                       classic: asset.classic, image: nil, verified: true, badges: listed ? [] : ["testAsset"],
-                                      units: units, decimals: asset.decimals, onCurve: false)
+                                      imitates: nil, units: units, decimals: asset.decimals, onCurve: false)
         }
     }
 
@@ -252,19 +256,32 @@ enum StellarSearchList {
     static func registry(_ rows: [StellarMarketRow], holdings: StellarHoldings?, account: AccountView?) -> [StellarSearchEntry] {
         rows.filter { $0.kind == "registry" }.map { row in
             StellarSearchEntry(id: row.id, kind: .registry, code: row.code, name: row.name, contract: row.contract, classic: row.classic,
-                               image: nil, verified: row.verified, badges: row.badges,
+                               image: nil, verified: row.verified, badges: row.badges, imitates: row.imitates,
                                units: units(row.id, contract: row.contract, holdings: holdings, account: account), decimals: row.decimals,
                                onCurve: false)
         }
     }
 
-    /// The launch coins the account holds, as its holdings list them.
-    static func heldLaunches(_ holdings: StellarHoldings?) -> [StellarSearchEntry] {
+    /// The launch coins the account holds, as its holdings list them, each a look-alike when the server says so anywhere
+    /// the phone read it (`isLookAlike`): it then keeps the server's warning, naming the code it reads as when the server
+    /// does, and lists with the unverified assets, never in the main list.
+    static func heldLaunches(_ holdings: StellarHoldings?, results: [StellarAssetResult] = [], launches: [StellarLaunch] = []) -> [StellarSearchEntry] {
         (holdings?.launch ?? []).map { coin in
-            StellarSearchEntry(id: coin.token, kind: .launch, code: coin.symbol, name: coin.name, contract: coin.token, classic: nil,
-                               image: coin.image, verified: true, badges: ["launch"], units: Int64(coin.balance) ?? 0,
-                               decimals: StellarFormat.decimals, onCurve: coin.phase != "graduated")
+            let found = results.first { $0.kind == "launch" && $0.id == coin.token }
+            let lookAlike = isLookAlike(coin, found: found, read: launches.first { $0.token == coin.token })
+            return StellarSearchEntry(id: coin.token, kind: .launch, code: coin.symbol, name: coin.name, contract: coin.token, classic: nil,
+                                      image: coin.image, verified: !lookAlike, badges: lookAlike ? ["launch", "lookAlike"] : ["launch"],
+                                      imitates: lookAlike ? coin.imitates ?? found?.imitates : nil, units: Int64(coin.balance) ?? 0,
+                                      decimals: StellarFormat.decimals, onCurve: coin.phase != "graduated")
         }
+    }
+
+    /// Whether a held launch coin is a look-alike: as its holding says (`lookAlike`), or as the server's search answered
+    /// for it (`found`, unverified) or the launch board read it (`read`). A launch token moves without a trustline, so
+    /// anyone can send one called USDC to any account: one word from the server is enough, and a server whose holdings
+    /// don't say still warns through the others.
+    static func isLookAlike(_ coin: StellarHoldings.LaunchHolding, found: StellarAssetResult?, read: StellarLaunch?) -> Bool {
+        coin.lookAlike == true || found?.verified == false || read?.lookAlike == true
     }
 
     /// The account's assets outside the registry: its other trustlines and tokens, each with what it holds.
@@ -272,7 +289,7 @@ enum StellarSearchList {
         (holdings?.spot ?? []).filter { !registry.contains($0.id) && $0.kind != "registry" }.map { row in
             StellarSearchEntry(id: row.id, kind: row.classic == nil ? .contract : .classic, code: row.code, name: row.name,
                                contract: row.contract, classic: row.classic, image: nil, verified: row.verified, badges: row.badges,
-                               units: row.units, decimals: row.decimals, onCurve: false)
+                               imitates: nil, units: row.units, decimals: row.decimals, onCurve: false)
         }
     }
 
@@ -283,12 +300,13 @@ enum StellarSearchList {
     }
 }
 
-/// The search over Stellar's assets and launches, as a sheet with its Cancel, laid out as Monad's token picker: a pasted
-/// address's assets, the registry's assets and the launches the account holds (the held ones first), the server's DyorHQ
-/// launches and Moment coins while searching, and the account's unverified assets when a search matches them. A name or
-/// code, a contract (C…), an issuer (G…) or a classic asset (CODE:G…) finds what the server knows, with or without the
-/// account. `onPick` gets the asset id or the coin's contract. To pay with or receive in Swap, a launch still on its
-/// curve is listed but not offered: it trades on its Launch page.
+/// The search over Stellar's assets and launches, as a sheet with its Cancel, laid out as Monad's token picker: a
+/// pasted address's assets, the registry's assets and the launches the account holds (the held ones first), the
+/// server's DyorHQ launches and Moment coins while searching, and the account's unverified assets and look-alikes when
+/// a search matches them (a look-alike launch coin someone sent the account included, which keeps its warning). A name
+/// or code, a contract (C…), an issuer (G…) or a classic asset (CODE:G…) finds what the server knows, with or without
+/// the account. `onPick` gets the asset id or the coin's contract. To pay with or receive in Swap, a launch still on
+/// its curve is listed but not offered: it trades on its Launch page.
 struct StellarSearchSheet: View {
     let purpose: StellarSearchPurpose
     /// The side's asset now, checked in its row.
@@ -340,13 +358,16 @@ struct StellarSearchSheet: View {
     var body: some View {
         let registry = self.registry
         let others = StellarSearchList.heldOthers(store?.holdings, registry: Set(registry.map(\.id)))
-        let main = StellarSearchList.main(registry: registry + others, launches: StellarSearchList.heldLaunches(store?.holdings), query: query)
+        let heldLaunches = StellarSearchList.heldLaunches(store?.holdings, results: current, launches: store?.launches ?? [])
+        let main = StellarSearchList.main(registry: registry + others, launches: heldLaunches, query: query)
         let shown = Set(main.map(\.id))
         let phases = StellarSearchList.phases(markets: session?.publicReads.markets ?? [], launches: store?.launches ?? [])
-        let custom = StellarSearchList.byAddress(query, results: current, shown: shown.union(others.filter { StellarSearchList.matches($0, query: query) }.map(\.id)),
+        // What the account holds that the main list leaves out (unverified assets, look-alikes) lists with the unverified.
+        let held = others + heldLaunches
+        let custom = StellarSearchList.byAddress(query, results: current, shown: shown.union(held.filter { StellarSearchList.matches($0, query: query) }.map(\.id)),
                                                  phases: phases)
-        let unverified = StellarSearchList.unverified(others, query: query, excluding: Set(custom.map(\.id)))
-        let listed = shown.union(custom.map(\.id))
+        let unverified = StellarSearchList.unverified(held, query: query, excluding: Set(custom.map(\.id)))
+        let listed = shown.union(custom.map(\.id)).union(unverified.map(\.id))
         let launches = StellarSearchList.launches(current, query: query, shown: listed, phases: phases)
         let moments = StellarSearchList.moments(current, shown: listed)
         let noMatch = main.isEmpty && custom.isEmpty && unverified.isEmpty && launches.isEmpty && moments.isEmpty

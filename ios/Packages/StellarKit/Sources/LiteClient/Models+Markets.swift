@@ -58,6 +58,9 @@ public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
     public let verified: Bool
     /// "launch", …
     public let badges: [String]
+    /// A look-alike's (`badges` has "lookAlike"): the reserved ticker its code reads as ("U5DC" reads as "USDC"), which
+    /// its warning names; nil on every other row, and from a server that doesn't say.
+    public let imitates: String?
     public let note: String?
     public let priceUsd: Double?
     public let change24h: Double?
@@ -127,6 +130,9 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     /// other kind, and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
     public let image: String?
     public let verified: Bool
+    /// A look-alike launch's or Moment coin's (`verified` false): the reserved ticker its code reads as, as a market
+    /// row's `imitates`; nil for anything else, and from a server that doesn't say.
+    public let imitates: String?
     /// The user holds it.
     public let held: Bool
     /// A launch's phase ("curve", "completed", "graduated", "rescued"); nil for anything else, and from a server that

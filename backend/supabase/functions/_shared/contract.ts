@@ -620,6 +620,9 @@ export interface MarketRow {
   image: string | null;
   verified: boolean;
   badges: Badge[];
+  /** Added. On a look-alike (`badges` has "lookAlike"), the reserved ticker its code reads as, in upper case ("U5DC"
+   *  reads as USDC): what its warning names. Absent on every other row, and when the reserved list no longer has it. */
+  imitates?: string;
   note: string | null;
   priceUsd: Usd;
   /** Null while `isNew`. */
@@ -672,6 +675,9 @@ export interface AssetResult {
    *  page shows it. null when it has none, and absent for every other kind. */
   image?: string | null;
   verified: boolean;
+  /** Added. On a look-alike launch or Moment's coin (`verified` false), the reserved ticker its code reads as, as
+   *  MarketRow.imitates says it. */
+  imitates?: string;
   held: boolean;
   /** Added. A launch's phase: until it graduates, it trades on its Launch page, never in Swap. */
   phase?: LaunchPhase;
@@ -756,6 +762,11 @@ export interface LaunchHolding {
   change24h: Fraction | null;
   phase: LaunchPhase;
   progress: Fraction;
+  /** Added. Its ticker reads as a reserved one, as its launch's row says (LaunchRow.lookAlike): anyone can send a launch
+   *  token to any account, so a held coin can be a look-alike. */
+  lookAlike?: boolean;
+  /** Added. On a look-alike, the reserved ticker it reads as, as MarketRow.imitates says it. */
+  imitates?: string;
   /** Null in the public view (DyorHQ's history), as is `pnlUsd`. */
   costBasisUsd: Usd;
   pnlUsd: Usd;

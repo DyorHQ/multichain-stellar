@@ -8,7 +8,8 @@
 //   with its image, its phase, its creator and its launchpad's generation;
 // - graduated Moments' coins (`momentCoins`): the coin or its Moment (the NFT's address) exactly, or its ticker or the
 //   Moment's name or title containing q, each with its Moment and its Moment's picture; one whose ticker reads as a
-//   reserved one is not verified, as a launch's isn't; `held` by the index of their transfers (moment_coins.ts);
+//   reserved one is not verified and names the ticker it reads as (`imitates`), as a look-alike launch does; `held` by
+//   the index of their transfers (moment_coins.ts);
 // - the account's other trustlines whose code, or name as their issuer publishes it (directory.ts), contains q, or
 //   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues (`issuedBy`): unverified, named as
 //   their issuers publish them or not at all. Outside the account's own trustlines, a classic asset is found only once
@@ -33,7 +34,7 @@ import { momentCoinsHeld } from "../../_shared/moment_coins.ts";
 import { coinImage } from "../../_shared/moments_v2_feed.ts";
 import { AssetInfo } from "../../_shared/networks.ts";
 import { ClassicAccount, classicBalances, horizon, isAccountId, isContractId, sv, toStroops, view } from "../../_shared/stellar.ts";
-import { symbolLooksReserved } from "../../_shared/symbols.ts";
+import { imitates, symbolLooksReserved } from "../../_shared/symbols.ts";
 import { viewer } from "./auth.ts";
 
 export const MAX_RESULTS = 30;
@@ -211,13 +212,13 @@ export async function isIssued(asset: string): Promise<boolean> {
 const MOMENT_COIN_DECIMALS = 7;
 
 /** The coins of graduated Moments (the main Moments v2 stack's, with DyorHQ's metadata: the feed's) whose coin or
- *  Moment (its NFT's address, the Moment page's Collection) is q, or whose ticker or Moment's name or title contains it:
- *  at most 30, an exact ticker first, then the newest graduation, each with its Moment, its decimals, its creator and
- *  its Moment's picture (moments_v2_feed.ts coinImage). A Moment's coin exists on chain only once it graduated (the
+ *  Moment (its NFT's address, the Moment page's Collection) is q, or whose ticker or Moment's name or title contains
+ *  it: at most 30, an exact ticker first, then the newest graduation, each with its Moment, its decimals, its creator
+ *  and its Moment's picture (moments_v2_feed.ts coinImage). A Moment's coin exists on chain only once it graduated (the
  *  address lite.moments holds before that is predicted). One whose ticker reads as a reserved one (symbols.ts) is not
- *  verified, as a launch's isn't (launchpad.ts launchSearch): the contract takes any ticker of 2 to 10 letters or
- *  digits, so a Moment published on it directly can be called USDC. None before Moments v2 is deployed; a read that
- *  fails finds none, logged. */
+ *  verified and names the ticker it reads as (`imitates`), as a launch's does (launchpad.ts launchSearch): the contract
+ *  takes any ticker of 2 to 10 letters or digits, so a Moment published on it directly can be called USDC. None before
+ *  Moments v2 is deployed; a read that fails finds none, logged. */
 export async function momentCoins(q: string): Promise<AssetResult[]> {
   const contract = env.network.contracts.momentsV2;
   if (!q || !contract || !env.network.deploymentV2) return [];
@@ -229,11 +230,14 @@ export async function momentCoins(q: string): Promise<AssetResult[]> {
          and m.state = 'graduated' and m.coin is not null
          and (m.coin = ${q} or m.nft = ${q} or m.symbol ilike ${pattern} or m.name ilike ${pattern} or m.title ilike ${pattern})
        order by upper(m.symbol) = upper(${q}) desc, m.graduated_at desc nulls last limit 30`;
-    return rows.map((r) => ({
-      id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
-      image: coinImage(r), verified: !symbolLooksReserved(String(r.symbol)), held: false, nft: String(r.nft),
-      decimals: MOMENT_COIN_DECIMALS, creator: String(r.creator),
-    }));
+    return rows.map((r) => {
+      const lookAlike = symbolLooksReserved(String(r.symbol));
+      return {
+        id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
+        image: coinImage(r), verified: !lookAlike, ...imitates(String(r.symbol), lookAlike), held: false, nft: String(r.nft),
+        decimals: MOMENT_COIN_DECIMALS, creator: String(r.creator),
+      };
+    });
   } catch (err) {
     console.warn("assets: no Moment coins found", String((err as Error)?.message ?? err).slice(0, 200));
     return [];

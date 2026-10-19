@@ -40,6 +40,7 @@ import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { Builder, createPlan, PlanView, registerBuilder } from "./plans.ts";
 import { referencePrices, RefPrice, REFS } from "./refprices.ts";
 import { fromStroops, invoke, isContractId, requireAccount, sv, view } from "./stellar.ts";
+import { imitates } from "./symbols.ts";
 import { Intent } from "./verify.ts";
 
 type Row = postgres.Row;
@@ -1048,6 +1049,7 @@ function marketRowOf(l: FullLaunchRow, stale: boolean): Record<string, unknown> 
     image: l.image ?? null,
     verified: !l.lookAlike,
     badges: l.lookAlike ? ["launch", "lookAlike"] : ["launch"],
+    ...imitates(l.symbol, l.lookAlike),
     note: null,
     priceUsd: l.priceUsd,
     change24h: l.isNew ? null : l.change24h,
@@ -1120,8 +1122,8 @@ export async function launchHistory(token: string, range: "day" | "week" | "mont
 
 /** Listed launches whose token id is `q`, or whose ticker or name contains it, for /v1/assets (§6.6): at most 30, an
  *  exact ticker first, then by all-time volume. AssetResult's fields but `held`, which the asset search adds, with the
- *  launch's image as its board row carries it, its phase, its creator and its launchpad's generation. A read that fails
- *  finds none, logged. */
+ *  launch's image as its board row carries it, what a look-alike imitates, its phase, its creator and its launchpad's
+ *  generation. A read that fails finds none, logged. */
 export async function launchSearch(q: string): Promise<Record<string, unknown>[]> {
   const text = q.trim();
   if (!text) return [];
@@ -1133,8 +1135,8 @@ export async function launchSearch(q: string): Promise<Record<string, unknown>[]
        order by upper(l.symbol) = upper(${text}) desc, l.volume_quote desc, l.created_at desc limit 30`;
     return rows.map((r) => ({
       id: String(r.token), kind: "launch", code: String(r.symbol), name: String(r.name), contract: String(r.token), classic: null,
-      image: known(r.image_url) ? String(r.image_url) : null, verified: r.look_alike !== true, phase: phaseOf(r),
-      creator: String(r.creator), generation: generationOf(r),
+      image: known(r.image_url) ? String(r.image_url) : null, verified: r.look_alike !== true,
+      ...imitates(String(r.symbol), r.look_alike === true), phase: phaseOf(r), creator: String(r.creator), generation: generationOf(r),
     }));
   } catch (err) {
     console.warn("launchSearch: none found", String((err as Error).message ?? err).slice(0, 200));

@@ -417,8 +417,10 @@ const LOOKALIKE = { ...COLLECTING, nft: C(89), coin: C(90), symbol: "U5DC", name
 Deno.test("a Moment's coin whose ticker reads as a listed asset's is not verified and is badged lookAlike, wherever it is named", async () => {
   const pool = { usdcPerCoin: f.ratioText(RESERVES.usdc, RESERVES.coins), supply: SUPPLY };
   const row = f.momentCoinRowOf(IMPOSTOR, pool, PRICES, NOW, net);
-  assertEquals([row.code, row.kind, row.verified, row.badges], ["USDC", "moment", false, ["moment", "lookAlike"]]);
-  assertEquals([f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net).verified, f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net).badges], [false, ["moment", "lookAlike"]]);
+  assertEquals([row.code, row.kind, row.verified, row.badges, row.imitates], ["USDC", "moment", false, ["moment", "lookAlike"], "USDC"]);
+  const folded = f.momentCoinRowOf(LOOKALIKE, null, PRICES, NOW, net);
+  assertEquals([folded.code, folded.verified, folded.badges, folded.imitates], ["U5DC", false, ["moment", "lookAlike"], "USDC"], "named as the USDC it reads as");
+  assert(!("imitates" in f.momentCoinRowOf(GRADUATED, pool, PRICES, NOW, net)), "any other coin names nothing");
 
   seed([GRADUATED, COLLECTING, IMPOSTOR, LOOKALIKE]);
   // Its page.
