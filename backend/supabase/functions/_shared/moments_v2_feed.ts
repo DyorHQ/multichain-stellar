@@ -258,18 +258,19 @@ async function yours(nft: string, v: MomentViewer): Promise<MomentDetailV2["you"
 }
 
 /** The v2 Moments `address` holds editions of or was promised coins in, newest first: per Moment, the editions it
- *  holds, its entitlement as a collector and what it has claimed, and (owner view) what it paid. */
+ *  holds, its entitlement as a collector and what it has claimed, and (owner view) what it paid. Only Moments with
+ *  DyorHQ's metadata, as the feed and a Moment's page: one published without it has no page. */
 export async function ownedV2(address: string, scope: View, now: number = Date.now(), net: NetworkConfig = env.network): Promise<MomentHoldingV2[]> {
   const contract = momentsV2Id(net);
   const [editions, positions] = await Promise.all([
     sql()`
       select e.contract as nft, e.token_id from lite.moment_editions e join lite.moments m on m.nft = e.contract
-       where e.owner = ${address} and ${ofTheStack(contract)}
+       where e.owner = ${address} and m.title is not null and ${ofTheStack(contract)}
        order by e.token_id
        limit 2000`,
     sql()`
       select p.nft, p.entitlement, p.collector_claimed, p.gross from lite.moment_positions p join lite.moments m on m.nft = p.nft
-       where p.account = ${address} and p.entitlement > 0 and ${ofTheStack(contract)}`,
+       where p.account = ${address} and p.entitlement > 0 and m.title is not null and ${ofTheStack(contract)}`,
   ]);
   const held = new Map<string, number[]>();
   for (const e of editions) held.set(String(e.nft), [...(held.get(String(e.nft)) ?? []), Number(e.token_id)]);
@@ -277,7 +278,7 @@ export async function ownedV2(address: string, scope: View, now: number = Date.n
   const nfts = [...new Set([...held.keys(), ...promised.keys()])];
   if (nfts.length === 0) return [];
   const [rows, prices] = await Promise.all([
-    sql()`select m.* from lite.moments m where m.nft = any(${nfts}::text[]) and ${ofTheStack(contract)} order by m.created_at desc, m.nft desc limit 200`,
+    sql()`select m.* from lite.moments m where m.nft = any(${nfts}::text[]) and m.title is not null and ${ofTheStack(contract)} order by m.created_at desc, m.nft desc limit 200`,
     referencePrices(now, net),
   ]);
   return rows.map((r) => {
