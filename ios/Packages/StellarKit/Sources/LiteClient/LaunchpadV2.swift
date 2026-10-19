@@ -320,8 +320,13 @@ public struct StellarLaunchStateV2: Codable, Equatable, Sendable {
         public let isRecipient: Bool
         /// Curve fees owed from before a recipient change (L14), in the quote: claim_owed pays them.
         public let creatorOwed: String
+        /// The coins the viewer holds now, read live (what a sale may take); nil from a server that doesn't say.
+        public let balance: String?
     }
 
+    /// The coin's name and ticker as the launchpad holds them; nil from a server that doesn't say.
+    public let name: String?
+    public let symbol: String?
     public let status: StellarLaunchStatusV2
     public let quote: Quote
     /// Who the creator fees, and the creator side of harvests without sharing, go to now.

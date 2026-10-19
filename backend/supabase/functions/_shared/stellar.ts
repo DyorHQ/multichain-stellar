@@ -34,6 +34,52 @@ export function rpcServer(net: NetworkConfig = env.network): rpc.Server {
   return rpcClient;
 }
 
+/** How long a simulation may take before the same one is sent again (`hedged`). Stellar's public RPC answers a call in
+ *  about 0.3 s, but now and then holds one for 10 s or more (getHealth too), and a launch's ticket waits on a dozen of
+ *  them: its state, its quote and its trade's build. */
+export const RPC_HEDGE_MS = 2_000;
+
+/** `read()`, and once more when it hasn't answered within `afterMs`: the first answer wins, and an error counts only
+ *  once no read is left that could still answer (one that fails before `afterMs` fails at once, as before). For reads
+ *  only, where asking twice changes nothing. */
+export function hedged<T>(read: () => Promise<T>, afterMs = RPC_HEDGE_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    let running = 0;
+    let firstError: { error: unknown } | null = null;
+    const finish = () => {
+      done = true;
+      clearTimeout(timer);
+    };
+    const start = () => {
+      running++;
+      Promise.resolve().then(read).then(
+        (value) => {
+          if (done) return;
+          finish();
+          resolve(value);
+        },
+        (error) => {
+          running--;
+          firstError ??= { error };
+          if (done || running > 0) return;
+          finish();
+          reject(firstError.error);
+        },
+      );
+    };
+    const timer = setTimeout(() => {
+      if (!done) start();
+    }, afterMs);
+    start();
+  });
+}
+
+/** simulateTransaction, raced by the same simulation when it is slow to answer (`hedged`). */
+export function simulate(tx: Transaction): Promise<rpc.Api.SimulateTransactionResponse> {
+  return hedged(() => rpcServer().simulateTransaction(tx));
+}
+
 export function horizon(net: NetworkConfig = env.network): Horizon.Server {
   if (!horizonClient) horizonClient = new Horizon.Server(net.horizonUrl);
   return horizonClient;
@@ -217,7 +263,7 @@ export class NeedsRestore extends ApiError {
 export async function prepare(tx: Transaction): Promise<Transaction> {
   let sim: rpc.Api.SimulateTransactionResponse;
   try {
-    sim = await rpcServer().simulateTransaction(tx);
+    sim = await simulate(tx);
   } catch (err) {
     const msg = String((err as any)?.message ?? err);
     throw new ApiError(502, "rpc_unavailable", "Stellar RPC didn't answer. Try again.", { raw: msg.slice(0, 300) });
@@ -264,7 +310,7 @@ export async function view(contract: string, fn: string, args: xdr.ScVal[] = [])
 export async function viewAt(contract: string, fn: string, args: xdr.ScVal[] = []): Promise<{ value: any; ledger: number }> {
   const source = new Account(Keypair.random().publicKey(), "0");
   const tx = newTx(source, 30).addOperation(new Contract(contract).call(fn, ...args)).build();
-  const r = await rpcServer().simulateTransaction(tx);
+  const r = await simulate(tx);
   if (rpc.Api.isSimulationError(r)) throw new ApiError(422, "simulation_failed", simulationMessage(r.error), { raw: r.error.slice(0, 600) });
   return { value: r.result ? scValToNative(r.result.retval) : undefined, ledger: r.latestLedger };
 }

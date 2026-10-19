@@ -73,6 +73,7 @@ final class ApiFixtureTests: XCTestCase {
         "swap-quote": (roundTrip(SwapQuote.self), []),
         "swap-quote.legacy": (roundTrip(SwapQuote.self), []),
         "markets": (roundTrip(StellarMarkets.self), []),
+        "market.moment": (roundTrip(StellarMarketDetail.self), []),
         "market": (roundTrip(StellarMarketDetail.self), []),
         "market-history": (roundTrip(StellarPriceHistory.self), []),
         "assets": (roundTrip(Listed<StellarAssetResult>.self), []),
@@ -303,7 +304,10 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(try ApiFixtures.decode("earn-positions", as: Listed<EarnPosition>.self).view, "owner")
         XCTAssertEqual(try ApiFixtures.decode("moments-owned.public", as: Listed<StellarEdition>.self).editions?.map(\.tokenId), [7, 8])
         XCTAssertEqual(try ApiFixtures.decode("moments", as: Listed<StellarMoment>.self).view, "owner")
-        XCTAssertEqual(try ApiFixtures.decode("assets", as: Listed<StellarAssetResult>.self).view, "owner")
+        let assets = try ApiFixtures.decode("assets", as: Listed<StellarAssetResult>.self)
+        XCTAssertEqual(assets.view, "owner")
+        // A launch carries its image, as its board row does; the other kinds none.
+        XCTAssertEqual(assets.results?.map(\.image), [nil, "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png", nil, nil])
 
         let launch = try ApiFixtures.decode("launch.public", as: StellarLaunchDetail.self)
         XCTAssertEqual(launch.view, "public")

@@ -745,7 +745,7 @@ const SHAPES = {
   actions: { buy: "boolean", sell: "boolean", graduate: "boolean", graduateFallback: "boolean", markStuck: "boolean", rescue: "boolean", refund: "boolean" },
   failure: { origin: "number", code: "number", name: "string?", contract: "string?", source: "string" },
   refund: { quote: "string", supply: "string", refunded: "string", rate: "string" },
-  launchState: { status: "object", quote: "object", recipient: "string", pendingTakeover: "object?", creatorFees: "string", rewards: "object", you: "object?" },
+  launchState: { name: "string", symbol: "string", status: "object", quote: "object", recipient: "string", pendingTakeover: "object?", creatorFees: "string", rewards: "object", you: "object?" },
   quote: { id: "string", code: "string", contract: "string" },
   takeover: { new: "string", effectiveAt: "string", expiresAt: "string", state: "string" },
   rewards: {
@@ -757,7 +757,7 @@ const SHAPES = {
     pendingQuote: "string?",
     pendingToken: "string?",
   },
-  you: { isRecipient: "boolean", creatorOwed: "string" },
+  you: { isRecipient: "boolean", creatorOwed: "string", balance: "string" },
   tradeQuote: { side: "string", fees: "string" },
   momentStatus: {
     generation: "number",
