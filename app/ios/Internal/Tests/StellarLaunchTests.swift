@@ -756,7 +756,7 @@ final class StellarLaunchTests: XCTestCase {
         let mine = try XCTUnwrap(model.mine)
         let lines = StellarLaunchFeeLines(fees: mine.fees, claims: StellarLaunchClaim.claims(mine, states: model.states, fresh: model.fresh,
                                                                                                mineCurrent: model.mineCurrent, code: { $0 }),
-                                          code: { $0 }, unindexed: model.unindexed)
+                                          code: { $0 }, unindexed: model.unindexed, rates: model.unindexedRates)
         let received = try XCTUnwrap(lines.received.first { $0.id == "XLM" })
         XCTAssertEqual(received.amount, StellarFormat.amount(paid?.units ?? feeUnits, code: "XLM"), "what the claim paid, received")
     }
