@@ -791,9 +791,11 @@ public final class LiteStore {
         return known.lazy.compactMap(LiteFormat.name).first ?? LiteFormat.short(id)
     }
 
-    /// Whether `id` is a coin of the launchpad (a contract that isn't one of the registry's assets).
+    /// Whether `id` is a coin of the launchpad, as the server files a swap (plans.ts `sectionOf`: a side its launches
+    /// list): one the store read as a launch's (a launch list or page, the holdings, the balances). A Moment's coin, or
+    /// any other token contract, makes a plain swap, as every swap is on Monad.
     func isLaunchToken(_ id: String) -> Bool {
-        asset(id) == nil && StrKey.isValid(.contract, id)
+        launchSymbols[id] != nil || launches.contains { $0.token == id }
     }
 
     /// A coin's quote asset (its contract), from the launches read, else its page.

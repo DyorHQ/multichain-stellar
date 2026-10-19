@@ -142,7 +142,7 @@ const ilike = (value: unknown, pattern: unknown) => typeof value === "string" &&
 replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select asset, home_domain, name, image from lite.asset_directory")) return [];
   if (q.startsWith("insert into lite.asset_directory")) return [];
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.image_url, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
     const [token, symbol, name] = ps as string[];
     // At most 30, as the query's limit says.
     return [...LAUNCHES, ...world.moreLaunches].filter((l) => l.token === token || ilike(l.symbol, symbol) || ilike(l.name, name)).slice(0, 30);
@@ -424,7 +424,10 @@ Deno.test("searchText: an address in capitals, whatever case it was pasted in; a
 
 Deno.test("a pasted contract in any case: a launch with its phase and the account's balance, any other token by its own name and decimals", async () => {
   assertEquals(await search(CAT.toLowerCase()), [
-    { id: CAT, kind: "launch", code: "CAT", name: "Curve Cat", contract: CAT, classic: null, verified: true, phase: "curve", creator: LAUNCHER, generation: 2, held: true },
+    {
+      id: CAT, kind: "launch", code: "CAT", name: "Curve Cat", contract: CAT, classic: null, image: null, verified: true, phase: "curve", creator: LAUNCHER,
+      generation: 2, held: true,
+    },
   ]);
   assertEquals(await search(WAVE.toLowerCase()), [
     { id: WAVE, kind: "contract", code: "WAVE", name: "Wave", contract: WAVE, classic: null, verified: false, held: false, decimals: 6 },

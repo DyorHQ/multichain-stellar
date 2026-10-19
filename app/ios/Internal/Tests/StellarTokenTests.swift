@@ -213,21 +213,17 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertNil(Page.phaseTitle("later"))
     }
 
-    func testThePageOpensTheLaunchPageAndTheMomentOnTheirTabs() throws {
+    func testThePageOpensTheLaunchPageOnItsTab() throws {
         let router = Router()
         router.stellarTab = .home
         router.openStellar(.launch(token: coin))
         XCTAssertEqual(router.stellarTab, .launch)
         XCTAssertEqual(router.pendingStellar, .launch(token: coin), "the Launch tab pushes the coin's page")
-        router.openStellar(.momentV2(nft: pasted))
-        XCTAssertEqual(router.stellarTab, .moments)
-        XCTAssertEqual(router.pendingStellar, .momentV2(nft: pasted))
         let page = try Self.source("StellarTokenDetailView.swift")
         XCTAssertTrue(page.contains("router.openStellar(.launch(token: id))"), "Open the Launch Page and Buy on its Launch Page")
-        XCTAssertTrue(page.contains("router.openStellar(.momentV2(nft: nft))"), "Open the Moment")
         XCTAssertFalse(page.contains("StellarLaunchDetailView("), "never a launch page in place of the token page")
-        // As Monad's token page: the launch page and the Moment open on their tabs and this page stays on Home's stack;
-        // only Swap leaves it (§8.3).
+        // As Monad's token page: the launch page opens on its tab and this page stays on Home's stack; only Swap leaves it
+        // (§8.3).
         XCTAssertEqual(page.components(separatedBy: "dismiss()").count - 1, 1, "one dismiss()")
         let swap = try XCTUnwrap(page.range(of: "Button(\"Swap \\(code)\""))
         let dismissed = try XCTUnwrap(page.range(of: "dismiss()"))
@@ -478,8 +474,8 @@ final class StellarTokenTests: XCTestCase {
                        "its page warns, in place of where it was made, as Monad's does")
         XCTAssertEqual(Page.warning(row: nil, found: fake, holding: nil, unlisted: false, classic: false), .imitation("USDC"),
                        "and while its market is read")
+        XCTAssertTrue(Page.isMomentCoin(detail: nil, row: nil, found: fake), "its own page, which warns of it as Monad's does")
         let source = try Self.source("StellarTokenDetailView.swift")
-        XCTAssertTrue(source.contains("$0.kind == \"moment\" && $0.verified ? $0 : nil"), "only a verified Moment coin says it was made on DyorHQ")
         XCTAssertTrue(source.contains("if let warning {\n                warningSection(warning)\n            } else if launch.isLaunch {"),
                       "the warning comes first")
     }
@@ -732,6 +728,37 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(market.row.priceUsd, 0.0004)
         XCTAssertNil(Page.warning(row: market.row, found: moment, holding: nil, unlisted: false, classic: false), "made on DyorHQ, not Unverified")
         XCTAssertFalse(Page.Launched(row: market.row, read: nil, holding: nil, found: moment, generations: [:]).isLaunch, "its Moment, not a launch")
+    }
+
+    func testAMomentsCoinOpensItsOwnPageByItsMarketTopTokensOrTheSearch() throws {
+        let found = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted, creator: issuer)
+        XCTAssertTrue(Page.isMomentCoin(detail: nil, row: nil, found: found), "the search found it: its own page at once")
+        let detail = try decode(StellarMarketDetail.self, """
+            {"row": {"id": "\(graduated)", "kind": "moment", "contract": "\(graduated)", "classic": null, "code": "QAHOST", "name": "DyorHQ Hosted Moment",
+             "decimals": 7, "logo": null, "image": null, "verified": true, "badges": ["moment"], "note": null, "priceUsd": 0.0004, "change24h": 0.02,
+             "isNew": false, "volume24hUsd": null, "marketCapUsd": null,
+             "priceSource": {"kind": "pool", "market": null, "quote": "USDC", "quotePrice": "0.0004", "at": null}, "stale": false, "launch": null},
+             "about": {"contract": "\(graduated)", "classic": null, "issuer": null, "decimals": 7, "homeDomain": null},
+             "moment": {"generation": 2, "nft": "\(pasted)", "number": 4, "creator": "\(issuer)", "uri": "", "name": "DyorHQ Hosted Moment",
+                        "symbol": "QAHOST", "title": "Accra at dusk", "description": null, "place": null, "takenOn": null, "mediaUrl": null,
+                        "mediaType": null, "posterUrl": null, "price": "100000000", "quote": "\(usdcContract)", "quoteCode": "USDC", "priceUsd": 10,
+                        "threshold": "100000000", "totalGross": "133333334", "reserve": "0", "progress": 1, "minted": 2, "collects": 2,
+                        "collectors": 1, "creatorAllocBps": 1000, "platformBps": 500, "royaltyBps": 500, "deadline": "2026-11-16T13:58:57.000Z",
+                        "state": "graduated", "open": false, "coin": "\(graduated)", "pool": null,
+                        "durations": {"vestPeriod": 2592000, "stuckExpiry": 604800, "pendingBackstop": 2592000, "timelock": 172800,
+                                      "timelockWindow": 604800, "minWindow": 3600, "maxWindow": 2592000, "harvestInterval": 3600},
+                        "publishedAt": "2026-10-17T13:58:57.000Z", "completedAt": null, "graduatedAt": null, "expiredAt": null}}
+            """)
+        XCTAssertTrue(Page.isMomentCoin(detail: detail, row: nil, found: nil), "its market says it: a pasted coin nothing named")
+        XCTAssertTrue(Page.isMomentCoin(detail: nil, row: detail.row, found: nil), "Top Tokens' row of it")
+        let launch = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
+        XCTAssertFalse(Page.isMomentCoin(detail: nil, row: try market(coin, kind: "launch", code: "ECAT", badges: ["launch"], phase: "curve"), found: launch),
+                       "a launch keeps this page")
+        XCTAssertFalse(Page.isMomentCoin(detail: nil, row: nil, found: nil), "nothing read yet: this page reads its market first")
+        let source = try Self.source("StellarTokenDetailView.swift")
+        XCTAssertTrue(source.contains("StellarMomentCoinView(coin: detail?.row.contract ?? found?.contract ?? asset, detail: detail)"),
+                      "the market read here, handed over")
+        XCTAssertTrue(source.contains("if market.isMomentCoin { return }"), "its chart is its own page's to read")
     }
 
     func testTheSearchAsksThePublicSearchWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {

@@ -76,7 +76,7 @@ final class StellarRoutingTests: XCTestCase {
             .swap(StellarSwapRequest(sell: nil, buy: token)), .swap(StellarSwapRequest(sell: "USDC", buy: nil)),
             .earn(market: nil), .earn(market: "\(token)XLM"),
             .launch(token: nil), .launch(token: token),
-            .moment(id: nil), .moment(id: 0), .moment(id: 42),
+            .moment(id: nil), .moment(id: 0), .moment(id: 42), .momentV2(nft: token), .momentCoin(coin: token),
         ]
         for destination in destinations {
             XCTAssertTrue(destination.reference.hasPrefix("stellar:"), destination.reference)
@@ -86,6 +86,7 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(StellarDestination.swap(StellarSwapRequest(sell: "XLM", buy: "USDC")).reference, "stellar:swap/XLM,USDC")
         XCTAssertEqual(StellarDestination.launch(token: token).reference, "stellar:launch/\(token)")
         XCTAssertEqual(StellarDestination.moment(id: 42).reference, "stellar:moment/42")
+        XCTAssertEqual(StellarDestination.momentCoin(coin: token).reference, "stellar:coin/\(token)")
         // The starter swap is never in a reference.
         XCTAssertEqual(StellarDestination.swap(StellarSwapRequest(sell: "USDC", buy: "XLM", starter: true)).reference, "stellar:swap/USDC,XLM")
         XCTAssertEqual(StellarDestination(reference: "stellar:swap/USDC,XLM"), .swap(StellarSwapRequest(sell: "USDC", buy: "XLM")))
@@ -115,7 +116,8 @@ final class StellarRoutingTests: XCTestCase {
         let malformed = ["stellar:", "stellar:home/1", "stellar:portfolio/2", "stellar:swap/", "stellar:swap/,", "stellar:swap/XLM",
                          "stellar:swap/XLM,USDC,EURC", "stellar:launch/0xabc", "stellar:launch/G\(String(repeating: "A", count: 55))",
                          "stellar:moment/-1", "stellar:moment/one", "stellar:moment/+5", "stellar:bridge/a/b", "stellar:bridge/a b",
-                         "stellar:earn/\(String(repeating: "x", count: 129))", "stellar:trade", "stellar:moments/7"]
+                         "stellar:earn/\(String(repeating: "x", count: 129))", "stellar:trade", "stellar:moments/7", "stellar:coin",
+                         "stellar:coin/42", "stellar:coin/G\(String(repeating: "A", count: 55))", "stellar:coin/USDC"]
         for reference in malformed { XCTAssertNil(StellarDestination(reference: reference), reference) }
     }
 
@@ -132,6 +134,20 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(router.stellarTradeMode, .swap)
         XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest(sell: "XLM", buy: "USDC")))
         XCTAssertEqual(router.tab, .launch, "Monad's tab is left as it was")
+    }
+
+    /// A Moment's coin, from anywhere (My Holdings, Portfolio, a notification): the Moments tab, which pushes its coin page,
+    /// over whatever was presented.
+    func testAMomentCoinOpensItsPageOverTheMomentsTab() {
+        let router = makeRouter(on: .stellar)
+        router.stellarTab = .home
+        router.presented = .portfolio
+        router.openStellar(.momentCoin(coin: token))
+        XCTAssertNil(router.presented)
+        XCTAssertEqual(router.stellarTab, .moments)
+        XCTAssertEqual(router.pendingStellar, .momentCoin(coin: token))
+        XCTAssertTrue(router.openStellar(reference: "stellar:coin/\(token)"))
+        XCTAssertEqual(router.pendingStellar, .momentCoin(coin: token))
     }
 
     func testAStellarReferenceWithoutStellarStaysAndSaysWhy() {

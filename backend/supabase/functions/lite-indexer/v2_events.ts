@@ -14,9 +14,11 @@
 //   page read twice changes nothing.
 // - Watched per-launch and per-Moment contracts (watchV2): launch tokens' reward, exclusion and unlock events (their
 //   SEP-41 events and their pools' are read by jobs/watch.ts, which the launch handler registers them with), Moment
-//   NFTs' mint, transfer and closed, and graduated Moments' coins. Groups of up to 25 contracts, one cursor each.
+//   NFTs' mint, transfer and closed, graduated Moments' coins, and their Soroswap pools (each reserve change a price of
+//   the coin, migration 20261018000014: a graduated Moment's pool joins from the ledger its coin is watched from).
+//   Groups of up to 25 contracts, one cursor each.
 import type postgres from "postgres";
-import type { rpc } from "@stellar/stellar-sdk";
+import { type rpc, StrKey } from "@stellar/stellar-sdk";
 import { sql, tableExists } from "../_shared/db.ts";
 import { env } from "../_shared/env.ts";
 import { ratio, SOROSWAP_POOL_FEE_BPS } from "../_shared/launchpad.ts";
@@ -30,7 +32,7 @@ import { launchFacts, pairSide, watchContract } from "./handlers/launchpad.ts";
 import { decodeMove, metadataFromJson } from "./handlers/moments.ts";
 import { cursorLedger, deploymentKey, handle as handleV1, streamStart } from "./jobs/main_events.ts";
 import { clearIndexed, resetAllowed } from "./jobs/reset.ts";
-import { CAUGHT_UP_LEDGERS, decodeTokenEvent, GROUP_SIZE, ledgerOf, mergeGroups, type Position, RETENTION_MARGIN } from "./jobs/watch.ts";
+import { CAUGHT_UP_LEDGERS, decodePairEvent, decodeTokenEvent, GROUP_SIZE, ledgerOf, mergeGroups, type Position, RETENTION_MARGIN } from "./jobs/watch.ts";
 import { fireAlert, gradFailAlert, venueKindName } from "./v2_keeper.ts";
 
 type Event = rpc.Api.EventResponse;
@@ -1077,6 +1079,7 @@ export const V2_INDEXED_TABLES = [
   "lite.moment_withdrawals",
   "lite.vesting_claims",
   "lite.moment_coin_balances",
+  "lite.moment_pool_prices",
   "lite.pool_candidates",
   "lite.keeper_alerts",
   "lite.watch_v2_contracts",
@@ -1317,9 +1320,42 @@ async function coinEvent(e: Event, d: Decodable, coin: string, nft: string): Pro
   return true;
 }
 
+/** Whether the contract `a` is its Soroswap pair's token_0 beside `b`: Soroswap orders a pair's two tokens by address
+ *  (sort_tokens), the smaller contract id first. */
+export function sortsFirst(a: string, b: string): boolean {
+  const [x, y] = [StrKey.decodeContract(a), StrKey.decodeContract(b)];
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return false;
+}
+
+/** A graduated Moment's pool's sync, deposit or withdraw (jobs/watch.ts decodePairEvent): the coin's price after it,
+ *  USDC a coin, recorded once with the reserves (lite.moment_pool_prices), and kept as the Moment's latest unless a later
+ *  event already moved it. A swap is priced by the sync of its transaction; the pool's other events aren't recorded. */
+async function poolEvent(e: Event, d: Decodable, pool: string, nft: string): Promise<boolean> {
+  if (String(d.topics[0]) !== "SoroswapPair") return false;
+  const [m] = await sql()`select coin, quote from lite.moments where nft = ${nft} and coin is not null`;
+  if (!m) return false;
+  const ev = decodePairEvent(d.topics, d.data, sortsFirst(String(m.coin), String(m.quote)));
+  if (ev?.kind !== "reserves") return ev !== null;
+  if (ev.price === null) return true;
+  const price = ev.price;
+  await sql().begin(async (tx) => {
+    const inserted = await tx`
+      insert into lite.moment_pool_prices (event_id, nft, pool, price, coin_reserve, usdc_reserve, tx_hash, ledger, ts)
+      values (${e.id}, ${nft}, ${pool}, ${price}, ${s(ev.reserveToken)}, ${s(ev.reserveQuote)}, ${e.txHash ?? null}, ${e.ledger},
+              ${new Date(e.ledgerClosedAt)})
+      on conflict (event_id) do nothing returning event_id`;
+    if (!inserted.length) return;
+    await tx`
+      update lite.moments set pool_price = ${price}, pool_event = ${e.id}, updated_at = now()
+       where nft = ${nft} and (pool_event is null or pool_event < ${e.id})`;
+  });
+  return true;
+}
+
 interface WatchedV2 {
   contract: string;
-  role: "launch_token" | "nft" | "coin";
+  role: "launch_token" | "nft" | "coin" | "pool";
   ref: string;
 }
 
@@ -1330,7 +1366,24 @@ export async function handleWatchedV2(e: Event, members: Map<string, WatchedV2>)
   const d: Decodable = { topics: (e.topic as xdr.ScVal[]).map((t) => native(t)), data: native(e.value) };
   if (m.role === "launch_token") return await launchTokenEvent(e, d, m.contract);
   if (m.role === "nft") return await nftEvent(e, d, m.contract);
+  if (m.role === "pool") return await poolEvent(e, d, m.contract, m.ref);
   return await coinEvent(e, d, m.contract, m.ref);
+}
+
+/** The pools of graduated v2 Moments not watched yet join the watch from the ledger their coin is watched from, its
+ *  graduation's (those graduated before migration 20261018000014 included); none before that migration. Answers how
+ *  many joined. */
+export async function watchMomentPools(): Promise<number> {
+  if (!(await tableExists("lite.moment_pool_prices"))) return 0;
+  const added = await sql()`
+    insert into lite.watch_v2_contracts (contract, role, ref, from_ledger)
+    select m.pool, 'pool', m.nft, w.from_ledger
+      from lite.moments m join lite.watch_v2_contracts w on w.contract = m.coin and w.role = 'coin'
+     where m.generation = 2 and m.state = 'graduated' and m.pool is not null
+       and not exists (select 1 from lite.watch_v2_contracts p where p.contract = m.pool)
+    on conflict (contract) do nothing
+    returning contract`;
+  return added.length;
 }
 
 interface GroupV2 {
@@ -1436,6 +1489,7 @@ export async function watchV2(net: NetworkConfig = env.network): Promise<WatchV2
   if (!net.deploymentV2) return { skipped: "no v2 deployment" };
   if (!(await tableExists("lite.watch_v2_groups"))) return { skipped: "migration 20261015000012 not applied" };
   const deadline = Date.now() + WATCH_RUN_MS;
+  await watchMomentPools();
   await groupLoose();
   const health = await rpcServer().getHealth();
   const all = await loadGroups();

@@ -152,35 +152,6 @@
         }
       }
     },
-    "DyorHQ Moment" : {
-      "comment" : "[tight] A Stellar coin's badge: the coin of a DyorHQ Moment. DyorHQ is never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ Moment"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ Moment"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ Moment"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ Moment"
-          }
-        }
-      }
-    },
     "Enabled %@" : {
       "comment" : "A row of Stellar activity: the account enabled this asset (a Stellar trustline), so it can hold it. The value is its code (USDC)",
       "localizations" : {

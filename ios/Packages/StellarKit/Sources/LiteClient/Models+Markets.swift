@@ -20,11 +20,11 @@ public struct StellarPricing: Codable, Equatable, Sendable {
     public let note: String?
 }
 
-/// A Top Tokens row: a registry asset, or a listed DyorHQ launch.
+/// A Top Tokens row: a registry asset, a listed DyorHQ launch, or (a token page's) a DyorHQ Moment's coin.
 public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
     /// Where `priceUsd` comes from.
     public struct PriceSource: Codable, Equatable, Sendable {
-        /// "reference", "curve" or "pool".
+        /// "reference", "curve" or "pool"; "none" while there is no market (a Moment's coin before its graduation).
         public let kind: String
         /// A reference price's market ("Kraken XLM/USD").
         public let market: String?
@@ -42,9 +42,9 @@ public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
         public let pair: String?
     }
 
-    /// The registry id ("XLM", "USDC") or the launch token's contract.
+    /// The registry id ("XLM", "USDC"), or the launch token's or Moment coin's contract.
     public let id: String
-    /// "registry" or "launch".
+    /// "registry", "launch" or "moment" (a Moment's coin).
     public let kind: String
     public let contract: String
     public let classic: String?
@@ -90,6 +90,11 @@ public struct StellarMarketDetail: Codable, Equatable, Sendable {
 
     public let row: StellarMarketRow
     public let about: About
+    /// A Moment coin's Moment (`row.kind` "moment"); nil for every other asset.
+    public let moment: StellarMomentRowV2?
+
+    /// Whether this is a DyorHQ Moment's coin.
+    public var isMomentCoin: Bool { row.kind == "moment" && moment != nil }
 }
 
 /// `GET /v1/markets/:id/history?range=` (public): USD prices over a period, oldest first.
@@ -117,9 +122,9 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let name: String?
     public let contract: String
     public let classic: String?
-    /// A Moment's coin's picture, its Moment's (the photo, or the video's poster), on DyorHQ's media storage; nil without
-    /// one, for every other kind, and from a server that doesn't say. Shown only through the media policy
-    /// (`LiteMediaPolicy`).
+    /// The picture a launch or a Moment's coin wears for a logo, on DyorHQ's media storage: a launch's image, as its board
+    /// row carries it; a Moment's coin's, its Moment's (the photo, or the video's poster). nil without one, for every
+    /// other kind, and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
     public let image: String?
     public let verified: Bool
     /// The user holds it.

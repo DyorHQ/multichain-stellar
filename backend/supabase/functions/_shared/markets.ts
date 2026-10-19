@@ -11,6 +11,7 @@ import { directoryEntry } from "./directory.ts";
 import { env } from "./env.ts";
 import { bad, notFound } from "./http.ts";
 import { launchHistory, launchMarketRows } from "./launchpad.ts";
+import { momentCoinHistory, momentCoinMarket } from "./moments_v2_feed.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { IntervalS, pricingOf, providerFor, referencePrices, RefPrice } from "./refprices.ts";
 
@@ -112,9 +113,10 @@ export async function markets(net: NetworkConfig = env.network, now: number = Da
   return { asOf: new Date(now).toISOString(), pricing: pricingOf(net), rows: popular(registry, launches) };
 }
 
-/** GET /v1/markets/:id: a registry asset (by id or contract, listed or not) or a listed launch token. A launch's row is
- *  found in launchMarketRows()' list, so a launch that list leaves out has no page here until launchpad.ts answers
- *  for a single launch (WP-14). */
+/** GET /v1/markets/:id: a registry asset (by id or contract, listed or not), a listed launch token, or a v2 Moment's
+ *  coin (moments_v2_feed.ts momentCoinMarket: its pool's price once the Moment graduated, and its Moment). A launch's
+ *  row is found in launchMarketRows()' list, so a launch that list leaves out has no page here until launchpad.ts
+ *  answers for a single launch (WP-14). */
 export async function market(id: string, net: NetworkConfig = env.network, now: number = Date.now()): Promise<MarketDetail> {
   const asset = assetById(net, id);
   if (asset) {
@@ -126,8 +128,10 @@ export async function market(id: string, net: NetworkConfig = env.network, now: 
     };
   }
   const row = (await launchRows()).find((r) => r.id === id);
-  if (!row) throw notFound("Market");
-  return { row, about: { contract: row.contract, classic: null, issuer: null, decimals: row.decimals, homeDomain: null } };
+  if (row) return { row, about: { contract: row.contract, classic: null, issuer: null, decimals: row.decimals, homeDomain: null } };
+  const coin = await momentCoinMarket(id, net, now);
+  if (!coin) throw notFound("Market");
+  return coin;
 }
 
 /** ?range=, day when absent. */
@@ -146,8 +150,8 @@ export function historyComplete(points: { t: string }[], firstStored: Date | nul
   return since === null || firstStored.getTime() <= since.getTime() + interval;
 }
 
-/** GET /v1/markets/:id/history: a registry asset's reference candles (closes, oldest first), or a launch token's
- *  curve and pool prices in USD from launchpad.ts. */
+/** GET /v1/markets/:id/history: a registry asset's reference candles (closes, oldest first), a launch token's curve
+ *  and pool prices in USD from launchpad.ts, or a v2 Moment's coin's pool prices (momentCoinHistory). */
 export async function marketHistory(id: string, range: Period, net: NetworkConfig = env.network, now: number = Date.now()): Promise<PriceHistory> {
   const intervalS = HISTORY_INTERVAL[range];
   const reach = RANGE_MS[range];
@@ -168,7 +172,11 @@ export async function marketHistory(id: string, range: Period, net: NetworkConfi
     return { id: asset.id, range, intervalS, source, complete: historyComplete(points, firstStored, since, intervalS, now), points };
   }
   const known = await sql()`select 1 from lite.launches where token = ${id}`;
-  if (known.length === 0) throw notFound("Market");
+  if (known.length === 0) {
+    const coin = await momentCoinHistory(id, range, intervalS, net, now);
+    if (!coin) throw notFound("Market");
+    return coin;
+  }
   const points = await launchHistory(id, range);
   return { id, range, intervalS, source: "curve+pool", complete: points.length > 0, points };
 }

@@ -42,7 +42,8 @@ export type SwapVenue = "sdex" | "soroswap" | "aquarius";
 export type BridgeDirection = "monad_to_stellar" | "stellar_to_monad";
 /** A row's badges: a DyorHQ launch, a trustline outside the registry, a ticker that imitates another (never listed),
  *  a test-only asset (Blend's test USDC). */
-export type Badge = "launch" | "unverified" | "lookAlike" | "testAsset";
+/** "moment": a v2 Moment's coin (added). */
+export type Badge = "launch" | "moment" | "unverified" | "lookAlike" | "testAsset";
 /** Why a quote isn't the sponsored starter swap: the network doesn't sponsor (testnet), the swap doesn't buy XLM or
  *  doesn't sell a registry asset, the account already has XLM to spend, the output is too small, or the one starter
  *  swap is used. */
@@ -406,8 +407,8 @@ export interface BalanceRow {
   /** Trustline present (classic), or always true (Soroban). */
   enabled: boolean;
   note?: string;
-  /** Added. */
-  kind?: "native" | "classic" | "sac" | "launch";
+  /** Added; "moment" (added): a v2 Moment's coin. */
+  kind?: "native" | "classic" | "sac" | "launch" | "moment";
   /** Added. */
   verified?: boolean;
   /** Added. */
@@ -607,7 +608,8 @@ export interface SwapBuildRequest {
 
 export interface MarketRow {
   id: AssetId;
-  kind: "registry" | "launch";
+  /** "moment" (added): a v2 Moment's coin, priced from its Soroswap pool once the Moment graduated. */
+  kind: "registry" | "launch" | "moment";
   contract: ContractAddress;
   classic: string | null;
   code: string;
@@ -627,7 +629,9 @@ export interface MarketRow {
   marketCapUsd: Usd;
   priceSource:
     | { kind: "reference"; market: string; at: IsoTime | null }
-    | { kind: "curve" | "pool"; quote: string; quotePrice: QuotePrice; at: IsoTime | null };
+    | { kind: "curve" | "pool"; quote: string; quotePrice: QuotePrice; at: IsoTime | null }
+    /** Added: no market yet (a Moment's coin before its graduation, or its pool unread). */
+    | { kind: "none"; at: null };
   stale: boolean;
   launch: { phase: LaunchPhase; progress: Fraction; pair: ContractAddress | null } | null;
 }
@@ -641,13 +645,15 @@ export interface Markets {
 export interface MarketDetail {
   row: MarketRow;
   about: { contract: ContractAddress; classic: string | null; issuer: AccountAddress | null; decimals: number; homeDomain: string | null };
+  /** Added: a Moment coin's Moment (`row.kind` "moment"); absent for every other asset. */
+  moment?: MomentRowV2;
 }
 
 export interface PriceHistory {
   id: AssetId;
   range: Period;
   intervalS: number;
-  /** The provider ("Kraken"), or "curve+pool" for a launch. */
+  /** The provider ("Kraken"), "curve+pool" for a launch, or "pool" for a Moment's coin. */
   source: string;
   complete: boolean;
   points: { t: IsoTime; usd: number }[];
@@ -655,14 +661,15 @@ export interface PriceHistory {
 
 export interface AssetResult {
   id: AssetId;
-  /** Added: "moment", a graduated Moment's coin. */
+  /** "moment" (added): a graduated v2 Moment's coin. */
   kind: "registry" | "launch" | "moment" | "classic" | "contract";
   code: string;
   name: string | null;
   contract: ContractAddress;
   classic: string | null;
-  /** Added. A Moment's coin's picture, its Moment's (the photo, or the video's poster), as its Moment's page shows it:
-   *  null when it has none, and absent for every other kind here. */
+  /** Added. The picture a launch or a Moment's coin wears for a logo: a launch's image on DyorHQ's media storage, as its
+   *  board and market rows carry it; a Moment's coin's, its Moment's (the photo, or the video's poster), as its Moment's
+   *  page shows it. null when it has none, and absent for every other kind. */
   image?: string | null;
   verified: boolean;
   held: boolean;
@@ -1210,6 +1217,10 @@ export interface MomentRowV2 {
   completedAt: IsoTime | null;
   graduatedAt: IsoTime | null;
   expiredAt: IsoTime | null;
+  /** Added: a graduated Moment's coin's FDV in USD, its whole supply at its pool's latest price the indexer read (the
+   *  board card's FDV, as Monad's); absent before graduation and until the indexer has read the pool, null without
+   *  USDC's reference price. */
+  fdvUsd?: Usd;
 }
 
 export interface MomentFeedV2 {

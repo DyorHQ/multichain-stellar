@@ -304,10 +304,13 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b")) return world.activityBridges;
   if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c")) return world.cash;
   if (q.startsWith("select * from lite.launches where token = any(")) return (ps[0] as string[]).includes(ECAT) ? [ECAT_ROW] : [];
-  // The asset search: the listed launches it finds, ECAT held, on its curve; the graduated Moment's coin, held.
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
+  // The asset search: the listed launches it finds, ECAT held, on its curve, with its image; the graduated Moment's coin, held.
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.image_url, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
     return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat"))
-      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false, creator: ECAT_ROW.creator }]
+      ? [{
+        token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, image_url: ECAT_ROW.image_url, generation: 2, phase: "curve", completed: false,
+        graduated: false, creator: ECAT_ROW.creator,
+      }]
       : [];
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT }];

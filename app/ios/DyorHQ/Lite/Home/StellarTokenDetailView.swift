@@ -15,13 +15,14 @@ import SwiftUI
 ///
 /// A DyorHQ launch's coin, from Home's rows and the search alike, keeps this page, as Monad's does: its price on its
 /// curve or in its Soroswap pool, where it was made, its phase and creator, and the way to its launch page on the Launch
-/// tab, where a coin still on its curve is bought ("Buy on its Launch Page", never Swap).
+/// tab, where a coin still on its curve is bought ("Buy on its Launch Page", never Swap). A DyorHQ Moment's coin has its
+/// own page (`StellarMomentCoinView`), opened in this one's place once its market or the search says what it is.
 ///
 /// Figures are public reads (`/v1/markets/:id` and its history) and the account's viewer reads (`LiteStore.account` and
 /// `holdings`), so the page fills with or without a session (decision 6). An asset no market lists (an unverified classic
-/// asset, a token found by its contract, or a Moment's coin the server doesn't price) is named by the asset search, or by
-/// the account's holding of it, and shows no price: a page the search opened knows it at once (`remember`), and any other
-/// page reads the search beside the market, never after it.
+/// asset, or a token found by its contract) is named by the asset search, or by the account's holding of it, and shows no
+/// price: a page the search opened knows it at once (`remember`), and any other page reads the search beside the market,
+/// never after it.
 /// A launch's creator and launchpad come from the search too, read beside its chart when nothing read says them.
 struct StellarTokenDetailView: View {
     let asset: String
@@ -126,9 +127,6 @@ struct StellarTokenDetailView: View {
     /// A launch not yet in its pool: it trades on its launch page only.
     private var onCurve: Bool { launch.onCurve }
 
-    /// A DyorHQ Moment's coin, as the search found it.
-    private var momentCoin: StellarAssetResult? { found.flatMap { $0.kind == "moment" && $0.verified ? $0 : nil } }
-
     /// The account's balance of the asset (base units) and its decimals.
     private var balance: (units: Int64, decimals: Int)? {
         Self.balance(of: id, contract: contract, isXLM: isXLM, account: store?.account, holdings: store?.holdings)
@@ -139,6 +137,21 @@ struct StellarTokenDetailView: View {
     // MARK: Body
 
     var body: some View {
+        if Self.isMomentCoin(detail: detail, row: row, found: found) {
+            // Its own page, with the market read here when there is one: it isn't read again.
+            StellarMomentCoinView(coin: detail?.row.contract ?? found?.contract ?? asset, detail: detail)
+        } else {
+            tokenPage
+        }
+    }
+
+    /// Whether the asset is a DyorHQ Moment's coin, which opens its own page (`StellarMomentCoinView`): by its market
+    /// (`isMomentCoin`), Top Tokens' row of it, or the asset search (kind "moment").
+    static func isMomentCoin(detail: StellarMarketDetail?, row: StellarMarketRow?, found: StellarAssetResult?) -> Bool {
+        detail?.isMomentCoin == true || row?.kind == "moment" || found?.kind == "moment"
+    }
+
+    private var tokenPage: some View {
         Group {
             if resolving {
                 // A token's contract the phone has no word on yet: what it is (a launch, a Moment's coin, any other token),
@@ -169,8 +182,6 @@ struct StellarTokenDetailView: View {
                 warningSection(warning)
             } else if launch.isLaunch {
                 launchSection
-            } else if let momentCoin {
-                momentSection(momentCoin)
             }
             if let balance, balance.units > 0 { balanceSection(balance) }
             aboutSection
@@ -342,22 +353,6 @@ struct StellarTokenDetailView: View {
         case "completed": return LaunchPhase.migrating.title
         case "rescued": return LaunchPhase.refund.title
         default: return nil
-        }
-    }
-
-    /// Where a Moment's coin was made, in place of the Unverified card, as Monad's token page says it for a DyorHQ coin:
-    /// its creator, and the way to its Moment on the Moments tab.
-    private func momentSection(_ coin: StellarAssetResult) -> some View {
-        Section {
-            LabeledContent("Made on", value: tr("DyorHQ Moments"))
-            if let creator = coin.creator.flatMap(StellarAccountID.init) { StellarAddressRow(title: "Creator", address: creator) }
-            if let nft = coin.nft {
-                Button("Open the Moment", systemImage: "photo.on.rectangle") { router.openStellar(.momentV2(nft: nft)) }
-            }
-        } header: {
-            Text("Launched on DyorHQ")
-        } footer: {
-            Paragraph("Anyone can launch a coin or publish a Moment on DyorHQ: this says where the coin was made, not that DyorHQ vouches for it.")
         }
     }
 
@@ -552,7 +547,8 @@ struct StellarTokenDetailView: View {
     // MARK: Reading
 
     /// Reads the asset's market (`readMarket`), then its past 24 hours, and for a launch whose creator or launchpad
-    /// nothing read says, the asset search beside them; an asset no market lists is named by the asset search instead.
+    /// nothing read says, the asset search beside them; an asset no market lists is named by the asset search instead. A
+    /// Moment's coin's market is all its own page needs from here.
     private func load() async {
         guard let session else { return }
         if read != .reading { read = .reading }
@@ -562,6 +558,7 @@ struct StellarTokenDetailView: View {
         case .listed(let market):
             detail = market
             read = .listed
+            if market.isMomentCoin { return }
             loadingHistory = true
             async let lookedUp = launchLookUp(session)
             let points = (try? await session.publicReads.history(market.row.id, range: .day))?.points ?? []

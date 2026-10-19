@@ -637,6 +637,15 @@ Deno.test("metadata's rules: links https and to their own sites, at most 200 cha
   assertEquals(JSON.parse(stored[0].body).description, null);
 });
 
+Deno.test("the asset search's launches carry their image as the board's rows do (image_url, as the indexer recorded it), null without one", async () => {
+  const image = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  respond = (q) =>
+    q.includes("from lite.launches l where l.listed")
+      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, image_url: image }, { token: PAIR, symbol: "ECAT2", name: "E2E Cat 2", look_alike: false, image_url: null }]
+      : [];
+  assertEquals((await lp.launchSearch("ECAT")).map((r) => [r.id, r.kind, r.image]), [[ECAT, "launch", image], [PAIR, "launch", null]]);
+});
+
 // ------------------------------------------------------------------------------------------------ positions and numbers
 
 Deno.test("positions: average cost of what is still held; P&L = received − spent + what is held at today's price", () => {

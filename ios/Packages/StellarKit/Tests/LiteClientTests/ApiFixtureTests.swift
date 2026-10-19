@@ -73,6 +73,7 @@ final class ApiFixtureTests: XCTestCase {
         "swap-quote": (roundTrip(SwapQuote.self), []),
         "swap-quote.legacy": (roundTrip(SwapQuote.self), []),
         "markets": (roundTrip(StellarMarkets.self), []),
+        "market.moment": (roundTrip(StellarMarketDetail.self), []),
         "market": (roundTrip(StellarMarketDetail.self), []),
         "market-history": (roundTrip(StellarPriceHistory.self), []),
         "assets": (roundTrip(Listed<StellarAssetResult>.self), []),
@@ -301,7 +302,13 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(assets.results?.map(\.creator), [nil, "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", "GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN", nil, nil],
                        "a launch's creator and a Moment coin's")
         XCTAssertEqual(assets.results?.map(\.generation), [nil, 2, nil, nil, nil], "a launch's launchpad")
-        XCTAssertEqual(assets.results?.map { $0.image != nil }, [false, false, true, false, false], "a Moment coin's picture")
+        // A launch carries its image, as its board row does, and a Moment's coin its Moment's picture; the other kinds none.
+        XCTAssertEqual(assets.results?.map(\.image), [
+            nil,
+            "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png",
+            "https://example.supabase.co/storage/v1/object/public/lite-media/uploads/GDTCJIP2SGHCVPX6ZMO66KR4E4QIJT7DIGDW7IMCYBY2W3B53B5K3NPN/6f1d2c3a-9b8e-4f70-a1d2-3c4b5a697887.jpg",
+            nil, nil,
+        ])
 
         let launch = try ApiFixtures.decode("launch.public", as: StellarLaunchDetail.self)
         XCTAssertEqual(launch.view, "public")
