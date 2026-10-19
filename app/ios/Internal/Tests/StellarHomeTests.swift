@@ -91,9 +91,10 @@ final class StellarHomeTests: XCTestCase {
         return model
     }
 
-    /// Waits until the account's Home is saved with every part (saves are written off the main thread, in order).
+    /// Waits until the account's Home is saved with every part (saves are written off the main thread, in order): up to
+    /// 15 s, as a write on a busy Mac has taken more than 3.
     private func waitForSave(_ saved: StellarSaved, volume: Bool = false) async throws {
-        for _ in 0..<300 {
+        for _ in 0..<1500 {
             if let file = saved.load(StellarHomeModel.Saved.self, .home, owner: owner)?.value, file.readAt.count == 4, !volume || !file.volumes.isEmpty { return }
             try await Task.sleep(for: .milliseconds(10))
         }

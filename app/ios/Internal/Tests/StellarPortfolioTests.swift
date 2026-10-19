@@ -62,9 +62,10 @@ final class StellarPortfolioTests: XCTestCase {
             """)
     }
 
-    /// Waits until the account's Portfolio is saved with `periods` periods (saves are written off the main thread).
+    /// Waits until the account's Portfolio is saved with `periods` periods (saves are written off the main thread): up to
+    /// 15 s, as a write on a busy Mac has taken more than 3.
     private func waitForSave(_ saved: StellarSaved, periods: Int) async throws {
-        for _ in 0..<300 {
+        for _ in 0..<1500 {
             if let file = saved.load(StellarPortfolioModel.Saved.self, .portfolio, owner: owner)?.value, file.periods.count == periods { return }
             try await Task.sleep(for: .milliseconds(10))
         }
