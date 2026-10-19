@@ -2282,7 +2282,7 @@ it after that signature.
 |---|---|---|---|
 | Swap | "Review Swap" (key) | "Swap" (key) | §8.6.1 |
 | Earn deposit / withdraw | "Supply to Earn" / "Withdraw to Spot" (key) | "Deposit" / "Withdraw" (keys) | "Amount", "To"/"From" = "Blend · %@", "Supply APY" |
-| Send | "Review Send" | "Send" (key) | "To" (bound `intent.to`, short, spelled out), "Amount", "Memo" |
+| Send | "Send %@" (key: Monad's SendSheet, with the asset's code) | "Send" (key) | "To" (bound `intent.to`, short, spelled out), "Amount", "Memo" |
 | Enable | "Enable %@" | "Enable" | the enable section |
 | Bridge out | "Review Bridge" | "Bridge" | "Route" Circle CCTP, "Bridge fee", "To" (Monad address), "Amount" |
 | Anchor payment | "Send to %@" | "Send" (key) | "To" anchor, "Amount", "Memo" (from the anchor) |
