@@ -70,10 +70,14 @@ export function kindArg(v: string | null): string[] | null {
 export interface ActivityCursor {
   logged: [at: string, id: string] | null;
   chain: string | null | false;
+  /** The listing has listed the ledger's payments (a read of Horizon answered): an anchor transfer that paid on Stellar
+   *  was then the ledger's item, and stays out of DyorHQ's even once Horizon stops answering. */
+  ledger?: boolean;
 }
 
 export function encodeCursor(c: ActivityCursor): string {
-  return btoa(JSON.stringify({ v: 1, d: c.logged, h: c.chain })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const fields = { v: 1, d: c.logged, h: c.chain, ...(c.ledger ? { l: true } : {}) };
+  return btoa(JSON.stringify(fields)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /** ?cursor=: a page's `next`, as this server wrote it. */
@@ -81,7 +85,7 @@ export function cursorArg(v: string | null): ActivityCursor | null {
   if (v === null || v === "") return null;
   const refuse = () => bad("bad_arg", "cursor is the next of a page of activity.");
   if (v.length > 400 || !/^[A-Za-z0-9_-]+$/.test(v)) throw refuse();
-  let c: { v?: unknown; d?: unknown; h?: unknown };
+  let c: { v?: unknown; d?: unknown; h?: unknown; l?: unknown };
   try {
     c = JSON.parse(atob(v.replace(/-/g, "+").replace(/_/g, "/")));
   } catch {
@@ -93,8 +97,8 @@ export function cursorArg(v: string | null): ActivityCursor | null {
     ? [new Date(d[0]).toISOString(), d[1]] as [string, string]
     : undefined;
   const chain = c?.h === null || c?.h === false ? c.h : typeof c?.h === "string" && /^[0-9]{1,20}$/.test(c.h) ? c.h : undefined;
-  if (c?.v !== 1 || logged === undefined || chain === undefined) throw refuse();
-  return { logged, chain };
+  if (c?.v !== 1 || logged === undefined || chain === undefined || (c.l !== undefined && c.l !== true)) throw refuse();
+  return { logged, chain, ...(c.l === true ? { ledger: true } : {}) };
 }
 
 /** What ?market= names: an Earn market (a pool and its asset) or an asset (its contract). */
@@ -538,10 +542,17 @@ function newestFirst(a: ActivityItem, b: ActivityItem): number {
   return Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 }
 
+/** The SEP-24 statuses of an anchor transfer that moved nothing on Stellar: a deposit the anchor never paid out (any
+ *  status but these), and a withdrawal the account never paid in (these). The ledger has no payment of such a transfer,
+ *  so it stays DyorHQ's own row while the ledger's payments are listed. */
+const DEPOSIT_PAID_ON_STELLAR = ["completed", "pending_stellar"];
+const WITHDRAW_UNPAID = ["incomplete", "pending_user_transfer_start", "expired", "no_market", "too_small", "too_large"];
+
 /** DyorHQ's own items for `q` after `after`, in the listing's order: at most `limit`, and whether more may follow
- *  (`full`: a read stopped at its limit, or the reads together passed it). With `ledger` (the ledger's payments are
- *  listed beside them), no anchor transfer: its payment to or from the anchor lists as the ledger's, with its
- *  transaction, and the transfer's row has none to tell them apart by. */
+ *  (`full`: a read stopped at its limit, or the reads together passed it). With `ledger` (the listing lists, or has
+ *  listed, the ledger's payments beside them), an anchor transfer only while it moved nothing on Stellar: one that did is
+ *  the ledger's payment to or from the anchor, with its transaction, and the transfer's row has none to tell them apart
+ *  by. */
 async function logged(
   user: string,
   q: ActivityQuery,
@@ -556,7 +567,7 @@ async function logged(
   const xlm = assetById(net, "XLM")?.contract;
   // Transfers move USDC (bridges) or an anchor's asset: a market filter keeps them only when it names that asset.
   const bridges = (q.section === null || q.section === "bridge") && (q.market === null || (q.market.pool === null && q.market.asset === usdc));
-  const cash = !q.settled && !ledger && (q.section === null || q.section === "cash");
+  const cash = !q.settled && (q.section === null || q.section === "cash");
   const [txs, transfers, deposits, refs] = await Promise.all([
     sql()`
       select hash, address, kind, intent, status, ledger, created_at, section, fee_charged, fee_payer, result from lite.tx_log t
@@ -574,6 +585,7 @@ async function logged(
       select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c
        where c.address = ${user}
          ${q.kind ? sql()`and c.kind = any(${q.kind}::text[])` : sql()``}
+         ${ledger ? sql()`and ((c.kind = 'deposit' and c.status <> all(${DEPOSIT_PAID_ON_STELLAR}::text[])) or (c.kind = 'withdraw' and c.status = any(${WITHDRAW_UNPAID}::text[])))` : sql()``}
          ${since ? sql()`and c.created_at > ${since}` : sql()``}
          ${after ? sql()`and (date_trunc('milliseconds', c.created_at), c.id::text collate "C") < (${after[0]}::timestamptz, ${after[1]} collate "C")` : sql()``}
        order by date_trunc('milliseconds', c.created_at) desc, c.id::text collate "C" desc limit ${limit}` : [],
@@ -718,7 +730,7 @@ export async function activityPage(user: string, q: ActivityQuery, now: number =
     const chainOn = reads && cursor.chain !== false;
     const newest = cursor.chain === null && cursor.logged ? Date.parse(cursor.logged[0]) : null;
     const [read, b] = await Promise.all([
-      logged(user, q, since, cursor.logged, want, prices, net, chainOn),
+      logged(user, q, since, cursor.logged, want, prices, net, chainOn || cursor.ledger === true),
       chainOn
         ? prices.then((refs) => chainRead(user, q, cursor.chain as string | null, since, newest, refs, net)).catch((err) => {
           console.warn("activity: the account's payments on Horizon unavailable", String((err as Error)?.message ?? err).slice(0, 200));
@@ -729,9 +741,12 @@ export async function activityPage(user: string, q: ActivityQuery, now: number =
     if (b === null) {
       cursor.chain = false;
       onchain = "failed";
+    } else if (chainOn) {
+      cursor.ledger = true;
     }
-    // The ledger unread: from here the listing is DyorHQ's alone, its anchor transfers too.
-    const a = chainOn && b === null ? await logged(user, q, since, cursor.logged, want, prices, net, false) : read;
+    // The ledger unread: from here the listing is DyorHQ's alone, its anchor transfers too, but for those that paid on
+    // Stellar once the listing has listed the ledger's payments (an earlier page may have listed theirs).
+    const a = chainOn && b === null ? await logged(user, q, since, cursor.logged, want, prices, net, cursor.ledger === true) : read;
     const chain = b ?? NOTHING_READ;
     let ai = 0;
     let bi = 0;

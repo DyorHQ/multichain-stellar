@@ -115,6 +115,12 @@ function transfers(table: Row[], t: "b" | "c", kindColumn: string, q: string, ps
     const kinds = ps[i++] as string[];
     rows = rows.filter((r) => kinds.includes(String(r[kindColumn])));
   }
+  // An anchor transfer while the ledger is listed: only one that moved nothing on Stellar.
+  if (q.includes(`and ((c.kind = 'deposit' and c.status <> all(?::text[])) or (c.kind = 'withdraw' and c.status = any(?::text[])))`)) {
+    const paid = ps[i++] as string[];
+    const unpaid = ps[i++] as string[];
+    rows = rows.filter((r) => r.kind === "deposit" ? !paid.includes(String(r.status)) : unpaid.includes(String(r.status)));
+  }
   if (q.includes(`and ${t}.created_at > ?`)) {
     const since = (ps[i++] as Date).getTime();
     rows = rows.filter((r) => ms(r.created_at) > since);
@@ -461,6 +467,56 @@ Deno.test("an anchor transfer from before decision 7 lists once: the ledger's pa
   }
 });
 
+Deno.test("an anchor transfer whose payment an earlier page listed doesn't list again once Horizon stops answering", async () => {
+  reset();
+  // Newest first: three swaps, the anchor's payment of a cash deposit (29 min), the deposit's own row (30 min), an older
+  // swap (40 min), and more of other wallets' payments than one of Horizon's pages holds.
+  for (const [n, m] of [[600, 1], [601, 2], [602, 3], [603, 40]] as const) {
+    world.logged.push(tx(n, "swap", minutesAgo(m), { display: { sell: "XLM", buy: "USDC", amountIn: "10000000" } }));
+    world.payments.push(sacMove(minutesAgo(m), hash(n), ME, [{ asset_type: "native", type: "transfer", from: ME, to: C(70), amount: "1.0000000" }]));
+  }
+  world.cash = [anchorTransfer(604, minutesAgo(30))];
+  world.payments.push(pay(minutesAgo(29), hash(604), ANCHOR, ME, "100.0000000"));
+  for (let k = 0; k < 120; k++) world.payments.push(pay(minutesAgo(50 + k), hash(6000 + k), FRIEND, ME, "1.0000000"));
+  const kinds = (r: { body: any }) => r.body.items.map((i: any) => [i.type, i.hash]);
+  const first = await ask("/activity?onchain=1&limit=4");
+  assertEquals(kinds(first), [["tx", hash(600)], ["tx", hash(601)], ["tx", hash(602)], ["chain", hash(604)]], "the deposit as the ledger's payment");
+  assertEquals(cursorArg(first.body.next)?.ledger, true, "the listing has listed the ledger's payments");
+  world.horizonDown = true;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const rest = await ask(`/activity?onchain=1&limit=4&cursor=${first.body.next}`);
+    assertEquals([kinds(rest), rest.body.onchain, rest.body.next], [[["tx", hash(603)]], "failed", null], "the deposit's own row stays out: listed once");
+  } finally {
+    console.warn = warn;
+  }
+});
+
+Deno.test("an anchor transfer that moved nothing on Stellar keeps its own row while the ledger is read", async () => {
+  reset();
+  world.cash = [
+    // A withdrawal the account never paid in, and a deposit the anchor never paid out: the ledger has nothing of them.
+    anchorTransfer(700, minutesAgo(10), { kind: "withdraw", status: "pending_user_transfer_start" }),
+    anchorTransfer(701, minutesAgo(20), { status: "incomplete" }),
+    // A deposit the anchor paid: the ledger's payment stands for it.
+    anchorTransfer(702, minutesAgo(30)),
+    // A withdrawal the account paid in: the ledger's payment to the anchor stands for it.
+    anchorTransfer(703, minutesAgo(40), { kind: "withdraw", status: "completed" }),
+  ];
+  world.payments = [pay(minutesAgo(29), hash(702), ANCHOR, ME, "100.0000000"), pay(minutesAgo(39), hash(703), ME, ANCHOR, "50.0000000")];
+  const r = await ask("/activity?onchain=1");
+  assertEquals(r.body.items.map((i: any) => [i.type, i.kind, i.hash]), [
+    ["cash", "withdraw", null],
+    ["cash", "deposit", null],
+    ["chain", "deposit", hash(702)],
+    ["chain", "payment", hash(703)],
+  ]);
+  // Without the ledger every transfer is DyorHQ's own row, as before.
+  const own = await ask("/activity");
+  assertEquals(own.body.items.map((i: any) => [i.type, i.kind]), [["cash", "withdraw"], ["cash", "deposit"], ["cash", "deposit"], ["cash", "withdraw"]]);
+});
+
 // ------------------------------------------------------------------------------------------------ pages
 
 /** 140 logged transactions, 100 of them on Horizon too, and 70 payments from other wallets between them: more than one
@@ -635,7 +691,7 @@ Deno.test("GET /v1/activity?onchain=1 is activity.onchain.json: a deposit from a
   const r = await ask("/activity?onchain=1&limit=2");
   assertEquals(r.status, 200);
   assertEquals(r.body.items.map((i: any) => i.hash), [hash(702), hash(700)]);
-  assertEquals(cursorArg(r.body.next), { logged: [swapAt.toISOString(), hash(700)], chain: "0" }, "the ledger read to its end; DyorHQ's on after the swap");
+  assertEquals(cursorArg(r.body.next), { logged: [swapAt.toISOString(), hash(700)], chain: "0", ledger: true }, "the ledger read to its end; DyorHQ's on after the swap");
   await matches("activity.onchain", r.body);
   const rest = await ask(`/activity?onchain=1&limit=2&cursor=${r.body.next}`);
   assertEquals([rest.body.items.map((i: any) => i.kind), rest.body.next, rest.body.onchain], [["trust"], null, "read"]);
@@ -671,7 +727,11 @@ Deno.test("?kind= takes one kind or several, ?cursor= only a page's next, ?oncha
   const cursor = { logged: ["2026-10-19T11:00:00.000Z", hash(5)] as [string, string], chain: "123456" };
   assertEquals(cursorArg(encodeCursor(cursor)), cursor);
   assertEquals(cursorArg(encodeCursor({ logged: null, chain: false })), { logged: null, chain: false });
-  for (const bad of ["nope!", btoa("{}"), btoa(JSON.stringify({ v: 1, d: ["yesterday", "x"], h: null })), btoa(JSON.stringify({ v: 1, d: null, h: "12a" }))]) {
+  assertEquals(cursorArg(encodeCursor({ ...cursor, ledger: true })), { ...cursor, ledger: true });
+  // A next written before the ledger flag: the listing hasn't listed the ledger's payments.
+  assertEquals(cursorArg(btoa(JSON.stringify({ v: 1, d: null, h: "123456" })).replace(/=+$/, "")), { logged: null, chain: "123456" });
+  for (const bad of ["nope!", btoa("{}"), btoa(JSON.stringify({ v: 1, d: ["yesterday", "x"], h: null })), btoa(JSON.stringify({ v: 1, d: null, h: "12a" })),
+    btoa(JSON.stringify({ v: 1, d: null, h: null, l: false }))]) {
     assertThrows(() => cursorArg(bad), ApiError, undefined, bad);
   }
   for (const path of ["/activity?cursor=nope", "/activity?onchain=2", "/activity?kind=Swap"]) {

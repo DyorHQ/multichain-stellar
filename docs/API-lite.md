@@ -662,10 +662,12 @@ newest first. Every filter is *added* and optional; `market` is a market row id 
   into it, a Soroban call that moved a classic asset's contract): items of `type: "chain"`, kind `deposit` (in from
   another account, section `account`), `payment` (out, section `spot`) or `swap` (both, section `spot`). A transaction
   DyorHQ logged for the account (by its hash, or a fee bump's inner hash) or a bridge transfer's Stellar side is listed
-  as DyorHQ's item only. A cash transfer (`type: "cash"`) names no Stellar transaction, so while the ledger's payments
-  are listed its payment to or from the anchor is the ledger's item and the transfer's row is left out. `onchain:
-  "failed"` when Horizon didn't answer: the rest of the listing is DyorHQ's alone, its cash transfers too. Portfolio's
-  read never includes the ledger's payments.
+  as DyorHQ's item only. A cash transfer (`type: "cash"`) names no Stellar transaction, so once a listing has listed the
+  ledger's payments (the `next` cursor says so), a transfer that paid on Stellar (a deposit `completed` or
+  `pending_stellar`, a withdrawal past `pending_user_transfer_start`) is the ledger's item to or from the anchor and its
+  own row is left out, for the rest of the listing; one that moved nothing on Stellar keeps its row. `onchain: "failed"`
+  when Horizon didn't answer: the rest of the listing is DyorHQ's alone, its cash transfers by that same rule (all of
+  them when the listing never listed the ledger's payments). Portfolio's read never includes the ledger's payments.
 
 | Field | Notes |
 |---|---|
