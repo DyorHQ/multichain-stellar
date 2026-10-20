@@ -189,6 +189,59 @@ final class StellarActivityTests: XCTestCase {
         XCTAssertEqual(StellarRecentActivityView.listing(status: model.status, hasItems: !model.items.isEmpty, reading: model.reading, failure: model.failure), .empty)
     }
 
+    /// A pull to refresh that puts the same first page back, with the same next cursor, while the end of the list stays on
+    /// screen: the end asks again (its identity is new), and the next page is read.
+    func testAShortPageStillOnScreenAfterAPullToRefreshReadsOn() async throws {
+        let history = History(try (0..<50).map { try row($0, kind: "swap", section: "spot") })
+        let model = StellarRecentActivityModel()
+        await model.load(history)
+        let firstEnd = model.moreKey
+        await model.readMore(history)?.value
+        XCTAssertEqual([model.items.count, model.hasMore ? 1 : 0], [50, 0])
+        await model.load(history)
+        XCTAssertEqual([model.items.count, model.hasMore ? 1 : 0], [40, 1], "the first page again, with its next")
+        XCTAssertNotEqual(model.moreKey, firstEnd, "the end of the list asks again though its next is the one it had")
+        await model.readMore(history)?.value
+        XCTAssertEqual(model.items.count, 50, "and its next page is read")
+        XCTAssertNil(model.readMore(history), "nothing more to read")
+    }
+
+    /// Closing the screen ends the next page's read: what a request already sent reads is dropped, and nothing after it is
+    /// asked for.
+    func testClosingTheScreenEndsTheNextPagesRead() async throws {
+        let history = History(try (0..<95).map { try row($0, kind: "swap", section: "spot") })
+        let model = StellarRecentActivityModel()
+        await model.load(history)
+        history.holdNext = true
+        let read = try XCTUnwrap(model.readMore(history))
+        while history.asked.count < 2 { await Task.yield() }
+        XCTAssertNil(model.readMore(history), "one read at a time")
+        model.stop()
+        history.release()
+        await read.value
+        XCTAssertEqual([model.items.count, history.asked.count], [40, 2], "its page never lands, and no page after it is asked for")
+        XCTAssertFalse(model.loadingMore)
+        await model.readMore(history)?.value
+        XCTAssertEqual(model.items.count, 80, "the screen opened again reads on")
+    }
+
+    /// A pull to refresh while the next page is coming ends that read, and the refreshed list's own end reads at once.
+    func testAPullToRefreshEndsTheNextPagesReadUnderWay() async throws {
+        let history = History(try (0..<95).map { try row($0, kind: "swap", section: "spot") })
+        let model = StellarRecentActivityModel()
+        await model.load(history)
+        history.holdNext = true
+        let stale = try XCTUnwrap(model.readMore(history))
+        while history.asked.count < 2 { await Task.yield() }
+        await model.load(history)
+        let fresh = try XCTUnwrap(model.readMore(history), "the refreshed list's end isn't held up by the read it replaced")
+        history.release()
+        await stale.value
+        await fresh.value
+        XCTAssertEqual(model.items.map(\.id), StellarRecentActivityModel.unique(model.items).map(\.id), "each row once")
+        XCTAssertEqual(model.items.count, 80)
+    }
+
     func testANewListReadsItsNextPageWhileTheOldListsNextPageIsStillComing() async throws {
         let history = History(try (0..<95).map { try row($0, kind: $0 % 2 == 0 ? "swap" : "deposit", section: $0 % 2 == 0 ? "spot" : "account",
                                                            type: $0 % 2 == 0 ? "tx" : "chain") })
@@ -336,9 +389,12 @@ final class StellarActivityTests: XCTestCase {
         for (name, text) in [("view", view), ("row", row)] {
             XCTAssertNil(text.range(of: #"Text\("[^"]*\b(Lite|Pro)\b"#, options: .regularExpression), name)
         }
-        // A filter's read is the screen's: a newer pick or closing the screen ends it. The last row's next page is
-        // read by a task of its own: a row's `.task` in this List ended before the page landed.
-        XCTAssertTrue(view.contains(".onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }"))
+        // A filter's reads are the screen's: a newer pick, a pull to refresh or closing the screen ends them. The end of
+        // the list reads the next page through the model, with an identity new for each page that lands; a row's
+        // `.task` in this List ended before the page landed.
+        XCTAssertTrue(view.contains(".id(model.moreKey)\n                        .onAppear { model.readMore(store) }"))
+        XCTAssertTrue(view.contains(".onDisappear { model.stop() }"))
+        XCTAssertFalse(view.contains("model.items.last?.id"))
         XCTAssertFalse(view.contains(".task { if item.id"))
         XCTAssertTrue(view.contains("chip(filter, selected: picked == filter) { picked = filter }"))
         XCTAssertFalse(view.contains("Task { await model.select("))

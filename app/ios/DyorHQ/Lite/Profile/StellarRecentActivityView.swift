@@ -78,23 +78,25 @@ struct StellarRecentActivityView: View {
                     InlineError(message: tr("Part of your history couldn't be read just now, so some activity may be missing. Pull to refresh."))
                 }
                 Section {
-                    ForEach(model.items) { item in
-                        // The last row on screen reads the next page. Not with `.task`: in this List the row's task
-                        // ended before the page landed (simulator, WP-43), and the list stopped at its first page.
-                        StellarActivityRow(item: item)
-                            .onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(store) } } }
-                    }
-                    if model.loadingMore {
+                    ForEach(model.items) { item in StellarActivityRow(item: item) }
+                    if let failure = model.moreFailure {
+                        HStack(alignment: .firstTextBaseline) {
+                            InlineError(message: failure)
+                            Spacer(minLength: 8)
+                            Button("Retry") { model.readMore(store) }.font(.footnote.weight(.semibold))
+                        }
+                    } else if model.hasMore {
+                        // The end of the list reads the next page when it comes on screen, and again for each page that
+                        // lands while it is still there (its id is new each time): a short page, or the same first page
+                        // put back by a pull to refresh, still reads on. Not with `.task`: in this List a row's task
+                        // ended before the page landed (simulator, WP-43). The read is the model's, which the screen
+                        // closing ends.
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text("Loading…").foregroundStyle(.secondary)
                         }
-                    } else if let failure = model.moreFailure {
-                        HStack(alignment: .firstTextBaseline) {
-                            InlineError(message: failure)
-                            Spacer(minLength: 8)
-                            Button("Retry") { Task { await model.loadMore(store) } }.font(.footnote.weight(.semibold))
-                        }
+                        .id(model.moreKey)
+                        .onAppear { model.readMore(store) }
                     }
                 } footer: {
                     if let page = session?.address.flatMap(StellarAccountID.init)?.explorerURL() {
@@ -114,6 +116,7 @@ struct StellarRecentActivityView: View {
         .navigationTitle(tr("Recent Activity"))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load(store) }
+        .onDisappear { model.stop() }
         // Read on opening, once the session's store is there, again once a passkey account signs in from the sign-in row
         // (the activity needs a session), and for each filter picked.
         .task(id: ReadKey(store: store.map(ObjectIdentifier.init), signedIn: session?.access == .session, filter: picked)) {

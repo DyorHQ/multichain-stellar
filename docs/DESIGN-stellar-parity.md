@@ -2885,10 +2885,12 @@ launch kind the server has no words for is its intent's summary.
   (`section=earn`), Launch (`section=launch`), Moments (`section=moments`), Transfers (`kind=earn_deposit,earn_withdraw`,
   Home's Transfer), Withdrawals (`kind=payment`, Home's Withdraw), Deposits (`kind=deposit,faucet`: a payment from
   another wallet, Friendbot's XLM). No Bridge filter (WP-48). Every read asks `onchain=1`, 40 rows a page, the next as
-  the list reaches its end and at once after a page with no rows (API-lite.md §14); a filter's read ends when another
-  is picked or the screen closes. A filter with none of its kind says "Nothing here yet"; the ledger unread says
-  Monad's
-  "Part of your history couldn't be read just now…". A `chain` deposit reads "Received %@" with "%@ from %@".
+  the list reaches its end and at once after a page with no rows (API-lite.md §14). The end of the list is a row of its
+  own whose identity is new for each page that lands, so an end still on screen (a short page, or the same first page
+  put back by a pull to refresh) reads on. A filter's reads, its next page's included, end when another is picked, a
+  pull to refresh reads the first page again, or the screen closes: a request already sent finishes and what it reads
+  is dropped, and no page after it is asked for. A filter with none of its kind says "Nothing here yet"; the ledger
+  unread says Monad's "Part of your history couldn't be read just now…". A `chain` deposit reads "Received %@" with "%@ from %@".
 - Each row's context menu: "View on StellarExpert" (its transaction).
 - Footer: "Open full history on StellarExpert" → the account page.
 - Empty: `ContentUnavailableView` "No Activity Yet" (key) / "Your swaps, launches, Moments and Earn deposits on

@@ -66,7 +66,8 @@ enum StellarActivityFilter: String, CaseIterable, Identifiable {
 /// Recent Activity's list under its filter: the first page on opening, a pull to refresh or a new filter, and the next
 /// one as the list reaches its end. Pages are newest first, each starting where the one before stopped (the server's
 /// cursor), so a row shows once; a page with no rows is followed at once by the next. A read for a filter no longer
-/// shown, or overtaken by a newer one, never lands, and never holds up the reads of the list that replaced it.
+/// shown, or overtaken by a newer one, never lands, and never holds up the reads of the list that replaced it. The next
+/// page's read is the list's own (`readMore`): a new first page, another filter or the screen closing (`stop`) ends it.
 @MainActor
 @Observable
 final class StellarRecentActivityModel {
@@ -95,9 +96,18 @@ final class StellarRecentActivityModel {
     private var loads = 0
     /// The first-page read whose list's next page is being read.
     private var moreFor: Int?
+    /// Counts the pages that landed, first pages and next pages.
+    private var landed = 0
+    /// The next page's read that `readMore` started, until it ends or `stop` ends it.
+    private var moreTask: (id: Int, task: Task<Void, Never>)?
+    private var moreTasks = 0
 
     /// Whether more rows follow the ones listed.
     var hasMore: Bool { next != nil }
+
+    /// What the end of the list asks the next page by: new for each page that lands, so an end still on screen (a short
+    /// page, or a pull to refresh that put the same first page back) asks again.
+    var moreKey: Int { landed }
 
     /// Shows `filter`, read from its first page; its rows replace the last filter's at once.
     func select(_ filter: StellarActivityFilter, source: StellarActivitySource?) async {
@@ -115,6 +125,7 @@ final class StellarRecentActivityModel {
     /// The first page of the filter's rows: on opening, a pull to refresh and Retry. The rows shown stay until it answers.
     func load(_ source: StellarActivitySource?) async {
         guard let source else { return }
+        stop()
         loads += 1
         let load = loads
         let filter = self.filter
@@ -131,6 +142,7 @@ final class StellarRecentActivityModel {
             ledgerUnread = read.ledgerUnread
             failure = nil
             moreFailure = nil
+            landed += 1
         case .needsSignIn:
             items = []
             next = nil
@@ -157,6 +169,28 @@ final class StellarRecentActivityModel {
         items = Self.unique(items + page.items)
         next = page.next
         if read.ledgerUnread { ledgerUnread = true }
+        landed += 1
+    }
+
+    /// Reads the next page for the end of the list or Retry, once at a time: the list's own read, which `stop` ends.
+    @discardableResult
+    func readMore(_ source: StellarActivitySource?) -> Task<Void, Never>? {
+        guard moreTask == nil, hasMore else { return nil }
+        moreTasks += 1
+        let id = moreTasks
+        let task = Task { [weak self] in
+            await self?.loadMore(source)
+            if self?.moreTask?.id == id { self?.moreTask = nil }
+        }
+        moreTask = (id, task)
+        return task
+    }
+
+    /// Ends the next page's read: the screen closed, or a first page replaces the list. A request already sent
+    /// finishes, and what it read is dropped; no page after it is asked for.
+    func stop() {
+        moreTask?.task.cancel()
+        moreTask = nil
     }
 
     /// `filter`'s page from `cursor`, and the pages after it while one has no rows: the server ends a page early, even
