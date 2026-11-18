@@ -3,10 +3,9 @@
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift HoldingRow (42cd8c7 sha256:82ba4f912a22)
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift LaunchHoldingRow (42cd8c7 sha256:ec989ee1a371)
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift PositionSummaryRow (42cd8c7 sha256:5aedeb469e1d)
-// Stellar copy of ios/DyorHQ/Home/HomeView.swift MomentHoldingRow (42cd8c7 sha256:e69fe20eac3c)
 // Stellar copy of ios/DyorHQ/Home/HomeView.swift AllocationDonut (42cd8c7 sha256:482109effd1d)
 // Stellar copy of ios/DyorHQ/Design/Components.swift ChangeBadge (42cd8c7 sha256:f82993ba2554)
-// Stellar Home's building blocks: its tiles, the allocation ring, Top Tokens' rows and My Holdings' four tabs
+// Stellar Home's building blocks: its tiles, the allocation ring, Top Tokens' rows and My Holdings' three tabs
 // (docs/DESIGN-stellar-parity.md §8.2.2, §8.2.4, §8.2.5, §8.2.6). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import BigInt
@@ -16,20 +15,19 @@ import DyorLite
 import StellarKit
 import SwiftUI
 
-/// My Holdings' four tabs on Stellar, which the balance card's split names too: Monad's Spot, Launch and Moments, with
-/// Earn in Perps' place, as the Earn tab sits in Trade's.
+/// My Holdings' three tabs on Stellar, which the balance card's split names too: Monad's Spot and Launch, with Earn in
+/// Perps' place, as the Earn tab sits in Trade's.
 enum StellarHoldingCategory: String, CaseIterable, Identifiable {
-    case spot, earn, launch, moments
+    case spot, earn, launch
     var id: String { rawValue }
 
-    /// The category's name where four share Home's card, as Monad's `HoldingCategory` names its own: Earn's is a key of
+    /// The category's name where three share Home's card, as Monad's `HoldingCategory` names its own: Earn's is a key of
     /// its own, short like the others.
     var label: String {
         switch self {
         case .spot: return HoldingCategory.spot.label
         case .earn: return liteTr(LocalizedStringResource("homeCategory.earn", defaultValue: "Earn", table: "StellarHome", comment: "[tight] Stellar Home, one of four categories sharing the card's width: a segment of My Holdings' switch and a label over the balance card's split. Lending XLM or USDC to earn interest, in the place Perps has on Monad"))
         case .launch: return HoldingCategory.launchpad.label
-        case .moments: return HoldingCategory.moments.label
         }
     }
 
@@ -39,7 +37,6 @@ enum StellarHoldingCategory: String, CaseIterable, Identifiable {
         case .spot: return .spot
         case .earn: return .perps
         case .launch: return .launch
-        case .moments: return .moments
         }
     }
 }
@@ -54,9 +51,21 @@ private func stellarLogo(code: String, classic: String?, image: String?, size: C
 /// One of Home's actions: an SF Symbol over a label, filling its share of the row. Faded while it can't be used
 /// (Home not ready yet, or an account that can't sign on this iPhone), so the card above says why.
 struct StellarHomeAction: View {
-    let title: LocalizedStringKey
+    let title: Text
     let symbol: String
     let action: () -> Void
+
+    init(title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) {
+        self.init(title: Text(title), symbol: symbol, action: action)
+    }
+
+    /// A title from one of the Stellar section's own tables.
+    init(title: Text, symbol: String, action: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.action = action
+    }
+
     /// One height for every symbol, so the tiles and their labels line up: Transfer's arrows stand taller.
     @ScaledMetric(relativeTo: .body) private var symbolHeight: CGFloat = 24
     @Environment(\.isEnabled) private var isEnabled
@@ -65,7 +74,7 @@ struct StellarHomeAction: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.body.weight(.semibold)).frame(height: symbolHeight)
-                Text(title).font(.caption).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
+                title.font(.caption).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
             }
             .opacity(isEnabled ? 1 : 0.4)
             .frame(maxWidth: .infinity)
@@ -306,7 +315,7 @@ struct StellarCodeLine: View {
     static func isWarning(_ badge: StellarTokenBadge.Kind) -> Bool {
         switch badge {
         case .unverified, .imitation: true
-        case .launch, .moment, .testAsset, .new: false
+        case .launch, .testAsset, .new: false
         }
     }
 }
@@ -341,9 +350,7 @@ struct StellarChangeBadge: View {
 }
 
 /// A Spot holding, as Monad's Spot rows show every token in the wallet: logo, code with its badge (a DyorHQ coin's
-/// DyorHQ Launch or DyorHQ Moment, Blend's test USDC, an Unverified classic asset) and the amount; its value, price and
-/// 24h change. A Moment's coin is the coins in the account, at its pool's price, with its coin's 24h change (none in its
-/// first day after graduation).
+/// DyorHQ Launch, Blend's test USDC, an Unverified classic asset) and the amount; its value, price and 24h change.
 struct StellarHoldingRow: View {
     let asset: StellarPortfolioModel.Asset
 
@@ -387,8 +394,6 @@ struct StellarHoldingRow: View {
             if let badge = StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code) { StellarTokenBadge(badge) }
         case .coin(let coin):
             StellarTokenBadge(Self.badge(of: coin))
-        case .momentCoin:
-            TokenBadgeView(.dyorMoment)
         }
     }
 
@@ -397,12 +402,11 @@ struct StellarHoldingRow: View {
         return nil
     }
 
-    /// A DyorHQ coin's art: a launch's, a Moment's picture.
+    /// A DyorHQ coin's art: a launch's.
     private var image: String? {
         switch asset {
         case .spot: return nil
         case .coin(let coin): return coin.image
-        case .momentCoin(let moment): return moment.image
         }
     }
 
@@ -410,7 +414,6 @@ struct StellarHoldingRow: View {
         switch asset {
         case .spot(let row): return row.balance
         case .coin(let coin): return coin.balance
-        case .momentCoin(let moment): return moment.balance
         }
     }
 
@@ -423,7 +426,6 @@ struct StellarHoldingRow: View {
         switch asset {
         case .spot(let row): return row.priceUsd
         case .coin(let coin): return coin.priceUsd
-        case .momentCoin(let moment): return moment.priceUsd
         }
     }
 }
@@ -517,84 +519,4 @@ struct StellarEarnPositionRow: View {
     }
 }
 
-/// A Moment the account has a stake in, as Monad's Moments rows show one: its picture, its title, its editions and, for a
-/// v2 Moment, its coins (held and owed); then what they are worth at its pool's price, or "Not trading yet" before it
-/// graduates, over its phase. A retired v1 Moment has no coin and no market: "No market", over whether its window is
-/// still open, once the Moment's board row says.
-struct StellarMomentHoldingRow: View {
-    let row: StellarHomeModel.MomentHolding
-
-    var body: some View {
-        HStack(spacing: 12) {
-            StellarMomentArtwork(image: row.image, name: row.title ?? "#\(row.momentId)")
-                .frame(width: 34, height: 34)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                title.font(.subheadline.weight(.semibold)).lineLimit(1)
-                Group {
-                    if let coins = row.coins {
-                        // Monad's line: the editions, then the coins with their ticker, shown as they are.
-                        Text(verbatim: "\(tr("\(row.editions) editions")) · \(StellarFormat.units(Self.coins(coins).description, compact: true)) \(coins.symbol)")
-                    } else {
-                        Text("\(row.editions) editions")
-                    }
-                }
-                .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 1) {
-                if let coins = row.coins {
-                    if Self.isNotTradingYet(coins) {
-                        Text("Not trading yet").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    } else {
-                        USDText(value: coins.valueUsd, font: .subheadline.weight(.medium))
-                    }
-                    phase(coins).font(.caption2).foregroundStyle(coins.state == "graduated" ? Color.positive : .secondary)
-                } else {
-                    Text("No market", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab, where a value would be: a Stellar Moment's editions have no market, so no price")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    if let state = row.state {
-                        (state.isCollecting
-                            ? Text("Open", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window is open, so editions can still be collected (an adjective)")
-                            : Text("Closed", tableName: "StellarHome", comment: "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window has closed or it sold out, so no more editions can be collected (an adjective)"))
-                            .font(.caption2).foregroundStyle(state.isCollecting ? Color.positive : .secondary)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-    }
-
-    private var title: Text {
-        if let name = row.title { return Text(verbatim: name) }
-        return Text("Moment #\(row.momentId)", tableName: "StellarHome", comment: "Stellar Home, My Holdings' Moments tab: a Moment with no title, named by its number. %lld is the number")
-    }
-
-    /// Monad's phase line: graduated, expired, or how far it is toward graduation.
-    private func phase(_ coins: StellarHoldings.MomentHolding) -> Text {
-        switch coins.state {
-        case "graduated": return Text("Graduated")
-        case "expired": return Text("Expired")
-        default: return Text("\(Self.percent(coins))% to graduation")
-        }
-    }
-
-    /// The Moment's coins the row counts, as Monad's do: those in the account and those still owed, in base units.
-    static func coins(_ coins: StellarHoldings.MomentHolding) -> BigUInt {
-        (BigUInt(coins.balance) ?? 0) + (BigUInt(coins.owed) ?? 0)
-    }
-
-    /// Not graduated and not expired: its coins have no market yet (Monad's `isNotTradingYet`).
-    static func isNotTradingYet(_ coins: StellarHoldings.MomentHolding) -> Bool {
-        coins.state != "graduated" && coins.state != "expired"
-    }
-
-    /// The whole percent toward graduation, floored, so that 99.6% doesn't read 100% before it completes; 100 once it did.
-    static func percent(_ coins: StellarHoldings.MomentHolding) -> Int {
-        guard coins.state == "collecting" else { return 100 }
-        guard coins.progress.isFinite else { return 0 }
-        return min(99, max(0, Int((coins.progress * 100).rounded(.down))))
-    }
-}
 #endif

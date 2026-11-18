@@ -77,17 +77,20 @@ export default async function earn(t: E2E): Promise<string> {
   const market = read.markets.find((r: any) => registry.get(r.asset)?.id === "XLM");
   if (market.poolStatus === "frozen") throw new Error(`${market.poolName} is frozen: Blend takes no deposits`);
 
-  // 2. The first deposit: its declared fee within the cap, and its charge no more.
+  // 2. The first deposit: nothing of its fee is the account's (its transaction declares 0); what the sponsor's
+  //    fee-bump declared is within the cap, and its charge no more.
   const deposited = 100n * ONE;
   const dep = await api("POST", "/earn/build", { action: "deposit", pool: market.pool, asset: market.asset, amount: deposited.toString() });
   const step = dep.steps.find((s: any) => s.intent?.kind === "earn_deposit");
   if (!step?.xdr) throw new Error(`deposit plan: ${JSON.stringify(dep.steps.map((s: any) => [s.label, s.status]))}`);
-  const declared = BigInt((TransactionBuilder.fromXDR(step.xdr, t.config.passphrase) as Transaction).fee);
-  if (declared > cap) throw new Error(`the first deposit declares ${xlm(declared)}, above the ${xlm(cap)} cap`);
-  if (step.maxFee !== undefined && BigInt(step.maxFee) !== declared) throw new Error(`the step says ${step.maxFee}, the transaction declares ${declared}`);
+  const own = BigInt((TransactionBuilder.fromXDR(step.xdr, t.config.passphrase) as Transaction).fee);
+  if (own !== 0n || step.maxFee !== "0" || step.feePayer !== "sponsor") throw new Error(`the first deposit declares ${own} of the account's own (the step says ${step.maxFee}, paid by ${step.feePayer})`);
   const sent = await runPlan(dep);
   const charged = await feeCharged(t, sent[sent.length - 1].hash);
-  if (charged > declared) throw new Error(`the first deposit was charged ${xlm(charged)}, more than it declared (${xlm(declared)})`);
+  const [bump] = await t.db`select max_fee::text as declared, fee_payer from lite.tx_log where hash = ${sent[sent.length - 1].hash}`;
+  const declared = BigInt(bump?.declared ?? "0");
+  if (bump?.fee_payer !== "sponsor" || declared > cap) throw new Error(`the first deposit's fee-bump declares ${xlm(declared)} (cap ${xlm(cap)}), paid by ${bump?.fee_payer}`);
+  if (charged > declared) throw new Error(`the first deposit was charged ${xlm(charged)}, more than its fee-bump declared (${xlm(declared)})`);
 
   // 3. Positions: what was deposited, then withdrawn; earned = supplied + withdrawn − deposited, at least 0.
   async function position(withdrawn: bigint): Promise<any> {

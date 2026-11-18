@@ -133,7 +133,7 @@ export default async function session(t: E2E): Promise<string> {
   const served: string[] = [];
   const waiting: string[] = [];
   const unwritten: string[] = [];
-  const views = [`/account?address=${address}`, `/holdings?address=${address}`, `/earn/positions?address=${address}`, `/moments/owned?address=${address}`, `/launches?address=${address}`, `/moments?address=${address}`, `/assets?q=XLM&address=${address}`];
+  const views = [`/account?address=${address}`, `/holdings?address=${address}`, `/earn/positions?address=${address}`, `/launches?address=${address}`, `/assets?q=XLM&address=${address}`];
   for (const path of views) {
     const a = await call("GET", path);
     const route = path.split("?")[0];

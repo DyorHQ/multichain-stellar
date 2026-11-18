@@ -79,7 +79,6 @@ struct StellarSwapView: View {
                 async let fees: Void = store.refreshFees()
                 await reads.refreshMarkets()
                 _ = await (account, holdings, fees)
-                model.fillMaxIfRead()
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: Self.pricesInterval) } catch { return }
                     await reads.refreshMarkets()
@@ -87,7 +86,6 @@ struct StellarSwapView: View {
                 }
             }
             .onChange(of: session?.publicReads.markets) { _, rows in model.markets = rows ?? [] }
-            .onChange(of: store?.account) { _, _ in model.fillMaxIfRead() }
             .task(id: "\(model.sell)|\(model.buy)|\(model.account ?? "")") { await model.learnSides() }
             .task(id: model.quoteKey) { await model.quote() }
             .onChange(of: router.pendingStellar, initial: true) { _, pending in
@@ -385,8 +383,8 @@ extension StellarSwapReview {
 /// Builds the plan for the reviewed quote through the venue it shows, then hands it to the Stellar review sheet, with
 /// Monad's rows in Monad's order (§8.6.1): You pay, You receive, Minimum received, Venue, Route, Slippage. What the
 /// account pays and the least it receives are the plan's own rows (`StellarConfirmationSheet`'s `receives`), checked
-/// against the review before anything is signed; the network fee, any asset the swap enables, and DyorHQ paying a
-/// starter swap's fee (only when the phone proved it) come from the plan too.
+/// against the review before anything is signed; any asset the swap enables and who pays the network fee (DyorHQ, as
+/// the phone read it from the transaction) come from the plan too.
 private struct StellarSwapConfirmation: View {
     let review: StellarSwapReview
     let build: () async throws -> PreparedAction

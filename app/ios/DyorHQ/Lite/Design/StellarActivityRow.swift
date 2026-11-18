@@ -98,8 +98,6 @@ struct StellarActivityRow: View {
         case .sold(let symbol): Text("Sold \(symbol)")
         case .collectedCreatorFees(let symbol): Text("Collected \(symbol) creator fees")
         case .graduated(let symbol): Text("\(symbol) graduated")
-        case .published(let name): Text("Published \(name)")
-        case .collected(let name): Text("Collected \(name)")
         case .swapped: Text("Swapped")
         case .sent(let code):
             Text("Sent \(code)", tableName: "StellarCommon", comment: "A row of Stellar activity: the account sent this asset to another account. The value is its code (XLM, USDC), never translated")
@@ -119,7 +117,7 @@ struct StellarActivityRow: View {
             Text("Funded with Friendbot", tableName: "StellarCommon", comment: "A row of Stellar activity: the account got its one grant of free test XLM from Friendbot, the Stellar test network's faucet. Friendbot is a name, never translated")
         case .collectedPoolFees(let symbol): Text("Collected $\(symbol) pool fees")
         case .received(let code): Text("Received \(code)")
-        case .launchV2(let words), .momentV2(let words), .other(let words): Text(verbatim: words)
+        case .launchV2(let words), .other(let words): Text(verbatim: words)
         }
     }
 
@@ -130,10 +128,6 @@ struct StellarActivityRow: View {
             Text("\(amount(got)) \(got.code) for \(amount(paid)) \(paid.code)")
         case .amount(let value): Text(verbatim: written(value))
         case .amounts(let values): Text(verbatim: values.map(written).joined(separator: " + "))
-        case .perEdition(let price):
-            Text("\(written(price)) per edition", tableName: "StellarCommon", comment: "A row of Stellar activity, under a published Moment: what one edition costs. The value is an amount with its code (1.5 USDC)")
-        case .editions(let count, let total?): Text("\(count) editions · \(written(total))")
-        case .editions(let count, nil): Text("\(count) editions")
         case .swap(let paid, let got): Text(verbatim: "\(written(paid)) → \(written(got))")
         case .to(let address, let value?):
             Text("\(written(value)) to \(StellarAccountID(address)?.short ?? address)", tableName: "StellarCommon", comment: "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the short address it went to (GBQ4…7ZKD)")

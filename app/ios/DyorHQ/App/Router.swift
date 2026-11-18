@@ -18,6 +18,12 @@ private struct HoldsMomentLinks: ViewModifier {
 extension View {
     /// Holds Moment links while this view is on screen (every review sheet that can lead to a signature).
     func holdsMomentLinks() -> some View { modifier(HoldsMomentLinks()) }
+
+    #if STELLAR_LITE
+    /// Holds a tapped banner's screen while this view is on screen (every Stellar review that can lead to a signature):
+    /// the Stellar root's gate opens it once the review is gone (`StellarAppRoot`).
+    func holdsTappedBanners() -> some View { modifier(HoldsMomentLinks()) }
+    #endif
 }
 
 /// Which trading interface the Trade tab shows. Swap and Perps share one tab, switched by a top toggle.
@@ -86,36 +92,16 @@ final class Router {
     /// (`holdingLinks`). RootView's gate waits until it is 0, so a link never tears one down.
     var linkHolds = 0
     #if STELLAR_LITE
-    /// The network on screen (internal builds, docs/DESIGN-network-switch.md): the root shows its screens and remembers it
-    /// per account. A Monad-only destination switches back to Monad first (`ensureMonad`).
-    var network: AppNetwork = .monad
-    /// Stellar's tab, while Stellar is on screen: its tab bar and the side menu's Stellar rows.
+    /// Stellar's tab: its tab bar and the side menu's rows.
     var stellarTab: StellarTab = .home
     /// Which side of Stellar's Earn tab is shown (Swap vs Earn): it opens on Earn, and the side stays through tab switches.
     var stellarTradeMode: StellarTradeMode = .earn
-    /// What Stellar's tab opens once it is on screen (a swap's pair, a market, a launch, a Moment), set by `openStellar`
+    /// What Stellar's tab opens once it is on screen (a swap's pair, a market, a launch), set by `openStellar`
     /// and cleared by the screen that opens it.
     var pendingStellar: StellarDestination?
-    /// Whether the account signed in can use Stellar on this iPhone: the network control offers it and its session exists
-    /// (`NetworkRoot.follow`). A Stellar destination switches to Stellar only then (`ensureStellar`).
+    /// Whether the account signed in has a Stellar session the app shows (`StellarAppRoot`): a Stellar destination opens
+    /// only then (`ensureStellar`).
     var stellarAvailable = false
-    /// Whether that session shows at once, with no setup: the account is set up on this iPhone and not signed out of
-    /// Stellar (its plan is instant; `keepStellar` sets it). Otherwise a Stellar destination opens the network sheet,
-    /// whose switch runs the setup first (`ensureStellar`).
-    var stellarIsSetUp: () -> Bool = { false }
-    /// The network sheet asked for with either Home's chip, which the root presents (origin `.home`). Profile presents its
-    /// own, from its Network row.
-    var networkSheet: NetworkSheetRequest?
-    /// Set with a network swap: the new Home's chip takes VoiceOver's focus as it appears, then clears it (§6).
-    var focusesNetworkChip = false
-
-    /// A Monad-only destination switches to Monad first, at once and with no sheet (§2.6 rule 3): a Moment link, a Monad
-    /// notification's screen (a banner's too, through `open(route:)`; a Stellar one opens on Stellar, `openStellar`),
-    /// Swap, Perps, a launch, a Moment, and the menu's Monad sections.
-    func ensureMonad() {
-        guard network != .monad else { return }
-        network = .monad
-    }
     #endif
 
     /// Every URL handed to the app. This parses and stores; nothing navigates until the gate delivers. A URL on our
@@ -158,9 +144,6 @@ final class Router {
     /// Opens the pending link's Moment: the menu and whatever is presented close, and the Moments tab pushes it.
     func deliverPendingLink() {
         guard let link = pendingLink else { return }
-        #if STELLAR_LITE
-        ensureMonad()
-        #endif
         pendingLink = nil
         menuOpen = false
         presented = nil
@@ -173,18 +156,12 @@ final class Router {
     /// wallet), and the engine refuses it too.
     func openSwap(tokenIn: Token? = nil, tokenOut: Token? = nil) {
         guard SwapEngine.isTradablePair(tokenIn, tokenOut) else { return }
-        #if STELLAR_LITE
-        ensureMonad()
-        #endif
         pendingSwap = (tokenIn, tokenOut)
         tradeMode = .swap
         tab = .trade
     }
 
     func openPerp(id: Int) {
-        #if STELLAR_LITE
-        ensureMonad()
-        #endif
         pendingPerpMarket = id
         tradeMode = .perps
         tab = .trade
@@ -195,10 +172,6 @@ final class Router {
         pendingLaunchReference = nil
         pendingLaunch = launch
         tab = .launch
-        #if STELLAR_LITE
-        // Last only to keep the lines above as LaunchpadCurveRoutingTests reads them: in one call the order changes nothing.
-        ensureMonad()
-        #endif
     }
 
     /// Opens a launch's page by reference, for a coin whose launch couldn't be read: the page reads it. The last request
@@ -207,10 +180,6 @@ final class Router {
         pendingLaunch = nil
         pendingLaunchReference = reference
         tab = .launch
-        #if STELLAR_LITE
-        // Last only to keep the lines above as LaunchpadCurveRoutingTests reads them: in one call the order changes nothing.
-        ensureMonad()
-        #endif
     }
 
     /// Opens the Launch page of a coin on a launchpad's curve, where it trades: from its launch, or by reference when its
@@ -230,28 +199,16 @@ final class Router {
     }
 
     func openMoment(_ moment: MomentInfo) {
-        #if STELLAR_LITE
-        ensureMonad()
-        #endif
         pendingMoment = moment
         tab = .moments
     }
 
     /// Opens a Moment by its link on the Moments tab, whose page reads it first (`MomentLinkView`): for a screen showing a
     /// Moment as it saved it when last read, which its page mustn't show as current.
-    #if STELLAR_LITE
-    // The #else body is build 23's, which MomentsSpeedTests reads whole; this one switches to Monad first.
-    func openMoment(_ link: MomentLink) {
-        ensureMonad()
-        pendingMomentLink = link
-        tab = .moments
-    }
-    #else
     func openMoment(_ link: MomentLink) {
         pendingMomentLink = link
         tab = .moments
     }
-    #endif
 
     /// Follows a tapped row of the notification center to its screen.
     func open(_ notification: AppNotification) {
@@ -264,8 +221,18 @@ final class Router {
     func open(route: NotificationRoute, reference: String? = nil) {
         guard route != .none else { return }
         #if STELLAR_LITE
+        // The app is Stellar's only (docs/DESIGN-stellar-native.md §2.6): a Stellar reference opens its screen, and a
+        // notification an earlier build filed for a Monad screen opens the Stellar counterpart. No Monad screen opens.
         if openStellar(reference: reference) { return }
-        ensureMonad()
+        guard ensureStellar() else { return }
+        switch route {
+        case .none: break
+        case .home, .perps, .moments: openStellar(.home)
+        case .trade: openStellarSwap()
+        case .launch: openStellar(.launch(token: nil))
+        case .portfolio: openStellar(.portfolio)
+        }
+        return
         #endif
         presented = nil
         switch route {
@@ -285,9 +252,8 @@ final class Router {
     func open(_ item: MenuItem) {
         menuOpen = false
         #if STELLAR_LITE
-        // On Stellar its sections open Stellar's own screens. News and Get Help are both networks'; Perps is Monad's.
-        if network == .stellar, openOnStellar(item) { return }
-        if item != .news, item != .help { ensureMonad() }
+        // Stellar's sections open Stellar's own screens; Get Help is the app's.
+        if openOnStellar(item) { return }
         #endif
         switch item {
         case .home: tab = .home
@@ -299,7 +265,7 @@ final class Router {
         case .news: presented = .news
         case .help: presented = .help
         #if STELLAR_LITE
-        case .earn: break // listed on Stellar only, where it opens Stellar's Earn tab above
+        case .earn, .disperse: break // Stellar's tabs, opened above
         #endif
         }
     }
@@ -355,8 +321,10 @@ enum VolumePeriod: String, CaseIterable, Identifiable {
 enum MenuItem: String, CaseIterable, Identifiable {
     case home, spot, perps, launch, moments, news, portfolio, help
     #if STELLAR_LITE
-    /// Stellar's Earn tab, lending on Blend: listed on Stellar only (`items(for:)`).
+    /// Stellar's Earn tab, lending on Blend (`stellarItems`).
     case earn
+    /// Stellar's Disperse tab: pay many addresses in one confirmation (`stellarItems`).
+    case disperse
     #endif
     var id: String { rawValue }
 
@@ -373,6 +341,7 @@ enum MenuItem: String, CaseIterable, Identifiable {
         case .help: return tr("Get Help")
         #if STELLAR_LITE
         case .earn: return Self.earnTitle
+        case .disperse: return StellarDisperseText.title
         #endif
         }
     }
@@ -389,6 +358,7 @@ enum MenuItem: String, CaseIterable, Identifiable {
         case .help: return "questionmark.circle"
         #if STELLAR_LITE
         case .earn: return "leaf"
+        case .disperse: return "arrow.triangle.branch"
         #endif
         }
     }
@@ -405,7 +375,7 @@ enum MenuItem: String, CaseIterable, Identifiable {
         case .portfolio: return tr("Volume, fees and P&L across DyorHQ")
         case .help: return tr("Support and community")
         #if STELLAR_LITE
-        case .earn: return subtitle(on: .stellar)
+        case .earn, .disperse: return stellarSubtitle
         #endif
         }
     }
@@ -413,24 +383,19 @@ enum MenuItem: String, CaseIterable, Identifiable {
 #if STELLAR_LITE
 
 extension MenuItem {
-    /// The side menu's rows on `network` (docs/DESIGN-stellar-parity.md §8.13): Monad's sections as in build 23; on Stellar
-    /// the same list, with Earn in Perps' row.
-    static func items(for network: AppNetwork) -> [MenuItem] {
-        switch network {
-        case .monad: return [.home, .spot, .perps, .launch, .moments, .news, .portfolio, .help]
-        case .stellar: return [.home, .spot, .earn, .launch, .moments, .news, .portfolio, .help]
-        }
-    }
+    /// The side menu's rows (docs/DESIGN-stellar-native.md §2.6): Stellar's sections, each tab's and Portfolio and Get
+    /// Help, which present a screen.
+    static let stellarItems: [MenuItem] = [.home, .spot, .earn, .launch, .disperse, .portfolio, .help]
 
-    /// The Stellar tab the row opens on Stellar: Spot and Earn both open the Earn tab, on its Swap and Earn sides. Nil for
-    /// a row that presents a screen there (Portfolio, News, Get Help), or isn't listed there (Perps).
+    /// The Stellar tab the row opens: Spot and Earn both open the Earn tab, on its Swap and Earn sides. Nil for a row
+    /// that presents a screen (Portfolio, Get Help), or isn't listed (Perps, Moments, News).
     var stellarTab: StellarTab? {
         switch self {
         case .home: return .home
         case .spot, .earn: return .earn
         case .launch: return .launch
-        case .moments: return .moments
-        case .perps, .news, .portfolio, .help: return nil
+        case .disperse: return .disperse
+        case .perps, .moments, .news, .portfolio, .help: return nil
         }
     }
 
@@ -439,16 +404,15 @@ extension MenuItem {
         liteTr(LocalizedStringResource("stellarTab.earn", defaultValue: "Earn", table: "Lite", comment: "[tight] The Stellar section for lending to earn interest: its side menu row and its tab"))
     }
 
-    /// What the section holds on `network`, under its name in the menu: on Stellar, its sections' own lines; Moments, News
-    /// and Get Help are Monad's (a Stellar Moment graduates into its coin as a Monad one does).
-    func subtitle(on network: AppNetwork) -> String {
-        guard network == .stellar else { return subtitle }
+    /// What the section holds, under its name in the menu: Stellar's sections' own lines; Get Help's is the app's.
+    var stellarSubtitle: String {
         switch self {
         case .home: return liteTr(LocalizedStringResource("Balances and markets", table: "StellarShell", comment: "The side menu on Stellar: what its Home holds (the account's balances and Stellar's markets), under the row's name"))
         case .spot: return liteTr(LocalizedStringResource("Swap across Stellar's venues", table: "StellarShell", comment: "The side menu on Stellar: what its Spot row does (swaps at the best price across Stellar's exchanges), under the row's name. Stellar is a network's name, never translated"))
         case .earn: return liteTr(LocalizedStringResource("Lend XLM and USDC on Blend", table: "Lite", comment: "The side menu on Stellar: what Earn does, under the row's name. “Blend” is a lending protocol's name"))
         case .launch: return liteTr(LocalizedStringResource("Launch and trade coins on Stellar", table: "Lite", comment: "The side menu on Stellar: what its Launch tab does, under the row's name"))
         case .portfolio: return liteTr(LocalizedStringResource("Volume, fees and P&L on Stellar", table: "StellarShell", comment: "The side menu on Stellar: what its Portfolio holds (the account's trading volume, fees paid and profit and loss on Stellar), under the row's name. Stellar is a network's name, never translated"))
+        case .disperse: return liteTr(LocalizedStringResource("Pay many addresses at once", table: "StellarShell", comment: "The side menu: what its Disperse row does (sends one token to many addresses in one confirmation), under the row's name"))
         case .perps, .moments, .news, .help: return subtitle
         }
     }

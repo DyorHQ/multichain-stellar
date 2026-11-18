@@ -15,7 +15,7 @@
       "passphrase": "Test SDF Network ; September 2015",
       "rpcUrl": "https://soroban-testnet.stellar.org",
       "horizonUrl": "https://horizon-testnet.stellar.org",
-      "activation": "friendbot",
+      "activation": "sponsored",
       "sponsor": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
       "assets": [
         {
@@ -48,7 +48,6 @@
       ],
       "contracts": {
         "launchpad": "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I",
-        "moments": "CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR",
         "soroswapRouter": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
         "soroswapFactory": "CDP3HMUH6SMS3S7NPGNDJLULCOXXEPSHY4JKUKMBNQMATHDHWXRRJTBY",
         "aquariusRouter": "CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD",
@@ -68,9 +67,6 @@
       "allowlist": {
         "launchpad": [
           "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I"
-        ],
-        "moments": [
-          "CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR"
         ],
         "soroswapRouter": [
           "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD"

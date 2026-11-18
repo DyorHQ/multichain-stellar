@@ -24,13 +24,9 @@ struct ProfileView: View {
     @State private var signingOut = false
     @State private var showDeleteAccount = false
     #if STELLAR_LITE
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The network sheet, opened from the Network row (origin `.profile`).
-    @State private var networkSheet: NetworkSheetRequest?
-    /// Stellar's Receive or Send, while Stellar is the network.
+    /// Stellar's Receive or Send.
     @State private var stellarWalletSheet: StellarWalletSheet?
-    /// The account's Stellar session: its wallet is the one Profile shows while Stellar is the network.
+    /// The account's Stellar session: its wallet is the one Profile shows.
     @Environment(\.stellarSession) private var stellarSession
     #endif
 
@@ -40,7 +36,7 @@ struct ProfileView: View {
         #if STELLAR_LITE
         // Whichever network is on screen: signing out erases the account's Stellar wallet too.
         if let account = session.account, DyorHQLiteKeys.stellarAddress(for: account.address) != nil,
-           let message = Self.stellarSignOutMessage(account.method) { return message }
+           let message = Self.stellarSignOutMessage(account.method, stellarOnly: StellarOnlyStore.isStellarOnly(account)) { return message }
         #endif
         switch session.account?.method {
         case .watchOnly?, nil:
@@ -75,6 +71,8 @@ struct ProfileView: View {
                 #endif
 
                 Section("Settings") {
+                    #if STELLAR_LITE
+                    #else
                     NavigationLink { SocialProfileView() } label: {
                         HStack {
                             SettingsRow("DyorHQ Social", symbol: "person.2.circle", tint: .accent)
@@ -82,6 +80,7 @@ struct ProfileView: View {
                             if social.isSignedIn { Text(social.profile?.handle.map { "@\($0)" } ?? tr("Connected")).font(.footnote).foregroundStyle(.secondary) }
                         }
                     }
+                    #endif
                     #if STELLAR_LITE
                     manageWalletsRow
                     #else
@@ -96,6 +95,8 @@ struct ProfileView: View {
                             Text(settings.appearance.label).foregroundStyle(.secondary)
                         }
                     }
+                    #if STELLAR_LITE
+                    #else
                     NavigationLink { TradingPreferencesView() } label: { SettingsRow("Trading Preferences", symbol: "slider.horizontal.3", tint: .accent) }
                     NavigationLink { PerplTradingView() } label: {
                         HStack {
@@ -104,6 +105,7 @@ struct ProfileView: View {
                             if perplTrading.isReady { Text("Connected").font(.footnote).foregroundStyle(.secondary) }
                         }
                     }
+                    #endif
                     NavigationLink { LanguageView() } label: {
                         HStack { SettingsRow("Language", symbol: "globe", tint: .accent); Spacer(); Text(language.resolved.endonym).foregroundStyle(.secondary) }
                     }
@@ -120,6 +122,7 @@ struct ProfileView: View {
 
                 #if STELLAR_LITE
                 networkSection
+                monadWalletSection
                 #else
                 Section("Network") {
                     LabeledContent("Chain", value: tr("Monad mainnet"))
@@ -173,7 +176,6 @@ struct ProfileView: View {
             .sheet(isPresented: $showAppearance) { AppearanceSheet() }
             .sheet(isPresented: $showDeleteAccount) { DeleteAccountView() }
             #if STELLAR_LITE
-            .networkSheet($networkSheet) { commitFromProfile($0) }
             .stellarWalletSheet($stellarWalletSheet)
             #endif
             .confirmationDialog(session.canSign ? "Sign out of DyorHQ?" : "Stop watching this address?", isPresented: $confirmSignOut, titleVisibility: .visible) {
@@ -259,131 +261,119 @@ extension ProfileView {
     /// what was imported brings both back. Its Stellar key comes from that phrase (SEP-5) or key (`LiteKeyBootstrap`), and
     /// the app keeps no phrase: Monad's Export Wallet shows a private key, which brings back a phrase import's Monad wallet
     /// but not its Stellar wallet. So the backup is each wallet's own key, exported on its network.
-    static func stellarSignOutMessage(_ method: Session.Method?) -> String? {
+    /// A wallet imported from its Stellar recovery phrase or secret key (`stellarOnly`) has no Monad wallet: its own key
+    /// is the one backup.
+    static func stellarSignOutMessage(_ method: Session.Method?, stellarOnly: Bool = false) -> String? {
         guard method == .imported else { return nil }
-        return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation while Stellar is the network, for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key from Manage Wallets › Export Wallet, the Stellar one while Stellar is the network and the Monad one while Monad is. Stellar, Monad and DyorHQ are never translated"))
+        if stellarOnly {
+            return liteTr(LocalizedStringResource("This removes the key from this iPhone. Only the recovery phrase or secret key you imported brings this wallet back in DyorHQ. If you haven't saved it, export it first (Manage Wallets → Export Wallet).", table: "StellarProfile", comment: "Profile › Sign Out's confirmation for a Stellar wallet imported from its recovery phrase or secret key: signing out erases the key from this iPhone; only what the user imported restores the wallet, so back it up first from Manage Wallets › Export Wallet. DyorHQ is never translated"))
+        }
+        return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first: the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key: the Stellar one from Manage Wallets › Export Wallet, the Monad one from Profile's Monad wallet row (translated as that row is). Stellar, Monad and DyorHQ are never translated"))
     }
 
-    /// Profile's header name: build 23's, whose last resort, the account's address, is its Stellar wallet's while Stellar
-    /// is the network, as the side menu shows it.
+    /// Profile's header name: the account's name or email, else its Stellar address, as the side menu shows it.
     private func headerName(_ account: Session.Account) -> String {
         if let name = social.profile?.display_name ?? account.label { return name }
-        if router.network == .stellar, let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {
-            return wallet.short
-        }
-        return account.address.short
+        return stellarWallet(account)?.short ?? ""
     }
 
-    /// Profile's header address: build 23's on Monad, and the account's Stellar wallet (G…) while Stellar is the network,
-    /// as the rest of Profile on Stellar shows it; nothing before the account has one.
+    /// The account's Stellar wallet (G…), the only address Profile shows; nil before the account has one.
+    private func stellarWallet(_ account: Session.Account) -> StellarAccountID? {
+        if let stellar = account.stellar, let id = StellarAccountID(stellar) { return id }
+        return StellarAccountID.wallet(of: account.address, session: stellarSession)
+    }
+
+    /// Profile's header address: the account's Stellar wallet; nothing before the account has one.
     @ViewBuilder private func addressRow(_ account: Session.Account) -> some View {
-        if router.network == .stellar {
-            if let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {
-                StellarAddressRow(title: "Address", address: wallet)
+        if let wallet = stellarWallet(account) {
+            StellarAddressRow(title: "Address", address: wallet)
+        }
+    }
+
+    /// Profile › Settings › Manage Wallets: the account's Stellar wallet (`StellarManageWalletsView`).
+    private var manageWalletsRow: some View {
+        NavigationLink { StellarManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+    }
+
+    /// Profile › Wallet (docs/DESIGN-stellar-parity.md §8.12.2): Receive, Send and Recent Activity for the account's
+    /// Stellar wallet, the footer naming the network.
+    private var walletSection: some View {
+        Section {
+            Button { stellarWalletSheet = .deposit } label: { SettingsRow("Receive", symbol: "qrcode", tint: .accent) }
+            Button { stellarWalletSheet = .withdraw } label: { SettingsRow("Send", symbol: "paperplane", tint: .accent) }
+                .disabled(!session.canSign)
+            NavigationLink { StellarRecentActivityView() } label: { SettingsRow("Recent Activity", symbol: "clock.arrow.circlepath", tint: .accent) }
+        } header: {
+            Text("Wallet")
+        } footer: {
+            if StellarChain.isTestnet {
+                Paragraph(LocalizedStringResource("On the Stellar testnet.", table: "Lite", comment: "Profile › Wallet's footer when Stellar is the network: its rows are for Stellar's test network"))
             }
-        } else {
-            AddressRow(title: "Address", address: account.address)
         }
     }
 
-    /// Profile › Settings › Manage Wallets: build 23's on Monad, and Monad's screen for the account's Stellar wallet while
-    /// Stellar is the network (`StellarManageWalletsView`).
-    @ViewBuilder private var manageWalletsRow: some View {
-        if router.network == .stellar {
-            NavigationLink { StellarManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
-        } else {
-            NavigationLink { ManageWalletsView() } label: { SettingsRow("Manage Wallets", symbol: "wallet.bifold", tint: .accent) }
+    /// Profile › Network: Stellar's chain, the RPC this iPhone sends to (the one pinned in the build, never the server's)
+    /// and the account's row.
+    private var networkSection: some View {
+        Section {
+            LabeledContent("Chain", value: StellarChain.chainLabel)
+            LabeledContent("RPC", value: StellarAccountRow.rpcHost)
+            if let address = session.address { StellarAccountRow(owner: address) }
+        } header: {
+            Text("Network")
+        } footer: {
+            if StellarChain.isTestnet {
+                Paragraph(LocalizedStringResource("Testnet balances have no value. DyorHQ pays every network fee.", table: "StellarProfile", comment: "Profile › Network's footer on Stellar's test network: test balances are worth nothing, and DyorHQ pays the network fee of every transaction. DyorHQ is never translated"))
+            }
         }
     }
 
-    /// Profile › Wallet: build 23's on Monad. On Stellar it follows the network (docs/DESIGN-stellar-parity.md §8.12.2):
-    /// the same three rows, for the account's Stellar wallet (Receive, Send and Recent Activity are Stellar's), and the
-    /// footer names the network, as the header above shows the Stellar address.
-    @ViewBuilder private var walletSection: some View {
-        if router.network == .stellar {
+    /// Leaving Monad (docs/DESIGN-stellar-native.md §2.6): an account that has a wallet on Monad keeps one row for it,
+    /// where its address shows and its phrase or key exports, so nobody loses access to funds by updating. Nothing for an
+    /// account made from a Stellar key or a watched address, which have none.
+    @ViewBuilder private var monadWalletSection: some View {
+        if let account = session.account, Self.hasMonadWallet(account) {
             Section {
-                // Stellar's Receive (its address and QR code), Send and activity: Monad's would show the Monad wallet's.
-                Button { stellarWalletSheet = .deposit } label: { SettingsRow("Receive", symbol: "qrcode", tint: .accent) }
-                Button { stellarWalletSheet = .withdraw } label: { SettingsRow("Send", symbol: "paperplane", tint: .accent) }
-                    .disabled(!session.canSign)
-                NavigationLink { StellarRecentActivityView() } label: { SettingsRow("Recent Activity", symbol: "clock.arrow.circlepath", tint: .accent) }
-            } header: {
-                Text("Wallet")
-            } footer: {
-                if AppNetwork.stellar.isTestnet {
-                    Paragraph(LocalizedStringResource("On the Stellar testnet.", table: "Lite", comment: "Profile › Wallet's footer when Stellar is the network: its rows are for Stellar's test network"))
+                NavigationLink { MonadWalletView(address: account.address) } label: {
+                    SettingsRow(resource: LocalizedStringResource("Monad wallet", table: "StellarProfile", comment: "Profile: the row of the wallet an account from an earlier version had on the Monad network, where its address shows and its key exports. Monad is a network's name, never translated"),
+                                symbol: "archivebox", tint: .secondary)
                 }
-            }
-        } else {
-            Section {
-                Button { showReceive = true } label: { SettingsRow("Receive", symbol: "qrcode", tint: .accent) }
-                Button { showSend = true } label: { SettingsRow("Send", symbol: "paperplane", tint: .accent) }
-                    .disabled(!session.canSign)
-                NavigationLink { RecentActivityView() } label: { SettingsRow("Recent Activity", symbol: "clock.arrow.circlepath", tint: .accent) }
-            } header: {
-                Text("Wallet")
             } footer: {
-                if !session.canSign { Text("Sign in to send from this address.") }
+                Paragraph(LocalizedStringResource("DyorHQ is on Stellar now. Your wallet on Monad is still yours: export its key to use it in another wallet app.", table: "StellarProfile", comment: "Profile, under the Monad wallet row: the app moved to the Stellar network; the wallet the account had on Monad still belongs to the user, who can export its key into another wallet app. DyorHQ, Stellar and Monad are never translated"))
             }
         }
     }
 
-    /// Profile › Network where the network control exists (§3.5): the Network row, the same chip and the same sheet as on
-    /// Home, then the network's own rows. Build 23's section otherwise.
-    @ViewBuilder private var networkSection: some View {
-        if LiteGate.availability(session: session) != nil {
-            let network = router.network
-            Section {
-                Button {
-                    Haptics.tap()
-                    networkSheet = NetworkSheetRequest(origin: .profile)
-                } label: {
-                    HStack {
-                        SettingsRow("Network", symbol: "network", tint: .accent)
-                        Spacer()
-                        NetworkChip(network: network, interactive: false)
-                    }
-                }
-                .networkControlAccessibility(network)
-                switch network {
-                case .monad:
-                    LabeledContent("Chain", value: tr("Monad mainnet"))
-                    LabeledContent("RPC", value: env.config.rpcURL.host() ?? env.config.rpcURL.absoluteString)
-                case .stellar:
-                    LabeledContent("Chain", value: network.chainLabel)
-                    // The RPC this iPhone sends Stellar transactions to: the one pinned in the build, never the server's.
-                    LabeledContent("RPC", value: StellarAccountRow.rpcHost)
-                    if let address = session.address { StellarAccountRow(owner: address) }
-                }
-            } header: {
-                Text("Network")
-            } footer: {
-                if network == .stellar, network.isTestnet {
-                    Paragraph(LocalizedStringResource("Testnet balances have no value. You pay Stellar's network fees in XLM, as you pay MON on Monad.", table: "StellarProfile", comment: "Profile › Network's footer when Stellar, on its test network, is the network: test balances are worth nothing, and the user pays each Stellar network fee in XLM as they pay Monad's in MON. Stellar, XLM, MON and Monad are never translated"))
-                }
-            }
-        } else {
-            Section("Network") {
-                LabeledContent("Chain", value: tr("Monad mainnet"))
-                LabeledContent("RPC", value: env.config.rpcURL.host() ?? env.config.rpcURL.absoluteString)
-            }
-        }
+    /// Whether `account` has a wallet on Monad: every sign-in from before (a passkey, Privy, email & password, an
+    /// imported phrase or key); never an account made from a Stellar key, or a watched address.
+    static func hasMonadWallet(_ account: Session.Account) -> Bool {
+        account.method != .watchOnly && !StellarOnlyStore.isStellarOnly(account)
     }
+}
 
-    /// A switch chosen from the Network row, once the sheet has slid down (§2.5): the network changes under Profile at once,
-    /// the row shows its new chip for a moment, and Profile closes onto the new network's Home, whose chip VoiceOver then
-    /// starts on (§6).
-    private func commitFromProfile(_ network: AppNetwork) {
-        withTransaction(\.disablesAnimations, true) {
-            router.network = network
-            if network == .monad { router.tab = .home } else { router.stellarTab = .home }
+/// The wallet an account from an earlier version has on Monad (docs/DESIGN-stellar-native.md §2.6): its address, and the
+/// export of its recovery phrase or private key (`WalletExportView`, as before). Nothing else of Monad is shown.
+struct MonadWalletView: View {
+    let address: Address
+
+    var body: some View {
+        List {
+            Section {
+                AddressRow(title: "Address", address: address)
+            } footer: {
+                Paragraph(LocalizedStringResource("This wallet is on the Monad network. DyorHQ no longer shows its balances or signs for it.", table: "StellarProfile", comment: "The Monad wallet screen, under its address: the wallet is on the Monad network, whose balances the app no longer shows and for which it no longer signs. DyorHQ and Monad are never translated"))
+            }
+            Section {
+                NavigationLink { WalletExportView() } label: {
+                    Label(LocalizedStringResource("Export Key", table: "StellarProfile", comment: "The Monad wallet screen: opens the export of the wallet's recovery phrase or private key, after Face ID"), systemImage: "key.horizontal")
+                }
+            } footer: {
+                Paragraph(LocalizedStringResource("Import it into a wallet app that supports Monad to move what it holds.", table: "StellarProfile", comment: "The Monad wallet screen, under Export Key: what the exported phrase or key is for. Monad is a network's name, never translated"))
+            }
         }
-        Task { @MainActor in
-            if !reduceMotion { try? await Task.sleep(for: .milliseconds(400)) }
-            dismiss()
-            try? await Task.sleep(for: .milliseconds(500)) // the cover's dismissal
-            router.focusesNetworkChip = true
-        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(tr(LocalizedStringResource("Monad wallet", table: "StellarProfile", comment: "Profile: the row of the wallet an account from an earlier version had on the Monad network, where its address shows and its key exports. Monad is a network's name, never translated")))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 #endif
@@ -396,6 +386,13 @@ struct SettingsRow: View {
     var tint: Color = .accent
 
     init(_ title: LocalizedStringKey, symbol: String, tint: Color = .accent) {
+        self.title = Text(title)
+        self.symbol = symbol
+        self.tint = tint
+    }
+
+    /// A title from a table of its own (the Stellar screens' text).
+    init(resource title: LocalizedStringResource, symbol: String, tint: Color = .accent) {
         self.title = Text(title)
         self.symbol = symbol
         self.tint = tint

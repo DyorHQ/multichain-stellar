@@ -1,19 +1,15 @@
-// GET /v1/economics (public; docs/DESIGN-stellar-parity.md §6.9): the launchpad's and the Moments contract's terms,
-// read live from the contracts (the launchpad's config() and quote_economics(quote), Moments' config() and
-// quote_rule(quote)), so whoever deploys them sets what users see. Kept 5 minutes per isolate, never stored; when a
-// read fails, the last answer that was read is served, and without one the request fails.
+// GET /v1/economics (public; docs/DESIGN-stellar-parity.md §6.9): the launchpad's terms, read live from the contract
+// (its config() and quote_economics(quote)), so whoever deploys it sets what users see. Kept 5 minutes per isolate,
+// never stored; when a read fails, the last answer that was read is served, and without one the request fails.
 // - The admin is never served.
-// - Moments' treasury is: the publish review shows where the platform fee goes.
 // - A quote asset the contract has no terms for is left out; terms that are switched off are served as such.
-// - The per-collect cap is a constant of the Moments contract (MAX_PER_COLLECT) and the edition cap the API's own
-//   limit; both are the network's limits (networks.ts), as /v1/config serves them.
 import type { Economics } from "./contract.ts";
 import { env } from "./env.ts";
 import { ApiError } from "./http.ts";
 import { AssetInfo, NetworkConfig } from "./networks.ts";
 import { sv, view } from "./stellar.ts";
 
-/** The assets launches and Moments are priced in. */
+/** The assets launches are priced in. */
 export const QUOTES = ["XLM", "USDC"];
 
 /** How long a read is served. */
@@ -48,32 +44,13 @@ async function launchpadTerms(contract: string, net: NetworkConfig): Promise<Eco
   };
 }
 
-async function momentsTerms(contract: string, net: NetworkConfig): Promise<Economics["moments"]> {
-  const assets = quoteAssets(net);
-  const [cfg, ...rules] = await Promise.all([view(contract, "config"), ...assets.map((a) => view(contract, "quote_rule", [sv.addr(a.contract)]))]);
-  return {
-    contract,
-    platformBps: Number(cfg.platform_bps),
-    royaltyBps: Number(cfg.royalty_bps),
-    publishingEnabled: cfg.publishing_enabled === true,
-    treasury: String(cfg.treasury),
-    maxPerCollect: net.limits.collectMax,
-    maxEditions: net.limits.momentMaxEditions,
-    quotes: assets.flatMap((a, i) => {
-      const r = rules[i];
-      return r ? [{ asset: a.id, minPrice: String(r.min_price), enabled: r.enabled === true }] : [];
-    }),
-  };
-}
-
-/** The terms, each null where its contract isn't deployed. */
+/** The terms, null where the launchpad isn't deployed. */
 export async function economics(net: NetworkConfig = env.network, now: number = Date.now()): Promise<Economics> {
-  const { launchpad, moments } = net.contracts;
-  const key = `${net.passphrase}|${launchpad ?? ""}|${moments ?? ""}`;
+  const { launchpad } = net.contracts;
+  const key = `${net.passphrase}|${launchpad ?? ""}`;
   if (cached && cached.key === key && now - cached.at < ECONOMICS_TTL_MS && now >= cached.at) return cached.value;
   try {
-    const [l, m] = await Promise.all([launchpad ? launchpadTerms(launchpad, net) : null, moments ? momentsTerms(moments, net) : null]);
-    const value: Economics = { launchpad: l, moments: m };
+    const value: Economics = { launchpad: launchpad ? await launchpadTerms(launchpad, net) : null };
     cached = { key, at: now, value };
     return value;
   } catch (err) {

@@ -1,20 +1,19 @@
 // One way to name an asset from its id (docs/DESIGN-stellar-parity.md §9): the registry (XLM, USDC, BUSDC, by id or
-// contract), then a DyorHQ launch (lite.launches), then a v2 Moment's coin (lite.moments), then any other token
-// contract's own symbol() and name(), then a classic CODE:ISSUER. Anything else is 400 unsupported_asset. Every answer carries the asset's real code: there is
+// contract), then a DyorHQ launch (lite.launches), then any other token contract's own symbol() and name(), then a
+// classic CODE:ISSUER. Anything else is 400 unsupported_asset. Every answer carries the asset's real code: there is
 // no stand-in name, so a payload never shows a placeholder for a token it couldn't name.
 import { Asset, StrKey } from "@stellar/stellar-sdk";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { ApiError } from "./http.ts";
 import { AssetInfo, assetById, contractAllowlist } from "./networks.ts";
-import { momentCoinNamed } from "./moment_coins.ts";
 import { isContractId, view } from "./stellar.ts";
 
 export interface ResolvedAsset extends AssetInfo {
-  /** native: XLM; classic: a trustline asset (its SAC is `contract`); launch: a DyorHQ launch; moment: a v2 Moment's
+  /** native: XLM; classic: a trustline asset (its SAC is `contract`); launch: a DyorHQ launch;
    *  coin; sac: any other token contract (SEP-41). */
-  kind: "native" | "classic" | "sac" | "launch" | "moment";
-  /** In DyorHQ's registry, launched on DyorHQ's launchpad, or a DyorHQ Moment's coin. */
+  kind: "native" | "classic" | "sac" | "launch";
+  /** In DyorHQ's registry, or launched on DyorHQ's launchpad. */
   verified: boolean;
   /** A logo bundled in the app, or null. */
   logo: string | null;
@@ -61,8 +60,6 @@ export async function resolveAsset(id: string): Promise<ResolvedAsset> {
       const l = launch[0];
       return { id, code: String(l.symbol), name: String(l.name), decimals: 7, contract: id, classic: null, kind: "launch", verified: true, logo: null };
     }
-    const moment = await momentCoinNamed(id);
-    if (moment) return { id, code: moment.code, name: moment.name, decimals: 7, contract: id, classic: null, kind: "moment", verified: !moment.lookAlike, logo: null };
     return await tokenContract(id);
   }
   if (classicSpec(id)) return classicAssetInfo(id);

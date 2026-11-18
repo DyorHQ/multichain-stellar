@@ -28,19 +28,19 @@
           "value": "invoice 42"
         }
       },
-      "xdr": "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAJxAAToEGAAAAAwAAAAEAAAAAas9OLAAAAABqz1CEAAAAAQAAAAppbnZvaWNlIDQyAAAAAAABAAAAAAAAAAEAAAAAo0vB8s9KkTHQuJZAWwPoIa92r4PN7yGLeIwvxTy83TQAAAABVVNEQwAAAABCPn0F8uyvv+wZKyFaPxvpau242OcCVKvjQT4CB95WsgAAAAAHc1lAAAAAAAAAAAA=",
-      "hash": "a43b8240e798a425f63b57f9f2073d4858f4bd2953ce42df1853b9e7df3e1c3d",
+      "xdr": "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAAAAAToEGAAAAAwAAAAEAAAAAas9OLAAAAABqz1CEAAAAAQAAAAppbnZvaWNlIDQyAAAAAAABAAAAAAAAAAEAAAAAo0vB8s9KkTHQuJZAWwPoIa92r4PN7yGLeIwvxTy83TQAAAABVVNEQwAAAABCPn0F8uyvv+wZKyFaPxvpau242OcCVKvjQT4CB95WsgAAAAAHc1lAAAAAAAAAAAA=",
+      "hash": "eed46c75d3d35ccaddd7de3aae8a0cfc09b3875d2c1a46e1f67ac9733375a93f",
       "builtAt": "2026-10-14T09:41:00.000Z",
       "stepKind": "payment",
-      "maxFee": "10000",
-      "feePayer": "user",
-      "sponsorReason": null,
+      "maxFee": "0",
+      "feePayer": "sponsor",
+      "sponsorReason": "network_fee",
       "reserveDelta": 0
     }
   ],
   "fees": {
-    "userMax": "10000",
-    "sponsored": false,
+    "userMax": "0",
+    "sponsored": true,
     "newReserves": 0
   }
 }

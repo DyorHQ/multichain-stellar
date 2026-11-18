@@ -32,7 +32,8 @@ const { economics, forgetEconomics, ECONOMICS_TTL_MS } = await import("../../sup
 const h = await import("../../supabase/functions/lite-indexer/handlers/launchpad.ts");
 
 const PAD = TESTNET.contracts.launchpad!;
-const MOMENTS = TESTNET.contracts.moments!;
+/** Another contract than the launchpad. */
+const OTHER = TESTNET.contracts.soroswapRouter;
 const XLM = TESTNET.assets.find((a) => a.id === "XLM")!.contract;
 const USDC = TESTNET.assets.find((a) => a.id === "USDC")!.contract;
 const ECAT = "CBL376OVOTNZA25S3ZFHIQKPLQ3XFV5SLQTHUWZPF25W2354QY4B4ZZD";
@@ -252,7 +253,7 @@ Deno.test("recording a launch: listed on its own metadata unless the deployment 
   const written = { address: CREATOR, name: "E2E Cat", symbol: "ECAT", image: `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`, description: "A cat.", links: { website: "https://ecat.dyorhq.fun" } };
   respond = (q, p) => (q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && p[0] === uri ? [written] : []);
   const ecat = { token: ECAT, creator: CREATOR, name: "E2E Cat", symbol: "ECAT", uri };
-  const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [ECAT], moments: [] } } };
+  const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [ECAT] } } };
   assertEquals(await h.launchFacts(ecat, smoke), {
     listed: false,
     lookAlike: false,
@@ -400,7 +401,7 @@ Deno.test("refusals: the launchpad's own errors get their stable codes, a failur
   assertEquals([lp.launchRefusal(RECORDED_ERRORS.unknown, PAD), lp.launchpadError(RECORDED_ERRORS.unknown, PAD)], [null, 7]);
   assertEquals([lp.launchRefusal(RECORDED_ERRORS.noAccount, PAD), lp.launchpadError(RECORDED_ERRORS.noAccount, PAD)], [null, null]);
   // Another contract's refusal, whatever its number.
-  assertEquals(lp.launchRefusal(RECORDED_ERRORS.slippage.replaceAll(PAD, MOMENTS), PAD), null);
+  assertEquals(lp.launchRefusal(RECORDED_ERRORS.slippage.replaceAll(PAD, OTHER), PAD), null);
 });
 
 Deno.test("refusals reach the client as simulation_failed with the contract's code (error-contract.json's shape)", async () => {
@@ -470,14 +471,10 @@ function economicsAnswers(contract: string, fn: string, args: xdr.ScVal[]): Answ
     if (quote === XLM) return struct({ phantom: i128(20_000_000_000n), threshold: i128(43_245_553_200n), enabled: xdr.ScVal.scvBool(true) });
     return xdr.ScVal.scvVoid();
   }
-  if (contract === MOMENTS && fn === "config") {
-    return struct({ admin: addr(ADMIN), treasury: addr(TREASURY), platform_bps: u32(500), royalty_bps: u32(500), publishing_enabled: xdr.ScVal.scvBool(false) });
-  }
-  if (contract === MOMENTS && fn === "quote_rule") return struct({ min_price: i128(quote === XLM ? 1_000_000n : 100_000n), enabled: xdr.ScVal.scvBool(quote === XLM) });
   return { error: "HostError: Error(Contract, #1)" };
 }
 
-Deno.test("economics: read live from both contracts, terms as they are (a quote without terms left out), never the admin", async () => {
+Deno.test("economics: read live from the launchpad, terms as they are (a quote without terms left out), never the admin", async () => {
   forgetEconomics();
   answer = economicsAnswers;
   calls = [];
@@ -493,18 +490,8 @@ Deno.test("economics: read live from both contracts, terms as they are (a quote 
       snipeSchedule: [9800, 2500, 300, 30],
       quotes: [{ asset: "XLM", contract: XLM, phantom: "20000000000", threshold: "43245553200", enabled: true }],
     },
-    moments: {
-      contract: MOMENTS,
-      platformBps: 500,
-      royaltyBps: 500,
-      publishingEnabled: false,
-      treasury: TREASURY,
-      maxPerCollect: 20,
-      maxEditions: 100000,
-      quotes: [{ asset: "XLM", minPrice: "1000000", enabled: true }, { asset: "USDC", minPrice: "100000", enabled: false }],
-    },
   });
-  assertEquals(calls.length, 6);
+  assertEquals(calls.length, 3);
   const text = JSON.stringify(e);
   assert(!text.includes("admin") && !text.includes(ADMIN), "the admin is never served");
   assert(!JSON.stringify(e.launchpad).includes(TREASURY), "the launchpad's treasury isn't served");
@@ -516,9 +503,9 @@ Deno.test("economics: kept 5 minutes; when RPC fails, the last read is served, a
   calls = [];
   const first = await economics(TESTNET, 1_000_000);
   await economics(TESTNET, 1_000_000 + ECONOMICS_TTL_MS - 1);
-  assertEquals(calls.length, 6, "read once in 5 minutes");
+  assertEquals(calls.length, 3, "read once in 5 minutes");
   await economics(TESTNET, 1_000_000 + ECONOMICS_TTL_MS);
-  assertEquals(calls.length, 12, "read again after 5 minutes");
+  assertEquals(calls.length, 6, "read again after 5 minutes");
   rpcDown = true;
   try {
     assertEquals(await economics(TESTNET, 1_000_000 + 3 * ECONOMICS_TTL_MS), first);
@@ -531,8 +518,8 @@ Deno.test("economics: kept 5 minutes; when RPC fails, the last read is served, a
   // Where nothing is deployed, nothing is read.
   forgetEconomics();
   calls = [];
-  const none = { ...TESTNET, contracts: { ...TESTNET.contracts, launchpad: null, moments: null } };
-  assertEquals([await economics(none, 1_000_000), calls], [{ launchpad: null, moments: null }, []]);
+  const none = { ...TESTNET, contracts: { ...TESTNET.contracts, launchpad: null } };
+  assertEquals([await economics(none, 1_000_000), calls], [{ launchpad: null }, []]);
 });
 
 // ------------------------------------------------------------------------------------------------ plans
@@ -579,7 +566,7 @@ Deno.test("create acts for the creator; graduation is any user's to call; claims
   const create = await lp.launchCreateStep(ME, { kind: "launch_create", quote: XLM, name: "E2E Cat", symbol: "ECAT", uri: "", creatorFeeBps: 100, initialBuy: "100000000", minOut: "0" });
   // A new v1 launch passes v1's rules only while v2 isn't pinned; once it is, new launches are v2's.
   verifyTransaction(create.tx, create.intent, { ...verifyCtx(ECAT), v2: null });
-  assertRejectsVerify(create.tx, create.intent, ECAT, "this generation no longer takes new launches or Moments");
+  assertRejectsVerify(create.tx, create.intent, ECAT, "this generation no longer takes new launches");
   assertEquals([create.intent.spend, (create.tx.operations[0] as any).func.invokeContract().args().map(native)[0]], [{ [XLM]: "100000000" }, ME]);
   const grad = await lp.launchGraduateStep(ME, { kind: "launch_graduate", token: ECAT });
   verifyTransaction(grad.tx, grad.intent, verifyCtx(ECAT));
@@ -705,7 +692,7 @@ Deno.test("metadata's rules: links https and to their own sites, at most 200 cha
   for (
     const imageUrl of [
       `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`,
-      `${STORAGE}/storage/v1/object/public/lite-media/moments/${ME}/b4.png`,
+      `${STORAGE}/storage/v1/object/public/lite-media/other/${ME}/b4.png`,
       `https://elsewhere.example/storage/v1/object/public/lite-media/uploads/${ME}/b4.png`,
       `${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/b4.mp4`,
       // Under this address's folder by its prefix only: another's file, a folder below, a query.

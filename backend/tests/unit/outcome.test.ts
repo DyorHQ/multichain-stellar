@@ -66,7 +66,7 @@ Deno.test("amountOut: Soroswap's last amount, Aquarius's u128, the curve's token
   assertEquals(outcomeOf("launch_sell", { returnValue: 4200n }), { amountOut: "4200" });
   assertEquals(outcomeOf("launch_sell", { returnValue: { quote_out: 7n } }), { amountOut: "7" });
   assertEquals(outcomeOf("launch_claim", { returnValue: 31n }), { amountOut: "31" });
-  // A new launch's or Moment's id is no amount; a classic step returns nothing.
+  // A new launch's id is no amount; a classic step returns nothing.
   assertEquals(outcomeOf("launch_create", { returnValue: "CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V" }), { amountOut: null });
   assertEquals(outcomeOf("payment", { returnValue: undefined }), { amountOut: null });
   assertEquals(outcomeOf(null, { returnValue: { a: 1 } }), { amountOut: null });
@@ -111,8 +111,8 @@ Deno.test("sections: swaps by their sides, sends spot, setup and restores accoun
   assertEquals(sectionOf(swap(LAUNCH, "CXLM"), launches), "launch");
   const of = (kind: string) => sectionOf({ kind, spend: {} }, launches);
   assertEquals(
-    ["payment", "trust", "activate", "faucet", "restore", "earn_deposit", "earn_withdraw", "launch_buy", "launch_create", "moment_collect", "moment_publish", "approve", "bridge_out", "other"].map(of),
-    ["spot", "account", "account", "account", "account", "earn", "earn", "launch", "launch", "moments", "moments", "bridge", "bridge", null],
+    ["payment", "trust", "activate", "faucet", "restore", "earn_deposit", "earn_withdraw", "launch_buy", "launch_create", "disperse", "approve", "bridge_out", "other"].map(of),
+    ["spot", "account", "account", "account", "account", "earn", "earn", "launch", "launch", "spot", "bridge", "bridge", null],
   );
 });
 
@@ -170,7 +170,7 @@ function settleDb(steps: unknown[] | null) {
     if (q.startsWith("update lite.tx_log set status")) return [{ hash: ps.at(-1) }];
     if (q === "select steps from lite.plans where id = ?") return steps ? [{ steps }] : [];
     if (q.startsWith("update lite.plans set steps") || q.startsWith("update lite.sponsorships")) return [];
-    if (q.startsWith("select hash, status, plan_id")) return [{ hash: fixture.hash, status: "pending", plan_id: null, step_id: null, step_kind: "swap_soroswap", fee_payer: "user" }];
+    if (q.startsWith("select hash, status, plan_id")) return [{ hash: fixture.hash, status: "pending", plan_id: null, step_id: null, step_kind: "swap_soroswap", fee_payer: "sponsor" }];
     throw new Error(`unexpected query: ${q}`);
   }));
   return seen;
@@ -276,6 +276,6 @@ Deno.test("GET /v1/tx/:hash answers a failure with Horizon's code: a trustline S
     });
   }) as typeof fetch;
   const status = await trackTx(USER.publicKey(), fixture.hash);
-  assertEquals(status, { hash: fixture.hash, status: "failed", ledger: 5_201_236, error: "op_low_reserve", feeCharged: "100", feePayer: "user", result: { amountOut: null } });
+  assertEquals(status, { hash: fixture.hash, status: "failed", ledger: 5_201_236, error: "op_low_reserve", feeCharged: "100", feePayer: "sponsor", result: { amountOut: null } });
   assertEquals(seen.find((s) => s.q.startsWith("update lite.tx_log set status"))!.ps.slice(0, 4), ["failed", 5_201_236, "100", "op_low_reserve"]);
 });

@@ -3,7 +3,8 @@ import Foundation
 import Observation
 
 /// The app's language, wired to iOS's own per-app language (`LanguageResolution` decides; this reads and saves). Made
-/// once by `AppEnvironment`, before any screen: the first launch of an install saves English (owner decision 16).
+/// once by `AppEnvironment`, before any screen: the first launch of an install takes the language iOS started it in
+/// (System, or a language already saved in iOS Settings).
 ///
 /// A choice applies at once: `locale` is the SwiftUI environment's locale (`RootView`) and `L10n.locale`, so `Text` and
 /// `tr()` redraw in the new language and every screen keeps its place. What iOS draws itself (Face ID, permission
@@ -25,11 +26,14 @@ final class LanguageStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let domain: String
     @ObservationIgnored private let shipped: [String]
+    /// The languages iOS started this process in, fixed for the process's life: what iOS draws in until the next launch.
+    @ObservationIgnored private let processLanguages: [String]
 
     init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
         self.defaults = defaults
         domain = bundle.bundleIdentifier ?? "fun.dyorhq.app"
         shipped = bundle.localizations
+        processLanguages = bundle.preferredLocalizations
         available = AppLanguage.shipped(in: shipped)
         let stored = LanguageResolution.stored(in: defaults, domain: domain)
         let launch = LanguageResolution.launch(stored: stored.appleLanguages, initialized: stored.initialized,
@@ -51,10 +55,10 @@ final class LanguageStore {
         apply(LanguageResolution.select(choice, device: Self.deviceLanguages(defaults), shipped: shipped))
     }
 
-    /// After this device's data was erased (`Session.eraseLocalData`): English again, saved with the marker, as on a new
-    /// install.
+    /// After this device's data was erased (`Session.eraseLocalData`): System, saved with the marker, so the next launch
+    /// is in the device's language as a new install is; until then, the language iOS is drawing this process in.
     func reset() {
-        apply(LanguageResolution.erased(device: Self.deviceLanguages(defaults), shipped: shipped))
+        apply(LanguageResolution.erased(process: processLanguages, shipped: shipped))
     }
 
     private func apply(_ resolution: LanguageResolution) {

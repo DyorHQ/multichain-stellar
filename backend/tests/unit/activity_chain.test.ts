@@ -4,7 +4,7 @@
 // - each kind of Horizon payment reads as what it did for the account: a deposit from another wallet (a payment, a path
 //   payment, an account created or merged into it, a Soroban call that paid it), a send, a swap; nothing for a payment
 //   that moved none of its own; assets named as the registry names them, a look-alike by its issuer;
-// - every transaction once: each of DyorHQ's in-app actions (swap, Earn, launch, Moments, send, the setup) is its
+// - every transaction once: each of DyorHQ's in-app actions (swap, Earn, launch, send, the setup) is its
 //   logged item, never also its Horizon record (by hash, a fee bump's inner hash, a bridge transfer's Stellar side);
 // - pages: every item once and in order across pages, when Horizon's pages are mostly DyorHQ's own records, when they
 //   are all DyorHQ's own, and when DyorHQ's log and its older transfers together pass a page; a page that lists nothing
@@ -12,8 +12,8 @@
 //   down leaves DyorHQ's items, said;
 // - an anchor transfer from before decision 7 lists once: the ledger's payment while the ledger is read, its own row
 //   (with no transaction) otherwise;
-// - filters: Deposits and Withdrawals take the ledger's payments, Earn never asks Horizon; a v2 Moment's items are
-//   named by their Moment in the words the phone gives them; a bad cursor or onchain is 400;
+// - filters: Deposits and Withdrawals take the ledger's payments, Earn never asks Horizon; a row an earlier API logged
+//   in a section that is gone lists as the account's, in its own words; a bad cursor or onchain is 400;
 // - the payload of a page with the ledger's payments is the API contract's fixture (activity.onchain.json). A fixture
 //   changed on purpose is recorded again, and the diff shows what changed:
 //   FIXTURES_RECORD=1 deno test -A --config backend/supabase/functions/deno.json backend/tests/unit/activity_chain.test.ts
@@ -46,8 +46,6 @@ const USDC_ISSUER = USDC_CLASSIC.split(":")[1];
 const FAKE_ISSUER = seeded(44);
 const POOL = TESTNET.contracts.blendPools[0].id;
 const ECAT = C(51);
-const NFT = C(52);
-const MOMENTS_V2 = TESTNET.contracts.momentsV2 ?? C(53);
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const hash = (n: number) => n.toString(16).padStart(64, "0");
 const NOW = Date.parse("2026-10-19T12:00:00.000Z");
@@ -62,8 +60,6 @@ const world = {
   bridges: [] as Row[],
   /** lite.anchor_transfers. */
   cash: [] as Row[],
-  /** lite.moments (v2). */
-  moments: [] as Row[],
   /** Horizon's payments of ME, any order (Horizon's own is by paging token). */
   payments: [] as Record<string, unknown>[],
   horizonDown: false,
@@ -72,7 +68,7 @@ const world = {
 };
 
 function reset(): void {
-  Object.assign(world, { logged: [], bridges: [], cash: [], moments: [], payments: [], horizonDown: false, horizonReads: [] });
+  Object.assign(world, { logged: [], bridges: [], cash: [], payments: [], horizonDown: false, horizonReads: [] });
   forgetReferencePrices();
 }
 
@@ -138,9 +134,12 @@ function transfers(table: Row[], t: "b" | "c", kindColumn: string, q: string, ps
 replaceSql(fakeSql((q, ps) => {
   if (q === "select 1 from lite.testers where address = ? and revoked_at is null") return [{ "?column?": 1 }];
   if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") {
+    // Quoted at the real clock, which the route reads: a quote older than 24 hours prices nothing, so one stamped
+    // with the fixtures' NOW would stop pricing the day after it.
+    const quotedAt = new Date();
     return [
-      { ref: "XLM", usd: "0.2", source: "kraken", market: "Kraken XLM/USD", change_24h: "0", volume_24h_usd: "1", quoted_at: new Date(NOW) },
-      { ref: "USDC", usd: "1", source: "kraken", market: "Kraken USDC/USD", change_24h: "0", volume_24h_usd: "1", quoted_at: new Date(NOW) },
+      { ref: "XLM", usd: "0.2", source: "kraken", market: "Kraken XLM/USD", change_24h: "0", volume_24h_usd: "1", quoted_at: quotedAt },
+      { ref: "USDC", usd: "1", source: "kraken", market: "Kraken USDC/USD", change_24h: "0", volume_24h_usd: "1", quoted_at: quotedAt },
     ];
   }
   if (q.startsWith("select hash, address, kind, intent, status, ledger, created_at, section, fee_charged, fee_payer, result from lite.tx_log t where t.address = ?")) {
@@ -155,7 +154,6 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select * from lite.launches where token = any(")) {
     return (ps[0] as string[]).includes(ECAT) ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", quote: XLM.contract, creator: ME, created_at: minutesAgo(600), last_price: "0.00001", price: "0.00001" }] : [];
   }
-  if (q.startsWith("select nft, name, symbol from lite.moments where nft = any(")) return world.moments.filter((m) => (ps[0] as string[]).includes(String(m.nft)));
   if (q.startsWith("select t.hash as h, t.inner_hash as i from lite.tx_log t where t.address = ?")) {
     const [user, hashes] = ps as [string, string[]];
     const logged = world.logged.filter((r) => r.address === user && (hashes.includes(String(r.hash)) || hashes.includes(String(r.inner_hash))))
@@ -210,7 +208,7 @@ function tx(n: number, kind: string, when: Date, intent: Record<string, unknown>
     status: "success",
     ledger: 1000 + n,
     created_at: when,
-    section: kind === "swap" || kind === "payment" ? "spot" : kind.startsWith("earn_") ? "earn" : kind.startsWith("launch_") ? "launch" : kind.startsWith("moment_") ? "moments" : "account",
+    section: kind === "swap" || kind === "payment" ? "spot" : kind.startsWith("earn_") ? "earn" : kind.startsWith("launch_") ? "launch" : "account",
     fee_charged: "41210",
     fee_payer: "user",
     result: null,
@@ -357,7 +355,6 @@ Deno.test("a payment's item names assets as the registry does, a look-alike by i
  *  those that moved money; and a deposit from another wallet between them. */
 function everyAction(): { inApp: string[]; deposit: Date } {
   const at = (m: number) => minutesAgo(m);
-  world.moments = [{ nft: NFT, name: "Harbour lights", symbol: "HRBR" }];
   const actions: [string, Record<string, unknown>, Row?][] = [
     ["swap", { spend: { [XLM.contract]: "100000000" }, receive: { [USDC.contract]: "18843366" }, display: { venue: "soroswap", sell: "XLM", buy: "USDC", amountIn: "100000000", minOut: "18843366" } }, { result: { amountOut: "18938032" } }],
     ["earn_deposit", { spend: { [XLM.contract]: "500000000" }, calls: [{ contract: POOL, fn: "submit" }], display: { asset: "XLM", amount: "500000000", pool: "TestnetV2" } }],
@@ -366,10 +363,6 @@ function everyAction(): { inApp: string[]; deposit: Date } {
     ["launch_buy", { spend: { [XLM.contract]: "500000000" }, display: { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "500000000", minOut: "1" } }, { result: { amountOut: "12000000000000" } }],
     ["launch_sell", { spend: { [ECAT]: "1000000000000" }, display: { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "1000000000000", minOut: "1" } }, { result: { amountOut: "40000000" } }],
     ["launch_claim", { display: { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "12000000" } }, { result: { amountOut: "12000000" } }],
-    ["moment_publish", { calls: [{ contract: MOMENTS_V2, fn: "publish" }], display: { generation: 2, nft: NFT, name: "Harbour lights", symbol: "HRBR", price: "50000000", quote: "USDC" } }],
-    ["moment_collect", { spend: { [USDC.contract]: "50000000" }, display: { generation: 2, nft: NFT, quantity: 1, editions: 1, total: "50000000", quote: "USDC" } }],
-    ["moment_claim", { display: { generation: 2, nft: NFT, total: "1234500000000" } }],
-    ["moment_withdraw", { display: { generation: 2, nft: NFT, amount: "47500000", quote: "USDC", to: ME } }],
     ["payment", { spend: { [XLM.contract]: "125000000" }, display: { asset: "XLM", amount: "12.5", to: FRIEND, memo: null }, to: FRIEND }],
     ["trust", { trust: [USDC.classic], display: { asset: "USDC" } }],
     ["faucet", { display: { amount: "10000" } }, { fee_payer: "external", section: "account" }],
@@ -387,8 +380,6 @@ function everyAction(): { inApp: string[]; deposit: Date } {
     else if (kind === "swap") world.payments.push(sacMove(when, h, ME, [{ asset_type: "native", type: "transfer", from: ME, to: C(70), amount: "10.0000000" }, { ...usdc, type: "transfer", from: C(70), to: ME, amount: "1.8938032" }]));
     else if (kind === "earn_deposit" || kind === "launch_buy" || kind === "launch_create") world.payments.push(sacMove(when, h, ME, [{ asset_type: "native", type: "transfer", from: ME, to: C(71), amount: "50.0000000" }]));
     else if (kind === "earn_withdraw" || kind === "launch_sell" || kind === "launch_claim") world.payments.push(sacMove(when, h, ME, [{ asset_type: "native", type: "transfer", from: C(71), to: ME, amount: "4.0000000" }]));
-    else if (kind === "moment_collect") world.payments.push(sacMove(when, h, ME, [{ ...usdc, type: "transfer", from: ME, to: MOMENTS_V2, amount: "5.0000000" }]));
-    else if (kind === "moment_withdraw") world.payments.push(sacMove(when, h, ME, [{ ...usdc, type: "transfer", from: MOMENTS_V2, to: ME, amount: "4.7500000" }]));
   });
   // A sponsored starter swap is logged by its fee bump; Horizon may name its inner transaction.
   const bumped = tx(200, "swap", at(5), actions[0][1], { hash: hash(200), inner_hash: hash(201), result: { amountOut: "1" } });
@@ -419,18 +410,55 @@ Deno.test("Recent Activity lists a deposit from another wallet, and each action 
   ]);
   // Newest first, the ledger's deposit in its place among DyorHQ's.
   assertEquals(items.map((i) => i.at), [...items.map((i) => i.at)].sort().reverse());
-  // A v2 Moment's items by their Moment, in the words the phone gives them when they settle.
-  const words = new Map(items.filter((i) => i.kind.startsWith("moment_")).map((i) => [i.kind, [i.title, i.subtitle, i.symbol]]));
-  assertEquals(Object.fromEntries(words), {
-    moment_publish: ["Published Harbour lights", "5 USDC per edition", "HRBR"],
-    moment_collect: ["Collected Harbour lights", "1 edition · 5 USDC", "HRBR"],
-    moment_claim: ["Claimed $HRBR", "123,450 vested coins", "HRBR"],
-    moment_withdraw: ["Collected $HRBR proceeds", "4.75 USDC creator proceeds", "HRBR"],
-  });
   // Without ?onchain=1: DyorHQ's items alone, and Horizon isn't asked.
   world.horizonReads = [];
   const r = await ask("/activity");
   assertEquals([r.body.items.length, r.body.next, "onchain" in r.body, world.horizonReads.length], [inApp.length, null, false, 0]);
+});
+
+Deno.test("a row an earlier API logged in a section that is gone lists as the account's, in its own words", async () => {
+  reset();
+  // lite.tx_log keeps what was logged: a kind and a section this API no longer has.
+  world.logged.push(tx(400, "moment_collect", minutesAgo(5), { summary: "Collect 1 edition of Harbour lights", spend: { [USDC.contract]: "50000000" } }, { section: "moments" }));
+  const r = await ask("/activity");
+  assertEquals(r.status, 200);
+  assertEquals(r.body.items.map((i: any) => [i.kind, i.section, i.summary, i.status]), [["moment_collect", "account", "Collect 1 edition of Harbour lights", "success"]]);
+});
+
+Deno.test("GET /v1/activity is activity.disperse.json for a dispersal: one item per batch with its recipients, never also the ledger's", async () => {
+  reset();
+  const payouts = [{ to: FRIEND, amount: "1250000000" }, { to: ANCHOR, amount: "2500000000" }, { to: ECAT, amount: "300000000" }];
+  const intent = (list: typeof payouts, batch: number) => ({
+    summary: `Send ${batch === 1 ? "405" : "30"} USDC to ${list.length} recipients`,
+    spend: { [USDC.contract]: list.reduce((n, p) => n + BigInt(p.amount), 0n).toString() },
+    calls: [{ contract: C(60), fn: "disperse" }],
+    payouts: list,
+    display: { asset: "USDC", total: batch === 1 ? "405" : "30", count: list.length, batch, batches: 2 },
+  });
+  world.logged = [
+    // Logged as every step is now: DyorHQ's sponsor paid its network fee.
+    tx(401, "disperse", minutesAgo(9), intent(payouts, 1), { section: "spot", step_kind: "disperse", fee_payer: "sponsor", result: { amountOut: "4050000000" } }),
+    tx(402, "disperse", minutesAgo(8), intent([payouts[2]], 2), { section: "spot", step_kind: "disperse", fee_payer: "sponsor", result: { amountOut: "300000000" } }),
+  ];
+  // The ledger shows each batch's transfers as one call of the user's: DyorHQ's own item stands for it.
+  const moved = (to: string, amount: string) => ({ ...usdc, type: "transfer", from: ME, to, amount });
+  world.payments = [
+    sacMove(minutesAgo(9), hash(401), ME, [moved(FRIEND, "125.0000000"), moved(ANCHOR, "250.0000000"), moved(ECAT, "30.0000000")]),
+    sacMove(minutesAgo(8), hash(402), ME, [moved(ECAT, "30.0000000")]),
+  ];
+  const r = await ask("/activity?onchain=1");
+  assertEquals(r.status, 200, JSON.stringify(r.body));
+  await matches("activity.disperse", r.body);
+  assertEquals(r.body.items.map((i: any) => [i.type, i.kind, i.section, i.title, i.subtitle, i.symbol, i.usd, i.payouts]), [
+    ["tx", "disperse", "spot", "Sent USDC", "30 USDC to 1 recipient", "USDC", 30, [payouts[2]]],
+    ["tx", "disperse", "spot", "Sent USDC", "405 USDC to 3 recipients", "USDC", 405, payouts],
+  ]);
+  // The Spot section and the kind's own filter list them; a row whose intent lists no recipients says none.
+  assertEquals((await ask("/activity?section=spot&kind=disperse")).body.items.length, 2);
+  world.logged = [tx(403, "disperse", minutesAgo(7), { ...intent(payouts, 1), payouts: undefined }, { section: "spot" })];
+  world.payments = [];
+  const bare = (await ask("/activity")).body.items[0];
+  assertEquals([bare.title, bare.subtitle, bare.payouts], ["Sent USDC", "405 USDC to 3 recipients", null]);
 });
 
 Deno.test("a bridge transfer's Stellar transaction is its transfer's item, never also the ledger's", async () => {

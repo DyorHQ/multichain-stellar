@@ -9,6 +9,9 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
+// A testnet stack that activates through Friendbot, as testnet did by default before DyorHQ sponsored every account's
+// setup (docs/DESIGN-stellar-native.md §2.3): Friendbot's activation is then the address's one claim.
+Deno.env.set("LITE_ACTIVATION", "friendbot");
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { signJwt } = await import("../../supabase/functions/_shared/auth.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");

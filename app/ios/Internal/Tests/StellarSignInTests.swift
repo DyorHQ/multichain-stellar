@@ -133,9 +133,8 @@ final class StellarSignInTests: XCTestCase {
         let before = try XCTUnwrap(store.account)
         XCTAssertTrue(before.exists)
         XCTAssertEqual(before.firstFunding?.faucet?.claimed, false)
-        let step = NetworkSheetContent.accountStep(testnet: true, friendbotAmount: session.friendbotAmount)
-        XCTAssertEqual(step.button, "Fund with Friendbot")
-        XCTAssertTrue(step.line.hasPrefix("Get 10,000 free test XLM from Stellar's Friendbot"), step.line)
+        XCTAssertEqual(session.testXLMAmount, "10000")
+        XCTAssertTrue(session.canClaimTestXLM, "the account's one claim is still open")
         let held = Int64(before.xlm?.balance ?? "") ?? 0
 
         await session.setUp(invite: nil)
@@ -241,9 +240,9 @@ final class StellarSignInTests: XCTestCase {
         XCTAssertEqual(session.steps.map(\.step), [.signIn, .setUp])
         XCTAssertEqual(session.steps.first?.status, .done)
         XCTAssertEqual(session.access, .session)
-        XCTAssertEqual(session.friendbotAmount, "10000")
+        XCTAssertEqual(session.testXLMAmount, "10000")
         XCTAssertEqual(session.baseReserve, 5_000_000)
-        XCTAssertNotNil(NetworkSheetContent.enableLine(fee: session.setupFee, baseReserve: session.baseReserve, testnet: true))
+        XCTAssertNotNil(session.setupFee)
         let store = try XCTUnwrap(session.store)
         XCTAssertEqual(store.account?.exists, false, "nothing is written before the tap")
 

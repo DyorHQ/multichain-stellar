@@ -86,9 +86,22 @@ class FakeQuery implements PromiseLike<Row[]> {
   }
 }
 
+/** The read-only check a step makes of its account's sponsored-fee allowance when it is built (sponsor.ts
+ *  assertSponsorAvailable). Every plan asks it, so a database that doesn't answer it itself allows the step: a test
+ *  about the allowance answers it with a refusal of its own. */
+const ALLOWANCE_CHECK = "select lite.sponsorship_refusal(";
+
 /** A stand-in for postgres.js: tagged queries (and fragments inside them), sql.unsafe, sql.json, sql.begin and
  *  sql.end. A query runs when it is awaited, as with postgres.js, so a fragment never reaches the responder alone. */
-export function fakeSql(respond: Responder): postgres.Sql {
+export function fakeSql(answer: Responder): postgres.Sql {
+  const respond: Responder = (q, ps) => {
+    try {
+      return answer(q, ps);
+    } catch (err) {
+      if (q.startsWith(ALLOWANCE_CHECK) && String((err as Error)?.message).startsWith("unexpected query")) return [{ refusal: null }];
+      throw err;
+    }
+  };
   const tag = (strings: TemplateStringsArray, ...values: unknown[]) => {
     let text = strings[0];
     const params: unknown[] = [];
@@ -138,20 +151,6 @@ const LAUNCH_ROW: Row = {
   updated_at: at("2026-10-13T07:10:00.000Z"),
 };
 
-const MOMENT_ROW: Row = {
-  id: 3,
-  creator: OTHER.publicKey(),
-  uri: "https://local.invalid/storage/v1/object/public/lite-media/moments/m3.json",
-  title: "Accra at dusk",
-  media_url: "https://local.invalid/storage/v1/object/public/lite-media/uploads/m3.jpg",
-  price: "20000000",
-  quote: XLM_SAC,
-  max_editions: 10,
-  minted: 2,
-  deadline: at("2099-01-01T00:00:00.000Z"),
-  created_at: at("2026-10-13T06:00:00.000Z"),
-};
-
 /** The database behind ROUTE_REQUESTS. A query nobody expected fails the request, so a route that starts reading
  *  something new shows up as a changed answer. */
 export const routeRows: Responder = (q) => {
@@ -165,17 +164,8 @@ export const routeRows: Responder = (q) => {
   if (q === "select * from lite.launches where token = ?") return [];
   // The launch board and a launch's page (launchpad.ts launchQuery): the board lists LAUNCH_ROW, and TOKEN has no page.
   if (q.startsWith("select l.*, greatest(l.burned, coalesce(b.burned, 0)) as burned_total")) return q.includes("where l.token = ?") ? [] : [LAUNCH_ROW];
-  // The Moments feed lists MOMENT_ROW; nobody holds an edition, published one or collected (moments.ts).
-  if (q.startsWith("select * from lite.moments where listed and title is not null")) return [MOMENT_ROW];
-  if (q.includes("from lite.moment_editions e join lite.moments m")) return [];
-  if (q.startsWith("select * from lite.moments where creator = ?")) return [];
-  if (q.includes("from lite.moment_collects c join lite.moments m")) return [];
-  // Contracts v2's Moments (moments_v2_feed.ts): none listed, at TOKEN, held, promised or published.
-  if (q.startsWith("select m.* from lite.moments m where")) return [];
-  if (q.includes("from lite.moment_positions p join lite.moments m")) return [];
   // Nobody holds a launch token (holdings.ts).
   if (q.startsWith("select l.*, coalesce(tb.balance, 0) as indexed_balance")) return [];
-  if (q === "select * from lite.moments where id = ?") return [];
   if (q.startsWith("update lite.bridge_transfers set dest_tx")) return [];
   // GET /v1/activity (activity.ts): one swap logged before migration 05 (no section, fee or result), a transfer to
   // Monad and a cash deposit from before decision 7.
@@ -224,6 +214,8 @@ export interface RouteRequest {
   volatile?: string[];
   /** Its answer gained fields on purpose since the recording: every recorded field must still be there, unchanged. */
   grown?: string;
+  /** Variables set for this request alone (LITE_ACTIVATION=friendbot, for an answer recorded on such a stack). */
+  env?: Record<string, string>;
 }
 
 const DEAD = "0x000000000000000000000000000000000000dEaD";
@@ -233,10 +225,12 @@ export const ROUTE_REQUESTS: RouteRequest[] = [
   { name: "auth-verify-used-nonce", method: "POST", path: "/v1/auth/verify", body: { address: USER.publicKey(), nonce: "n0", signature: "c2ln" }, auth: false },
   { name: "config", method: "GET", path: "/v1/config", auth: false, grown: "the fields of docs/DESIGN-stellar-parity.md §6.2, and public caching" },
   { name: "account", method: "GET", path: "/v1/account", auth: true, grown: "the fields of docs/DESIGN-stellar-parity.md §6.4, and the public view without a token" },
-  { name: "account-activate-friendbot-down", method: "POST", path: "/v1/account/activate", auth: true },
+  { name: "account-activate-friendbot-down", method: "POST", path: "/v1/account/activate", auth: true, env: { LITE_ACTIVATION: "friendbot" } },
   { name: "account-trust-native", method: "POST", path: "/v1/account/trust", body: { asset: "XLM" }, auth: true },
   { name: "account-faucet-used", method: "POST", path: "/v1/account/faucet", auth: true },
   { name: "send-bad-memo-type", method: "POST", path: "/v1/send", body: { asset: "XLM", to: OTHER.publicKey(), amount: "10000000", memo: "x", memoType: "emoji" }, auth: true },
+  { name: "disperse-check-bad-address", method: "POST", path: "/v1/disperse/check", body: { asset: "XLM", recipients: [OTHER.publicKey(), "not-an-address"] }, auth: true },
+  { name: "disperse-bad-amount", method: "POST", path: "/v1/disperse", body: { asset: "XLM", payouts: [{ to: OTHER.publicKey(), amount: "0" }, { to: USER.publicKey(), amount: "10000000" }] }, auth: true },
   { name: "plan-build-unknown", method: "POST", path: "/v1/plans/nope/steps/s1/build", auth: true },
   { name: "tx-submit-unknown-plan", method: "POST", path: "/v1/tx/submit", body: { planId: "nope", stepId: "s1", signedXdr: "AAAA" }, auth: true },
   { name: "tx-status-unknown", method: "GET", path: "/v1/tx/nope", auth: true },
@@ -250,11 +244,6 @@ export const ROUTE_REQUESTS: RouteRequest[] = [
   { name: "launch-quote-bad-side", method: "POST", path: `/v1/launches/${TOKEN}/quote`, body: { side: "hold", amount: "1" }, auth: true },
   { name: "launch-build-no-name", method: "POST", path: "/v1/launches/build", body: { action: "create", quote: "XLM", name: "", symbol: "ECAT" }, auth: true },
   { name: "media-upload-bad-type", method: "POST", path: "/v1/media/upload-url", body: { contentType: "text/plain", bytes: 10 }, auth: true },
-  { name: "moments", method: "GET", path: "/v1/moments?limit=5", auth: true, grown: "the fields of docs/DESIGN-stellar-parity.md §6.9, and the public view without a token" },
-  { name: "moments-owned", method: "GET", path: "/v1/moments/owned", auth: true, grown: "the view (§6.0); without a token, 400 address_required without ?address=" },
-  { name: "moment-unknown", method: "GET", path: "/v1/moments/7", auth: true, grown: "the public view without a token (§6.0): still 404 for an id with no Moment" },
-  { name: "moment-metadata-no-title", method: "POST", path: "/v1/moments/metadata", body: { title: "" }, auth: true },
-  { name: "moment-build-bad-action", method: "POST", path: "/v1/moments/build", body: { action: "burn" }, auth: true },
   { name: "bridge-quote", method: "POST", path: "/v1/bridge/quote", body: { direction: "stellar_to_monad", amount: "10000000" }, auth: true },
   { name: "bridge-start-bad-direction", method: "POST", path: "/v1/bridge/start", body: { direction: "sideways", amount: "10000000", monadAddress: DEAD }, auth: true },
   { name: "bridge-source-bad-hash", method: "POST", path: `/v1/bridge/${BRIDGE_ID}/source`, body: { txHash: "nope" }, auth: true },
@@ -297,6 +286,7 @@ export async function send(handle: (req: Request) => Promise<Response>, r: Route
   });
   const error = console.error;
   console.error = () => {};
+  for (const [name, value] of Object.entries(r.env ?? {})) Deno.env.set(name, value);
   try {
     const res = await handle(req);
     const text = mask(await res.text(), r.volatile);
@@ -308,6 +298,7 @@ export async function send(handle: (req: Request) => Promise<Response>, r: Route
     };
   } finally {
     console.error = error;
+    for (const name of Object.keys(r.env ?? {})) Deno.env.delete(name);
   }
 }
 

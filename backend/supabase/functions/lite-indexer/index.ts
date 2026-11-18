@@ -4,7 +4,7 @@
 //
 // Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §20.5, §20.6) runs inside the same jobs: main_events reads both
 // generations, each from a cursor of its own, so a deployment of either never clears the other's rows (v2_events.ts
-// indexGenerations); watch reads v1's watched contracts and then v2's (launch tokens' rewards, Moment NFTs and coins);
+// indexGenerations); watch reads v1's watched contracts and then v2's (launch tokens' rewards);
 // graduate is v2's keeper (v2_keeper.ts), v1's graduations and, every 10 minutes, v2's fee sweeps; ttl's rotation
 // includes v2's entries (_shared/ttl.ts).
 import "../_shared/node_globals.ts";
@@ -43,7 +43,7 @@ export async function inTurn(parts: Record<string, () => Promise<unknown>>): Pro
   return out;
 }
 
-/** v1's watched launch tokens and pools (jobs/watch.ts), then v2's launch tokens, Moment NFTs and coins. */
+/** v1's watched launch tokens and pools (jobs/watch.ts), then v2's launch tokens. */
 const watchBoth = () => inTurn({ v1: watchContracts, v2: () => watchV2() });
 
 /** v2's keeper first (the live generation, §20.6), then v1's graduations, then v2's fee sweeps when due. */

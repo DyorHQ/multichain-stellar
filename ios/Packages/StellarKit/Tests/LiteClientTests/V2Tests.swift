@@ -7,10 +7,9 @@ import StellarCore
 import XCTest
 
 // Contracts v2 on the phone (docs/DESIGN-stellar-contracts-v2.md §20.1–20.3, §18.4): the models of the v2 API decode
-// what the API's launchpad_v2.ts and moments_v2.ts answer (V2Fixtures, captured from them), including every state only
-// testnet-qa reaches (finding F4), and what its indexed Moments reads answer (moments_v2_feed.ts: the API fixtures
-// moments-v2, moment-v2, moments-v2-owned and moments-v2-mine); the LiteAPI methods ask for their routes; and
-// PlanRunner signs calls to the contracts v2 creates at runtime only when they run a pinned WASM.
+// what the API's launchpad_v2.ts answers (V2Fixtures, captured from it), including every state only testnet-qa
+// reaches; the LiteAPI methods ask for their routes; and PlanRunner signs calls to the contracts v2
+// creates at runtime only when they run a pinned WASM.
 
 /// Every v2 fixture decodes, keeps every field it carries, and reads as its state.
 final class V2ModelTests: XCTestCase {
@@ -25,16 +24,6 @@ final class V2ModelTests: XCTestCase {
         ("launchStateGraduated", V2Fixtures.launchStateGraduated, roundTrip(StellarLaunchStateV2.self)),
         ("launchQuoteRefund", V2Fixtures.launchQuoteRefund, roundTrip(StellarTradeQuoteV2.self)),
         ("launchQuoteBuy", V2Fixtures.launchQuoteBuy, roundTrip(StellarTradeQuoteV2.self)),
-        ("momentStatusCollecting", V2Fixtures.momentStatusCollecting, roundTrip(StellarMomentStatusV2.self)),
-        ("momentStatusPending", V2Fixtures.momentStatusPending, roundTrip(StellarMomentStatusV2.self)),
-        ("momentStatusFailed", V2Fixtures.momentStatusFailed, roundTrip(StellarMomentStatusV2.self)),
-        ("momentStatusGraduated", V2Fixtures.momentStatusGraduated, roundTrip(StellarMomentStatusV2.self)),
-        ("momentStatusExpired", V2Fixtures.momentStatusExpired, roundTrip(StellarMomentStatusV2.self)),
-        ("momentVesting", V2Fixtures.momentVesting, roundTrip(StellarMomentVestingV2.self)),
-        ("momentVestingFull", V2Fixtures.momentVestingFull, roundTrip(StellarMomentVestingV2.self)),
-        ("momentPlanPublish", V2Fixtures.momentPlanPublish, roundTrip(PlanView.self)),
-        ("momentPlanCollect", V2Fixtures.momentPlanCollect, roundTrip(PlanView.self)),
-        ("momentPlanClaimAll", V2Fixtures.momentPlanClaimAll, roundTrip(PlanView.self)),
     ]
 
     private static func roundTrip<T: Codable>(_ type: T.Type) -> (Data) throws -> Data {
@@ -119,43 +108,6 @@ final class V2ModelTests: XCTestCase {
         XCTAssertEqual(burn?.kind, "launch_refund")
         XCTAssertEqual(burn?.display?["rate"]?.text, rescued.refund?.rate)
         XCTAssertEqual(burn?.spend, [rescued.token: "1000000000000"], "the burned tokens are the outflow")
-
-        // A failed Moment graduation, recorded and named: it expires stuck_expiry after the failure, before the backstop.
-        let terms = try XCTUnwrap(economics().moments?.terms.durations)
-        let failed = try decode(StellarMomentStatusV2.self, V2Fixtures.momentStatusFailed)
-        XCTAssertEqual(failed.state, "graduation_pending")
-        XCTAssertEqual(failed.failure, StellarMomentFailureV2(origin: 10, code: 11_003, name: "GraduationInvalid", source: "moments-graduator", seen: "recorded"))
-        XCTAssertEqual(failed.failure?.recorded, true)
-        XCTAssertEqual(failed.expiresBy, "failure")
-        XCTAssertEqual(failed.expiresAt, failed.failureExpiresAt)
-        XCTAssertEqual(try seconds(failed.stuckSince, failed.expiresAt), terms.stuckExpiry)
-        XCTAssertEqual(try seconds(failed.completedAt, failed.backstopAt), terms.pendingBackstop)
-        XCTAssertTrue(failed.graduatable)
-        XCTAssertFalse(failed.expirable)
-
-        // Pending with no recorded failure: the backstop date (V11), 30 days after completion.
-        let pending = try decode(StellarMomentStatusV2.self, V2Fixtures.momentStatusPending)
-        XCTAssertNil(pending.failure)
-        XCTAssertNil(pending.stuckSince)
-        XCTAssertEqual(pending.expiresBy, "backstop")
-        XCTAssertEqual(pending.expiresAt, pending.backstopAt)
-        XCTAssertEqual(try seconds(pending.completedAt, pending.backstopAt), terms.pendingBackstop)
-        XCTAssertEqual(pending.progress, 1)
-
-        // Full vesting: every tranche past on both sides, nothing left to come.
-        let full = try decode(StellarMomentVestingV2.self, V2Fixtures.momentVestingFull)
-        for side in [full.collector, full.creator] {
-            let side = try XCTUnwrap(side)
-            XCTAssertEqual(side.vested, side.total)
-            XCTAssertEqual(side.tranches.last?.vestedBps, 10_000)
-            XCTAssertNil(side.nextAt)
-            XCTAssertEqual(Int64(side.claimed)! + Int64(side.claimable)!, Int64(side.total)!)
-        }
-        XCTAssertEqual(Int64(full.claimable.collector)! + Int64(full.claimable.creator)!, Int64(full.claimable.total)!)
-        XCTAssertEqual(full.collector?.tranches.map(\.vestedBps), [6_000, 8_000, 10_000])
-        XCTAssertEqual(full.creator?.tranches.map(\.vestedBps), [2_000, 3_600, 5_200, 6_800, 8_400, 10_000])
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(full.periodsElapsed), 5)
-        XCTAssertEqual(try seconds(full.startsAt, full.creator?.fullAt), 5 * full.vestPeriodSecs)
     }
 
     func testLaunchEconomicsPreviewAndPlans() throws {
@@ -189,22 +141,6 @@ final class V2ModelTests: XCTestCase {
             takeoverDelay: pins.takeoverDelay, takeoverWindow: pins.takeoverWindow, timelock: pins.timelock, timelockWindow: pins.timelockWindow, harvestInterval: 60
         )
         XCTAssertFalse(launchpad.durations.matches(other))
-
-        let moments = try XCTUnwrap(economics().moments)
-        XCTAssertEqual([moments.generation, moments.maxClaimIds], [2, 20])
-        XCTAssertEqual(moments.quote.asset, "USDC")
-        XCTAssertEqual(moments.terms.harvest.ratio, "3,333 : 6,667")
-        XCTAssertEqual(moments.terms.harvest.coinSide, "burned")
-        XCTAssertEqual(moments.pendingPolicy?.state, "waiting")
-        XCTAssertEqual(moments.fdvByAllocation.map(\.allocationBps), Array(stride(from: 0, through: 1_000, by: 100)))
-        XCTAssertEqual(moments.fdvAtOpen, moments.fdvByAllocation.last?.fdv)
-        XCTAssertEqual(moments.terms.policy, moments.policy)
-        let d = moments.terms.durations
-        let momentPins = PinnedDurations.Moments(
-            vestPeriod: UInt64(d.vestPeriod), stuckExpiry: UInt64(d.stuckExpiry), pendingBackstop: UInt64(d.pendingBackstop), timelock: UInt64(d.timelock),
-            timelockWindow: UInt64(d.timelockWindow), minWindow: UInt64(d.minWindow), maxWindow: UInt64(d.maxWindow), harvestInterval: UInt64(d.harvestInterval)
-        )
-        XCTAssertTrue(d.matches(momentPins))
 
         // Max keeps back the minimum balance, the offers' XLM, the 10 XLM fee, the network fee and the buffer (F18, V12).
         let preview = try decode(StellarLaunchPreviewV2.self, V2Fixtures.launchPreview)
@@ -259,54 +195,22 @@ final class V2ModelTests: XCTestCase {
         XCTAssertEqual(Int64(buy.fees), [buy.baseFee, buy.creatorFee, buy.snipeFee].compactMap { $0.flatMap { Int64($0) } }.reduce(0, +))
     }
 
-    func testMomentPlansCarryWhatTheReviewShows() throws {
-        let terms = try XCTUnwrap(economics().moments?.terms)
-        let publish = try decode(PlanView.self, V2Fixtures.momentPlanPublish).steps[0].intent
-        let shown = try XCTUnwrap(publish?.display)
-        // The terms guard compares what the review showed with what publish binds (CT-14).
-        XCTAssertEqual(shown["pendingBackstop"]?.text, String(terms.durations.pendingBackstop))
-        XCTAssertEqual(shown["nftWasmHash"]?.text, terms.nftWasmHash)
-        XCTAssertEqual(shown["royaltyBps"]?.text, String(terms.policy.royaltyBps))
-        XCTAssertEqual(shown["symbol"]?.text, "DUSK")
-        XCTAssertEqual(publish?.spend, [:])
-        let collect = try decode(PlanView.self, V2Fixtures.momentPlanCollect).steps[0].intent
-        XCTAssertEqual(collect?.spend, [try XCTUnwrap(economics().moments?.quote.contract): "30000000"], "max_total in USDC only")
-        let claimAll = try decode(PlanView.self, V2Fixtures.momentPlanClaimAll).steps[0].intent
-        XCTAssertEqual([claimAll?.kind, claimAll?.display?["moments"]?.text], ["moment_claim_all", "1"])
-        let vesting = try decode(StellarMomentVestingV2.self, V2Fixtures.momentVesting)
-        XCTAssertEqual(claimAll?.display?["total"]?.text, vesting.claimable.total)
-        XCTAssertEqual(vesting.collector?.nextAt, vesting.collector?.tranches.last?.at)
-        XCTAssertEqual(try seconds(vesting.startsAt, vesting.collector?.tranches[1].at), vesting.vestPeriodSecs)
-
-        let collecting = try decode(StellarMomentStatusV2.self, V2Fixtures.momentStatusCollecting)
-        XCTAssertEqual([collecting.expiresBy, collecting.expiresAt], ["deadline", collecting.deadline])
-        XCTAssertEqual(collecting.id, collecting.nft)
-        let graduated = try decode(StellarMomentStatusV2.self, V2Fixtures.momentStatusGraduated)
-        XCTAssertNotNil(graduated.pool)
-        XCTAssertNil(graduated.expiresAt)
-        let expired = try decode(StellarMomentStatusV2.self, V2Fixtures.momentStatusExpired)
-        XCTAssertEqual(expired.state, "expired")
-        XCTAssertFalse(expired.graduatable)
-    }
-
     /// A v1 server's economics read as "not deployed"; a v2 block that doesn't decode is an error, not nil.
     func testEconomicsV2ReadsV2BlocksOnly() throws {
         let v1 = try JSONDecoder().decode(StellarEconomicsV2.self, from: ApiFixtures.data("economics"))
         XCTAssertNil(v1.launchpad)
-        XCTAssertNil(v1.moments)
         let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(V2Fixtures.economics.utf8)) as? [String: Any])
-        let v1Wire = try XCTUnwrap(JSONSerialization.jsonObject(with: ApiFixtures.data("economics")) as? [String: Any])
-        let mixed = try JSONSerialization.data(withJSONObject: ["launchpad": wire["launchpad"]!, "moments": v1Wire["moments"]!])
+        // An answer with blocks this app doesn't read (an older server's) reads as its launchpad's alone.
+        let mixed = try JSONSerialization.data(withJSONObject: ["launchpad": wire["launchpad"]!, "other": ["generation": 2, "contract": "C"]])
         let read = try JSONDecoder().decode(StellarEconomicsV2.self, from: mixed)
         XCTAssertNotNil(read.launchpad)
-        XCTAssertNil(read.moments)
         var broken = try XCTUnwrap(wire["launchpad"] as? [String: Any])
         broken["launchFee"] = nil
         XCTAssertThrowsError(try JSONDecoder().decode(StellarEconomicsV2.self, from: JSONSerialization.data(withJSONObject: ["launchpad": broken])))
     }
 
-    /// A takeover and a pending policy keep their window's state on screen as time passes: past the window's end they
-    /// read as lapsed, whatever the API said when it answered (lead note after CT-09).
+    /// A takeover keeps its window's state on screen as time passes: past the window's end it reads as lapsed, whatever
+    /// the API said when it answered.
     func testWindowsReadAtTheTimeTheyAreShown() throws {
         let takeover = try XCTUnwrap(decode(StellarLaunchStateV2.self, V2Fixtures.launchStateGraduated).pendingTakeover)
         let opens = try XCTUnwrap(ISO8601DateFormatter.lite.date(from: takeover.effectiveAt))
@@ -316,11 +220,6 @@ final class V2ModelTests: XCTestCase {
             [opens - 1, opens, closes, closes + 0.999, closes + 1].map(takeover.state(at:)),
             ["waiting", "open", "open", "open", "lapsed"]
         )
-        let policy = try XCTUnwrap(economics().moments?.pendingPolicy)
-        let eta = try XCTUnwrap(ISO8601DateFormatter.lite.date(from: policy.eta))
-        let expires = try XCTUnwrap(ISO8601DateFormatter.lite.date(from: policy.expires))
-        XCTAssertEqual(policy.state, "waiting")
-        XCTAssertEqual([eta - 1, eta, expires, expires + 1].map(policy.state(at:)), ["waiting", "ready", "ready", "lapsed"])
     }
 
     func testTickersAreTwoToTenASCIILettersOrDigits() {
@@ -358,58 +257,8 @@ final class V2ModelTests: XCTestCase {
     }
 }
 
-/// The v2 Moments as the API's indexer recorded them: a card's and a page's figures, an account's and a creator's
-/// Moments, and launch rows' generation.
+/// Launch rows as the API's indexer recorded them: each with its generation.
 final class V2IndexedReadTests: XCTestCase {
-    func testTheFeedNamesTheCoinAndPoolOnceGraduated() throws {
-        let feed = try ApiFixtures.decode("moments-v2", as: StellarMomentFeedV2.self)
-        XCTAssertNil(feed.nextCursor)
-        let (collecting, graduated) = (feed.moments[0], feed.moments[1])
-        XCTAssertEqual([collecting.generation, graduated.generation], [2, 2])
-        XCTAssertEqual([collecting.state, graduated.state], ["collecting", "graduated"])
-        XCTAssertEqual([collecting.progress, graduated.progress], [0.75, 1])
-        XCTAssertTrue(collecting.open)
-        XCTAssertNil(collecting.coin)
-        XCTAssertNil(collecting.pool)
-        XCTAssertNotNil(graduated.coin)
-        XCTAssertNotNil(graduated.pool)
-        // The card's art: a video's cover frame, a photo itself.
-        XCTAssertTrue(collecting.isVideo)
-        XCTAssertEqual(collecting.image, collecting.posterUrl)
-        XCTAssertEqual(graduated.image, graduated.mediaUrl)
-        XCTAssertEqual([collecting.place, collecting.takenOn], ["Accra", "2026-10-13"])
-        XCTAssertEqual(collecting.durations.vestPeriod, 604_800)
-        XCTAssertEqual(collecting.id, collecting.nft)
-    }
-
-    func testAPageSaysWhatTheViewerHolds() throws {
-        let owner = try ApiFixtures.decode("moment-v2", as: StellarMomentDetailV2.self)
-        XCTAssertEqual(owner.you?.editions, [3])
-        XCTAssertEqual(owner.you?.spent, "50000000")
-        XCTAssertEqual(owner.collectorsSummary.largest?.editions, 2)
-        XCTAssertEqual(owner.collectors.map(\.firstTokenId), [3, 2, 1])
-        XCTAssertEqual(owner.creatorEarned, "40000000")
-        let viewer = try ApiFixtures.decode("moment-v2.public", as: StellarMomentDetailV2.self)
-        XCTAssertEqual(viewer.view, "public")
-        XCTAssertNil(viewer.you?.spent, "DyorHQ's history stays out of the public view")
-        XCTAssertEqual(viewer.you?.entitlement, owner.you?.entitlement)
-    }
-
-    func testAnAccountsAndACreatorsMoments() throws {
-        let owned = try ApiFixtures.decode("moments-v2-owned", as: StellarOwnedMomentsV2.self)
-        XCTAssertEqual(owned.moments.map(\.editions), [[3], [1, 2]])
-        XCTAssertEqual(owned.moments.map(\.claimed), ["0", "36000000000000"])
-        XCTAssertEqual(owned.moments.map(\.id), owned.moments.map(\.moment.nft))
-        XCTAssertEqual(try ApiFixtures.decode("moments-v2-owned.public", as: StellarOwnedMomentsV2.self).moments.map(\.spent), [nil, nil])
-        let mine = try ApiFixtures.decode("moments-v2-mine", as: StellarMyMomentsV2.self)
-        XCTAssertEqual(mine.created.map(\.moment.symbol), ["MAKOLA"])
-        XCTAssertEqual(mine.created.map { [$0.proceeds, $0.withdrawn] }, [["200000000", "150000000"]])
-        XCTAssertEqual(mine.created.first?.proceedsUsd, 20)
-        XCTAssertEqual(mine.collected, owned.moments)
-        XCTAssertEqual(mine.totals.editions, 3)
-        XCTAssertEqual(mine.totals.earnedByQuote, ["USDC": "200000000"])
-    }
-
     func testLaunchRowsCarryTheirGeneration() throws {
         let board = try ApiFixtures.decode("launches", as: StellarLaunchBoard.self)
         XCTAssertEqual(board.launches.map(\.generation), [1, 1])
@@ -476,90 +325,25 @@ final class V2RouteTests: XCTestCase {
         XCTAssertEqual(owed as? [String: String], ["action": "claim_owed", "asset": "USDC"])
     }
 
-    func testMomentRoutes() async throws {
-        try await expect("GET", "/v1/moments/CNFT/status", token: false, answer: V2Fixtures.momentStatusFailed) {
-            let s = try await $0.momentStatusV2("CNFT")
-            XCTAssertEqual(s.failure?.name, "GraduationInvalid")
-        }
-        try await expect("GET", "/v1/moments/CNFT/vesting", token: true, answer: V2Fixtures.momentVestingFull) { _ = try await $0.momentVestingV2("CNFT") }
-        let publish = try await expect("POST", "/v1/moments/build", token: true, answer: V2Fixtures.momentPlanPublish) {
-            let r = LiteAPI.MomentRequestV2(action: .publish, uri: "https://m/u.json", name: "Dusk", symbol: "dusk", price: "10000000", allocationBps: 1_000, windowSecs: 86_400)
-            _ = try await $0.buildMomentV2(r)
-        }
-        XCTAssertEqual([publish?["action"] as? String, publish?["symbol"] as? String, publish?["price"] as? String], ["publish", "DUSK", "10000000"])
-        XCTAssertEqual([publish?["allocationBps"] as? Int, publish?["windowSecs"] as? Int], [1_000, 86_400])
-        let collect = try await expect("POST", "/v1/moments/build", token: true, answer: V2Fixtures.momentPlanCollect) {
-            _ = try await $0.buildMomentV2(.init(action: .collect, nft: "CNFT", quantity: 3))
-        }
-        XCTAssertEqual([collect?["nft"] as? String, collect?["quantity"].map { "\($0)" }], ["CNFT", "3"])
-        let claimAll = try await expect("POST", "/v1/moments/build", token: true, answer: V2Fixtures.momentPlanClaimAll) {
-            _ = try await $0.buildMomentV2(.init(action: .claimAll, nfts: ["CA", "CB"]))
-        }
-        XCTAssertEqual([claimAll?["action"] as? String], ["claim_all"])
-        XCTAssertEqual(claimAll?["nfts"] as? [String], ["CA", "CB"])
-    }
-
-    /// Without a session: the launch page and a Moment's vesting ask for the viewer's public view, a Moment's status
-    /// asks as it is, and the session routes ask nothing.
+    /// Without a session: the launch page asks for the viewer's public view, and the session routes ask nothing.
     func testWithoutASession() async throws {
         api = LiteAPI(baseURL: URL(string: base)!, session: V2Stub.session)
         try await expect("GET", "/v1/launches/CTOKEN/state", token: false, answer: V2Fixtures.launchStateVenueLocked) { _ = try await $0.launchStateV2("CTOKEN") }
-        try await expect("GET", "/v1/moments/CNFT/status", token: false, answer: V2Fixtures.momentStatusPending) { _ = try await $0.momentStatusV2("CNFT") }
         try await expect("GET", "/v1/economics", token: false, answer: V2Fixtures.economics) { _ = try await $0.economicsV2() }
-        try await refusedUnsent(.notSignedIn) { _ = try await $0.momentVestingV2("CNFT") }
         try await refusedUnsent(.notSignedIn) { _ = try await $0.buildLaunchV2(.init(action: .buy, token: "CTOKEN", amount: "1", minOut: "1")) }
         try await refusedUnsent(.notSignedIn) { _ = try await $0.launchPreviewV2(.init(action: .create, quote: "XLM")) }
         await api.setViewer(address: viewer)
         try await expect("GET", "/v1/launches/CTOKEN/state?address=\(viewer)", token: false, answer: V2Fixtures.launchStateGraduated) {
             _ = try await $0.launchStateV2("CTOKEN")
         }
-        try await expect("GET", "/v1/moments/CNFT/vesting?address=\(viewer)", token: false, answer: V2Fixtures.momentVesting) {
-            _ = try await $0.momentVestingV2("CNFT")
-        }
-        try await expect("GET", "/v1/moments/CNFT/status", token: false, answer: V2Fixtures.momentStatusPending) { _ = try await $0.momentStatusV2("CNFT") }
-    }
-
-    func testIndexedMomentRoutes() async throws {
-        let feed = try fixture("moments-v2")
-        try await expect("GET", "/v1/moments/v2?filter=collecting&limit=20&cursor=page-2", token: true, answer: feed) {
-            let page = try await $0.momentsV2(filter: "collecting", limit: 20, cursor: "page-2")
-            XCTAssertEqual(page.moments.map(\.symbol), ["DUSK", "MAKOLA"])
-        }
-        try await expect("GET", "/v1/moments/v2", token: true, answer: feed) { _ = try await $0.momentsV2() }
-        try await expect("GET", "/v1/moments/v2/CNFT", token: true, answer: try fixture("moment-v2")) {
-            let page = try await $0.momentV2("CNFT")
-            XCTAssertEqual(page.you?.editions, [3])
-        }
-        try await expect("GET", "/v1/moments/v2/owned", token: true, answer: try fixture("moments-v2-owned")) { _ = try await $0.ownedMomentsV2() }
-        try await expect("GET", "/v1/moments/v2/mine", token: true, answer: try fixture("moments-v2-mine")) { _ = try await $0.myMomentsV2() }
-        try await expect("GET", "/v1/moments/v2/C%2F..%2Fmine", token: true, answer: try fixture("moment-v2")) { _ = try await $0.momentV2("C/../mine") }
-    }
-
-    /// Without a session: the feed and a page ask as they are, or for the viewer's public view; an account's Moments
-    /// need the viewer; a creator's Moments are a session's.
-    func testIndexedMomentRoutesWithoutASession() async throws {
-        api = LiteAPI(baseURL: URL(string: base)!, session: V2Stub.session)
-        try await expect("GET", "/v1/moments/v2?limit=10", token: false, answer: try fixture("moments-v2")) { _ = try await $0.momentsV2(limit: 10) }
-        try await expect("GET", "/v1/moments/v2/CNFT", token: false, answer: try fixture("moment-v2.public")) { _ = try await $0.momentV2("CNFT") }
-        try await refusedUnsent(.notSignedIn) { _ = try await $0.ownedMomentsV2() }
-        try await refusedUnsent(.notSignedIn) { _ = try await $0.myMomentsV2() }
-        await api.setViewer(address: viewer)
-        try await expect("GET", "/v1/moments/v2?limit=10&address=\(viewer)", token: false, answer: try fixture("moments-v2")) { _ = try await $0.momentsV2(limit: 10) }
-        try await expect("GET", "/v1/moments/v2/CNFT?address=\(viewer)", token: false, answer: try fixture("moment-v2.public")) { _ = try await $0.momentV2("CNFT") }
-        try await expect("GET", "/v1/moments/v2/owned?address=\(viewer)", token: false, answer: try fixture("moments-v2-owned.public")) {
-            let owned = try await $0.ownedMomentsV2()
-            XCTAssertEqual(owned.view, "public")
-        }
-        try await refusedUnsent(.notSignedIn) { _ = try await $0.myMomentsV2() }
     }
 
     /// A ticker the contracts would refuse is refused before anything is sent, with the API's own code and words.
     func testTickersAreRefusedBeforeAnythingIsSent() async throws {
         for symbol in [nil, "", "E", "ABCDEFGHIJK", "ÉCAT", "E CAT", "E-CAT"] as [String?] {
             try await refusedUnsent(StellarTickerV2.refusal) { _ = try await $0.buildLaunchV2(.init(action: .create, quote: "XLM", name: "Cat", symbol: symbol)) }
-            try await refusedUnsent(StellarTickerV2.refusal) { _ = try await $0.buildMomentV2(.init(action: .publish, uri: "https://m/u.json", symbol: symbol, price: "10000000")) }
         }
-        // Only create and publish name a ticker.
+        // Only create names a ticker.
         try await expect("POST", "/v1/launches/build", token: true, answer: V2Fixtures.launchPlanRefund) {
             _ = try await $0.buildLaunchV2(.init(action: .refund, token: "CTOKEN", amount: "1"))
         }
@@ -569,20 +353,18 @@ final class V2RouteTests: XCTestCase {
         try await expect("GET", "/v1/launches/C%3Faddress%3DG/state", token: true, answer: V2Fixtures.launchStateGraduated) {
             _ = try await $0.launchStateV2("C?address=G")
         }
-        try await expect("GET", "/v1/moments/C%2F..%2Fmine/status", token: false, answer: V2Fixtures.momentStatusPending) {
-            _ = try await $0.momentStatusV2("C/../mine")
+        try await expect("GET", "/v1/launches/C%2F..%2Fmine/state", token: true, answer: V2Fixtures.launchStateGraduated) {
+            _ = try await $0.launchStateV2("C/../mine")
         }
-        for nft in ["", ".", ".."] {
-            V2Stub.answer(V2Fixtures.momentStatusPending)
+        for token in ["", ".", ".."] {
+            V2Stub.answer(V2Fixtures.launchStateGraduated)
             do {
-                _ = try await api.momentStatusV2(nft)
-                XCTFail("\"\(nft)\" didn't throw")
+                _ = try await api.launchStateV2(token)
+                XCTFail("\"\(token)\" didn't throw")
             } catch LiteAPIError.decoding {}
-            XCTAssertEqual(V2Stub.requests().count, 0, "\"\(nft)\" was sent")
+            XCTAssertEqual(V2Stub.requests().count, 0, "\"\(token)\" was sent")
         }
     }
-
-    private func fixture(_ name: String) throws -> String { String(decoding: try ApiFixtures.data(name), as: UTF8.self) }
 
     /// Answers `answer`, runs `call`, and checks the one request it made; returns the request's JSON body.
     @discardableResult
@@ -612,31 +394,26 @@ final class V2RouteTests: XCTestCase {
 }
 
 /// PlanRunner's runtime-contract check (§20.1): a contract outside the pins counts only by the WASM it runs: a v2
-/// launch token, Moment NFT or Moment coin by its pinned hash. Any other WASM, or none, and the step isn't signed.
+/// launch token by its pinned hash. Any other WASM, or none, and the step isn't signed.
 final class V2RuntimeContractTests: XCTestCase {
-    func testAcceptsLaunchTokenV2MomentNftAndMomentCoinInstancesByHash() async throws {
+    func testAcceptsLaunchTokenV2InstancesByHash() async throws {
         let claim = try V2Vector.named("v2 claim rewards ok")
         let token = try XCTUnwrap(claim.intent.calls?.first?.contract)
         let pinned = try claim.pinned()
-        XCTAssertEqual(Set(pinned.runtimeWasmHashes.keys), ["launchTokenV2", "momentNft", "momentCoin"])
-        for (role, hash) in pinned.runtimeWasmHashes {
-            let chain = ChainCode([token: hash])
-            let results = try await run(claim, chain)
-            XCTAssertEqual(results.map(\.status), ["success"], role)
-            let read = await chain.read
-            XCTAssertEqual(read, [token], "\(role): read once, by the pinned RPC")
-        }
-        // A Moment coin's transfer, and a restore of a Moment NFT's data with the code it runs.
-        let transfer = try V2Vector.named("v2 moment coin transfer ok")
-        let coin = try XCTUnwrap(transfer.intent.calls?.first?.contract)
-        let coinHash = try XCTUnwrap(transfer.pinned().runtimeWasmHashes["momentCoin"])
-        let sent = try await run(transfer, ChainCode([coin: coinHash.uppercased()]))
-        XCTAssertEqual(sent.count, 1, "hashes compare as hex, whatever the case")
+        XCTAssertEqual(Set(pinned.runtimeWasmHashes.keys), ["launchTokenV2"])
+        let hash = try XCTUnwrap(pinned.runtimeWasmHashes["launchTokenV2"])
+        let chain = ChainCode([token: hash])
+        let results = try await run(claim, chain)
+        XCTAssertEqual(results.map(\.status), ["success"])
+        let read = await chain.read
+        XCTAssertEqual(read, [token], "read once, by the pinned RPC")
+        let upper = try await run(claim, ChainCode([token: hash.uppercased()]))
+        XCTAssertEqual(upper.count, 1, "hashes compare as hex, whatever the case")
+        // A restore of a launch token's data with the code it runs.
         let restore = try V2Vector.named("v2 restore of a launch token's data and code ok")
         let restored = try XCTUnwrap(restore.runtime?.keys.first)
-        let nftHash = try XCTUnwrap(restore.pinned().runtimeWasmHashes["momentNft"])
-        let restoredNft = try await run(restore, ChainCode([restored: nftHash]))
-        XCTAssertEqual(restoredNft.count, 1)
+        let restoredToken = try await run(restore, ChainCode([restored: hash]))
+        XCTAssertEqual(restoredToken.count, 1)
     }
 
     func testRejectsAnyOtherWasm() async throws {
@@ -648,9 +425,6 @@ final class V2RuntimeContractTests: XCTestCase {
             let submitted = await backend.submitted
             XCTAssertEqual(submitted, [], "\(code): nothing was sent")
         }
-        let transfer = try V2Vector.named("v2 moment coin transfer ok")
-        let coin = try XCTUnwrap(transfer.intent.calls?.first?.contract)
-        try await refused(transfer, ChainCode([coin: String(repeating: "ab", count: 32)]), .refused(step: transfer.name, reason: "Contract \(coin) is not on the allowlist."))
         let restore = try V2Vector.named("v2 restore of a launch token's data and code ok")
         let restored = try XCTUnwrap(restore.runtime?.keys.first)
         try await refused(restore, ChainCode([restored: String(repeating: "ee", count: 32)]), .refused(step: restore.name, reason: "The restore touches data outside the allowlist."))
@@ -670,31 +444,30 @@ final class V2RuntimeContractTests: XCTestCase {
     func testTheCheckSplitsV1AndV2AndDropsTheRest() throws {
         let pinned = PinnedContracts(
             network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: [:],
-            runtimeWasmHashes: ["launchTokenV2": Self.hash(0xa1), "momentNft": Self.hash(0xa2), "momentCoin": Self.hash(0xa3)]
+            runtimeWasmHashes: ["launchTokenV2": Self.hash(0xa1)]
         )
-        let read = ["CV1": Self.hash(0xc7), "CTOKEN": Self.hash(0xa1), "CNFT": Self.hash(0xa2).uppercased(), "CCOIN": Self.hash(0xa3), "COTHER": Self.hash(0xee)]
+        let read = ["CV1": Self.hash(0xc7), "CTOKEN": Self.hash(0xa1), "CUPPER": Self.hash(0xa1).uppercased(), "COTHER": Self.hash(0xee)]
         let split = PlanRunner.runtimeContracts(read, pinned: pinned)
         XCTAssertEqual(split.launchTokens, ["CV1"])
-        XCTAssertEqual(split.v2, ["CTOKEN": Self.hash(0xa1), "CNFT": Self.hash(0xa2), "CCOIN": Self.hash(0xa3)])
+        XCTAssertEqual(split.v2, ["CTOKEN": Self.hash(0xa1), "CUPPER": Self.hash(0xa1)])
         let v1Only = PinnedContracts(network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: [:])
         XCTAssertEqual(PlanRunner.runtimeContracts(read, pinned: v1Only).v2, [:])
     }
 
     /// ContractInspector reads each instance's code from the pinned RPC: a WASM's hash, nothing for a Stellar Asset
     /// Contract or a missing one, no read of a pinned contract, and no read at all while no runtime WASM is pinned. An
-    /// instance of a pinned v2 WASM counts only when the pinned singleton created it (its stored Launchpad or Minter),
-    /// and an entry counts only for the contract it belongs to (RuntimeProvenance).
+    /// instance of a pinned v2 WASM counts only when the pinned singleton created it (its stored Launchpad), and an
+    /// entry counts only for the contract it belongs to (RuntimeProvenance).
     func testContractInspectorReadsEachInstancesCode() async throws {
-        let (pad, v1, nft, coin, other, sac, missing) = (Self.contract(1), Self.contract(2), Self.contract(3), Self.contract(4), Self.contract(5), Self.contract(6), Self.contract(7))
-        let (moments, token, forged, elsewhere) = (Self.contract(8), Self.contract(10), Self.contract(11), Self.contract(12))
+        let (pad, v1, other, sac, missing) = (Self.contract(1), Self.contract(2), Self.contract(5), Self.contract(6), Self.contract(7))
+        let (token, forged, elsewhere) = (Self.contract(10), Self.contract(11), Self.contract(12))
         let pinned = PinnedContracts(
-            network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: ["launchpadV2": [pad], "momentsV2": [moments]],
-            runtimeWasmHashes: ["launchTokenV2": Self.hash(0xa1), "momentNft": Self.hash(0xa2), "momentCoin": Self.hash(0xa3)]
+            network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: ["launchpadV2": [pad]],
+            runtimeWasmHashes: ["launchTokenV2": Self.hash(0xa1)]
         )
-        let code: [String: [UInt8]?] = [v1: Self.bytes(0xc7), nft: Self.bytes(0xa2), coin: Self.bytes(0xa3), other: Self.bytes(0xee), sac: nil, pad: Self.bytes(0x01)]
+        let code: [String: [UInt8]?] = [v1: Self.bytes(0xc7), other: Self.bytes(0xee), sac: nil, pad: Self.bytes(0x01)]
         var entries: [String: String] = [:]
-        let creators = [nft: ("Minter", moments), coin: ("Minter", moments)]
-        for (contract, wasm) in code { entries[try ContractInspector.instanceKey(contract)] = try Self.instanceEntry(contract, wasm: wasm, storage: creators[contract].map { [$0] } ?? []) }
+        for (contract, wasm) in code { entries[try ContractInspector.instanceKey(contract)] = try Self.instanceEntry(contract, wasm: wasm) }
         // A launch token the pinned launchpad created; one an attacker deployed from the same WASM; and an answer
         // for one contract that is another contract's entry.
         entries[try ContractInspector.instanceKey(token)] = try Self.instanceEntry(token, wasm: Self.bytes(0xa1), storage: [("Launchpad", pad)])
@@ -702,18 +475,18 @@ final class V2RuntimeContractTests: XCTestCase {
         entries[try ContractInspector.instanceKey(elsewhere)] = try Self.instanceEntry(token, wasm: Self.bytes(0xa1), storage: [("Launchpad", pad)])
         V2Stub.rpc(entries)
         let inspector = ContractInspector(rpcURL: URL(string: "https://rpc.test")!, session: V2Stub.session)
-        let hashes = try await inspector.wasmHashes(among: [pad, v1, nft, coin, other, sac, missing, nft, token, forged, elsewhere], pinned: pinned)
-        XCTAssertEqual(hashes, [v1: Self.hash(0xc7), nft: Self.hash(0xa2), coin: Self.hash(0xa3), other: Self.hash(0xee), token: Self.hash(0xa1)])
+        let hashes = try await inspector.wasmHashes(among: [pad, v1, other, sac, missing, v1, token, forged, elsewhere], pinned: pinned)
+        XCTAssertEqual(hashes, [v1: Self.hash(0xc7), other: Self.hash(0xee), token: Self.hash(0xa1)])
         let asked = V2Stub.requests().compactMap { $0.body.flatMap(Self.ledgerKey) }
-        XCTAssertEqual(Set(asked), Set(try [v1, nft, coin, other, sac, missing, token, forged, elsewhere].map(ContractInspector.instanceKey)), "the pinned launchpad isn't read")
-        XCTAssertEqual(asked.count, 9, "each contract read once")
+        XCTAssertEqual(Set(asked), Set(try [v1, other, sac, missing, token, forged, elsewhere].map(ContractInspector.instanceKey)), "the pinned launchpad isn't read")
+        XCTAssertEqual(asked.count, 7, "each contract read once")
         XCTAssertEqual(V2Stub.requests().first?.request.url?.absoluteString, "https://rpc.test")
-        let launchTokens = try await inspector.launchTokens(among: [v1, nft, coin], pinned: pinned)
+        let launchTokens = try await inspector.launchTokens(among: [v1, token, other], pinned: pinned)
         XCTAssertEqual(launchTokens, [v1])
 
         V2Stub.rpc(entries)
         let nothingPinned = PinnedContracts(network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: "", roles: [:])
-        let unpinned = try await inspector.wasmHashes(among: [v1, nft], pinned: nothingPinned)
+        let unpinned = try await inspector.wasmHashes(among: [v1, token], pinned: nothingPinned)
         XCTAssertEqual(unpinned, [:])
         XCTAssertEqual(V2Stub.requests().count, 0)
     }
@@ -797,24 +570,22 @@ final class V2RuntimeContractTests: XCTestCase {
     }
 }
 
-/// The settings a user chose, held on a step the server builds only during the run (PlanBindings.shown): a v2 Moment
-/// publish or launch create behind a restore step, which the review couldn't compare with the form.
+/// The settings a user chose, held on a step the server builds only during the run (PlanBindings.shown): a v2 launch
+/// create behind a restore step, which the review couldn't compare with the form.
 final class V2MidRunSettingsTests: XCTestCase {
-    private let publishShown: [String: StellarJSON] = ["price": .string("10000000"), "allocationBps": .number(500), "windowSecs": .number(86400)]
-
     /// The plan [restore (built for the review), main (built by the server during the run)], run with `bindings`.
     private func runBehindRestore(_ main: V2Vector, intent: Intent? = nil, bindings: PlanBindings, pins: PinnedContracts? = nil) async throws -> (backend: FakePlanBackend, error: Error?) {
         let restore = try V2Vector.named("v2 restore of a launch token's data and code ok")
         let restored = try XCTUnwrap(restore.runtime?.keys.first)
         let pinned = try pins ?? main.pinned()
-        let nftHash = try XCTUnwrap(pinned.runtimeWasmHashes["momentNft"])
+        let tokenHash = try XCTUnwrap(pinned.runtimeWasmHashes["launchTokenV2"])
         let built = intent ?? main.intent
         let plan = TestPlan.view([
             TestPlan.step("s1", "Restore", xdr: restore.envelope, intent: restore.intent),
             TestPlan.step("s2", "Main", stepKind: built.kind, maxFee: main.feePolicy.maxFee),
         ])
         let backend = FakePlanBackend(plan: plan, builds: ["s2": TestPlan.step("s2", "Main", xdr: main.envelope, intent: built)])
-        var runner = PlanRunner(api: backend, user: main.user, pinned: pinned, inspector: ChainCode([restored: nftHash]))
+        var runner = PlanRunner(api: backend, user: main.user, pinned: pinned, inspector: ChainCode([restored: tokenHash]))
         let now = main.now
         runner.now = { Date(timeIntervalSince1970: now) }
         let key = try SharedVectors.user()
@@ -827,37 +598,11 @@ final class V2MidRunSettingsTests: XCTestCase {
         }
     }
 
-    func testAPublishBuiltDuringTheRunGoesOutOnlyWithTheFormsSettings() async throws {
-        let publish = try V2Vector.named("v2 moments publish ok")
-        let ok = try await runBehindRestore(publish, bindings: PlanBindings(shown: ["moment_publish": publishShown, "publish": publishShown]))
-        XCTAssertNil(ok.error)
-        let both = await ok.backend.submitted
-        XCTAssertEqual(both, ["s1", "s2"])
-
-        // The user chose 2 USDC an edition; the server builds the publish, after the restore, at 1 USDC.
-        var chosen = publishShown
-        chosen["price"] = .string("20000000")
-        let changed = try await runBehindRestore(publish, bindings: PlanBindings(shown: ["moment_publish": chosen, "publish": chosen]))
-        XCTAssertEqual(changed.error as? PlanRunner.Failure, .settingsNotConfirmed(step: "Main"))
-        let sent = await changed.backend.submitted
-        XCTAssertEqual(sent, ["s1"], "the restore went out; the publish was never signed")
-        let signed = await changed.backend.signed
-        XCTAssertNil(signed["s2"])
-
-        // The same publish under another kind is still held to the form, by the function it calls.
-        let i = publish.intent
-        let relabelled = Intent(kind: "moment_claim", summary: i.summary, spend: i.spend, receive: i.receive, calls: i.calls, ops: i.ops, trust: i.trust,
-                                display: i.display, to: i.to, memo: i.memo)
-        let disguised = try await runBehindRestore(publish, intent: relabelled, bindings: PlanBindings(shown: ["moment_publish": chosen, "publish": chosen]))
-        XCTAssertEqual(disguised.error as? PlanRunner.Failure, .settingsNotConfirmed(step: "Main"))
-    }
-
-    /// A v1 publish or launch built during the run in place of the v2 one, showing the form's settings: refused before
-    /// it is signed (v1's rules bind none of them), and the bindings name moments-v2 and launchpad-v2 besides.
-    func testAV1PublishOrLaunchBuiltDuringTheRunIsRefused() async throws {
-        let pins = try V2Vector.named("v2 moments publish ok").pinned()
+    /// A v1 launch built during the run in place of the v2 one, showing the form's settings: refused before it is
+    /// signed (v1's rule binds none of them), and the bindings name launchpad-v2 besides.
+    func testAV1LaunchBuiltDuringTheRunIsRefused() async throws {
+        let pins = try V2Vector.named("v2 launch create ok").pinned()
         let cases: [(String, String, [String: StellarJSON])] = [
-            ("moments publish ok without v2 pins", "moment_publish", publishShown),
             ("launch create ok without v2 pins", "launch_create", ["creatorFeeBps": .number(100)]),
         ]
         for (name, kind, fields) in cases {
@@ -866,7 +611,7 @@ final class V2MidRunSettingsTests: XCTestCase {
             let shown = Intent(kind: kind, summary: i.summary, spend: i.spend, receive: i.receive, calls: i.calls, display: fields)
             let fn = try XCTUnwrap(i.calls?.first?.fn)
             let run = try await runBehindRestore(v1, intent: shown, bindings: PlanBindings(shown: [kind: fields, fn: fields]), pins: pins)
-            XCTAssertEqual(run.error as? PlanRunner.Failure, .refused(step: "Main", reason: "This generation no longer takes new launches or Moments."), name)
+            XCTAssertEqual(run.error as? PlanRunner.Failure, .refused(step: "Main", reason: "This generation no longer takes new launches."), name)
             let sent = await run.backend.submitted
             XCTAssertEqual(sent, ["s1"], name)
             // The bindings alone refuse it too: the call isn't to the pinned v2 contract.
@@ -998,17 +743,15 @@ final class V2Stub: URLProtocol {
 /// pins it was judged with: its contracts, and v2's roles, runtime WASM hashes, durations and launch-fee bound as
 /// gen-pinned.ts writes them into PinnedContracts.
 struct V2Vector: Decodable {
-    struct Fees: Decodable { let maxFee: String; let maxInclusionPerOp: String; let starterInnerFeeMax: String }
+    struct Fees: Decodable { let maxFee: String; let maxInclusionPerOp: String }
     struct V2: Decodable {
         struct Contracts: Decodable {
             let launchpadV2: String
-            let momentsV2: String
             let lpLocker: String
             let execSoroswap: String
             let execAquarius: String?
-            let momentsGraduator: String
         }
-        struct Durations: Decodable { let launch: [String: UInt64]; let moments: [String: UInt64] }
+        struct Durations: Decodable { let launch: [String: UInt64] }
         let contracts: Contracts
         let runtimeWasmHashes: [String: String]
         let durations: Durations
@@ -1037,25 +780,19 @@ struct V2Vector: Decodable {
     }
 
     func pinned() throws -> PinnedContracts {
-        let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!, starterInnerFeeMax: Int64(feePolicy.starterInnerFeeMax)!)
+        let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!)
         let v2 = try XCTUnwrap(self.v2, name)
         let c = v2.contracts
-        var roles = ["all": allowed, "launchpadV2": [c.launchpadV2], "momentsV2": [c.momentsV2], "lpLocker": [c.lpLocker], "execSoroswap": [c.execSoroswap]]
-        roles["momentsGraduator"] = [c.momentsGraduator]
+        var roles = ["all": allowed, "launchpadV2": [c.launchpadV2], "lpLocker": [c.lpLocker], "execSoroswap": [c.execSoroswap]]
         if let aquarius = c.execAquarius { roles["execAquarius"] = [aquarius] }
         func secs(_ set: [String: UInt64], _ key: String) throws -> UInt64 { try XCTUnwrap(set[key], "\(name): durations.\(key)") }
-        let l = v2.durations.launch, m = v2.durations.moments
+        let l = v2.durations.launch
         let durations = PinnedDurations(
             launch: .init(
                 grace: try secs(l, "grace"), fallbackDelay: try secs(l, "fallback_delay"), rescueAdmin: try secs(l, "rescue_admin"),
                 rescuePublic: try secs(l, "rescue_public"), lockedFallback: try secs(l, "locked_fallback"), takeoverDelay: try secs(l, "takeover_delay"),
                 takeoverWindow: try secs(l, "takeover_window"), timelock: try secs(l, "timelock"), timelockWindow: try secs(l, "timelock_window"),
                 harvestInterval: try secs(l, "harvest_interval")
-            ),
-            moments: .init(
-                vestPeriod: try secs(m, "vest_period"), stuckExpiry: try secs(m, "stuck_expiry"), pendingBackstop: try secs(m, "pending_backstop"),
-                timelock: try secs(m, "timelock"), timelockWindow: try secs(m, "timelock_window"), minWindow: try secs(m, "min_window"),
-                maxWindow: try secs(m, "max_window"), harvestInterval: try secs(m, "harvest_interval")
             )
         )
         return PinnedContracts(
@@ -1093,12 +830,11 @@ enum V2JSON {
     }
 }
 
-/// The v2 API's answers, captured from backend/supabase/functions/_shared/launchpad_v2.ts (CT-13) and moments_v2.ts
-/// (CT-14) against their unit tests' fake chains (backend/tests/unit/launchpad_v2.test.ts, moments_v2.test.ts): each
-/// function's return value as the API's json() writes it. The Moment plans wrap the steps the builders made in the plan
-/// view createPlan answers with. Addresses and WASM hashes are the fakes' own.
+/// The v2 API's answers, captured from backend/supabase/functions/_shared/launchpad_v2.ts against its unit
+/// tests' fake chain (backend/tests/unit/launchpad_v2.test.ts): each function's return value as the API's json()
+/// writes it. Addresses and WASM hashes are the fake's own.
 enum V2Fixtures {
-    /// Both v2 blocks of /v1/economics: a QA venue that USDC is locked to, and a pending Moments policy.
+    /// The v2 block of /v1/economics: a QA venue that USDC is locked to.
     static let economics = #"""
         {
           "launchpad": {
@@ -1276,102 +1012,6 @@ enum V2Fixtures {
             },
             "exclusionFloor": {"minPoolTokens": "10000000000", "minPendingQuote": "1000000", "minPendingTokens": "10000000000"},
             "aquariusFloat": null
-          },
-          "moments": {
-            "generation": 2,
-            "contract": "CACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQLC2U",
-            "quote": {"asset": "USDC", "contract": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"},
-            "supply": "1000000000000000",
-            "maxPerCollect": 20,
-            "maxClaimIds": 20,
-            "policy": {
-              "threshold": "100000000",
-              "minPrice": "1000000",
-              "creatorBps": 2000,
-              "platformBps": 500,
-              "reserveBps": 7500,
-              "maxCreatorAllocBps": 1000,
-              "expiryCreatorBps": 7000,
-              "royaltyBps": 500,
-              "platform": "GACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKG7N",
-              "treasury": "GADAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDANWXK"
-            },
-            "pendingPolicy": {
-              "policy": {
-                "threshold": "100000000",
-                "minPrice": "1000000",
-                "creatorBps": 2000,
-                "platformBps": 500,
-                "reserveBps": 7500,
-                "maxCreatorAllocBps": 1000,
-                "expiryCreatorBps": 7000,
-                "royaltyBps": 300,
-                "platform": "GACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKG7N",
-                "treasury": "GADAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDANWXK"
-              },
-              "eta": "2026-10-17T12:00:00.000Z",
-              "expires": "2026-10-24T12:00:00.000Z",
-              "state": "waiting"
-            },
-            "terms": {
-              "policy": {
-                "threshold": "100000000",
-                "minPrice": "1000000",
-                "creatorBps": 2000,
-                "platformBps": 500,
-                "reserveBps": 7500,
-                "maxCreatorAllocBps": 1000,
-                "expiryCreatorBps": 7000,
-                "royaltyBps": 500,
-                "platform": "GACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKG7N",
-                "treasury": "GADAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDANWXK"
-              },
-              "externalBase": "https://dyorhq.fun/moments/",
-              "nftWasmHash": "0606060606060606060606060606060606060606060606060606060606060606",
-              "coinWasmHash": "0707070707070707070707070707070707070707070707070707070707070707",
-              "graduator": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
-              "executor": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
-              "locker": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
-              "durations": {
-                "vestPeriod": 2592000,
-                "stuckExpiry": 604800,
-                "pendingBackstop": 2592000,
-                "timelock": 172800,
-                "timelockWindow": 604800,
-                "minWindow": 3600,
-                "maxWindow": 2592000,
-                "harvestInterval": 3600
-              },
-              "harvestBps": 6667,
-              "harvestCreatorBps": 4000,
-              "harvest": {
-                "intervalSecs": 3600,
-                "harvestedBps": 6667,
-                "compoundedBps": 3333,
-                "ratio": "3,333 : 6,667",
-                "quoteSide": {"creatorBps": 4000, "platformBps": 6000},
-                "coinSide": "burned"
-              }
-            },
-            "publishingPaused": false,
-            "guardianPaused": false,
-            "completionGross": "133333334",
-            "maxPrice": "133333334",
-            "fdvAtOpen": "259259259",
-            "fdvAtOpenUsd": 25.93,
-            "fdvByAllocation": [
-              {"allocationBps": 0, "fdv": "233333333", "fdvUsd": 23.33},
-              {"allocationBps": 100, "fdv": "235690235", "fdvUsd": 23.57},
-              {"allocationBps": 200, "fdv": "238095238", "fdvUsd": 23.81},
-              {"allocationBps": 300, "fdv": "240549828", "fdvUsd": 24.05},
-              {"allocationBps": 400, "fdv": "243055555", "fdvUsd": 24.31},
-              {"allocationBps": 500, "fdv": "245614035", "fdvUsd": 24.56},
-              {"allocationBps": 600, "fdv": "248226950", "fdvUsd": 24.82},
-              {"allocationBps": 700, "fdv": "250896057", "fdvUsd": 25.09},
-              {"allocationBps": 800, "fdv": "253623188", "fdvUsd": 25.36},
-              {"allocationBps": 900, "fdv": "256410256", "fdvUsd": 25.64},
-              {"allocationBps": 1000, "fdv": "259259259", "fdvUsd": 25.93}
-            ]
           }
         }
         """#
@@ -2028,450 +1668,6 @@ enum V2Fixtures {
             }
           ],
           "fees": {"userMax": "4650100", "sponsored": false, "newReserves": 0}
-        }
-        """#
-
-    /// Collecting until its deadline.
-    static let momentStatusCollecting = #"""
-        {
-          "generation": 2,
-          "nft": "CAKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBJRD5",
-          "creator": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "pool": null,
-          "state": "collecting",
-          "price": "10000000",
-          "threshold": "100000000",
-          "reserve": "7500000",
-          "totalGross": "10000000",
-          "progress": 0.075,
-          "collects": 1,
-          "editions": 1,
-          "entitlements": "2000000000",
-          "creatorAllocBps": 0,
-          "creatorBps": 2000,
-          "platformBps": 500,
-          "reserveBps": 7500,
-          "expiryCreatorBps": 7000,
-          "royaltyBps": 500,
-          "rate": {"num": "75000000000000000000000", "den": "17500000000000000"},
-          "publishedAt": "2026-10-14T12:00:00.000Z",
-          "deadline": "2026-10-16T12:00:00.000Z",
-          "completedAt": null,
-          "stuckSince": null,
-          "graduatedAt": null,
-          "endedAt": null,
-          "expiresAt": "2026-10-16T12:00:00.000Z",
-          "expiresBy": "deadline",
-          "backstopAt": null,
-          "failureExpiresAt": null,
-          "expirable": false,
-          "graduatable": false,
-          "failure": null,
-          "proceeds": {"creator": "0", "platform": "0", "treasury": "0"}
-        }
-        """#
-
-    /// Pending graduation with no recorded failure: it expires at the backstop (V11, testnet-qa).
-    static let momentStatusPending = #"""
-        {
-          "generation": 2,
-          "nft": "CAKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRK637",
-          "creator": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "pool": null,
-          "state": "graduation_pending",
-          "price": "10000000",
-          "threshold": "100000000",
-          "reserve": "100000000",
-          "totalGross": "133333334",
-          "progress": 1,
-          "collects": 4,
-          "editions": 14,
-          "entitlements": "0",
-          "creatorAllocBps": 1000,
-          "creatorBps": 2000,
-          "platformBps": 500,
-          "reserveBps": 7500,
-          "expiryCreatorBps": 7000,
-          "royaltyBps": 500,
-          "rate": {"num": "67500000000000000000000", "den": "17500000000000000"},
-          "publishedAt": "2026-10-13T11:00:00.000Z",
-          "deadline": "2026-10-15T11:00:00.000Z",
-          "completedAt": "2026-10-15T10:00:00.000Z",
-          "stuckSince": null,
-          "graduatedAt": null,
-          "endedAt": null,
-          "expiresAt": "2026-11-14T10:00:00.000Z",
-          "expiresBy": "backstop",
-          "backstopAt": "2026-11-14T10:00:00.000Z",
-          "failureExpiresAt": null,
-          "expirable": false,
-          "graduatable": true,
-          "failure": null,
-          "proceeds": {"creator": "0", "platform": "0", "treasury": "0"}
-        }
-        """#
-
-    /// A recorded failed graduation, named: it expires 7 days after it (V10, testnet-qa).
-    static let momentStatusFailed = #"""
-        {
-          "generation": 2,
-          "nft": "CAKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRK637",
-          "creator": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "pool": null,
-          "state": "graduation_pending",
-          "price": "10000000",
-          "threshold": "100000000",
-          "reserve": "100000000",
-          "totalGross": "133333334",
-          "progress": 1,
-          "collects": 4,
-          "editions": 14,
-          "entitlements": "0",
-          "creatorAllocBps": 1000,
-          "creatorBps": 2000,
-          "platformBps": 500,
-          "reserveBps": 7500,
-          "expiryCreatorBps": 7000,
-          "royaltyBps": 500,
-          "rate": {"num": "67500000000000000000000", "den": "17500000000000000"},
-          "publishedAt": "2026-10-13T11:00:00.000Z",
-          "deadline": "2026-10-15T11:00:00.000Z",
-          "completedAt": "2026-10-15T10:00:00.000Z",
-          "stuckSince": "2026-10-15T11:00:00.000Z",
-          "graduatedAt": null,
-          "endedAt": null,
-          "expiresAt": "2026-10-22T11:00:00.000Z",
-          "expiresBy": "failure",
-          "backstopAt": "2026-11-14T10:00:00.000Z",
-          "failureExpiresAt": "2026-10-22T11:00:00.000Z",
-          "expirable": false,
-          "graduatable": true,
-          "failure": {"origin": 10, "code": 11003, "name": "GraduationInvalid", "source": "moments-graduator", "seen": "recorded"},
-          "proceeds": {"creator": "0", "platform": "0", "treasury": "0"}
-        }
-        """#
-
-    /// Graduated, with its pool and the creator's proceeds.
-    static let momentStatusGraduated = #"""
-        {
-          "generation": 2,
-          "nft": "CALBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBNOTY",
-          "creator": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "pool": "CAPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4QTN",
-          "state": "graduated",
-          "price": "10000000",
-          "threshold": "100000000",
-          "reserve": "0",
-          "totalGross": "0",
-          "progress": 1,
-          "collects": 0,
-          "editions": 0,
-          "entitlements": "0",
-          "creatorAllocBps": 1000,
-          "creatorBps": 2000,
-          "platformBps": 500,
-          "reserveBps": 7500,
-          "expiryCreatorBps": 7000,
-          "royaltyBps": 500,
-          "rate": {"num": "67500000000000000000000", "den": "17500000000000000"},
-          "publishedAt": "2026-09-03T12:00:00.000Z",
-          "deadline": "2026-09-05T12:00:00.000Z",
-          "completedAt": "2026-09-14T11:59:00.000Z",
-          "stuckSince": null,
-          "graduatedAt": "2026-09-14T12:00:00.000Z",
-          "endedAt": "2026-09-14T12:00:00.000Z",
-          "expiresAt": null,
-          "expiresBy": null,
-          "backstopAt": null,
-          "failureExpiresAt": null,
-          "expirable": false,
-          "graduatable": false,
-          "failure": null,
-          "proceeds": {"creator": "5000000", "platform": "0", "treasury": "0"}
-        }
-        """#
-
-    /// Expired while collecting.
-    static let momentStatusExpired = #"""
-        {
-          "generation": 2,
-          "nft": "CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2",
-          "creator": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "pool": null,
-          "state": "expired",
-          "price": "10000000",
-          "threshold": "100000000",
-          "reserve": "0",
-          "totalGross": "0",
-          "progress": 0,
-          "collects": 0,
-          "editions": 0,
-          "entitlements": "0",
-          "creatorAllocBps": 0,
-          "creatorBps": 2000,
-          "platformBps": 500,
-          "reserveBps": 7500,
-          "expiryCreatorBps": 7000,
-          "royaltyBps": 500,
-          "rate": {"num": "75000000000000000000000", "den": "17500000000000000"},
-          "publishedAt": "2026-10-03T12:00:00.000Z",
-          "deadline": "2026-10-05T12:00:00.000Z",
-          "completedAt": null,
-          "stuckSince": null,
-          "graduatedAt": null,
-          "endedAt": "2026-10-06T12:00:00.000Z",
-          "expiresAt": null,
-          "expiresBy": null,
-          "backstopAt": null,
-          "failureExpiresAt": null,
-          "expirable": false,
-          "graduatable": false,
-          "failure": null,
-          "proceeds": {"creator": "0", "platform": "0", "treasury": "0"}
-        }
-        """#
-
-    /// The creator's and a collector's coins one period after graduation.
-    static let momentVesting = #"""
-        {
-          "generation": 2,
-          "nft": "CALBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBNOTY",
-          "account": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "state": "graduated",
-          "vests": true,
-          "vestPeriodSecs": 2592000,
-          "startsAt": "2026-09-14T12:00:00.000Z",
-          "periodsElapsed": 1,
-          "claimable": {"collector": "200000000", "creator": "16000000000000", "total": "16000200000000"},
-          "collector": {
-            "total": "1000000000",
-            "claimed": "600000000",
-            "claimable": "200000000",
-            "vested": "800000000",
-            "tranches": [
-              {"period": 0, "at": "2026-09-14T12:00:00.000Z", "vestedBps": 6000, "vested": "600000000"},
-              {"period": 1, "at": "2026-10-14T12:00:00.000Z", "vestedBps": 8000, "vested": "800000000"},
-              {"period": 2, "at": "2026-11-13T12:00:00.000Z", "vestedBps": 10000, "vested": "1000000000"}
-            ],
-            "nextAt": "2026-11-13T12:00:00.000Z",
-            "fullAt": "2026-11-13T12:00:00.000Z"
-          },
-          "creator": {
-            "total": "100000000000000",
-            "claimed": "20000000000000",
-            "claimable": "16000000000000",
-            "vested": "36000000000000",
-            "tranches": [
-              {"period": 0, "at": "2026-09-14T12:00:00.000Z", "vestedBps": 2000, "vested": "20000000000000"},
-              {"period": 1, "at": "2026-10-14T12:00:00.000Z", "vestedBps": 3600, "vested": "36000000000000"},
-              {"period": 2, "at": "2026-11-13T12:00:00.000Z", "vestedBps": 5200, "vested": "52000000000000"},
-              {"period": 3, "at": "2026-12-13T12:00:00.000Z", "vestedBps": 6800, "vested": "68000000000000"},
-              {"period": 4, "at": "2027-01-12T12:00:00.000Z", "vestedBps": 8400, "vested": "84000000000000"},
-              {"period": 5, "at": "2027-02-11T12:00:00.000Z", "vestedBps": 10000, "vested": "100000000000000"}
-            ],
-            "nextAt": "2026-11-13T12:00:00.000Z",
-            "fullAt": "2027-02-11T12:00:00.000Z"
-          }
-        }
-        """#
-
-    /// Every tranche vested, both sides (testnet-qa's 10-minute periods reach it).
-    static let momentVestingFull = #"""
-        {
-          "generation": 2,
-          "nft": "CALBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBNOTY",
-          "account": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
-          "coin": "CAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCRUA6",
-          "state": "graduated",
-          "vests": true,
-          "vestPeriodSecs": 2592000,
-          "startsAt": "2026-09-14T12:00:00.000Z",
-          "periodsElapsed": 5,
-          "claimable": {"collector": "400000000", "creator": "80000000000000", "total": "80000400000000"},
-          "collector": {
-            "total": "1000000000",
-            "claimed": "600000000",
-            "claimable": "400000000",
-            "vested": "1000000000",
-            "tranches": [
-              {"period": 0, "at": "2026-09-14T12:00:00.000Z", "vestedBps": 6000, "vested": "600000000"},
-              {"period": 1, "at": "2026-10-14T12:00:00.000Z", "vestedBps": 8000, "vested": "800000000"},
-              {"period": 2, "at": "2026-11-13T12:00:00.000Z", "vestedBps": 10000, "vested": "1000000000"}
-            ],
-            "nextAt": null,
-            "fullAt": "2026-11-13T12:00:00.000Z"
-          },
-          "creator": {
-            "total": "100000000000000",
-            "claimed": "20000000000000",
-            "claimable": "80000000000000",
-            "vested": "100000000000000",
-            "tranches": [
-              {"period": 0, "at": "2026-09-14T12:00:00.000Z", "vestedBps": 2000, "vested": "20000000000000"},
-              {"period": 1, "at": "2026-10-14T12:00:00.000Z", "vestedBps": 3600, "vested": "36000000000000"},
-              {"period": 2, "at": "2026-11-13T12:00:00.000Z", "vestedBps": 5200, "vested": "52000000000000"},
-              {"period": 3, "at": "2026-12-13T12:00:00.000Z", "vestedBps": 6800, "vested": "68000000000000"},
-              {"period": 4, "at": "2027-01-12T12:00:00.000Z", "vestedBps": 8400, "vested": "84000000000000"},
-              {"period": 5, "at": "2027-02-11T12:00:00.000Z", "vestedBps": 10000, "vested": "100000000000000"}
-            ],
-            "nextAt": null,
-            "fullAt": "2027-02-11T12:00:00.000Z"
-          }
-        }
-        """#
-
-    /// Publish: every term the phone's guard compares, on display.
-    static let momentPlanPublish = #"""
-        {
-          "planId": "5b0d7f8e-1c2a-4e3b-9f6d-000000000014",
-          "kind": "moment_publish",
-          "expiresAt": "2026-10-15T12:15:00.000Z",
-          "steps": [
-            {
-              "id": "s1",
-              "label": "Publish DUSK",
-              "status": "built",
-              "intent": {
-                "kind": "moment_publish",
-                "summary": "Publish Dusk ($DUSK) at 1 USDC an edition",
-                "spend": {},
-                "calls": [{"contract": "CACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQLC2U", "fn": "publish"}],
-                "display": {
-                  "generation": 2,
-                  "nft": "CACB5AH45XMW4BHBYUUPEEZDMXGX5LBBBMSZRBS7YUUXGGQLZVM7FN7Z",
-                  "coin": "CBEEYJQJF3KCSHZISRFMHPZIGYPBINQKBCKMSUNJOLUGUWTRGRLZ3YD2",
-                  "name": "Dusk",
-                  "symbol": "DUSK",
-                  "uri": "https://example.supabase.co/storage/v1/object/public/lite-media/moments/GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR/41019444-f54f-4a9e-ac88-2667a92257fa.json",
-                  "mediaHash": "4b0a20386788fafe8088bf8010e58af8721da412042aa8a8a9f43ca4d02a3b0f",
-                  "place": "Accra",
-                  "date": "2026-10-14",
-                  "price": "10000000",
-                  "quote": "USDC",
-                  "allocationBps": 1000,
-                  "windowSecs": 86400,
-                  "nonce": "14036073244315995067",
-                  "completionGross": "133333334",
-                  "fdvAtOpen": "259259259",
-                  "threshold": "100000000",
-                  "minPrice": "1000000",
-                  "creatorBps": 2000,
-                  "platformBps": 500,
-                  "reserveBps": 7500,
-                  "maxCreatorAllocBps": 1000,
-                  "expiryCreatorBps": 7000,
-                  "royaltyBps": 500,
-                  "platform": "GACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKG7N",
-                  "treasury": "GADAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDANWXK",
-                  "externalBase": "https://dyorhq.fun/moments/",
-                  "nftWasmHash": "0606060606060606060606060606060606060606060606060606060606060606",
-                  "coinWasmHash": "0707070707070707070707070707070707070707070707070707070707070707",
-                  "graduator": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
-                  "executor": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
-                  "locker": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
-                  "vestPeriod": 2592000,
-                  "stuckExpiry": 604800,
-                  "pendingBackstop": 2592000,
-                  "timelock": 172800,
-                  "timelockWindow": 604800,
-                  "minWindow": 3600,
-                  "maxWindow": 2592000,
-                  "harvestInterval": 3600,
-                  "harvestBps": 6667,
-                  "harvestCreatorBps": 4000
-                }
-              },
-              "xdr": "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",
-              "hash": "2e6a1093d46d8ed0f036b93ff1d19a2cd1092ce648f525486b48dd452490e656",
-              "maxFee": "51250",
-              "feePayer": "user",
-              "sponsorReason": null,
-              "reserveDelta": 0,
-              "stepKind": "moment_publish"
-            }
-          ],
-          "fees": {"userMax": "0", "sponsored": false, "newReserves": 0}
-        }
-        """#
-
-    /// Collect: max_total in USDC.
-    static let momentPlanCollect = #"""
-        {
-          "planId": "5b0d7f8e-1c2a-4e3b-9f6d-000000000014",
-          "kind": "moment_collect",
-          "expiresAt": "2026-10-15T12:15:00.000Z",
-          "steps": [
-            {
-              "id": "s1",
-              "label": "Collect 3",
-              "status": "built",
-              "intent": {
-                "kind": "moment_collect",
-                "summary": "Collect 3 for 3 USDC",
-                "spend": {"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA": "30000000"},
-                "calls": [{"contract": "CACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQLC2U", "fn": "collect"}],
-                "display": {
-                  "generation": 2,
-                  "nft": "CAKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBJRD5",
-                  "quantity": 3,
-                  "editions": 3,
-                  "total": "30000000",
-                  "quote": "USDC",
-                  "entitlement": "6000000000",
-                  "terminal": false
-                }
-              },
-              "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAyDIAToEGAAAAAwAAAAEAAAAAAAAAAAAAAABq0OZ9AAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUAAAAHY29sbGVjdAAAAAAEAAAAEgAAAAAAAAAAiojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1wAAAASAAAAARQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUAAAAAwAAAAMAAAAKAAAAAAAAAAAAAAAAAcnDgAAAAAEAAAAAAAAAAAAAAAEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAdjb2xsZWN0AAAAAAQAAAASAAAAAAAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAABIAAAABFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAADAAAAAwAAAAoAAAAAAAAAAAAAAAABycOAAAAAAQAAAAAAAAABUEXNXsBymnaP1a0CUFhS308Cjc6DDlrFIgm6SEg7LwEAAAAIdHJhbnNmZXIAAAADAAAAEgAAAAAAAAAAiojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1wAAAASAAAAAQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFAAAACgAAAAAAAAAAAAAAAAHJw4AAAAAAAAAAAQAAAAAAAAAAAAAAAAAUmXAAAAiYAAAImAAAAAAAAMfOAAAAAA==",
-              "hash": "00108b5c3b6be4c8fe879a459abc493c0a7ab2106121ed165da8e0240bf0429d",
-              "maxFee": "51250",
-              "feePayer": "user",
-              "sponsorReason": null,
-              "reserveDelta": 0,
-              "stepKind": "moment_collect"
-            }
-          ],
-          "fees": {"userMax": "0", "sponsored": false, "newReserves": 0}
-        }
-        """#
-
-    /// Claim all: Moments with nothing due left out.
-    static let momentPlanClaimAll = #"""
-        {
-          "planId": "5b0d7f8e-1c2a-4e3b-9f6d-000000000014",
-          "kind": "moment_claim_all",
-          "expiresAt": "2026-10-15T12:15:00.000Z",
-          "steps": [
-            {
-              "id": "s1",
-              "label": "Claim coins from 1 Moment",
-              "status": "built",
-              "intent": {
-                "kind": "moment_claim_all",
-                "summary": "Claim 1600020 vested coins from 1 Moment",
-                "spend": {},
-                "calls": [{"contract": "CACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQLC2U", "fn": "claim_all"}],
-                "display": {
-                  "generation": 2,
-                  "moments": 1,
-                  "nfts": "CALBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBNOTY",
-                  "total": "16000200000000"
-                }
-              },
-              "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAyDIAToEGAAAAAwAAAAEAAAAAAAAAAAAAAABq0OZ9AAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUAAAAJY2xhaW1fYWxsAAAAAAAAAgAAABIAAAAAAAAAAIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cAAAAEAAAAAEAAAABAAAAEgAAAAEWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFgAAAAEAAAAAAAAAAAAAAAEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAljbGFpbV9hbGwAAAAAAAACAAAAEgAAAAAAAAAAiojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1wAAAAQAAAAAQAAAAEAAAASAAAAARYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWAAAAAAAAAAEAAAAAAAAAAAAAAAAAFJlwAAAImAAACJgAAAAAAADHzgAAAAA=",
-              "hash": "742146dc3f390cd5d8e492e08926cce277ef4b5c15a3562e0c0b763b24d0eb8b",
-              "maxFee": "51250",
-              "feePayer": "user",
-              "sponsorReason": null,
-              "reserveDelta": 0
-            }
-          ],
-          "fees": {"userMax": "0", "sponsored": false, "newReserves": 0}
         }
         """#
 }

@@ -177,6 +177,9 @@ final class LookAlikeRuleTests: XCTestCase {
     /// were read (commit da90e7a) is lost: each character of the Basic Multilingual Plane that, right after or right
     /// before MON or USDC in a symbol or a name, made it MON's or USDC's look-alike then still does
     /// (`Fixtures/lookalike-affixes.json`, worked out by running `imitated(by:)` at that commit on every such text).
+    /// The Unicode version `Fixtures/lookalike-affixes.json` was worked out on: characters assigned later are skipped.
+    private static let fixtureUnicodeMajor = 16
+
     func testEveryCharacterBesideMONOrUSDCThatMadeAnImitationStillDoes() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "lookalike-affixes", withExtension: "json", subdirectory: "Fixtures"))
         let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -197,6 +200,11 @@ final class LookAlikeRuleTests: XCTestCase {
             let (placement, scalars, ticker) = jobs[index]
             var found: [String] = []
             for scalar in scalars {
+                // A character Unicode assigned after the fixture was worked out (on Unicode 16) was unassigned then, so it
+                // read as nothing beside the ticker; on a system with a newer Unicode (17 on macOS 27: U+088F, U+0C5C,
+                // U+0CDC, U+A7CE…U+A7F1) it is a letter of its own, which the rule judges as any other letter. The fixture
+                // can't speak for those; a system without them still treats them as it did.
+                if let age = scalar.properties.age, age.major > Self.fixtureUnicodeMajor { continue }
                 let text = placement.hasSuffix("After") ? ticker.symbol + String(scalar) : String(scalar) + ticker.symbol
                 let probe = placement.hasPrefix("symbol") ? token(text) : token("SAFE", text)
                 if WalletHoldings.imitated(by: probe) != ticker { found.append(String(format: "%04X", scalar.value)) }

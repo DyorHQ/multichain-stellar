@@ -40,12 +40,17 @@ public enum LanguageChoice: Hashable, Sendable {
 
 /// The app's language, decided from what iOS keeps for it. The one stored truth is iOS's own per-app language: the
 /// `AppleLanguages` array in the app's own defaults domain, which Settings › Apps › DyorHQ › Language also shows and
-/// edits, so the app and iOS Settings never disagree. A one-time marker, `language.initialized`, tells an install that
-/// never chose apart from one that chose System.
+/// edits, so the app and iOS Settings never disagree. A one-time marker, `language.initialized`, records that the
+/// language was decided once for this install. It no longer changes what a launch resolves (a first launch
+/// and a later one read the key the same way); it is kept so that a first launch is recognised.
 ///
-/// English is the default (owner decision 16). A launch with no marker — a new install, the first launch after the
-/// update, or the first after Delete Account erased the app's defaults — saves English and the marker. With the marker,
-/// no `AppleLanguages` means System, whether chosen in the app or as "Default" in iOS Settings, and a value means that
+/// A new install starts in the language iOS started it in (since 2026-11-17; before, a new install started in
+/// English). iOS picks the process's language before any app code runs, and the app's own text has to agree with
+/// it: a saved English on a Spanish iPhone left VoiceOver's labels and every sheet iOS draws in Spanish for the whole
+/// first session. So a launch with no marker — a new install, the first launch after the update, or the first after
+/// Delete Account erased the app's defaults — takes a language already saved in the key (iOS Settings › Apps › DyorHQ ›
+/// Language, set before the first launch) and keeps it, or else System, and saves only the marker. With the marker, no
+/// `AppleLanguages` means System, whether chosen in the app or as "Default" in iOS Settings, and a value means that
 /// language. Choosing System removes the key and keeps the marker; choosing a language saves it alone.
 ///
 /// System follows the device's ordered language list among the languages this build ships, as iOS itself matches it,
@@ -76,7 +81,7 @@ public struct LanguageResolution: Equatable, Sendable {
     /// The language at launch, from the app domain's `AppleLanguages` (`stored`) and the marker. `device` is the
     /// device's ordered language list, `shipped` the bundle's localizations.
     public static func launch(stored: [String]?, initialized: Bool, device: [String], shipped: [String]) -> LanguageResolution {
-        guard initialized else { return select(.language(.en), device: device, shipped: shipped) }
+        guard initialized else { return firstLaunch(stored: stored, device: device, shipped: shipped) }
         guard let stored, !stored.isEmpty else {
             return LanguageResolution(choice: .system, resolved: systemLanguage(device: device, shipped: shipped), write: nil)
         }
@@ -99,10 +104,23 @@ public struct LanguageResolution: Equatable, Sendable {
         }
     }
 
-    /// After this device's data was erased (Delete Account, Forget This Device): the app's defaults are gone, marker
-    /// included, so the language is English again, as on a new install.
-    public static func erased(device: [String], shipped: [String]) -> LanguageResolution {
-        launch(stored: nil, initialized: false, device: device, shipped: shipped)
+    /// The first launch of an install: the language iOS started this process in. A language saved in the key is the one
+    /// iOS used, and stays saved; with none, iOS followed the device's list, which is System, and nothing is written but
+    /// the marker.
+    private static func firstLaunch(stored: [String]?, device: [String], shipped: [String]) -> LanguageResolution {
+        guard let stored, !stored.isEmpty else { return select(.system, device: device, shipped: shipped) }
+        let resolved = match(stored, shipped: shipped)
+        return LanguageResolution(choice: .language(resolved), resolved: resolved,
+                                  write: Write(appleLanguages: stored, markInitialized: true))
+    }
+
+    /// After this device's data was erased (Delete Account, Forget This Device) while the app runs: the app's defaults
+    /// are gone, marker included, so the next launch decides as a new install does (System, the device's language), and
+    /// only the marker is saved. Until then iOS keeps drawing in the language it started this process in (`process`,
+    /// `Bundle.main.preferredLocalizations`), so the app's text stays in it too: System, resolved to that language.
+    public static func erased(process: [String], shipped: [String]) -> LanguageResolution {
+        LanguageResolution(choice: .system, resolved: match(process, shipped: shipped),
+                           write: Write(appleLanguages: nil, markInitialized: true))
     }
 
     /// The language System gives on a device with this ordered language list.

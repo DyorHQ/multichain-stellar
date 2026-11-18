@@ -13,7 +13,7 @@ struct StellarAccountID: Hashable, Sendable {
     enum Kind: Hashable, Sendable {
         /// A G… account.
         case account
-        /// A C… contract: a launch's coin, the Moments collection, a pool.
+        /// A C… contract: a launch's coin, a pool.
         case contract
     }
 

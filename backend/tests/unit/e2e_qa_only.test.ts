@@ -1,6 +1,6 @@
-// The end-to-end phases that make a coin or a Moment (backend/tests/e2e/phases/launch.ts and moments.ts) run on the
-// testnet-qa deployment only (docs/DESIGN-stellar-parity.md §6.16, qa_only.ts): on a stack of the live deployment, the
-// one every phone's board and feed read, each is skipped before it asks anything of the stack or the network.
+// The end-to-end phase that makes a coin (backend/tests/e2e/phases/launch.ts) runs on the testnet-qa deployment only
+// (docs/DESIGN-stellar-parity.md §6.16, qa_only.ts): on a stack of the live deployment, the one every phone's board
+// reads, it is skipped before it asks anything of the stack or the network.
 import { Keypair } from "@stellar/stellar-sdk";
 import { assertEquals } from "jsr:@std/assert@1";
 import { setTestEnv } from "../fixtures/routes/harness.ts";
@@ -8,12 +8,11 @@ import { setTestEnv } from "../fixtures/routes/harness.ts";
 setTestEnv();
 const { notOnTestnetQa } = await import("../e2e/phases/qa_only.ts");
 const { default: launch } = await import("../e2e/phases/launch.ts");
-const { default: moments } = await import("../e2e/phases/moments.ts");
 
 /** The live testnet deployment's v1 contracts, as its /v1/config names them (2026-10-19). */
 const LIVE = {
-  deployment: { id: "testnet", launchpad: "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I", moments: "CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR" },
-  contracts: { launchpad: "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I", moments: "CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR" },
+  deployment: { id: "testnet", launchpad: "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I" },
+  contracts: { launchpad: "CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I" },
 };
 
 /** A phase's E2E on a stack whose /v1/config is `config`: every request it would make, to the API or the network, is
@@ -41,8 +40,8 @@ function stack(config: unknown) {
   return { t: t as any, asked, restore: () => void (globalThis.fetch = fetch) };
 }
 
-Deno.test("on the live deployment, the launch and moments phases are skipped before they ask anything", async () => {
-  for (const [name, phase] of [["launch", launch], ["moments", moments]] as const) {
+Deno.test("on the live deployment, the launch phase is skipped before it asks anything", async () => {
+  for (const [name, phase] of [["launch", launch]] as const) {
     const { t, asked, restore } = stack(LIVE);
     try {
       assertEquals(await phase(t), null, name);
@@ -58,6 +57,6 @@ Deno.test("only testnet-qa, with the contract the phase uses, runs them", () => 
     "not on testnet: test coins are made on testnet-qa only, never on the live contracts every phone reads");
   assertEquals(notOnTestnetQa({ deployment: null }, "C", "test coins"),
     "not on this network: test coins are made on testnet-qa only, never on the live contracts every phone reads");
-  assertEquals(notOnTestnetQa({ deployment: { id: "testnet-qa" } }, null, "test Moments"), "testnet-qa has no contract for test Moments here");
+  assertEquals(notOnTestnetQa({ deployment: { id: "testnet-qa" } }, null, "test coins"), "testnet-qa has no contract for test coins here");
   assertEquals(notOnTestnetQa({ deployment: { id: "testnet-qa" } }, "CQA", "test coins"), null);
 });

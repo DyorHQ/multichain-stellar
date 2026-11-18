@@ -6,8 +6,8 @@ import Foundation
 /// A pinned runtime WASM alone proves nothing: anyone can deploy an instance of an uploaded WASM, with constructor
 /// arguments of their choosing (launch-token-v2's `sharing_quote`, for one, names a contract whose code its `claim`
 /// runs). So an instance of a pinned v2 runtime WASM counts only when the pinned singleton created it: launch-token-v2's
-/// stored `Launchpad` is the pinned launchpad-v2, a Moment NFT's or coin's stored `Minter` the pinned moments-v2. And
-/// the entry must be the one asked for: its contract address is the contract read. verify.ts `runtimeWasmHashOf` is
+/// stored `Launchpad` is the pinned launchpad-v2. And the entry must be the one asked for: its contract address is the
+/// contract read. verify.ts `runtimeWasmHashOf` is
 /// the same check (shared vectors: Tests/StellarCoreTests/Vectors/runtime.json).
 public enum RuntimeProvenance {
     /// The WASM hash (lowercase hex) `contract` counts by, from its instance entry (`LedgerEntryData` XDR, as
@@ -41,7 +41,6 @@ public enum RuntimeProvenance {
         let runtime = pinned.runtimeWasmHashes.mapValues { $0.lowercased() }
         guard !hash.isEmpty else { return nil }
         if runtime["launchTokenV2"] == hash { return ("Launchpad", pinned.contracts("launchpadV2").first) }
-        if runtime["momentNft"] == hash || runtime["momentCoin"] == hash { return ("Minter", pinned.contracts("momentsV2").first) }
         return nil
     }
 }

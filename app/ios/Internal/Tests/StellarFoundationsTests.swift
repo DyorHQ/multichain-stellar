@@ -328,7 +328,7 @@ final class StellarFoundationsTests: XCTestCase {
         XCTAssertNotNil(name.split(separator: "-").last.flatMap { $0.count == 8 ? UInt32($0, radix: 16) : nil }, name)
         // A redeploy's contracts: another folder, so the old deployment's figures never show.
         let redeployed = PinnedContracts(network: .testnet, sponsor: PinnedContracts.testnet.sponsor, launchTokenWasmHash: "",
-                                         roles: ["launchpad": [contract], "moments": PinnedContracts.testnet.contracts("moments")])
+                                         roles: ["launchpad": [contract]])
         XCTAssertNotEqual(StellarSaved.folderName(pinned: redeployed), name)
         XCTAssertEqual(StellarSaved.folderName(pinned: .testnet), name, "the same pins, the same folder")
     }

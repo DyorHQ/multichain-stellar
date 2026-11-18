@@ -1,6 +1,35 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Anyone can launch a coin on DyorHQ: this says where the coin was made, not that DyorHQ vouches for it." : {
+      "comment" : "The Stellar token search, under the DyorHQ launches section: being launched on DyorHQ is no endorsement. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cualquiera puede lanzar una moneda en DyorHQ: esto indica dónde se creó la moneda, no que DyorHQ la respalde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout le monde peut lancer un jeton sur DyorHQ : ce libellé indique où le jeton a été créé, pas que DyorHQ s'en porte garant."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "누구나 DyorHQ에서 코인을 런칭할 수 있습니다. 이 표시는 코인이 만들어진 곳을 알려줄 뿐, DyorHQ가 이 코인을 보증한다는 뜻이 아닙니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何人都可以在 DyorHQ 上发射代币：这表示该币的创建地点，而不表示 DyorHQ 为其担保。"
+          }
+        }
+      }
+    },
     "Code" : {
       "comment" : "[tight] A Stellar token's page, About: the asset's code, its ticker (XLM, USDC)",
       "localizations" : {
@@ -646,7 +675,7 @@
       }
     },
     "Searching…" : {
-      "comment" : "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches and Moment coins by name or ticker): nothing is found yet, which isn't the same as no match",
+      "comment" : "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches by name or ticker): nothing is found yet, which isn't the same as no match",
       "localizations" : {
         "es" : {
           "stringUnit" : {

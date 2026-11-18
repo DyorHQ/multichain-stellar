@@ -18,8 +18,6 @@ struct StellarSearchEntry: Identifiable, Hashable {
         case registry
         /// A DyorHQ launch's coin.
         case launch
-        /// A graduated DyorHQ Moment's coin.
-        case moment
         /// A classic asset outside the registry ("CODE:G…").
         case classic
         /// Any other token, by its contract.
@@ -34,10 +32,10 @@ struct StellarSearchEntry: Identifiable, Hashable {
     let contract: String?
     /// The classic asset, for its logo by issuer: "native", "USDC:G…".
     let classic: String?
-    /// A launch's art, or a Moment's coin's picture (its Moment's).
+    /// A launch's art.
     let image: String?
     let verified: Bool
-    /// The server's words about it ("launch", "moment", "lookAlike", "unverified", "testAsset").
+    /// The server's words about it ("launch", "lookAlike", "unverified", "testAsset").
     let badges: [String]
     /// A look-alike's: the code it reads as, as the server names it ("U5DC" reads as USDC); nil for anything else, and
     /// from a server that doesn't name it (its warning then names its own code).
@@ -51,7 +49,7 @@ struct StellarSearchEntry: Identifiable, Hashable {
 
     var held: Bool { units > 0 }
 
-    /// The label its row shows: a look-alike's warning, Unverified, DyorHQ Launch or Moment, or Blend test
+    /// The label its row shows: a look-alike's warning, Unverified, DyorHQ Launch, or Blend test
     /// (`StellarTokenBadge`).
     var badge: StellarTokenBadge.Kind? { StellarTokenBadge.kind(badges: badges, verified: verified, code: code, imitates: imitates) }
 
@@ -65,7 +63,7 @@ struct StellarSearchEntry: Identifiable, Hashable {
 
 /// The search's lists, worked out on the phone from what it has read, as Monad's `TokenPickerList` works out the token
 /// picker's: the main list of the registry's assets and the DyorHQ coins the account holds (the held ones first, each
-/// group in its own order), a pasted address's assets and the server's DyorHQ launches and Moment coins while searching,
+/// group in its own order), a pasted address's assets and the server's DyorHQ launches while searching,
 /// and the account's unverified assets and look-alikes only when a search matches them.
 enum StellarSearchList {
     /// What is searched for: the query trimmed, and an address in capitals, as Stellar writes one (a token's contract, an
@@ -126,7 +124,7 @@ enum StellarSearchList {
     }
 
     /// Whether the server is to answer for `text` (`searchText`) and hasn't yet: its last answer, if any, is for
-    /// `searched`, an earlier text. The server alone finds DyorHQ's launches and Moment coins by name, so until it
+    /// `searched`, an earlier text. The server alone finds DyorHQ's launches by name, so until it
     /// answered the search hasn't found nothing.
     static func isPending(_ text: String, searched: String) -> Bool {
         asksServer(text) && searched != text
@@ -155,7 +153,7 @@ enum StellarSearchList {
         return StrKey.isValid(.contract, query) || StrKey.isValid(.accountID, query) || StellarTokenDetailView.isClassicID(query)
     }
 
-    /// The main list: `registry` then `launches` (the DyorHQ coins the account holds: its launches', then its Moments'),
+    /// The main list: `registry` then `launches` (the DyorHQ coins the account holds),
     /// those matching `query`, the held ones first, each group in its given order. Never an unverified asset or a
     /// look-alike (`unverified(_:query:excluding:)` lists those).
     static func main(registry: [StellarSearchEntry], launches: [StellarSearchEntry], query: String) -> [StellarSearchEntry] {
@@ -165,7 +163,7 @@ enum StellarSearchList {
         }.map(\.element)
     }
 
-    /// The account's assets DyorHQ doesn't list and its look-alikes (a launch or Moment coin someone sent it included)
+    /// The account's assets DyorHQ doesn't list and its look-alikes (a launch coin someone sent it included)
     /// that a search matches (none without a search), but `excluding`, those a pasted address already shows.
     static func unverified(_ held: [StellarSearchEntry], query: String, excluding: Set<String>) -> [StellarSearchEntry] {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
@@ -176,7 +174,7 @@ enum StellarSearchList {
     static func isWarned(_ entry: StellarSearchEntry) -> Bool {
         switch entry.badge {
         case .unverified?, .imitation?: return true
-        case .launch?, .moment?, .testAsset?, .new?, nil: return false
+        case .launch?, .testAsset?, .new?, nil: return false
         }
     }
 
@@ -210,26 +208,18 @@ enum StellarSearchList {
         results.filter { $0.kind == "launch" && !shown.contains($0.id) }.map { entry($0, phases: phases) }.filter { matches($0, query: query) }
     }
 
-    /// The server's graduated Moment coins, but those a list shows already: found by their ticker, their Moment's name or
-    /// title, or their address, so kept as the server matched them. One the account holds is its `held` row, with what it
-    /// holds.
-    static func moments(_ results: [StellarAssetResult], shown: Set<String>, held: [StellarSearchEntry] = []) -> [StellarSearchEntry] {
-        results.filter { $0.kind == "moment" && !shown.contains($0.id) }.map { result in held.first { $0.id == result.id } ?? entry(result) }
-    }
-
     /// The server's words about a search result, as a market row's badges say them: a registry asset's own (Blend's test
-    /// USDC's "testAsset"), a launch or a Moment's coin, a look-alike of either (the search marks it unverified), or an
-    /// asset DyorHQ doesn't list.
+    /// USDC's "testAsset"), a launch, a look-alike of one (the search marks it unverified), or an asset DyorHQ doesn't
+    /// list.
     static func badges(of result: StellarAssetResult) -> [String] {
         switch result.kind {
         case "registry": return result.badges ?? []
         case "launch": return result.verified ? ["launch"] : ["launch", "lookAlike"]
-        case "moment": return result.verified ? ["moment"] : ["moment", "lookAlike"]
         default: return ["unverified"]
         }
     }
 
-    /// A search result's row, with the picture the server gave it (a Moment's coin wears its Moment's). A launch is on its
+    /// A search result's row, with the picture the server gave it. A launch is on its
     /// curve by its phase: the server's, else `phases` (what Top Tokens and the board read), else not known, and then
     /// never marked so (Swap says it has no route).
     static func entry(_ result: StellarAssetResult, phases: [String: String] = [:]) -> StellarSearchEntry {
@@ -237,7 +227,6 @@ enum StellarSearchList {
         switch result.kind {
         case "registry": kind = .registry
         case "launch": kind = .launch
-        case "moment": kind = .moment
         case "classic": kind = .classic
         default: kind = .contract
         }
@@ -293,24 +282,6 @@ enum StellarSearchList {
         }
     }
 
-    /// The Moment coins the account holds, as its holdings list them (a Moment's coin in the account, once it graduated),
-    /// named by its Moment's title, each a look-alike when the server says so anywhere the phone read it: its holding
-    /// (`lookAlike`), the account's balances (its row unverified) or the server's search (its answer unverified). A
-    /// look-alike keeps the server's warning, naming the code it reads as when the server does, and lists with the
-    /// unverified assets, never in the main list: the Moments contract takes any ticker.
-    static func heldMoments(_ holdings: StellarHoldings?, results: [StellarAssetResult] = [], account: AccountView? = nil) -> [StellarSearchEntry] {
-        (holdings?.moments.holdings ?? []).compactMap { moment in
-            guard let coin = moment.coin, let units = Int64(moment.balance), units > 0 else { return nil }
-            let found = results.first { $0.kind == "moment" && $0.id == coin }
-            let row = account?.balances.first { $0.asset == coin || $0.contract == coin }
-            let lookAlike = moment.lookAlike == true || row?.verified == false || found?.verified == false
-            return StellarSearchEntry(id: coin, kind: .moment, code: moment.symbol, name: moment.title, contract: coin, classic: nil,
-                                      image: moment.image, verified: !lookAlike, badges: lookAlike ? ["moment", "lookAlike"] : ["moment"],
-                                      imitates: lookAlike ? moment.imitates ?? row?.imitates ?? found?.imitates : nil, units: units,
-                                      decimals: StellarFormat.decimals, onCurve: false)
-        }
-    }
-
     /// Whether a held launch coin is a look-alike: as its holding says (`lookAlike`), or as the server's search answered
     /// for it (`found`, unverified) or the launch board read it (`read`). A launch token moves without a trustline, so
     /// anyone can send one called USDC to any account: one word from the server is enough, and a server whose holdings
@@ -337,9 +308,8 @@ enum StellarSearchList {
 
 /// The search over Stellar's assets and launches, as a sheet with its Cancel, laid out as Monad's token picker: a
 /// pasted address's assets, the registry's assets and the DyorHQ coins the account holds (the held ones first), the
-/// server's DyorHQ launches and Moment coins while searching, and the account's unverified assets and look-alikes when
-/// a search matches them (a look-alike launch or Moment coin someone sent the account included, which keeps its
-/// warning). A name or code, a contract (C…), an issuer (G…) or a classic asset (CODE:G…) finds what the server knows,
+/// server's DyorHQ launches while searching, and the account's unverified assets and look-alikes when a search
+/// matches them (a look-alike launch coin someone sent the account included, which keeps its warning). A name or code, a contract (C…), an issuer (G…) or a classic asset (CODE:G…) finds what the server knows,
 /// with or without the account. `onPick` gets the asset id or the coin's contract. To pay with or receive in Swap, a
 /// launch still on its curve is listed but not offered: it trades on its Launch page.
 struct StellarSearchSheet: View {
@@ -394,19 +364,17 @@ struct StellarSearchSheet: View {
         let registry = self.registry
         let others = StellarSearchList.heldOthers(store?.holdings, registry: Set(registry.map(\.id)))
         let heldLaunches = StellarSearchList.heldLaunches(store?.holdings, results: current, launches: store?.launches ?? [])
-        let heldMoments = StellarSearchList.heldMoments(store?.holdings, results: current, account: store?.account)
-        let main = StellarSearchList.main(registry: registry + others, launches: heldLaunches + heldMoments, query: query)
+        let main = StellarSearchList.main(registry: registry + others, launches: heldLaunches, query: query)
         let shown = Set(main.map(\.id))
         let phases = StellarSearchList.phases(markets: session?.publicReads.markets ?? [], launches: store?.launches ?? [])
         // What the account holds that the main list leaves out (unverified assets, look-alikes) lists with the unverified.
-        let held = others + heldLaunches + heldMoments
+        let held = others + heldLaunches
         let custom = StellarSearchList.byAddress(query, results: current, shown: shown.union(held.filter { StellarSearchList.matches($0, query: query) }.map(\.id)),
                                                  phases: phases)
         let unverified = StellarSearchList.unverified(held, query: query, excluding: Set(custom.map(\.id)))
         let listed = shown.union(custom.map(\.id)).union(unverified.map(\.id))
         let launches = StellarSearchList.launches(current, query: query, shown: listed, phases: phases)
-        let moments = StellarSearchList.moments(current, shown: listed, held: heldMoments)
-        let noMatch = main.isEmpty && custom.isEmpty && unverified.isEmpty && launches.isEmpty && moments.isEmpty
+        let noMatch = main.isEmpty && custom.isEmpty && unverified.isEmpty && launches.isEmpty
         NavigationStack {
             List {
                 if !custom.isEmpty {
@@ -422,7 +390,7 @@ struct StellarSearchSheet: View {
                     case .lookingUp:
                         Text("Looking up this token…")
                     case .searching:
-                        Text("Searching…", tableName: "StellarToken", comment: "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches and Moment coins by name or ticker): nothing is found yet, which isn't the same as no match")
+                        Text("Searching…", tableName: "StellarToken", comment: "The Stellar token search, under an empty list while the server looks for what was typed (DyorHQ's launches by name or ticker): nothing is found yet, which isn't the same as no match")
                     case .noMatch:
                         Paragraph(LocalizedStringResource("No token matches. Paste a contract address to add any Stellar token.", table: "StellarToken", comment: "The Stellar token search, when nothing matches what was typed: any Stellar token can be found by pasting its contract address. Stellar is never translated"))
                     case .failed(let message):
@@ -438,15 +406,6 @@ struct StellarSearchSheet: View {
                         ForEach(launches) { row($0) }
                     } header: {
                         Text("DyorHQ launches", tableName: "StellarToken", comment: "The Stellar token search, a section header: coins launched on the DyorHQ launchpad that match the search. DyorHQ is never translated")
-                    } footer: {
-                        if moments.isEmpty { madeOnDyorHQ }
-                    }
-                }
-                if !moments.isEmpty {
-                    Section {
-                        ForEach(moments) { row($0) }
-                    } header: {
-                        Text("DyorHQ Moments")
                     } footer: {
                         madeOnDyorHQ
                     }
@@ -467,8 +426,8 @@ struct StellarSearchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .task(id: Asking(text: text, retries: retries, session: session.map(ObjectIdentifier.init))) {
-                // The server's public search (`StellarSearchList.ask`): DyorHQ's launches and Moment coins by name and
-                // any asset by its address. Typing is waited out; a pasted address is looked up at once. A search the
+                // The server's public search (`StellarSearchList.ask`): DyorHQ's launches by name and any asset
+                // by its address. Typing is waited out; a pasted address is looked up at once. A search the
                 // server isn't asked (`asksServer`) clears it. A read that fails says so, with Retry, and is asked
                 // again once the text, Retry or the session changes.
                 let text = self.text
@@ -520,7 +479,7 @@ struct StellarSearchSheet: View {
 
     /// Under the DyorHQ coins the server found: where they were made says nothing about them.
     private var madeOnDyorHQ: some View {
-        Paragraph("Anyone can launch a coin or publish a Moment on DyorHQ: this says where the coin was made, not that DyorHQ vouches for it.")
+        Paragraph(LocalizedStringResource("Anyone can launch a coin on DyorHQ: this says where the coin was made, not that DyorHQ vouches for it.", table: "StellarToken", comment: "The Stellar token search, under the DyorHQ launches section: being launched on DyorHQ is no endorsement. DyorHQ is never translated"))
     }
 
     /// Whether `entry` can be picked for this search: anything to browse; to pay or receive, anything but a coin still on

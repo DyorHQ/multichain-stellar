@@ -1,7 +1,7 @@
 // A DyorHQ coin's picture on Stellar (docs/DESIGN-stellar-parity.md §3.5, §3.8): what a logo and a coin's artwork show
 // for a launch's image on the hosted media base, for media a local stack served (QALNCH's), and for the assets whose
-// logos ship in the app; that every route a launch's row comes from gives the row its image, and that a Moment's coin
-// wears its Moment's picture; that a hosted image decodes through the app's image pipeline, Storage's render first; and
+// logos ship in the app; that every route a launch's row comes from gives the row its image; that a hosted image
+// decodes through the app's image pipeline, Storage's render first; and
 // that a coin with no picture wears the same monogram, in the same colour, as a round logo and as artwork.
 @testable import DyorHQ
 import DyorKit
@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 final class StellarLogoTests: XCTestCase {
-    /// The hosted backend's media base and its renderer, as the Release build pins them (Internal/generate.py), and the
+    /// The hosted backend's media base and its renderer, as the Release build pins them (project.yml), and the
     /// local stack's stand-in, as Debug pins it.
     private let hosted = LiteEnvironment.releaseMediaBase
     private let hostedRender = URL(string: "https://fmnjqrguvopusfufmirs.supabase.co/storage/v1/render/image/public/lite-media/")!
@@ -90,23 +90,6 @@ final class StellarLogoTests: XCTestCase {
         XCTAssertEqual(swap.token("CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V").image, ecat)
         // The registry's assets carry none: their logos ship in the app.
         XCTAssertEqual(markets.filter { $0.kind == "registry" }.map(\.image), [nil, nil])
-    }
-
-    /// A Moment's coin wears its Moment's picture, as the Moments feed (/v1/moments/v2, its fixture) gives it: the photo,
-    /// or a video's cover frame, never the video itself, which a logo can't draw.
-    func testAMomentsCoinWearsItsMomentsPicture() throws {
-        let base = URL(string: "https://example.supabase.co/storage/v1/object/public/lite-media/")!
-        let feed = try fixture("moments-v2", as: StellarMomentFeedV2.self).moments
-        let graduated = try XCTUnwrap(feed.first { $0.coin != nil })
-        let photo = try XCTUnwrap(graduated.image)
-        XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: photo, pointSize: 34, mediaBase: base, renderBase: nil),
-                       .remote([RemoteImageSource(url: URL(string: photo)!)]))
-        let video = try XCTUnwrap(feed.first(where: \.isVideo))
-        let poster = try XCTUnwrap(video.image)
-        XCTAssertTrue(poster.hasSuffix(".jpg"), poster)
-        XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: poster, pointSize: 34, mediaBase: base, renderBase: nil),
-                       .remote([RemoteImageSource(url: URL(string: poster)!)]))
-        XCTAssertEqual(StellarTokenLogo.picture(classic: nil, image: video.mediaUrl, pointSize: 34, mediaBase: base, renderBase: nil), .letters)
     }
 
     // MARK: - It renders

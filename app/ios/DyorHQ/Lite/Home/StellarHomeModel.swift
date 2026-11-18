@@ -1,4 +1,4 @@
-// Stellar Home's figures: the account's four parts, Total Volume, Top Tokens, and what Home saved when it last read
+// Stellar Home's figures: the account's three parts, Total Volume, Top Tokens, and what Home saved when it last read
 // them (docs/DESIGN-stellar-parity.md §8.2, §8.2.7, §3.9). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import DyorKit
@@ -6,11 +6,12 @@ import DyorLite
 import Foundation
 import StellarKit
 
-/// Stellar Home's figures, kept as Monad's `HomeModel` keeps Monad's. The account's four parts, Spot, Earn, Launch and
-/// Moments, come from one viewer read (`/v1/holdings`, through `LiteStore`), with or without a session, and each is
-/// gated by DyorKit's `HomeReadState` (Earn in Perps' place): a figure from a part not read yet is nil, a placeholder on
-/// screen, never "$0.00"; a part once read keeps its last good figures when a later read of it fails; the total waits
-/// for all four. Total Volume is DyorHQ's history (`/v1/portfolio`), which needs a session.
+/// Stellar Home's figures, kept as Monad's `HomeModel` keeps Monad's. The account's three parts, Spot, Earn and Launch,
+/// come from one viewer read (`/v1/holdings`, through `LiteStore`), with or without a session, and each is gated by
+/// DyorKit's `HomeReadState` (Earn in Perps' place): a figure from a part not read yet is nil, a placeholder on screen,
+/// never "$0.00"; a part once read keeps its last good figures when a later read of it fails; the total waits for all
+/// three. `HomeReadState` has a fourth part Stellar doesn't have, which Spot's figure waits for: it follows Launch's
+/// (`followLaunch`). Total Volume is DyorHQ's history (`/v1/portfolio`), which needs a session.
 ///
 /// What Home showed is saved for the account (`StellarSaved`, screen `.home`) and shown before Home's first frame, each
 /// part said to be saved until its own read replaces it: after a relaunch, an expired session or the background, Home
@@ -21,38 +22,12 @@ import StellarKit
 final class StellarHomeModel {
     typealias Part = HomeReadState.Part
 
-    /// Home's four parts as the balance card splits them, once each of them can be told (`HomeReadState.showsValue`).
+    /// Home's three parts as the balance card splits them, once each of them can be told (`HomeReadState.showsValue`).
     struct Split: Hashable {
         let spot: Double
         let earn: Double
         let launch: Double
-        let moments: Double
-        var total: Double { spot + earn + launch + moments }
-    }
-
-    /// A Moment the account has a stake in, as My Holdings lists it: one row per Moment, its editions counted and, for a
-    /// v2 Moment, its coins (held and owed) with their value, as Monad's Moments rows show them.
-    struct MomentHolding: Identifiable, Hashable {
-        /// A v2 Moment's display number, or a retired v1 Moment's number.
-        let momentId: Int
-        /// A v2 Moment's NFT, or the v1 Moments contract that minted its editions.
-        let contract: String?
-        let title: String?
-        /// Its picture: the poster of a video, else the photo.
-        let image: String?
-        let editions: Int
-        /// A v2 Moment's coins and its phase, as the server read them; nil for a retired v1 Moment, which has no coin.
-        let coins: StellarHoldings.MomentHolding?
-        /// A retired v1 Moment's window, collecting, sold out or closed, from its board row when it was read; nil when it
-        /// wasn't, and for a v2 Moment (its phase is in `coins`).
-        let state: StellarMomentState?
-        var id: String { "\(contract ?? "")-\(momentId)" }
-
-        /// Where a tap opens it, in DyorHQ: a v2 Moment's page by its NFT, a retired v1 Moment by its number.
-        var destination: StellarDestination {
-            if coins != nil, let nft = contract { return .momentV2(nft: nft) }
-            return .moment(id: momentId)
-        }
+        var total: Double { spot + earn + launch }
     }
 
     /// Total Volume over a period, and when it was read.
@@ -68,9 +43,6 @@ final class StellarHomeModel {
         var stellar: String
         var spot: [StellarHoldings.SpotHolding]?
         var launch: [StellarHoldings.LaunchHolding]?
-        var editions: [StellarEdition]?
-        /// The v2 Moments with their coins (nil in a file saved before they were listed).
-        var moments: [StellarHoldings.MomentHolding]?
         var values: [Part: Double]
         var change: StellarHoldings.Change?
         var readAt: [Part: Date]
@@ -81,7 +53,10 @@ final class StellarHomeModel {
     static let pollInterval: Duration = .seconds(30)
 
     /// The parts of `/v1/holdings` as Home reads them, each with the store's name for it: Earn in Perps' place.
-    static let parts: [(part: Part, lite: LitePart)] = [(.spot, .spot), (.perps, .earn), (.launch, .launch), (.moments, .moments)]
+    static let parts: [(part: Part, lite: LitePart)] = [(.spot, .spot), (.perps, .earn), (.launch, .launch)]
+    /// The part of `HomeReadState` Stellar has no figures for. Spot's figure waits for it (`showsValue`), so it is read
+    /// when Launch is, and saved when Launch is.
+    static let unused: Part = .moments
 
     /// The registry, classic and contract assets in the account, as last read (zero balances included: `holdings`
     /// leaves them out).
@@ -89,12 +64,7 @@ final class StellarHomeModel {
     /// Earn's positions: read in this session only, never saved.
     private(set) var earn: [EarnPosition] = []
     private(set) var launch: [StellarHoldings.LaunchHolding] = []
-    /// Every edition held, v1's and v2's.
-    private(set) var editions: [StellarEdition] = []
-    /// The v2 Moments the account has a stake in, with their coins.
-    private(set) var moments: [StellarHoldings.MomentHolding] = []
-    /// Each part's value in dollars, as the server totals it (Moments: their coins' value, held and owed, once their pool
-    /// prices them); a part with no total isn't in it.
+    /// Each part's value in dollars, as the server totals it; a part with no total isn't in it.
     private(set) var values: [Part: Double] = [:]
     /// The account's 24h change, from the last read that answered for every part.
     private(set) var change: StellarHoldings.Change?
@@ -132,23 +102,22 @@ final class StellarHomeModel {
     // MARK: Figures
 
     /// Spot's rows, as Monad's Spot lists every token in the wallet: the account's assets and, badged, the DyorHQ coins in
-    /// it (its launch coins, and its Moments' coins in the account), the most valuable first (ties in the server's order),
-    /// as Portfolio's Assets lists them. A DyorHQ coin counts under Launch or Moments, never under Spot as well: Spot's
-    /// figure is the server's, which leaves them out (`HomeTotals` on Monad). Listed once Spot has figures for the
+    /// it (its launch coins), the most valuable first (ties in the server's order), as Portfolio's Assets lists them. A
+    /// DyorHQ coin counts under Launch, never under Spot as well: Spot's figure is the server's, which leaves them out
+    /// (`HomeTotals` on Monad). Listed once Spot has figures for the
     /// account: before, the tab says it is reading, or couldn't read, its balances.
     var holdings: [StellarPortfolioModel.Asset] {
         guard reads.hasFigures(.spot) else { return [] }
-        return StellarPortfolioModel.assets(spot: spot, launch: launch, moments: moments)
+        return StellarPortfolioModel.assets(spot: spot, launch: launch)
     }
 
     /// The page a Spot row pushes on Home, as Monad's Spot rows push the token's page: an asset's, by its id, and a launch
     /// coin's, by its contract, the page that warns of a look-alike someone sent the account and leads to the coin's
-    /// Launch page. Nil for a Moment coin, which opens its own coin page (`StellarPortfolioModel.Asset.destination`).
+    /// Launch page.
     static func page(_ asset: StellarPortfolioModel.Asset) -> StellarAssetPage? {
         switch asset {
         case .spot(let row): return StellarAssetPage(asset: row.id)
         case .coin(let coin): return StellarAssetPage(asset: coin.token)
-        case .momentCoin: return nil
         }
     }
 
@@ -156,16 +125,15 @@ final class StellarHomeModel {
     var spotValue: Double? { reads.showsValue(of: .spot) ? values[.spot] : nil }
     var earnValue: Double? { reads.showsValue(of: .perps) ? values[.perps] : nil }
     var launchValue: Double? { reads.showsValue(of: .launch) ? values[.launch] : nil }
-    var momentsValue: Double? { reads.showsValue(of: .moments) ? values[.moments] : nil }
     /// Avail. Balance: what Spot holds (R23).
     var availableBalance: Double? { spotValue }
     /// In Use: what Earn has lent (R23).
     var inUse: Double? { earnValue }
 
-    /// The four parts' figures, once every one of them can be told: the allocation ring's shares and the total.
+    /// The three parts' figures, once every one of them can be told: the allocation ring's shares and the total.
     var split: Split? {
-        guard let spot = spotValue, let earn = earnValue, let launch = launchValue, let moments = momentsValue else { return nil }
-        return Split(spot: spot, earn: earn, launch: launch, moments: moments)
+        guard let spot = spotValue, let earn = earnValue, let launch = launchValue else { return nil }
+        return Split(spot: spot, earn: earn, launch: launch)
     }
 
     /// Everything the account holds: nil until every part is read for it, so a total short of one is never shown.
@@ -178,11 +146,11 @@ final class StellarHomeModel {
     var changeAmount: Double { total == nil ? 0 : change?.usd ?? 0 }
 
     /// Whether the account holds anything at all in a part read: the allocation ring shows for it at $0.
-    var hasHoldings: Bool { !holdings.isEmpty || !earn.isEmpty || !launch.isEmpty || !editions.isEmpty || !moments.isEmpty }
+    var hasHoldings: Bool { !holdings.isEmpty || !earn.isEmpty || !launch.isEmpty }
 
     /// When the oldest part still showing what was saved was read: Home says it ("Updated 3 min ago") until every part on
     /// screen was read in this session, and then this is nil.
-    var savedAt: Date? { Part.allCases.filter { reads.isSaved($0) }.compactMap { readAt[$0] }.min() }
+    var savedAt: Date? { Self.parts.map(\.part).filter { reads.isSaved($0) }.compactMap { readAt[$0] }.min() }
 
     /// The header's warning: a part whose last read failed (said to show the last figures read when it has some), else
     /// markets that couldn't be read at all.
@@ -209,39 +177,8 @@ final class StellarHomeModel {
         switch part {
         case .spot: return LocalizedStringResource("Your Stellar balances couldn't be read just now.", table: "StellarHome", comment: "Stellar Home, My Holdings' Spot tab before anything was read: the account's balances or their prices couldn't be read. A Retry button follows. Stellar is never translated")
         case .perps: return LocalizedStringResource("Your Earn positions couldn't be read just now.", table: "StellarHome", comment: "Stellar Home, My Holdings' Earn tab before anything was read: what the account lends on Blend couldn't be read. A Retry button follows")
-        case .launch: return LocalizedStringResource("Your launch coins couldn't be read just now.")
-        case .moments: return LocalizedStringResource("Your Moments couldn't be read just now.")
+        case .launch, .moments: return LocalizedStringResource("Your launch coins couldn't be read just now.")
         }
-    }
-
-    /// The account's Moments: each v2 Moment it has a stake in, in the server's order, with its editions and coins
-    /// (`v2`); then one row per retired v1 Moment, in the order the server lists their editions, with each one's state
-    /// from the Moments board read (`LiteStore.moments`) at `now`.
-    static func momentHoldings(_ editions: [StellarEdition], v2: [StellarHoldings.MomentHolding] = [], board: [StellarMoment], now: Date) -> [MomentHolding] {
-        let rows = v2.map { m in
-            MomentHolding(momentId: m.number ?? 0, contract: m.nft, title: m.title, image: m.image, editions: m.editions.count, coins: m, state: nil)
-        }
-        let v2Moments = Set(v2.map(\.nft))
-        var order: [String] = []
-        var groups: [String: [StellarEdition]] = [:]
-        for edition in editions where !v2Moments.contains(edition.contract ?? "") {
-            let key = "\(edition.contract ?? "")-\(edition.momentId)"
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(edition)
-        }
-        return rows + order.compactMap { key in
-            guard let group = groups[key], let first = group.first else { return nil }
-            let moment = board.first { $0.id == first.momentId }
-            let image = group.lazy.compactMap { $0.posterUrl ?? ($0.mediaType == "video" ? nil : $0.mediaUrl) }.first
-                ?? moment?.posterUrl ?? (moment?.mediaType == "video" ? nil : moment?.mediaUrl)
-            return MomentHolding(momentId: first.momentId, contract: first.contract, title: group.lazy.compactMap(\.title).first ?? moment?.title,
-                                 image: image, editions: group.count, coins: nil, state: moment.map { StellarMomentState($0, now: now) })
-        }
-    }
-
-    /// My Holdings' Moments rows for the figures on screen.
-    func momentRows(board: [StellarMoment], now: Date) -> [MomentHolding] {
-        Self.momentHoldings(editions, v2: moments, board: board, now: now)
     }
 
     /// Top Tokens' tab: Monad's rules (`StellarMarketRanking`) over the markets read, without a test asset or a look-alike
@@ -282,7 +219,7 @@ final class StellarHomeModel {
     }
 
     private func clear() {
-        spot = []; earn = []; launch = []; editions = []; moments = []; values = [:]; change = nil
+        spot = []; earn = []; launch = []; values = [:]; change = nil
         reads = HomeReadState(); updatedAt = nil; savedVolumes = [:]
         readAt = [:]; liveVolumes = [:]
     }
@@ -304,16 +241,15 @@ final class StellarHomeModel {
                 guard let rows = file.launch else { continue }
                 launch = rows
             case .moments:
-                guard let rows = file.editions else { continue }
-                editions = rows
-                moments = file.moments ?? []
+                // A file saved by a build that had a fourth part: Stellar has no figures for it.
+                continue
             }
             values[part] = file.values[part]
             parts.insert(part)
             readAt[part] = min(at, now)
         }
-        reads.showSaved(parts)
-        if parts.count == Part.allCases.count { change = file.change }
+        reads.showSaved(parts.contains(.launch) ? parts.union([Self.unused]) : parts)
+        if parts.count == Self.parts.count { change = file.change }
         savedVolumes = file.volumes.filter { SavedScreens.isShowable(savedAt: $0.value.readAt, now: now) }
     }
 
@@ -321,13 +257,12 @@ final class StellarHomeModel {
     /// time), and Total Volume; dropped after a sign-out or an erase since the figures were first shown.
     private func save() {
         guard let owner, let stellar, let epoch else { return }
-        let times = readAt.filter { reads.hasFigures($0.key) }
+        let times = readAt.filter { $0.key != Self.unused && reads.hasFigures($0.key) }
         let volumes = savedVolumes.merging(liveVolumes) { _, live in live }
         guard let newest = (Array(times.values) + volumes.values.map(\.readAt)).max() else { return }
         let file = Saved(stellar: stellar, spot: times[.spot] == nil ? nil : spot, launch: times[.launch] == nil ? nil : launch,
-                         editions: times[.moments] == nil ? nil : editions, moments: times[.moments] == nil ? nil : moments,
                          values: values.filter { times[$0.key] != nil },
-                         change: times.count == Part.allCases.count ? change : nil, readAt: times, volumes: volumes)
+                         change: times.count == Self.parts.count ? change : nil, readAt: times, volumes: volumes)
         saved.save(file, .home, owner: owner, savedAt: newest, epoch: epoch)
     }
 
@@ -358,6 +293,7 @@ final class StellarHomeModel {
                 answeredAll = false
             }
         }
+        followLaunch()
         if answeredAll, let holdings {
             if change != holdings.change24h { change = holdings.change24h }
             if updatedAt != at { updatedAt = at }
@@ -446,6 +382,18 @@ final class StellarHomeModel {
         if answered { readAt[part] = at }
     }
 
+    /// The part Stellar has no figures for is read once Launch is, and failed while Launch is: Spot's figure, which
+    /// `HomeReadState` holds back for it, then waits for Launch alone.
+    private func followLaunch() {
+        var next = reads
+        switch reads.status(.launch) {
+        case .read: next.record(Self.unused, answered: true)
+        case .failed: next.record(Self.unused, answered: false)
+        case .reading: break
+        }
+        if next != reads { reads = next }
+    }
+
     /// `part`'s figures from a read that answered for it, set only where they changed.
     private func take(_ part: Part, from holdings: StellarHoldings) {
         let value: Double?
@@ -460,9 +408,8 @@ final class StellarHomeModel {
             if launch != holdings.launch { launch = holdings.launch }
             value = holdings.totals.launch
         case .moments:
-            if editions != holdings.moments.editions { editions = holdings.moments.editions }
-            if moments != holdings.moments.holdings ?? [] { moments = holdings.moments.holdings ?? [] }
-            value = holdings.totals.moments
+            // Never asked for: `parts` leaves it out.
+            return
         }
         if values[part] != value { values[part] = value }
     }

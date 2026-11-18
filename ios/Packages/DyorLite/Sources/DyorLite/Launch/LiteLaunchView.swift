@@ -12,7 +12,7 @@ struct LiteLaunchView: View {
 
     var body: some View {
         NavigationStack {
-            // Laid out as Moments is: the switch and the card on the screen's 16 pt margins, the card fully rounded.
+            // The switch and the card on the screen's 16 pt margins, the card fully rounded.
             ScrollView {
                 Picker(tr("Sort"), selection: $sort) {
                     Text(tr("New")).tag("new")
@@ -348,4 +348,12 @@ struct CreateLaunchSheet: View {
             self.error = LiteErrorText.describe(error)
         }
     }
+}
+
+/// Re-encodes a picked image as JPEG (Photos hands over HEIC on most iPhones).
+func jpeg(_ data: Data) -> Data {
+    #if canImport(UIKit)
+    if let img = UIImage(data: data), let out = img.jpegData(compressionQuality: 0.85) { return out }
+    #endif
+    return data
 }

@@ -5,7 +5,7 @@
 //   with a fee payer, who pays (verifyFeePayer);
 // - key derivation, SEP-53, StrKey and SAC id vectors.
 // Every vector carries the pins it was judged with (the contracts, v2's roles, runtime WASM hashes, durations and
-// launch-fee bound, the fee caps), the runtime contracts the phone read with their WASM hashes, and what stellar-sdk
+// launch-fee bound, the pinned Disperse, the fee caps), the runtime contracts the phone read with their WASM hashes, and what stellar-sdk
 // decoded (source, fee, memo, …), so the Swift decoder is checked too. The synthetic v2 vectors are judged against a
 // fixture deployment (V2_FIXTURE, the shape of deploy-contracts-v2.ts's deploymentRecord()), never the owner's file,
 // so a redeploy changes none of them; the real ones against LITE_DEPLOYMENT's.
@@ -42,7 +42,6 @@ const syntheticOnly = Deno.args.includes("--synthetic-only");
 const FEES: FeeCaps = {
   maxFee: TESTNET.feePolicy.maxFee,
   maxInclusionPerOp: TESTNET.feePolicy.maxInclusionPerOp,
-  starterInnerFeeMax: TESTNET.feePolicy.starterInnerFeeMax,
 };
 const MONAD_DOMAIN = TESTNET.bridge.monad!.domain;
 const WASM = TESTNET.deployment!.launchTokenWasmHash;
@@ -69,9 +68,11 @@ interface Vector {
   launchTokens: string[];
   launchTokenWasmHash: string;
   monadDomain: number;
-  feePolicy: { maxFee: string; maxInclusionPerOp: string; starterInnerFeeMax: string };
+  feePolicy: { maxFee: string; maxInclusionPerOp: string };
   /** v2's pins; null where v2 isn't deployed. */
   v2: VectorV2 | null;
+  /** The pinned Disperse contract (PinnedContracts' `disperse` role); null where there is none. */
+  disperse: string | null;
   /** Contracts v2 created at runtime, with the WASM hash the phone read for each from the chain. */
   runtime: Record<string, string>;
   now: number;
@@ -146,10 +147,11 @@ function decodedOf(tx: Transaction): Vector["decoded"] {
   };
 }
 
-/** What a vector is judged against: the contracts the app pins, and v2's pins. */
+/** What a vector is judged against: the contracts the app pins, v2's pins and the pinned Disperse. */
 interface Pins {
   allowed: string[];
   v2: VectorV2 | null;
+  disperse: string | null;
 }
 
 /** `net`'s pins as the app has them: contractAllowlist's roles (never testnet-qa's test contracts, finding F4) and v2's
@@ -162,10 +164,11 @@ function pinsOf(net: NetworkConfig): Pins {
       ? {
         contracts: d.contracts,
         runtimeWasmHashes: d.runtimeWasmHashes,
-        durations: { launch: d.durations.launch, moments: d.durations.moments },
+        durations: { launch: d.durations.launch },
         maxLaunchFeeStroops: net.maxLaunchFeeStroops.toString(),
       }
       : null,
+    disperse: net.contracts.disperse,
   };
 }
 
@@ -197,6 +200,7 @@ function judge(j: Judged): Vector {
     monadDomain: MONAD_DOMAIN,
     v2: v2 ? v2Pins(v2, BigInt(v2.maxLaunchFeeStroops)) : null,
     runtimeContracts: runtime,
+    disperse: j.pins.disperse,
   };
   let expect: Vector["expect"];
   try {
@@ -222,8 +226,9 @@ function judge(j: Judged): Vector {
     launchTokens,
     launchTokenWasmHash: WASM,
     monadDomain: MONAD_DOMAIN,
-    feePolicy: { maxFee: FEES.maxFee.toString(), maxInclusionPerOp: FEES.maxInclusionPerOp.toString(), starterInnerFeeMax: FEES.starterInnerFeeMax.toString() },
+    feePolicy: { maxFee: FEES.maxFee.toString(), maxInclusionPerOp: FEES.maxInclusionPerOp.toString() },
     v2,
+    disperse: j.pins.disperse,
     runtime,
     now: j.now,
     ...(j.step ? { step: j.step } : {}),
@@ -268,7 +273,6 @@ const c = TESTNET.contracts;
 const ROUTER = c.soroswapRouter;
 const AQUARIUS = c.aquariusRouter!;
 const LAUNCHPAD = c.launchpad!;
-const MOMENTS = c.moments!;
 const POOL = c.blendPools[0].id;
 const MESSENGER = c.cctp!.tokenMessengerMinter;
 const XLM = Asset.native().contractId(PASS);
@@ -378,10 +382,9 @@ const balanceKey = (token: string) =>
   );
 const codeKey = (hex: string) => xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.from(hex, "hex") }));
 const restoreIntent = (kind = "restore"): Intent => ({ kind, summary: "", spend: {}, ops: ["restoreFootprint"] });
-// A starter swap's stand-in: six payments, so that the classic inclusion cap (6 × 0.02 XLM) is above
-// starterInnerFeeMax, declaring `fee` in all.
-const sixPayments = (fee: number) => withFee(tx(Array.from({ length: 6 }, () => pay("1"))), fee);
-const starterIntent = payIntent("60000000");
+const sponsoredTrustIntent: Intent = { ...trustIntent, ops: ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"] };
+/** A step DyorHQ's fee-bump pays (DESIGN-stellar-native §2.4). */
+const SPONSORED = { step: { feePayer: "sponsor", sponsorReason: "network_fee" } };
 
 /** A synthetic vector: judged against SYNTHETIC's pins (v2 pinned), or with `v1Only` against the same contracts without
  *  v2's pins (v1's rules alone, as before v2 was deployed). */
@@ -420,10 +423,13 @@ const syn: Synthetic[] = [
   ["soroban inclusion over the cap", tx([swapOp(100n, 100n)], { fee: "200001", soroban: resources(1_000_000) }), swapIntent(100n)],
   ["resource fee above fee", withFee(tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), 400_000), swapIntent(100n)],
 
-  // The sponsor only in an activation (§4.3, §4.4 rule 4).
+  // The sponsor only in an activation and as a trustline's sponsor (§4.4 rule 4; DESIGN-stellar-native §2.3).
   ["activate ok", tx(activateOps(), { source: sponsor }), activateIntent, { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
   ["activate funds XLM", tx(activateOps("5"), { source: sponsor }), activateIntent],
-  ["sponsor outside activation", tx(sponsoredTrust(USDC_ASSET)), { ...trustIntent, ops: ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"] }],
+  ["sponsored trust ok", withFee(tx(sponsoredTrust(USDC_ASSET)), 0), sponsoredTrustIntent, SPONSORED],
+  ["sponsor outside a setup or a trustline", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), pay("1"), Operation.endSponsoringFutureReserves({ source: user })]), { ...payIntent("10000000"), ops: ["beginSponsoringFutureReserves", "payment", "endSponsoringFutureReserves"] }],
+  ["sponsor creates an account in a trust", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.createAccount({ destination: user, startingBalance: "0", source: sponsor }), Operation.endSponsoringFutureReserves({ source: user })]), { ...trustIntent, ops: ["beginSponsoringFutureReserves", "createAccount", "endSponsoringFutureReserves"] }],
+  ["trust sponsoring another account", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: third, source: sponsor }), Operation.changeTrust({ asset: USDC_ASSET, source: user }), Operation.endSponsoringFutureReserves({ source: user })]), sponsoredTrustIntent],
   ["sponsor pays out in activation", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.payment({ destination: user, asset: Asset.native(), amount: "1", source: sponsor })]), { ...activateIntent, ops: ["beginSponsoringFutureReserves", "payment"] }],
   ["user-paid trust ok", tx([Operation.changeTrust({ asset: USDC_ASSET })]), trustIntent, { step: { feePayer: "user", sponsorReason: null } }],
   ["trust undeclared asset", tx([Operation.changeTrust({ asset: new Asset("EVIL", sponsor) })]), trustIntent],
@@ -545,17 +551,6 @@ const syn: Synthetic[] = [
       ["approve for an unpinned spender", tx([invoke(approve(EVIL))]), callIntent("approve", USDC, "approve", { [USDC]: "70" })],
     ] as Synthetic[];
   })(),
-  ...(() => {
-    const collect = (who: string) => call(MOMENTS, "collect", [addr(who), u32(1), u32(2), i128(20_000n)]);
-    const publish = call(MOMENTS, "publish", [addr(user), str("https://x.test/m.json"), i128(10_000n), addr(USDC), u32(100), u64(86_400n)]);
-    const intent = callIntent("moment_collect", MOMENTS, "collect", { [USDC]: "20000" });
-    return [
-      ["moments collect ok", tx([invoke(collect(user), [pull(USDC, MOMENTS, 20_000n)])]), intent],
-      ["moments collect for another collector", tx([invoke(collect(third), [pull(USDC, MOMENTS, 20_000n)])]), intent],
-      ["moments publish ok without v2 pins", tx([invoke(publish)]), callIntent("moment_publish", MOMENTS, "publish"), { v1Only: true }],
-      ["v1 moments publish with v2 pinned", tx([invoke(publish)]), callIntent("moment_publish", MOMENTS, "publish")],
-    ] as Synthetic[];
-  })(),
   ["function without a rule", tx([invoke(call(ROUTER, "add_liquidity", [addr(user)]))]), callIntent("swap", ROUTER, "add_liquidity")],
 
   // Where a decoder or a comparison could tell the verifiers apart: an authorization is of the call itself only byte for
@@ -585,6 +580,16 @@ const syn: Synthetic[] = [
   ["restore with a footprint outside the allowlist", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(LAUNCHPAD), balanceKey(EVIL)]) }), restoreIntent()],
   ["restore of another WASM", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [codeKey("cd".repeat(32))]) }), restoreIntent()],
   ["restore outside its own intent", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(LAUNCHPAD)]) }), restoreIntent("swap")],
+  // A restore step is the restore alone: a server that answers one with a trustline of its choosing (which would hold
+  // the user's own reserve) is refused, whatever its intent lists.
+  [
+    "restore that enables a trustline",
+    tx([Operation.changeTrust({ asset: new Asset("SPAM", third) })]),
+    { kind: "restore", summary: "", spend: {}, ops: ["changeTrust"], trust: [`SPAM:${third}`] },
+  ],
+  ["restore with a second operation", tx([Operation.restoreFootprint({}), pay("1")], { soroban: resources(50_000, [instanceKey(LAUNCHPAD)]) }), { ...restoreIntent(), ops: ["restoreFootprint", "payment"], to: friend, spend: { [XLM]: "10000000" } }],
+  // A contract call is the transaction's only operation, as the network takes it.
+  ["contract call with a second operation", tx([swapOp(100n, 100n), pay("1")]), { ...swapIntent(100n), ops: ["payment"], to: friend, spend: { [XLM]: "10000100" } }],
   // Any other step's footprint plays no part in the checks, unpinned contracts and all.
   [
     "soroban swap with a footprint ok",
@@ -592,10 +597,17 @@ const syn: Synthetic[] = [
     swapIntent(100n, ROUTER, 10n),
   ],
 
-  // Who pays (§4.3): the verifier accepts these; verifyFeePayer and PlanFees decide.
-  ["starter step within the cap", sixPayments(1_000_000), starterIntent, { step: { feePayer: "sponsor", sponsorReason: "starter_swap" } }],
-  ["starter step with an inner fee above the cap", sixPayments(1_000_001), starterIntent, { step: { feePayer: "sponsor", sponsorReason: "starter_swap" } }],
+  // Who pays (DESIGN-stellar-native §2.4): a fee of 0 is DyorHQ's to pay, whatever the server says; a step marked as
+  // sponsored that declares a fee is refused (verifyFeePayer, PlanFees).
+  ["sponsored payment with a fee of 0", withFee(tx([pay("1")]), 0), payIntent("10000000"), SPONSORED],
+  ["sponsored step that declares a fee", tx([pay("1")]), payIntent("10000000"), SPONSORED],
+  ["sponsored step that declares one stroop", withFee(tx([pay("1")]), 1), payIntent("10000000"), SPONSORED],
+  ["sponsored contract call with a fee of 0", withFee(tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), 0), swapIntent(100n), SPONSORED],
+  ["sponsored contract call with a resource fee at the cap", withFee(tx([swapOp(100n, 100n)], { soroban: resources(30_000_000) }), 0), swapIntent(100n), SPONSORED],
+  ["sponsored contract call with a resource fee above the cap", withFee(tx([swapOp(100n, 100n)], { soroban: resources(30_000_001) }), 0), swapIntent(100n), SPONSORED],
+  ["a fee of 0 the server calls the user's", withFee(tx([pay("1")]), 0), payIntent("10000000"), { step: { feePayer: "user", sponsorReason: null } }],
   ["setup flag on a user's transaction", tx([pay("1")]), payIntent("10000000"), { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
+  ["setup flag on a user's transaction with a fee of 0", withFee(tx([pay("1")]), 0), payIntent("10000000"), { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
 ];
 {
   const ic = call(USDC, "approve", [addr(user), addr(ROUTER), i128(500n), u32(100)]);
@@ -658,8 +670,8 @@ const syn: Synthetic[] = [
 }
 
 // ------------------------------------------------------------------------------------------------ v2 (§20.4)
-// Judged against V2_FIXTURE's pins: launchpad-v2, moments-v2, the lp-locker, exec-soroswap and the graduator, and the
-// runtime WASM hashes of launch-token-v2, moment-nft and moment-coin. Aquarius is off (decision O7), and qa-exec-fail
+// Judged against V2_FIXTURE's pins: launchpad-v2, the lp-locker and exec-soroswap, and the runtime WASM hash of
+// launch-token-v2. Aquarius is off, and qa-exec-fail
 // exists only on testnet-qa, so the testnet pins name neither.
 const fixed = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
 const V2_FIXTURE = parseDeploymentV2("testnet-v2", {
@@ -668,41 +680,35 @@ const V2_FIXTURE = parseDeploymentV2("testnet-v2", {
   name: "testnet-v2",
   generation: 1,
   deployer: Keypair.fromRawEd25519Seed(Buffer.alloc(32, 11)).publicKey(),
-  contracts: { launchpadV2: fixed(0x41), momentsV2: fixed(0x42), lpLocker: fixed(0x43), execSoroswap: fixed(0x44), momentsGraduator: fixed(0x45) },
+  contracts: { launchpadV2: fixed(0x41), lpLocker: fixed(0x43), execSoroswap: fixed(0x44), disperse: fixed(0x4d) },
   wasmHashes: {
+    disperse: "b6".repeat(32),
     launchpadV2: "b1".repeat(32),
     launchTokenV2: "a1".repeat(32),
     execSoroswap: "b2".repeat(32),
     lpLocker: "b3".repeat(32),
-    momentsV2: "b4".repeat(32),
-    momentNft: "a2".repeat(32),
-    momentCoin: "a3".repeat(32),
-    momentsGraduator: "b5".repeat(32),
   },
   venues: [{ id: 0, kind: "Soroswap", executor: fixed(0x44), feeFraction: 0, enabled: true }],
   quotes: {},
   aquarius: { enabled: false, reason: "--aquarius off" },
-  durations: { set: "production", launch: DURATION_SETS_V2.production.launch, moments: DURATION_SETS_V2.production.moments },
+  durations: { set: "production", launch: DURATION_SETS_V2.production.launch },
   ttl: { threshold: 120_960, extend_to: 518_400 },
   deployLedger: 1_000,
   deployedAt: "2026-10-15T00:00:00.000Z",
 });
 const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
 {
-  const { launchpadV2: PAD2, momentsV2: MOMENTS2, lpLocker: LOCKER2, execSoroswap: EXEC2, momentsGraduator: GRADUATOR } = V2_FIXTURE.contracts;
+  const { launchpadV2: PAD2, lpLocker: LOCKER2, execSoroswap: EXEC2 } = V2_FIXTURE.contracts;
   const HASHES = V2_FIXTURE.runtimeWasmHashes;
   const LAUNCH_DURATIONS = V2_FIXTURE.durations.launch;
-  const MOMENTS_DURATIONS = V2_FIXTURE.durations.moments;
   /** A VenueInfo: its id, its kind (dyor_common::VenueKind: Soroswap 0, QaFail 3) and its executor. */
   type Venue = { id: number; kind: number; executor: string };
   const soroswap = (executor: string): Venue => ({ id: 0, kind: 0, executor });
   /** testnet-qa's failing venue as its deployment lists it (id 1, after Soroswap's; Aquarius is off): a real executor
    *  there, unknown to the testnet pins. */
   const QA_VENUE: Venue = { id: 1, kind: 3, executor: fixed(0x46) };
-  /** A v2 launch token, a Moment's NFT and coin (runtime contracts), a graduated launch's pool. */
+  /** A v2 launch token (a runtime contract) and a graduated launch's pool. */
   const TOKEN2 = fixed(0x47);
-  const NFT = fixed(0x48);
-  const COIN = fixed(0x49);
   const POOL2 = fixed(0x4a);
   /** A contract whose WASM is no pinned one. */
   const STRANGER = fixed(0x4b);
@@ -778,54 +784,6 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
     });
   const BUY = 50_000_000n;
   const withBuy = { params: { initialBuy: BUY, minOut: 4_000n }, buy: BUY };
-
-  // publish(creator, p: PublishParams, expected: MomentsTerms) on moments-v2.
-  type MomentTermsChange = { graduator?: string; executor?: string; locker?: string; nft?: string; coin?: string; durations?: object };
-  const momentTerms = (o: MomentTermsChange = {}) =>
-    struct({
-      policy: struct({
-        threshold: i128(100_000_000n),
-        min_price: i128(1_000_000n),
-        creator_bps: u32(2_000),
-        platform_bps: u32(500),
-        reserve_bps: u32(7_500),
-        max_creator_alloc_bps: u32(1_000),
-        expiry_creator_bps: u32(7_000),
-        royalty_bps: u32(500),
-        platform: addr(third),
-        treasury: addr(TREASURY),
-      }),
-      external_base: str("https://x.test/moments/"),
-      nft_wasm_hash: bytes(o.nft ?? HASHES.momentNft),
-      coin_wasm_hash: bytes(o.coin ?? HASHES.momentCoin),
-      graduator: addr(o.graduator ?? GRADUATOR),
-      executor: addr(o.executor ?? EXEC2),
-      locker: addr(o.locker ?? LOCKER2),
-      durations: durations(o.durations ?? MOMENTS_DURATIONS),
-      harvest_bps: u32(6_667),
-      harvest_creator_bps: u32(4_000),
-    });
-  const publishParams = (symbol = "DUSK") =>
-    struct({
-      name: str("Dusk"),
-      symbol: str(symbol),
-      metadata_uri: str("https://x.test/m.json"),
-      media_hash: bytes("5a".repeat(32)),
-      place: str("Lisbon"),
-      date: str("2026-10-15"),
-      price: i128(10_000_000n),
-      creator_alloc_bps: u32(500),
-      window_secs: u64(86_400n),
-      nonce: u64(9n),
-    });
-  const publish = (o: { who?: string; terms?: MomentTermsChange; symbol?: string } = {}) =>
-    tx([invoke(call(MOMENTS2, "publish", [addr(o.who ?? user), publishParams(o.symbol), momentTerms(o.terms)]))]);
-  /** A publish's intent, showing the price, creator allocation and window as moments_v2.ts's builder does. */
-  const publishIntent = (display: Record<string, string | number> = {}) =>
-    callIntent("moment_publish", MOMENTS2, "publish", {}, { display: { price: "10000000", allocationBps: 500, windowSecs: 86_400, ...display } });
-  const collect = (who: string, max: bigint, pulled = 20_000n) =>
-    tx([invoke(call(MOMENTS2, "collect", [addr(who), addr(NFT), u32(2), i128(max)]), [pull(USDC, MOMENTS2, pulled)])]);
-  const collectIntent = callIntent("moment_collect", MOMENTS2, "collect", { [USDC]: "20000" });
 
   const refund = (who: string) => tx([invoke(call(PAD2, "refund", [addr(who), addr(TOKEN2), i128(500n)]), [inv(call(TOKEN2, "burn", [addr(who), i128(500n)]))])]);
   const claimOwed = (who: string, signed = false) => {
@@ -927,46 +885,10 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
     ["v2 recipient cancel ok", tx([invoke(call(PAD2, "cancel_recipient_change", [addr(TOKEN2), addr(user)]))]), callIntent("launch_recipient_cancel", PAD2, "cancel_recipient_change")],
     ["v2 recipient cancel for another account", tx([invoke(call(PAD2, "cancel_recipient_change", [addr(TOKEN2), addr(third)]))]), callIntent("launch_recipient_cancel", PAD2, "cancel_recipient_change")],
 
-    // A Moment coin is a SEP-41 token, recognised by its pinned WASM.
-    ["v2 moment coin transfer ok", tx([invoke(call(COIN, "transfer", [addr(user), addr(friend), i128(100n)]))]), callIntent("payment", COIN, "transfer", { [COIN]: "100" }, { to: friend }), runtime(COIN, HASHES.momentCoin)],
-    ["v2 moment coin transfer to another to", tx([invoke(call(COIN, "transfer", [addr(user), addr(third), i128(100n)]))]), callIntent("payment", COIN, "transfer", { [COIN]: "100" }, { to: friend }), runtime(COIN, HASHES.momentCoin)],
-
-    // moments-v2.
-    ["v2 moments publish ok", publish(), publishIntent()],
-    ["v2 moments publish for another creator", publish({ who: third }), publishIntent()],
-    ["v2 moments publish with another graduator", publish({ terms: { graduator: EVIL } }), publishIntent()],
-    ["v2 moments publish with another executor", publish({ terms: { executor: QA_VENUE.executor } }), publishIntent()],
-    ["v2 moments publish with another locker", publish({ terms: { locker: EVIL } }), publishIntent()],
-    ["v2 moments publish with another NFT WASM", publish({ terms: { nft: UNKNOWN_WASM } }), publishIntent()],
-    ["v2 moments publish with another coin WASM", publish({ terms: { coin: UNKNOWN_WASM } }), publishIntent()],
-    ["v2 moments publish with durations other than the pins", publish({ terms: { durations: { ...MOMENTS_DURATIONS, pending_backstop: 86_400 } } }), publishIntent()],
-    ["v2 moments publish at another price", publish(), publishIntent({ price: "1" })],
-    ["v2 moments publish with another allocation", publish(), publishIntent({ allocationBps: 1_000 })],
-    ["v2 moments publish with another window", publish(), publishIntent({ windowSecs: 3_600 })],
-    ["v2 moments publish without its settings shown", publish(), callIntent("moment_publish", MOMENTS2, "publish")],
-    ["v2 moments publish with a ticker that is too long", publish({ symbol: "ABCDEFGHIJK" }), publishIntent()],
-    ["v2 moments collect ok", collect(user, 20_000n), collectIntent],
-    ["v2 moments collect from another account", collect(third, 20_000n), collectIntent],
-    ["v2 moments collect with max_total above the spend", collect(user, 20_001n), collectIntent],
-    ["v2 moments claim ok", tx([invoke(call(MOMENTS2, "claim", [addr(user), addr(NFT)]))]), callIntent("moment_claim", MOMENTS2, "claim")],
-    ["v2 moments claim for another account", tx([invoke(call(MOMENTS2, "claim", [addr(third), addr(NFT)]))]), callIntent("moment_claim", MOMENTS2, "claim")],
-    ["v2 moments claim with a spend", tx([invoke(call(MOMENTS2, "claim", [addr(user), addr(NFT)]))]), callIntent("moment_claim", MOMENTS2, "claim", { [USDC]: "1" })],
-    ["v2 moments claim all ok", tx([invoke(call(MOMENTS2, "claim_all", [addr(user), vec([addr(NFT)])]))]), callIntent("moment_claim_all", MOMENTS2, "claim_all")],
-    ["v2 moments claim all for another account", tx([invoke(call(MOMENTS2, "claim_all", [addr(third), vec([addr(NFT)])]))]), callIntent("moment_claim_all", MOMENTS2, "claim_all")],
-    [
-      "v2 moments claim all with a spend",
-      tx([invoke(call(MOMENTS2, "claim_all", [addr(user), vec([addr(NFT)])]))]),
-      callIntent("moment_claim_all", MOMENTS2, "claim_all", { [USDC]: "1" }),
-    ],
-    ...(["withdraw_creator", "graduate", "expire"].map((fn) =>
-      [`v2 moments ${fn.replaceAll("_", " ")} ok`, tx([bare(call(MOMENTS2, fn, [addr(NFT)]))]), callIntent(`moment_${fn}`, MOMENTS2, fn)] as Synthetic
-    )),
-    ["v2 moments expire with your authorization", tx([invoke(call(MOMENTS2, "expire", [addr(NFT)]))]), callIntent("moment_expire", MOMENTS2, "expire")],
-
     // Restores: a v2 runtime contract's data and its pinned WASM, never an unknown one's.
     [
       "v2 restore of a launch token's data and code ok",
-      tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(PAD2), balanceKey(TOKEN2), codeKey(HASHES.launchTokenV2), codeKey(HASHES.momentNft)]) }),
+      tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(PAD2), balanceKey(TOKEN2), codeKey(HASHES.launchTokenV2)]) }),
       restoreIntent(),
       runtime(TOKEN2, HASHES.launchTokenV2),
     ],
@@ -978,7 +900,124 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
 
 for (const [name, t, intent, extra] of syn) {
   const { v1Only, ...rest } = extra ?? {};
-  vectors.push(judge({ name, tx: t, intent, user, sponsor, pins: v1Only ? { allowed: SYNTHETIC.allowed, v2: null } : SYNTHETIC, now: NOW, ...rest }));
+  vectors.push(judge({ name, tx: t, intent, user, sponsor, pins: v1Only ? { ...SYNTHETIC, v2: null } : SYNTHETIC, now: NOW, ...rest }));
+}
+
+// ------------------------------------------------------------------------------------------------ Disperse
+// docs/DESIGN-stellar-native.md §3.4, judged against the fixture's pinned Disperse: disperse(from, token, payouts) pays
+// for the user, its list is the intent's payouts in order, and the user's authorization holds exactly one transfer of
+// the token per payout, to its address and of its amount, with nothing else beneath the call.
+{
+  const DISPERSE = SYNTHETIC.disperse!;
+  const HOLDER = fixed(0x4e); // a contract that receives
+  type Row = [to: string, amount: bigint];
+  const rows: Row[] = [[friend, 100n], [third, 250n], [HOLDER, 50n]];
+  const struct = (fields: Record<string, xdr.ScVal>) =>
+    xdr.ScVal.scvMap(Object.keys(fields).sort().map((k) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val: fields[k] })));
+  const payout = ([to, amount]: Row) => struct({ to: addr(to), amount: i128(amount) });
+  const dcall = (list: xdr.ScVal[], o: { from?: string; token?: string; contract?: string; fn?: string; more?: xdr.ScVal[] } = {}) =>
+    call(o.contract ?? DISPERSE, o.fn ?? "disperse", [addr(o.from ?? user), addr(o.token ?? USDC), xdr.ScVal.scvVec(list), ...(o.more ?? [])]);
+  const pulls = (list: Row[], token = USDC) => list.map(([to, amount]) => pull(token, to, amount));
+  const sum = (list: Row[]) => list.reduce((n, [, amount]) => n + amount, 0n);
+  const dIntent = (list: Row[] | null = rows, o: { token?: string; spend?: bigint; contract?: string } = {}): Intent => ({
+    ...callIntent("disperse", o.contract ?? DISPERSE, "disperse", { [o.token ?? USDC]: (o.spend ?? sum(list ?? rows)).toString() }),
+    ...(list ? { payouts: list.map(([to, amount]) => ({ to, amount: amount.toString() })) } : {}),
+  });
+  /** The call for `list`, authorized with `subs` beneath it (the transfers of `list` unless given). */
+  const dtx = (list: Row[] = rows, subs: xdr.SorobanAuthorizedInvocation[] = pulls(list)) => tx([invoke(dcall(list.map(payout)), subs)]);
+  const crowd: Row[] = Array.from({ length: 50 }, (_, i) => [Keypair.fromRawEd25519Seed(Buffer.alloc(32, 100 + i)).publicKey(), BigInt(1_000 + i)]);
+  const muxedFriend = new MuxedAccount(new Account(friend, "0"), "7").accountId();
+  const unpinned: Pins = { ...SYNTHETIC, allowed: SYNTHETIC.allowed.filter((a) => a !== DISPERSE), disperse: null };
+  const cases: Synthetic[] = [
+    ["disperse ok", dtx(), dIntent()],
+    ["disperse of XLM ok", tx([invoke(dcall(rows.map(payout), { token: XLM }), pulls(rows, XLM))]), dIntent(rows, { token: XLM })],
+    ["disperse of a token the intent spends ok", tx([invoke(dcall(rows.map(payout), { token: TOKEN }), pulls(rows, TOKEN))]), dIntent(rows, { token: TOKEN })],
+    ["disperse of 50 payouts ok", dtx(crowd), dIntent(crowd)],
+    ["disperse to the same address twice ok", dtx([[friend, 5n], [friend, 7n]]), dIntent([[friend, 5n], [friend, 7n]])],
+    ["disperse within a larger declared spend ok", dtx(), dIntent(rows, { spend: 1_000n })],
+
+    // The call.
+    ["disperse for another account", tx([invoke(dcall(rows.map(payout), { from: third }), pulls(rows))]), dIntent()],
+    ["disperse with an extra argument", tx([invoke(dcall(rows.map(payout), { more: [u32(1)] }), pulls(rows))]), dIntent()],
+    ["disperse with an empty list", dtx([]), dIntent([])],
+    ["disperse with a zero amount", dtx([[friend, 0n]]), dIntent([[friend, 0n]])],
+    ["disperse with a negative amount", dtx([[friend, -5n]], []), { ...dIntent([[friend, 5n]]), payouts: [{ to: friend, amount: "-5" }] }],
+    ["disperse to a muxed address", tx([invoke(dcall([struct({ to: addr(muxedFriend), amount: i128(100n) })]), [pull(USDC, friend, 100n)])]), dIntent([[friend, 100n]])],
+    ["disperse with a payout that has another field", tx([invoke(dcall([struct({ to: addr(friend), amount: i128(100n), memo: u64(7n) })]), [pull(USDC, friend, 100n)])]), dIntent([[friend, 100n]])],
+    ["disperse with a payout that is not a struct", tx([invoke(dcall([xdr.ScVal.scvVec([addr(friend), i128(100n)])]), [pull(USDC, friend, 100n)])]), dIntent([[friend, 100n]])],
+    ["disperse with an amount that is not a number", tx([invoke(dcall([struct({ to: addr(friend), amount: str("100") })]), [pull(USDC, friend, 100n)])]), dIntent([[friend, 100n]])],
+    // Nothing paid to the token's own contract or to Disperse itself comes back.
+    ["disperse paying the Disperse contract", dtx([[friend, 100n], [DISPERSE, 50n]]), dIntent([[friend, 100n], [DISPERSE, 50n]])],
+    ["disperse paying the token's own contract", dtx([[friend, 100n], [USDC, 50n]]), dIntent([[friend, 100n], [USDC, 50n]])],
+
+    // The list is the one the user confirmed, payout for payout, in order.
+    ["disperse with a payout to another address", dtx([[friend, 100n], [EVIL, 250n], [HOLDER, 50n]]), dIntent()],
+    ["disperse with a payout of another amount", dtx([[friend, 100n], [third, 251n], [HOLDER, 49n]]), dIntent()],
+    ["disperse with a payout more than confirmed", dtx([...rows, [EVIL, 1n]]), dIntent(rows, { spend: 401n })],
+    ["disperse with a payout fewer than confirmed", dtx(rows.slice(0, 2)), dIntent()],
+    ["disperse with the payouts in another order", dtx([rows[1], rows[0], rows[2]]), dIntent()],
+    ["disperse without confirmed payouts", dtx(), dIntent(null)],
+    ["disperse with a confirmed amount that is not a whole number", dtx(), { ...dIntent(), payouts: [{ to: friend, amount: "100.0" }, { to: third, amount: "250" }, { to: HOLDER, amount: "50" }] }],
+
+    // The authorization: one transfer of the token per payout, in order, and nothing else beneath the call.
+    ["disperse whose authorization pays another address", dtx(rows, pulls([[friend, 100n], [EVIL, 250n], [HOLDER, 50n]])), dIntent()],
+    ["disperse whose authorization pays another amount", dtx(rows, pulls([[friend, 100n], [third, 249n], [HOLDER, 50n]])), dIntent()],
+    ["disperse whose authorization moves another token", dtx(rows, [...pulls(rows.slice(0, 2)), pull(XLM, HOLDER, 50n)]), { ...dIntent(), spend: { [USDC]: "400", [XLM]: "50" } }],
+    ["disperse whose authorization has a transfer more", dtx(rows, [...pulls(rows), pull(USDC, EVIL, 1n)]), dIntent(rows, { spend: 401n })],
+    ["disperse whose authorization has a transfer fewer", dtx(rows, pulls(rows.slice(0, 2))), dIntent()],
+    ["disperse whose authorization has the transfers in another order", dtx(rows, pulls([rows[1], rows[0], rows[2]])), dIntent()],
+    [
+      "disperse whose authorization nests a transfer under a transfer",
+      dtx(rows, [inv(call(USDC, "transfer", [addr(user), addr(friend), i128(100n)]), [pull(USDC, third, 250n)]), pull(USDC, third, 250n), pull(USDC, HOLDER, 50n)]),
+      dIntent(rows, { spend: 650n }),
+    ],
+    [
+      "disperse whose authorization holds an allowance",
+      dtx(rows, [...pulls(rows.slice(0, 2)), inv(call(USDC, "approve", [addr(user), addr(HOLDER), i128(50n), u32(100)]))]),
+      dIntent(),
+    ],
+    ["disperse whose authorization spends another account's tokens", dtx(rows, [...pulls(rows.slice(0, 2)), inv(call(USDC, "transfer", [addr(third), addr(HOLDER), i128(50n)]))]), dIntent()],
+    ["disperse without its authorization", tx([Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeInvokeContract(dcall(rows.map(payout))), auth: [] })]), dIntent()],
+    ["disperse authorized twice", tx([invoke(dcall(rows.map(payout)), pulls(rows), [src(inv(dcall(rows.map(payout)), pulls(rows)))])]), dIntent(rows, { spend: 800n })],
+    ["disperse with a second root", tx([invoke(dcall(rows.map(payout)), pulls(rows), [src(pull(USDC, friend, 5n))])]), dIntent(rows, { spend: 405n })],
+    [
+      "disperse with address credentials",
+      tx([
+        Operation.invokeHostFunction({
+          func: xdr.HostFunction.hostFunctionTypeInvokeContract(dcall(rows.map(payout))),
+          auth: [
+            new xdr.SorobanAuthorizationEntry({
+              credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+                new xdr.SorobanAddressCredentials({ address: new Address(user).toScAddress(), nonce: xdr.Int64.fromString("1"), signatureExpirationLedger: 10, signature: xdr.ScVal.scvVoid() }),
+              ),
+              rootInvocation: inv(dcall(rows.map(payout)), pulls(rows)),
+            }),
+          ],
+        }),
+      ]),
+      dIntent(),
+    ],
+
+    // The total is within what the intent declares, in the asset it declares.
+    ["disperse above the declared spend", dtx(), dIntent(rows, { spend: 399n })],
+    ["disperse of an asset the intent doesn't declare", dtx(), dIntent(rows, { token: XLM })],
+    // Each amount fits what the verifiers read; the total doesn't.
+    ["disperse whose total is past any amount an intent can declare", dtx([[friend, 2n ** 62n], [third, 2n ** 62n]]), dIntent([[friend, 2n ** 62n], [third, 2n ** 62n]], { spend: 2n ** 63n - 1n })],
+    ["disperse whose total is past any amount, of an asset the intent doesn't declare", dtx([[friend, 2n ** 62n], [third, 2n ** 62n]]), dIntent([[friend, 2n ** 62n], [third, 2n ** 62n]], { token: XLM, spend: 1n })],
+
+    // Only the pinned Disperse, and only its one function, is judged by this rule.
+    ["disperse through a contract nobody pins", tx([invoke(dcall(rows.map(payout), { contract: EVIL }), pulls(rows))]), dIntent(rows, { contract: EVIL })],
+    ["disperse through another pinned contract", tx([invoke(dcall(rows.map(payout), { contract: ROUTER }), pulls(rows))]), dIntent(rows, { contract: ROUTER })],
+    ["another function of the Disperse contract", tx([invoke(dcall(rows.map(payout), { fn: "transfer" }), pulls(rows))]), { ...dIntent(), calls: [{ contract: DISPERSE, fn: "transfer" }] }],
+    ["disperse the intent doesn't name", dtx(), { ...dIntent(), calls: [{ contract: USDC, fn: "transfer" }] }],
+    ["disperse where no Disperse is pinned", dtx(), dIntent(), { pins: unpinned }],
+    ["disperse through a listed contract that isn't pinned as Disperse", dtx(), dIntent(), { pins: { ...SYNTHETIC, disperse: null } }],
+    ["disperse where v2 isn't pinned ok", dtx(), dIntent(), { v1Only: true }],
+  ];
+  for (const [name, t, intent, extra] of cases) {
+    const { v1Only, ...rest } = extra ?? {};
+    vectors.push(judge({ name, tx: t, intent, user, sponsor, pins: v1Only ? { ...SYNTHETIC, v2: null } : SYNTHETIC, now: NOW, ...rest }));
+  }
 }
 
 await Deno.mkdir(out, { recursive: true });
@@ -989,9 +1028,9 @@ await Deno.writeTextFile(`${out}verifier.json`, JSON.stringify(vectors, null, 1)
 // (verify.ts runtimeWasmHashOf, StellarCore RuntimeProvenance), against V2_FIXTURE's pins: an instance of a pinned v2
 // runtime WASM counts only when the pinned singleton created it, and only as the contract asked for.
 {
-  const { launchpadV2: PAD2, momentsV2: MOMENTS2 } = V2_FIXTURE.contracts;
+  const { launchpadV2: PAD2 } = V2_FIXTURE.contracts;
   const HASHES = V2_FIXTURE.runtimeWasmHashes;
-  const pins = { launchpad: PAD2, moments: MOMENTS2, runtimeWasmHashes: HASHES };
+  const pins = { launchpad: PAD2, runtimeWasmHashes: HASHES };
   const TOKEN2 = fixed(0x47);
   const slot = (name: string, val: xdr.ScVal) => new xdr.ScMapEntry({ key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(name)]), val });
   const metadata = new xdr.ScMapEntry({
@@ -1019,10 +1058,6 @@ await Deno.writeTextFile(`${out}verifier.json`, JSON.stringify(vectors, null, 1)
     ["launch token naming no launchpad", instance(TOKEN2, HASHES.launchTokenV2, null), TOKEN2],
     ["launch token whose launchpad is stored under a bare symbol", instance(TOKEN2, HASHES.launchTokenV2, [new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("Launchpad"), val: addrVal(PAD2) })]), TOKEN2],
     ["launch token naming the launchpad as its minter", instance(TOKEN2, HASHES.launchTokenV2, [slot("Minter", addrVal(PAD2))]), TOKEN2],
-    ["moment NFT minted by the pinned moments", instance(fixed(0x48), HASHES.momentNft, [slot("Minter", addrVal(MOMENTS2)), slot("Creator", addrVal(user)), slot("Minted", nativeToScVal(0, { type: "u32" }))]), fixed(0x48)],
-    ["moment coin minted by the pinned moments", instance(fixed(0x49), HASHES.momentCoin, [metadata, slot("Minter", addrVal(MOMENTS2))]), fixed(0x49)],
-    ["moment coin minted by the launchpad", instance(fixed(0x49), HASHES.momentCoin, [slot("Minter", addrVal(PAD2))]), fixed(0x49)],
-    ["moment NFT minted by an account", instance(fixed(0x48), HASHES.momentNft, [slot("Minter", addrVal(third))]), fixed(0x48)],
     ["entry of another contract than the one asked for", instance(fixed(0x4b), HASHES.launchTokenV2, [slot("Launchpad", addrVal(PAD2))]), TOKEN2],
     ["a Stellar Asset Contract", instance(USDC, null, null), USDC],
     ["v1 launch token, as read", instance(TOKEN, WASM, [slot("Launchpad", addrVal(EVIL))]), TOKEN],
@@ -1032,7 +1067,7 @@ await Deno.writeTextFile(`${out}verifier.json`, JSON.stringify(vectors, null, 1)
     name,
     entry: entry.toXDR("base64"),
     contract,
-    pins: { launchpadV2: PAD2, momentsV2: MOMENTS2, runtimeWasmHashes: HASHES, launchTokenWasmHash: WASM },
+    pins: { launchpadV2: PAD2, runtimeWasmHashes: HASHES, launchTokenWasmHash: WASM },
     expect: runtimeWasmHashOf(entry, contract, pins),
   }));
   await Deno.writeTextFile(`${out}runtime.json`, JSON.stringify(runtimeVectors, null, 1) + "\n");

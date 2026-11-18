@@ -93,7 +93,8 @@ export default async function activity(t: E2E): Promise<string> {
   }
   // Each transaction once: DyorHQ's logged ones are theirs, never also the ledger's.
   const hashes = whole.map((i) => i.hash).filter(Boolean);
-  if (new Set(hashes).size !== hashes.length) throw new Error("a transaction listed twice");
+  const twice = hashes.filter((h, i) => hashes.indexOf(h) !== i);
+  if (twice.length) throw new Error(`a transaction listed twice: ${JSON.stringify(whole.filter((i) => twice.includes(i.hash)).map((i) => [i.type, i.kind, i.title, i.hash.slice(0, 12)]))}`);
   const logged = await t.db`select hash from lite.tx_log where address = ${me}`;
   const missing = logged.map((r) => r.hash).filter((h) => !hashes.includes(h));
   if (whole.length < 200 && missing.length) throw new Error(`logged transactions missing from the history: ${missing.join(", ")}`);

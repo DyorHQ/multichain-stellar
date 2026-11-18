@@ -28,12 +28,16 @@ struct StellarConfirmationSheet<Details: View>: View {
     /// The caller's cleanup (clear the form, reload) once the plan settled: on Done, or when the settled sheet is swiped
     /// away.
     let onDone: () -> Void
+    /// Fired once when the run ends, with the plan and where each of its steps got: when it settled, and when it stopped
+    /// after something was sent (never for a run that sent nothing, which Confirm can start again). A screen that pays
+    /// many in several transactions (Disperse) says from it who was paid.
+    var onEnded: ((PreparedAction, StellarPlanProgress) -> Void)? = nil
     /// Fired once with the plan's transactions the moment it settles, not on Done, so a swipe-dismiss or an OS kill on the
     /// Done screen can't lose it (GL-3).
     var onCompleted: (([TxStatus]) -> Void)? = nil
     /// When set, a step's "View" calls this with the transaction's hash instead of opening StellarExpert.
     var onView: ((String) -> Void)? = nil
-    /// The caller's own guard on the built plan (a Moment's terms that changed since the form was filled, §8.11.4): its
+    /// The caller's own guard on the built plan (terms that changed since the form was filled): its
     /// message, and Confirm stays off; nil when the plan may go.
     var check: ((PreparedAction) -> LocalizedStringResource?)? = nil
     /// Swap's review (§8.6.1): what the quote brings, shown in Monad's swap order. The plan's spends ("You pay"), then
@@ -46,13 +50,15 @@ struct StellarConfirmationSheet<Details: View>: View {
     @ViewBuilder var details: Details
 
     init(title: LocalizedStringResource, confirmTitle: LocalizedStringResource, build: @escaping () async throws -> PreparedAction,
-         onDone: @escaping () -> Void, onCompleted: (([TxStatus]) -> Void)? = nil, onView: ((String) -> Void)? = nil,
+         onDone: @escaping () -> Void, onEnded: ((PreparedAction, StellarPlanProgress) -> Void)? = nil,
+         onCompleted: (([TxStatus]) -> Void)? = nil, onView: ((String) -> Void)? = nil,
          check: ((PreparedAction) -> LocalizedStringResource?)? = nil, receives: String? = nil, named: [String: StellarBoundRows.Name] = [:],
          @ViewBuilder details: () -> Details) {
         self.title = title
         self.confirmTitle = confirmTitle
         self.build = build
         self.onDone = onDone
+        self.onEnded = onEnded
         self.onCompleted = onCompleted
         self.onView = onView
         self.check = check
@@ -75,6 +81,7 @@ struct StellarConfirmationSheet<Details: View>: View {
     /// Counts the sheet's reads of the account: when two overlap, the later one decides.
     @State private var accountReads = 0
     /// `onCompleted` fired / `onDone` ran: each once per sheet.
+    @State private var ended = false
     @State private var completed = false
     @State private var cleanedUp = false
 
@@ -111,7 +118,7 @@ struct StellarConfirmationSheet<Details: View>: View {
                         if let action { StellarBoundRows(action: action, store: store, named: named) }
                     }
                 } header: {
-                    if AppNetwork.stellar.isTestnet { StellarNetworkLine() }
+                    if StellarChain.isTestnet { StellarNetworkLine() }
                 } footer: {
                     if action != nil, !run.isDone {
                         Paragraph(LocalizedStringResource("Your phone checks every transaction against this review before it signs, and refuses anything else.", table: "StellarReview", comment: "The Stellar review sheet, under what the transaction does: the phone signs only what this review shows"))
@@ -173,13 +180,6 @@ struct StellarConfirmationSheet<Details: View>: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     } else {
-                        if isPasskey, let steps = action?.plan.steps.count, steps > 1, !run.isRunning {
-                            // Seed accounts get no such line: one Confirm covers every step, as on Monad.
-                            Text("\(steps) steps · each asks for your passkey", tableName: "StellarReview", comment: "The Stellar review, above Confirm, on a passkey account: how many transactions the action signs, each with its own passkey prompt")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
                         PrimaryButton(title: Text(verbatim: tr(confirmTitle)), isBusy: run.isRunning,
                                       isDisabled: preparing || action == nil || buildError != nil || checkFailure != nil
                                           || accountCheck != .read || shortage != nil) {
@@ -196,8 +196,8 @@ struct StellarConfirmationSheet<Details: View>: View {
             .interactiveDismissDisabled(run.isRunning)
         }
         .onDisappear { cleanUp() }
-        // A Moment link never tears a review down, running or not (RootView's link gate).
-        .holdsMomentLinks()
+        // A tapped banner never tears a review down, running or not (the Stellar root's gate).
+        .holdsTappedBanners()
         .presentationDetents([.medium, .large])
         // Opaque on purpose: the list fades under the footer, and a translucent sheet would show the presenting screen's
         // dark primary button through that fade.
@@ -292,9 +292,9 @@ struct StellarConfirmationSheet<Details: View>: View {
                 switch summary.sponsorReason {
                 case .setup?:
                     Paragraph(LocalizedStringResource("DyorHQ pays this one: your account's setup.", table: "StellarReview", comment: "The Stellar review, under the network fee DyorHQ pays: it pays the fee of the account's setup only. DyorHQ is never translated"))
-                case .starterSwap?:
-                    Paragraph(LocalizedStringResource("DyorHQ pays this one: your first swap into XLM. After it, you pay each network fee in XLM.", table: "StellarReview", comment: "The Stellar review, under the network fee DyorHQ pays for an account's first swap into XLM (it holds none yet): after it the user pays their own fees. DyorHQ and XLM are never translated"))
-                case nil:
+                case .networkFee?, nil:
+                    // "Paid by DyorHQ" says it all: the fee of every step is DyorHQ's, as the phone read it from each
+                    // transaction (docs/DESIGN-stellar-native.md §2.4).
                     EmptyView()
                 }
             }
@@ -352,6 +352,12 @@ struct StellarConfirmationSheet<Details: View>: View {
         guard let action, let store, !run.isRunning else { return }
         let reason = tr("Confirm \(tr(confirmTitle))")
         let results = await run.start(action, store: store, reason: reason, passkey: isPasskey)
+        if !ended, results != nil || run.progress.reachedNetwork {
+            ended = true
+            // The run's last events are applied on the main actor after it returns: let them land first.
+            await Task.yield()
+            onEnded?(action, run.progress)
+        }
         guard let results, !completed else { return }
         completed = true
         onCompleted?(results)
@@ -474,7 +480,7 @@ final class StellarReviewRun {
     private func record(_ event: PlanRunner.Event, action: PreparedAction, passkey: Bool) {
         let id: String
         switch event {
-        case .building(let step, _), .signing(let step, _), .submitted(let step, _), .confirmed(let step, _): id = step
+        case .building(let step, _), .signing(let step, _), .signed(let step, _, _), .submitted(let step, _), .confirmed(let step, _): id = step
         }
         let title = action.plan.steps.first { $0.id == id }.map(action.title(of:)) ?? action.title
         progress.apply(event, title: title, passkey: passkey)
@@ -639,6 +645,9 @@ struct StellarBoundRows: View {
     }
 
     private func amount(_ line: Line) -> String {
+        // What the plan may spend is named, and read at the decimals it was signed at, from what the screen showed: never
+        // from the server's config (`PreparedAction.spendNames`).
+        if let spent = action.spendNames[line.asset] { return StellarFormat.amount(line.units, code: spent.code, decimals: spent.decimals) }
         let name = Self.name(line.asset, store: store, named: named, intents: intents)
         return StellarFormat.amount(line.units, code: name.code, decimals: name.decimals)
     }

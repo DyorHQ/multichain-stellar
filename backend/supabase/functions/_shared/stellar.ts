@@ -1,7 +1,8 @@
 // Stellar plumbing shared by every feature: RPC + Horizon clients, ScVal helpers, building, simulating, submitting and
-// waiting. stellar-sdk 16 (LTS line) — the same major Blend's SDK uses. Users pay their own network fees
-// (docs/DESIGN-stellar-parity.md §4): their transactions are sent as they signed them. The sponsor fee-bumps only the
-// starter swap, and signs only an account's setup; the keeper sends protocol upkeep and logs each transaction.
+// waiting. stellar-sdk 16 (LTS line) — the same major Blend's SDK uses. DyorHQ pays every network fee
+// (docs/DESIGN-stellar-native.md §2.4): a user's transaction declares a fee of 0, which is valid only inside a
+// fee-bump, and the sponsor's fee-bump carries it. The sponsor also signs an account's setup and the sponsoring half of
+// a trustline; the keeper sends protocol upkeep and logs each transaction.
 import {
   Account,
   Address,
@@ -86,7 +87,8 @@ export function horizon(net: NetworkConfig = env.network): Horizon.Server {
 }
 
 let sponsorKp: Keypair | null = null;
-/** Pays an account's setup and, where activation is sponsored, the starter swap (§4.3); nothing else. */
+/** Pays an account's setup, the reserves of its trustlines and every step's network fee (DESIGN-stellar-native §2.3,
+ *  §2.4). */
 export function sponsor(): Keypair {
   if (!sponsorKp) sponsorKp = Keypair.fromSecret(env.sponsorSecret);
   return sponsorKp;
@@ -226,7 +228,8 @@ export function fromStroops(n: bigint | string, decimals = 7): string {
 // ------------------------------------------------------------------------------------------------ building
 
 /** A user's transaction is valid for 10 minutes: long enough to read the review before signing, well inside the
- *  verifier's 30. Plans bid the network's going rate for inclusion when they build a step (plans.ts). */
+ *  verifier's 30. Plans set a step's own fee to 0 when they build it, and the sponsor's fee-bump bids the network's
+ *  going rate for inclusion when it is sent (plans.ts). */
 export const USER_TX_TIMEOUT_S = 600;
 
 export function newTx(source: Account, timeoutSec = USER_TX_TIMEOUT_S): TransactionBuilder {
@@ -246,8 +249,8 @@ export interface RestorePreamble {
   transactionData: string;
 }
 
-/** A simulation answered with a restore preamble. Plans insert a user-paid restore step for it (plans.ts); anywhere
- *  else it answers 409 needs_restore. */
+/** A simulation answered with a restore preamble. Plans insert a restore step for it (plans.ts); anywhere else it
+ *  answers 409 needs_restore. */
 export class NeedsRestore extends ApiError {
   constructor(readonly preamble: RestorePreamble) {
     super(409, "needs_restore", "Part of this contract's data is archived. It needs to be restored first.");
@@ -259,7 +262,7 @@ export class NeedsRestore extends ApiError {
  *  budget fails on-chain (invokeHostFunctionResourceLimitExceeded). Instructions get +25% (+100k), bytes +20% (+1k)
  *  and the resource fee withResourceMargin(), all in the transaction assembled (rpc.assembleTransaction takes the
  *  resources and the fee from the simulation it is given). The margin is part of the fee its payer signs for: the
- *  user's own, for every user transaction (§4.1); the keeper's, for upkeep. */
+ *  sponsor's fee-bump, for every user transaction; the keeper's, for upkeep. */
 export async function prepare(tx: Transaction): Promise<Transaction> {
   let sim: rpc.Api.SimulateTransactionResponse;
   try {
@@ -336,12 +339,25 @@ export function sorobanDataOf(tx: Transaction): xdr.SorobanTransactionData | nul
 }
 
 /** `tx` bidding `bid` stroops per operation for inclusion, its resource fee unchanged: the same transaction (same
- *  source, sequence, time bounds, memo and operations) with another fee. Built, never signed. */
+ *  source, sequence, time bounds, memo and operations) with another fee. Built, never signed. For a transaction the
+ *  sponsor is the source of (an account's setup). */
 export function withInclusionBid(tx: Transaction, bid: bigint): Transaction {
   const soroban = sorobanDataOf(tx);
   const resourceFee = soroban ? BigInt(soroban.resourceFee().toString()) : 0n;
   if (BigInt(tx.fee) - resourceFee === bid * BigInt(tx.operations.length)) return tx;
   return TransactionBuilder.cloneFrom(tx, { fee: bid.toString(), ...(soroban ? { sorobanData: soroban } : {}) }).build();
+}
+
+/** `tx` declaring a fee of 0, everything else unchanged (its Soroban resources and their resource fee included): the
+ *  transaction a user signs when DyorHQ pays (DESIGN-stellar-native §2.4). The network takes a fee of 0 only inside a
+ *  fee-bump, whose source pays the resource fee and the inclusion bid, so no copy of it can ever charge its signer
+ *  (proved on testnet, protocol 30: backend/scripts/prove-sponsored-fees.ts). Built, never signed. */
+export function sponsoredInner(tx: Transaction): Transaction {
+  if (tx.fee === "0") return tx;
+  const envelope = tx.toEnvelope();
+  envelope.v1().tx().fee(0);
+  envelope.v1().signatures([]);
+  return new Transaction(envelope, env.network.passphrase);
 }
 
 // ------------------------------------------------------------------------------------------------ submitting
@@ -366,47 +382,36 @@ export function signedBy(tx: Transaction, address: string): boolean {
 }
 
 /** Who pays a transaction being sent (an account outside DyorHQ, such as the faucet's temporary one, is `external`): a
- *  refusal for its fee means something else to each of them. */
-export type Payer = "user" | "sponsor" | "keeper" | "external";
+ *  refusal for its fee means something else to each of them. A user never pays: the sponsor's fee-bump does. */
+export type Payer = "sponsor" | "keeper" | "external";
 
-/** Sends a transaction its user signed and pays for, exactly as signed. Answers its hash. */
-export function sendUserTx(tx: Transaction): Promise<string> {
-  return send(tx, "user");
-}
-
-/** Sends a transaction already signed by every party: an activation, the sponsor's fee-bump of a starter swap, the
+/** Sends a transaction already signed by every party: an activation, the sponsor's fee-bump of a user's step, the
  *  keeper's own transactions. */
 export function sendSigned(tx: Transaction | FeeBumpTransaction, payer: Payer = "sponsor"): Promise<string> {
   return send(tx, payer);
 }
 
-/** The fee-bump in which the sponsor pays a user-signed transaction's fee (the starter swap, §4.3): at the inner
- *  transaction's own rate per operation, and at most `maxFee` in all (422 fee_too_high otherwise). Signed by the
- *  sponsor, not sent. */
-export function sponsorFeeBump(inner: Transaction, maxFee: bigint): FeeBumpTransaction {
-  const fb = TransactionBuilder.buildFeeBumpTransaction(sponsor(), feeBumpRate(inner).toString(), inner, env.network.passphrase);
-  if (BigInt(fb.fee) > maxFee) {
-    throw new ApiError(422, "fee_too_high", "The network fee for this is above what DyorHQ pays right now.", { fee: fb.fee, max: maxFee.toString() });
+/** What the sponsor's fee-bump of `inner` declares at `bid` stroops per operation: the bid for each of the inner
+ *  transaction's operations and one more for the fee-bump itself, plus the inner transaction's resource fee. */
+export function sponsoredFee(inner: Transaction, bid: bigint): bigint {
+  const soroban = sorobanDataOf(inner);
+  const resourceFee = soroban ? BigInt(soroban.resourceFee().toString()) : 0n;
+  const rate = bid > BigInt(BASE_FEE) ? bid : BigInt(BASE_FEE);
+  return rate * BigInt(inner.operations.length + 1) + resourceFee;
+}
+
+/** The fee-bump in which the sponsor pays a user-signed transaction's fee (DESIGN-stellar-native §2.4), bidding `bid`
+ *  stroops per operation: sponsoredFee(inner, bid) in all, at most `maxFee` (422 fee_too_high otherwise). Signed by
+ *  the sponsor, not sent. */
+export function sponsorFeeBump(inner: Transaction, bid: bigint, maxFee: bigint): FeeBumpTransaction {
+  const fee = sponsoredFee(inner, bid);
+  if (fee > maxFee) {
+    throw new ApiError(422, "fee_too_high", "The network fee for this is above what DyorHQ pays right now.", { fee: fee.toString(), max: maxFee.toString() });
   }
+  const rate = bid > BigInt(BASE_FEE) ? bid : BigInt(BASE_FEE);
+  const fb = TransactionBuilder.buildFeeBumpTransaction(sponsor(), rate.toString(), inner, env.network.passphrase);
   fb.sign(sponsor());
   return fb;
-}
-
-/** The per-operation rate a fee-bump of `inner` pays: the inner transaction's own inclusion rate, at least the base
- *  fee. The fee-bump then costs that rate × (operations + 1) plus the inner resource fee. */
-function feeBumpRate(inner: Transaction): bigint {
-  const soroban = sorobanDataOf(inner);
-  const resourceFee = soroban ? BigInt(soroban.resourceFee().toString()) : 0n;
-  const ops = BigInt(inner.operations.length);
-  const rate = (BigInt(inner.fee) - resourceFee + ops - 1n) / ops;
-  return rate > BigInt(BASE_FEE) ? rate : BigInt(BASE_FEE);
-}
-
-/** What the sponsor would pay to fee-bump `inner` (sponsorFeeBump), without building it. */
-export function feeBumpFee(inner: Transaction): bigint {
-  const soroban = sorobanDataOf(inner);
-  const resourceFee = soroban ? BigInt(soroban.resourceFee().toString()) : 0n;
-  return feeBumpRate(inner) * BigInt(inner.operations.length + 1) + resourceFee;
 }
 
 /** RPC gave no answer about a transaction it was sent (the connection dropped, it timed out, it answered with an error
@@ -502,15 +507,13 @@ export function resultCode(result: xdr.TransactionResult): string {
   return horizonCode(name);
 }
 
-/** The refusal a send error stands for (§6.13). RPC refuses a transaction for its fee before it runs: a fee the user can't
- *  pay is theirs to fix (409 not_enough_xlm_for_fee), the sponsor running short is DyorHQ's (429 sponsor_limit), and a
- *  bid the network has outgrown is worth another try. What fails when it runs (an operation's own code) is the
- *  transaction's settled error instead. */
+/** The refusal a send error stands for (§6.13). RPC refuses a transaction for its fee before it runs: the sponsor
+ *  running short is DyorHQ's (429 sponsor_limit), and a bid the network has outgrown is worth another try. What fails
+ *  when it runs (an operation's own code) is the transaction's settled error instead. */
 function sendError(code: string, payer: Payer, detail?: string): ApiError {
   if (code === "tx_insufficient_balance" || code === "tx_insufficient_fee") {
-    if (payer === "user") return new ApiError(409, "not_enough_xlm_for_fee", "Not enough XLM for the network fee.", { code });
     if (code === "tx_insufficient_fee") return new ApiError(503, "network_busy", "The network fee went up. Try again in a minute.", { code });
-    if (payer === "sponsor") return new ApiError(429, "sponsor_limit", "DyorHQ's free setup is busy today. Try again tomorrow.", { code });
+    if (payer === "sponsor") return new ApiError(429, "sponsor_limit", "DyorHQ can't pay network fees right now. Nothing was sent. Try again later.", { code });
   }
   return new ApiError(422, "tx_rejected", txErrorMessage(code), { code, ...(detail ? { detail } : {}) });
 }

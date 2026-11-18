@@ -4,9 +4,8 @@ import DyorKit
 import DyorLite
 import SwiftUI
 
-/// The Stellar section: Monad's tab bar on another network, Home · Launch · Earn · Moments, Earn in Trade's slot. The
-/// router keeps the selection (`Router.stellarTab`), so the side menu and a notification open a tab as on Monad.
-/// `NetworkRoot` shows it in place of `MainTabView` while the account is on Stellar, and presents the covers above both.
+/// The app's tab bar: Home · Launch · Earn · Disperse. The router keeps the selection (`Router.stellarTab`), so the side
+/// menu and a notification open a tab. `StellarAppRoot` shows it once the account is set up, with the covers above it.
 ///
 /// Home shows at once. The other tabs need the account's figures: until the session is ready they rest
 /// (`StellarRestingTab`). Nothing on Stellar locks (decision 6): an account set up on this iPhone is ready at once, with
@@ -22,7 +21,7 @@ struct StellarRootView: View {
             Tab("Home", systemImage: "house", value: StellarTab.home) { StellarHomeView() }
             Tab("Launch", systemImage: "flame", value: StellarTab.launch) { resting { StellarLaunchpadView() } }
             Tab(MenuItem.earnTitle, systemImage: "leaf", value: StellarTab.earn) { resting { StellarTradeView() } }
-            Tab("Moments", systemImage: "camera.aperture", value: StellarTab.moments) { resting { StellarMomentsView() } }
+            Tab(StellarDisperseText.title, systemImage: "arrow.triangle.branch", value: StellarTab.disperse) { resting { StellarDisperseView() } }
         }
         .sensoryFeedback(.selection, trigger: router.stellarTab)
         .task {
@@ -42,7 +41,7 @@ struct StellarRootView: View {
     }
 }
 
-/// Launch, Earn or Moments while the session is paused or still opening: why it is paused, with Switch to Monad, or a
+/// Launch, Earn or Disperse while the session is paused or still opening: why it is paused, with Try again, or a
 /// spinner. There is no locked state (decision 6).
 struct StellarRestingTab: View {
     let session: LiteSession
@@ -58,10 +57,12 @@ struct StellarRestingTab: View {
                     Image(systemName: "pause.circle")
                 }
             } actions: {
-                PrimaryButton(title: Text("Switch to \(AppNetwork.monad.name)", tableName: "StellarShell", comment: "A button on a Stellar tab while DyorHQ on Stellar is paused: go back to the Monad network. %@ is the network's name (Monad), never translated")) {
-                    actions.switchToMonad()
+                if failure.canRetry {
+                    PrimaryButton(title: Text("Try again", tableName: "StellarShell", comment: "A button while DyorHQ on Stellar is paused or couldn't be reached: looks again")) {
+                        Task { await actions.retry() }
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
             }
         case .loading, .ready:
             ProgressView()

@@ -63,7 +63,7 @@ struct StellarManageWalletsView: View {
             }
             Section("Network") {
                 let network = Network.pinned
-                LabeledContent("Chain", value: AppNetwork.stellar.chainLabel)
+                LabeledContent("Chain", value: StellarChain.chainLabel)
                 LabeledContent {
                     Text(verbatim: network.passphrase).multilineTextAlignment(.trailing)
                 } label: {

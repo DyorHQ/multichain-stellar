@@ -15,9 +15,7 @@ import SwiftUI
 ///
 /// A DyorHQ launch's coin, from Home's rows and the search alike, keeps this page, as Monad's does: its price on its
 /// curve or in its Soroswap pool, where it was made, its phase and creator, and the way to its launch page on the Launch
-/// tab, where a coin still on its curve is bought and sold ("Trade … on its Launch page", never Swap). A DyorHQ Moment's
-/// coin has its own page (`StellarMomentCoinView`), opened in this one's place once its market or the search says what
-/// it is.
+/// tab, where a coin still on its curve is bought and sold ("Trade … on its Launch page", never Swap).
 ///
 /// Figures are public reads (`/v1/markets/:id` and its history) and the account's viewer reads (`LiteStore.account` and
 /// `holdings`), so the page fills with or without a session (decision 6). An asset no market lists (an unverified classic
@@ -86,7 +84,7 @@ struct StellarTokenDetailView: View {
     }
 
     private var store: LiteStore? { session?.store }
-    private var isTestnet: Bool { session?.isTestnet ?? AppNetwork.stellar.isTestnet }
+    private var isTestnet: Bool { session?.isTestnet ?? StellarChain.isTestnet }
 
     /// The asset's market row: the page's own read, else Top Tokens' (shown at once while the page reads).
     private var row: StellarMarketRow? { detail?.row ?? session?.publicReads.markets.first { $0.id == asset || $0.contract == asset } }
@@ -139,24 +137,9 @@ struct StellarTokenDetailView: View {
     // MARK: Body
 
     var body: some View {
-        if Self.isMomentCoin(detail: detail, row: row, found: found) {
-            // Its own page, with the market read here when there is one: it isn't read again.
-            StellarMomentCoinView(coin: detail?.row.contract ?? found?.contract ?? asset, detail: detail)
-        } else {
-            tokenPage
-        }
-    }
-
-    /// Whether the asset is a DyorHQ Moment's coin, which opens its own page (`StellarMomentCoinView`): by its market
-    /// (`isMomentCoin`), Top Tokens' row of it, or the asset search (kind "moment").
-    static func isMomentCoin(detail: StellarMarketDetail?, row: StellarMarketRow?, found: StellarAssetResult?) -> Bool {
-        detail?.isMomentCoin == true || row?.kind == "moment" || found?.kind == "moment"
-    }
-
-    private var tokenPage: some View {
         Group {
             if resolving {
-                // A token's contract the phone has no word on yet: what it is (a launch, a Moment's coin, any other token),
+                // A token's contract the phone has no word on yet: what it is (a launch, any other token),
                 // read first.
                 ProgressView()
                     .controlSize(.large)
@@ -238,8 +221,8 @@ struct StellarTokenDetailView: View {
         }
     }
 
-    /// The picture the asset's logo wears: its market row's, else what the search found (a Moment's coin's Moment's
-    /// picture), shown only through the media policy (`StellarTokenLogo`).
+    /// The picture the asset's logo wears: its market row's, else what the search found, shown only through the media
+    /// policy (`StellarTokenLogo`).
     static func image(row: StellarMarketRow?, found: StellarAssetResult?) -> String? {
         row?.image ?? found?.image
     }
@@ -307,8 +290,8 @@ struct StellarTokenDetailView: View {
     /// The page's warning: a look-alike's first, whatever else it is, named as the code it reads as when the server names
     /// it, then Unverified for an asset DyorHQ doesn't list (a classic trustline outside the registry, a token found by its
     /// contract, or anything no market lists), then Blend's test USDC, from what the server said about it
-    /// (`StellarTokenBadge.kind`); none for XLM, the listed registry assets, a launch and a Moment's coin, which say where
-    /// they were made instead. The account's holding of a launch coin (`launch`) that says it is a look-alike warns
+    /// (`StellarTokenBadge.kind`); none for XLM, the listed registry assets and a launch, which says where
+    /// it was made instead. The account's holding of a launch coin (`launch`) that says it is a look-alike warns
     /// whatever else was read: anyone can send a launch coin to any account.
     static func warning(row: StellarMarketRow?, found: StellarAssetResult?, holding: StellarHoldings.SpotHolding?, unlisted: Bool,
                         classic: Bool, launch: StellarHoldings.LaunchHolding? = nil) -> Warning? {
@@ -328,7 +311,7 @@ struct StellarTokenDetailView: View {
         switch said {
         case .unverified?: return .unverified(classic: classic)
         case .testAsset?: return .testAsset
-        case .imitation?, .launch?, .moment?, .new?, nil: return nil
+        case .imitation?, .launch?, .new?, nil: return nil
         }
     }
 
@@ -346,7 +329,7 @@ struct StellarTokenDetailView: View {
         } header: {
             Text("Launched on DyorHQ")
         } footer: {
-            Paragraph("Anyone can launch a coin or publish a Moment on DyorHQ: this says where the coin was made, not that DyorHQ vouches for it.")
+            Paragraph(LocalizedStringResource("Anyone can launch a coin on DyorHQ: this says where the coin was made, not that DyorHQ vouches for it.", table: "StellarToken", comment: "The Stellar token search, under the DyorHQ launches section: being launched on DyorHQ is no endorsement. DyorHQ is never translated"))
         }
     }
 
@@ -408,16 +391,13 @@ struct StellarTokenDetailView: View {
     }
 
     /// The account's balance of an asset, in base units, with its decimals, by id or contract: XLM's whole balance; a
-    /// DyorHQ coin's as its holdings list it (the launch's, or the Moment coin's in the account), which My Holdings and
+    /// DyorHQ coin's as its holdings list it, which My Holdings and
     /// the search show, else its row in the account's balances; any other asset's row in the account's balances, else
     /// its holdings'. Nil when the account doesn't hold it.
     static func balance(of id: String, contract: String?, isXLM: Bool, account: AccountView?, holdings: StellarHoldings?) -> (units: Int64, decimals: Int)? {
         if isXLM, let xlm = account?.xlm ?? holdings?.xlm, let units = Int64(xlm.balance) { return (units, StellarFormat.decimals) }
         func same(_ asset: String, _ token: String) -> Bool { asset == id || (contract != nil && token == contract) }
         if let coin = holdings?.launch.first(where: { same($0.token, $0.token) }), let units = Int64(coin.balance) { return (units, StellarFormat.decimals) }
-        // A Moment's holding with no coin in the account (only editions, or coins owed) leaves it to the balances.
-        if let moment = holdings?.moments.holdings?.first(where: { $0.coin.map { same($0, $0) } ?? false }),
-           let units = Int64(moment.balance), units > 0 { return (units, StellarFormat.decimals) }
         if let row = account?.balances.first(where: { same($0.asset, $0.contract) }) { return (row.units, row.decimals) }
         if let row = holdings?.spot.first(where: { same($0.id, $0.contract) }) { return (row.units, row.decimals) }
         return nil
@@ -426,12 +406,12 @@ struct StellarTokenDetailView: View {
     // MARK: About
 
     /// The asset's decimals for About: its market's, else its row's or the account's holding's, else what the asset
-    /// search said (a token found by its contract, a Moment's coin), else a classic asset's 7, and a Moment's coin's
-    /// (moment-coin's DECIMALS) from a server that doesn't say; nil when nothing says (no row rather than a guess).
+    /// search said (a token found by its contract), else a classic asset's 7; nil when nothing says (no row rather
+    /// than a guess).
     static func decimals(about: StellarMarketDetail.About?, row: StellarMarketRow?, holding: StellarHoldings.SpotHolding?,
                          found: StellarAssetResult?, classic: String?) -> Int? {
         about?.decimals ?? row?.decimals ?? holding?.decimals ?? found?.decimals
-            ?? (classic != nil || found?.kind == "moment" ? StellarFormat.decimals : nil)
+            ?? (classic != nil ? StellarFormat.decimals : nil)
     }
 
     private var aboutSection: some View {
@@ -533,11 +513,10 @@ struct StellarTokenDetailView: View {
 
     // MARK: Launches
 
-    /// Whether a market might list what the search found (`/v1/markets/:id`): a registry asset, a DyorHQ launch, or a
-    /// graduated Moment's coin, priced in its pool as a graduated launch is, once the server lists it; never a classic
-    /// asset outside the registry or any other token.
+    /// Whether a market might list what the search found (`/v1/markets/:id`): a registry asset or a DyorHQ launch; never
+    /// a classic asset outside the registry or any other token.
     static func mayHaveMarket(_ found: StellarAssetResult) -> Bool {
-        found.kind == "registry" || found.kind == "launch" || found.kind == "moment"
+        found.kind == "registry" || found.kind == "launch"
     }
 
     /// Whether what the phone read already names `asset`, so its page shows at once while it reads: anything that isn't a
@@ -590,8 +569,7 @@ struct StellarTokenDetailView: View {
     // MARK: Reading
 
     /// Reads the asset's market (`readMarket`), then its past 24 hours, and for a launch whose creator or launchpad
-    /// nothing read says, the asset search beside them; an asset no market lists is named by the asset search instead. A
-    /// Moment's coin's market is all its own page needs from here.
+    /// nothing read says, the asset search beside them; an asset no market lists is named by the asset search instead.
     private func load() async {
         guard let session else { return }
         if read != .reading { read = .reading }
@@ -601,7 +579,6 @@ struct StellarTokenDetailView: View {
         case .listed(let market):
             detail = market
             read = .listed
-            if market.isMomentCoin { return }
             loadingHistory = true
             async let lookedUp = launchLookUp(session)
             let points = (try? await session.publicReads.history(market.row.id, range: .day))?.points ?? []

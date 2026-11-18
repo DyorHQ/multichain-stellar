@@ -3,7 +3,7 @@
 //   Contracts the launchpad handler registers join a new group at the earliest of their first ledgers; groups that
 //   have caught up with the chain merge, at the earlier of their positions (an event read twice is dropped by its id).
 // - Gaps. A group whose position RPC no longer keeps (older than its retention, or a cursor it refuses) starts again
-//   a little inside the window RPC keeps at that moment (it slides on with every ledger), and the holders of its launch
+//   a little inside the window RPC keeps then (it slides on with every ledger), and the holders of its launch
 //   tokens are marked incomplete. A group RPC still refuses is read again next run; the other groups still are.
 // - Token events (OpenZeppelin stellar-tokens 0.7.2): transfer [transfer, from, to] with an i128, or {amount,
 //   to_muxed_id} for a muxed destination; mint [mint, to] {amount}; burn [burn, from] {amount}. Each is recorded with

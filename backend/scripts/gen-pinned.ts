@@ -2,9 +2,9 @@
 // - ios/Packages/StellarKit/Sources/StellarCore/Network/PinnedContracts+<Name>.swift for one deployment: the app refuses
 //   to sign calls to any contract that isn't listed there, refuses any transaction above the fee caps listed there, and
 //   reads launch tokens' code only through the RPC listed there (docs/DESIGN-stellar-parity.md §4.2, §5.5, §6.16).
-//   Once the deployment's v2 file exists it also pins v2's roles, the WASM hashes of the contracts v2 creates at
-//   runtime, both duration sets and the launch-fee bound (docs/DESIGN-stellar-contracts-v2.md §20.1). qa-exec-fail and
-//   testnet-qa's failing Moments stack are never pinned, in Release or Debug builds (finding F4).
+//   Once the deployment's v2 file exists it also pins v2's roles, the WASM hash of the launch tokens v2 creates at
+//   runtime, the launch durations and the launch-fee bound (docs/DESIGN-stellar-contracts-v2.md §20.1), and Disperse
+//   where the deployment has one. testnet-qa's test contracts are never pinned, in Release or Debug builds.
 // - backend/supabase/functions/_shared/v2_errors.ts: the name of every namespaced v2 error code, read from the error
 //   enums in the contract specs of contracts/dist's v2 WASMs, with the known codes of origin 0 (OpenZeppelin, the
 //   Stellar Asset Contract, Soroswap's fixtures) and of the host (§4, finding V10).
@@ -23,7 +23,6 @@ import {
   DEPLOYMENT_NETWORKS,
   type DeploymentV2,
   LAUNCH_DURATION_KEYS,
-  MOMENTS_DURATION_KEYS,
   V2_FILES,
 } from "../supabase/functions/_shared/deployments/index.ts";
 import {
@@ -33,7 +32,7 @@ import {
   withDeployment,
 } from "../supabase/functions/_shared/networks.ts";
 import { sha256Hex } from "./lib/reviewed-hashes.ts";
-import { type WasmKey, WASMS } from "./lib/v2-constructors.ts";
+import { WASMS } from "./lib/v2-constructors.ts";
 import { readSpec } from "./lib/wasm-spec.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -88,28 +87,21 @@ export function renderPins(net: NetworkConfig, name: string, sponsor: string): s
     "        roles: [",
     roles,
     "        ],",
-    `        feePolicy: FeePolicy(maxFee: ${grouped(fees.maxFee)}, maxInclusionFeePerOp: ${
-      grouped(fees.maxInclusionPerOp)
-    }, starterInnerFeeMax: ${grouped(fees.starterInnerFeeMax)}),`,
+    `        feePolicy: FeePolicy(maxFee: ${grouped(fees.maxFee)}, maxInclusionFeePerOp: ${grouped(fees.maxInclusionPerOp)}),`,
     `        rpcURL: URL(string: "${net.phoneRpcUrl}")!${v2 ? "," : ""}`,
   ];
   if (v2) {
-    const set = (type: string, values: object, keys: readonly string[], last: boolean) => [
-      `            ${type === "Launch" ? "launch" : "moments"}: PinnedDurations.${type}(`,
-      ...keys.map((k, i) =>
-        `                ${camel(k)}: ${grouped((values as Record<string, number>)[k])}${
-          i < keys.length - 1 ? "," : ""
-        }`
-      ),
-      `            )${last ? "" : ","}`,
-    ];
+    const launch = v2.durations.launch as unknown as Record<string, number>;
     lines.push(
       "        runtimeWasmHashes: [",
       ...Object.entries(v2.runtimeWasmHashes).map(([role, hash]) => `            "${role}": "${hash}",`),
       "        ],",
       "        durations: PinnedDurations(",
-      ...set("Launch", v2.durations.launch, LAUNCH_DURATION_KEYS, false),
-      ...set("Moments", v2.durations.moments, MOMENTS_DURATION_KEYS, true),
+      "            launch: PinnedDurations.Launch(",
+      ...LAUNCH_DURATION_KEYS.map((k, i) =>
+        `                ${camel(k)}: ${grouped(launch[k])}${i < LAUNCH_DURATION_KEYS.length - 1 ? "," : ""}`
+      ),
+      "            )",
       "        ),",
       `        maxLaunchFeeStroops: ${grouped(net.maxLaunchFeeStroops)}`,
     );
@@ -135,18 +127,18 @@ export function unbundledV2(name: string, net: NetworkConfig, root = ROOT): stri
 
 // ------------------------------------------------------------------------------------------------ the error table
 
-/** The v2 contracts' tags (contracts/common/src/lib.rs TAG_*): a contract's errors are ERR_BASE + tag·100 + n. */
-export const V2_TAGS: Record<WasmKey, number> = {
+/** The contracts whose errors the table names: the launch side of v2. The deploy kit's other contracts aren't served
+ *  by the API, so nothing it records or reads can carry their codes. */
+export type ErrorKey = "launchpad-v2" | "launch-token-v2" | "exec-soroswap" | "exec-aquarius" | "qa-exec-fail" | "lp-locker";
+
+/** Those contracts' tags (contracts/common/src/lib.rs TAG_*): a contract's errors are ERR_BASE + tag·100 + n. */
+export const V2_TAGS: Record<ErrorKey, number> = {
   "launchpad-v2": 1,
   "launch-token-v2": 2,
   "exec-soroswap": 3,
   "exec-aquarius": 4,
   "qa-exec-fail": 5,
   "lp-locker": 6,
-  "moments-v2": 7,
-  "moment-nft": 8,
-  "moment-coin": 9,
-  "moments-graduator": 10,
 };
 export const ERR_BASE = 10_000;
 export const ORIGIN_FOREIGN = 0;
@@ -166,8 +158,7 @@ export interface ErrorEnum {
   cases: { name: string; value: number }[];
 }
 
-/** OpenZeppelin stellar-tokens 0.7.2's errors, which launch-token-v2, moment-coin and moment-nft can raise
- *  (src/fungible/mod.rs:278-310, src/non_fungible/mod.rs:351-384). */
+/** OpenZeppelin stellar-tokens 0.7.2's errors, which launch-token-v2 can raise (src/fungible/mod.rs:278-310). */
 const OPENZEPPELIN: Record<string, { source: string; cases: [string, number][] }> = {
   FungibleTokenError: {
     source: "OpenZeppelin fungible",
@@ -187,26 +178,6 @@ const OPENZEPPELIN: Record<string, { source: string; cases: [string, number][] }
       ["SACInvalidFnParam", 112],
       ["UserNotAllowed", 113],
       ["UserBlocked", 114],
-    ],
-  },
-  NonFungibleTokenError: {
-    source: "OpenZeppelin non-fungible",
-    cases: [
-      ["NonExistentToken", 200],
-      ["IncorrectOwner", 201],
-      ["InsufficientApproval", 202],
-      ["InvalidApprover", 203],
-      ["InvalidLiveUntilLedger", 204],
-      ["MathOverflow", 205],
-      ["TokenIDsAreDepleted", 206],
-      ["InvalidAmount", 207],
-      ["TokenNotFoundInOwnerList", 208],
-      ["TokenNotFoundInGlobalList", 209],
-      ["UnsetMetadata", 210],
-      ["BaseUriMaxLenExceeded", 211],
-      ["InvalidRoyaltyAmount", 212],
-      ["NameMaxLenExceeded", 213],
-      ["SymbolMaxLenExceeded", 214],
     ],
   },
 };
@@ -262,16 +233,16 @@ export function errorEnums(wasm: Uint8Array): ErrorEnum[] {
 
 /** One v2 WASM of contracts/dist; bytes and sha256 are null when it is absent. */
 export interface DistWasm {
-  key: WasmKey;
+  key: ErrorKey;
   file: string;
   bytes: Uint8Array | null;
   sha256: string | null;
 }
 
-/** The ten v2 WASMs of contracts/dist under `root`. */
+/** The WASMs of contracts/dist under `root` whose errors the table names. */
 export async function readDist(root = ROOT): Promise<DistWasm[]> {
   const out: DistWasm[] = [];
-  for (const key of Object.keys(V2_TAGS) as WasmKey[]) {
+  for (const key of Object.keys(V2_TAGS) as ErrorKey[]) {
     const file = `contracts/dist/${WASMS[key].file}`;
     let bytes: Uint8Array | null = null;
     try {
@@ -296,7 +267,7 @@ export interface ErrorTable {
 /** The table from each v2 contract's error enums and Soroswap's. Throws on an error outside its contract's
  *  namespace, a repeated code, a contract without errors and an enum outside the namespace that isn't one of
  *  OpenZeppelin's as known here. */
-export function errorTable(contracts: { key: WasmKey; enums: ErrorEnum[] }[], soroswap: ErrorEnum[]): ErrorTable {
+export function errorTable(contracts: { key: ErrorKey; enums: ErrorEnum[] }[], soroswap: ErrorEnum[]): ErrorTable {
   const v2: NamedError[] = [];
   for (const { key, enums } of contracts) {
     const tag = V2_TAGS[key];
@@ -326,7 +297,7 @@ export function errorTable(contracts: { key: WasmKey; enums: ErrorEnum[] }[], so
     if (own.length === 0) throw new Error(`${key}: its contract spec has no error enum`);
     v2.push(...own);
   }
-  const missing = (Object.keys(V2_TAGS) as WasmKey[]).filter((k) => !contracts.some((c) => c.key === k));
+  const missing = (Object.keys(V2_TAGS) as ErrorKey[]).filter((k) => !contracts.some((c) => c.key === k));
   if (missing.length) throw new Error(`no errors read for ${missing.join(", ")}`);
   v2.sort((a, b) => a.code - b.code);
 
@@ -355,12 +326,12 @@ export function errorTable(contracts: { key: WasmKey; enums: ErrorEnum[] }[], so
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** v2_errors.ts for `table`, read from the WASMs whose sha256 `from` lists by contract. */
-export function renderErrors(table: ErrorTable, from: Record<WasmKey, string>): string {
+export function renderErrors(table: ErrorTable, from: Record<ErrorKey, string>): string {
   const row = (e: NamedError) =>
     `  { origin: ${e.origin}, code: ${grouped(e.code)}, source: ${JSON.stringify(e.source)}, name: ${
       JSON.stringify(e.name)
     } },`;
-  const keys = Object.keys(V2_TAGS) as WasmKey[];
+  const keys = Object.keys(V2_TAGS) as ErrorKey[];
   return `// Generated by backend/scripts/gen-pinned.ts from the error enums in the contract specs of contracts/dist's v2 WASMs,
 // OpenZeppelin's and the Stellar Asset Contract's known codes, Soroswap's (contracts/testdata) and the host's — do not
 // edit. A failed graduation is recorded as GradFailure {origin, code} (docs/DESIGN-stellar-contracts-v2.md §4, finding
@@ -442,7 +413,7 @@ export async function generateErrors(root = ROOT): Promise<{ text: string; dist:
   if (absent.length) throw new Error(`absent: ${absent.join(", ")} (build them with contracts/build.sh)`);
   const soroswap = SOROSWAP_FIXTURES.flatMap((f) => errorEnums(Deno.readFileSync(`${root}contracts/testdata/${f}`)));
   const table = errorTable(dist.map((w) => ({ key: w.key, enums: errorEnums(w.bytes!) })), soroswap);
-  const from = Object.fromEntries(dist.map((w) => [w.key, w.sha256])) as Record<WasmKey, string>;
+  const from = Object.fromEntries(dist.map((w) => [w.key, w.sha256])) as Record<ErrorKey, string>;
   return { text: renderErrors(table, from), dist };
 }
 

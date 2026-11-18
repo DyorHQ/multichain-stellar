@@ -86,7 +86,7 @@ final class StellarTopTokensTests: XCTestCase {
         XCTAssertGreaterThan(warned.height, oneLine + 5, "under the code")
         XCTAssertEqual(warned.width, max(code, warning), accuracy: 0.5, "the code and the warning, each whole")
         XCTAssertTrue(StellarCodeLine.isWarning(.imitation("USDC")))
-        XCTAssertFalse(StellarCodeLine.isWarning(.moment))
+        XCTAssertFalse(StellarCodeLine.isWarning(.launch))
     }
 
     /// Every launch row of Top Tokens shows its badge, laid out in the row: beside its code where the row leaves room, and
@@ -138,7 +138,6 @@ final class StellarTopTokensTests: XCTestCase {
             .init(label: tr("Spot"), value: 2_044.62, color: .allocationSpot),
             .init(label: MenuItem.earnTitle, value: 35.65, color: .allocationPerps),
             .init(label: tr("Launchpad"), value: 18.87, color: .allocationLaunchpad),
-            .init(label: tr("Moments"), value: 0, color: .allocationMoments),
         ]
         let total = 2_099.14
         XCTAssertEqual(height(StellarAllocationDonut(segments: segments, total: total).environment(\.dynamicTypeSize, .large), card),
@@ -157,7 +156,8 @@ final class StellarTopTokensTests: XCTestCase {
             if beside {
                 XCTAssertLessThan(laid.height, grown + 16, "\(size): the ring beside its legend")
             } else {
-                XCTAssertGreaterThanOrEqual(laid.height, grown + 16 + 4 * line + 3 * 10 - 1, "\(size): the grown ring over its legend")
+                XCTAssertGreaterThanOrEqual(laid.height, grown + 16 + CGFloat(segments.count) * line + CGFloat(segments.count - 1) * 10 - 1,
+                                            "\(size): the grown ring over its legend")
             }
             // Each label and share whole on one line: the dot and its gap, the label, and the share beside it or under it.
             let share = width(Text(verbatim: NumberStyle.percent(100, fractionDigits: 1, signed: false)).font(.subheadline.weight(.medium))

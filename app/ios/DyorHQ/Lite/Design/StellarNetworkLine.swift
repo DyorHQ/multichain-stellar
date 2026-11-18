@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// Stellar's mark and name, with the Testnet badge on a test network: the review sheet's first section header, so every
-/// Stellar transaction says which network it is on. The badge hangs off `AppNetwork.stellar.isTestnet`, so a mainnet
+/// Stellar transaction says which network it is on. The badge hangs off `StellarChain.isTestnet`, so a mainnet
 /// build shows the name alone.
 struct StellarNetworkLine: View {
     /// The mark grows with the name's text.
@@ -12,9 +12,9 @@ struct StellarNetworkLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            NetworkMark(network: .stellar, size: markSize)
-            Text(verbatim: AppNetwork.stellar.name)
-            if AppNetwork.stellar.isTestnet { TestnetBadge() }
+            StellarMark(size: markSize)
+            Text(verbatim: StellarChain.name)
+            if StellarChain.isTestnet { TestnetBadge() }
         }
         .accessibilityElement(children: .combine)
     }

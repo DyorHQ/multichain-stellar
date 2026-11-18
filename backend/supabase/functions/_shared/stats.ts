@@ -12,15 +12,13 @@
 //   whole record is in the period. Blend keeps no history per account, so a position recorded before the period, still
 //   open or moved in it, can't be split: it adds nothing, and the P&L says it is incomplete. So does a position with no
 //   deposit recorded (made elsewhere).
-// - moments: collects (what was paid), the platform's share of them as fees, and the creator's proceeds from the
-//   user's own Moments as fees received; P&L 0 (an edition has no market: pending, not a loss).
 // - bridge: completed transfers, and Circle's fee on each: its burn message's feeExecuted (BurnMessageV2).
 // Network fees are the fee_charged of the section's logged transactions the user paid for, settled either way (a
 // failed transaction charges its fee too): in stroops, and in USD at XLM's price. Never part of `fees`.
 import type { BridgeDirection, Intent, Section, Stats } from "./contract.ts";
 
-export type PortfolioSection = "spot" | "earn" | "launch" | "moments" | "bridge";
-export const PORTFOLIO_SECTIONS: PortfolioSection[] = ["spot", "earn", "launch", "moments", "bridge"];
+export type PortfolioSection = "spot" | "earn" | "launch" | "bridge";
+export const PORTFOLIO_SECTIONS: PortfolioSection[] = ["spot", "earn", "launch", "bridge"];
 
 /** Today's prices. */
 export interface PriceBook {
@@ -65,14 +63,6 @@ export interface EarnFlow {
   at: number;
 }
 
-/** A collect by the user in the period: what it paid in the Moment's quote, and the platform's share then. */
-export interface Collect {
-  quote: string;
-  paid: bigint;
-  /** Null for a Moment indexed without its terms: no fee is counted for it. */
-  platformBps: number | null;
-}
-
 /** A completed bridge transfer in the period: its amount in the sending side's units, and Circle's fee in CCTP's
  *  (6 decimals; null when the transfer's message isn't kept). */
 export interface BridgeRecord {
@@ -91,9 +81,6 @@ export interface StatsInput {
   launchFills: LaunchFill[];
   /** Creator fees the user claimed in the period, in each launch's quote. */
   creatorClaims: { quote: string; amount: bigint }[];
-  collects: Collect[];
-  /** The creator's share of collects of the user's Moments in the period, by quote. */
-  proceeds: { quote: string; amount: bigint }[];
   bridges: BridgeRecord[];
   earnFlows: EarnFlow[];
   /** What the account supplies now, by market; null when the pools couldn't be read. */
@@ -260,19 +247,6 @@ function earn(input: StatsInput): Tally {
   return t;
 }
 
-function moments(input: StatsInput): Tally {
-  const t = tally();
-  const { prices } = input;
-  for (const c of input.collects) {
-    t.trades += 1;
-    const paid = valueOf(prices, c.quote, c.paid);
-    t.volume += paid ?? 0;
-    if (paid !== null && c.platformBps !== null) t.fees += (paid * c.platformBps) / 10_000;
-  }
-  for (const p of input.proceeds) t.claimedFees += valueOf(prices, p.quote, p.amount) ?? 0;
-  return t;
-}
-
 function bridge(input: StatsInput): Tally {
   const t = tally();
   const { prices } = input;
@@ -284,7 +258,7 @@ function bridge(input: StatsInput): Tally {
   return t;
 }
 
-const SECTIONS: Record<PortfolioSection, (input: StatsInput) => Tally> = { spot, earn, launch, moments, bridge };
+const SECTIONS: Record<PortfolioSection, (input: StatsInput) => Tally> = { spot, earn, launch, bridge };
 
 /** Every section's figures for the period, and their totals: the sum of the sections' (rounded) figures. */
 export function portfolioStats(input: StatsInput): { totals: Stats; sections: Record<PortfolioSection, Stats> } {

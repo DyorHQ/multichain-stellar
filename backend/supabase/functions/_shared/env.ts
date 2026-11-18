@@ -27,7 +27,7 @@ function count(name: string, testnet: number, mainnet: number): number {
 
 function activation(): "friendbot" | "sponsored" {
   const net = networkName();
-  const v = read("LITE_ACTIVATION") ?? (net === "mainnet" ? "sponsored" : "friendbot");
+  const v = read("LITE_ACTIVATION") ?? "sponsored";
   if (v !== "friendbot" && v !== "sponsored") throw new Error("LITE_ACTIVATION is friendbot or sponsored");
   if (net === "mainnet" && v !== "sponsored") throw new Error("LITE_ACTIVATION: mainnet accounts are always sponsored");
   return v;
@@ -78,7 +78,7 @@ export const env = {
   get deployment(): string {
     return read("LITE_DEPLOYMENT") ?? networkName();
   },
-  /** friendbot (testnet's default) or sponsored, which rehearses mainnet's activation on a local stack. */
+  /** sponsored (the default on every network), or on testnet friendbot: Friendbot funds a new account instead. */
   get activation(): "friendbot" | "sponsored" {
     return activation();
   },
@@ -166,31 +166,34 @@ export const env = {
     }
     return false;
   },
-  /** The most the sponsor pays for one transaction, in stroops: the network's maxFee. Kept for plans.ts until its
-   *  per-user budget goes (§4.1). */
-  get maxFeePerTx(): bigint {
-    return this.network.feePolicy.maxFee;
-  },
-  /** Per user per UTC day, in stroops: 50 XLM. Kept, no longer configurable, for plans.ts until its per-user budget
-   *  goes (§4.1). */
-  get dailyFeeBudget(): bigint {
-    return 500_000_000n;
-  },
   /** Sponsored activations per UTC day. */
   get sponsorActivationsPerDay(): number {
     return count("LITE_SPONSOR_ACTIVATIONS_PER_DAY", 1000, 200);
   },
-  /** Sponsored starter swaps per UTC day. */
-  get sponsorStartersPerDay(): number {
-    return count("LITE_SPONSOR_STARTERS_PER_DAY", 1000, 200);
-  },
-  /** Sponsorships per hashed IP per UTC day. */
+  /** Sponsored activations per hashed IP per UTC day. */
   get sponsorPerIpPerDay(): number {
     return count("LITE_SPONSOR_PER_IP_PER_DAY", 5, 3);
   },
-  /** The sponsor's fees per kind per UTC day, in stroops. */
+  /** The sponsor's activation fees per UTC day, in stroops. */
   get sponsorDailyFeeCap(): bigint {
     return BigInt(count("LITE_SPONSOR_DAILY_FEE_CAP", 1_000_000_000, 200_000_000));
+  },
+  /** Transactions whose network fee DyorHQ pays, per address per UTC day (DESIGN-stellar-native §2.4). */
+  get sponsorFeeTxPerDay(): number {
+    return count("LITE_SPONSOR_FEE_TX_PER_DAY", 50, 50);
+  },
+  /** The fees and trustline reserves DyorHQ pays per address per UTC day, in stroops: 5 XLM. */
+  get sponsorFeeStroopsPerDay(): bigint {
+    return BigInt(count("LITE_SPONSOR_FEE_STROOPS_PER_DAY", 50_000_000, 50_000_000));
+  },
+  /** Transactions whose network fee DyorHQ pays, per hashed IP per UTC day. */
+  get sponsorFeePerIpPerDay(): number {
+    return count("LITE_SPONSOR_FEE_PER_IP_PER_DAY", 500, 200);
+  },
+  /** Everything the sponsor account pays per UTC day, any address and kind, in stroops: 5,000 XLM on testnet, 500 on
+   *  mainnet. Above it, nothing more is sponsored until tomorrow. */
+  get sponsorDailyCeiling(): bigint {
+    return BigInt(count("LITE_SPONSOR_DAILY_CEILING", 50_000_000_000, 5_000_000_000));
   },
   /** Attempts per address and kind. */
   get sponsorMaxAttempts(): number {
@@ -206,10 +209,6 @@ export const env = {
   /** Lets the indexer clear its tables off testnet when the contracts change (lite-indexer/jobs/reset.ts). */
   get indexerAllowReset(): boolean {
     return read("LITE_INDEXER_ALLOW_RESET") === "1";
-  },
-  /** The base of a Moment's public link, written into its metadata as external_url; unset until that route exists. */
-  get momentLinkBase(): string | undefined {
-    return read("LITE_MOMENT_LINK_BASE");
   },
   /** The local stack's stand-in for Storage: where uploads are kept, and the public base they are served from. */
   get localStorageDir(): string | undefined {

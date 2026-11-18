@@ -121,8 +121,9 @@ public final class LiteSession {
     public let env: LiteEnvironment
     /// Markets and prices, which need no session and no account: Top Tokens and the token pages read them.
     public let publicReads: LitePublicReads
-    /// The setup's Enable USDC step, priced (§8.14): its estimate (`/v1/fees`) before the Set Up tap, then its own
-    /// transaction's fee once the server has built it. Its `newReserves` × `baseReserve` is what the step holds back.
+    /// The setup, priced (docs/DESIGN-stellar-native.md §2.3): before its plan exists, what DyorHQ says of it (it pays
+    /// the account's creation, its reserves and USDC's); then the plan's own steps as the phone decoded them. Its
+    /// `paidByDyorHQ` is what the setup screen's "Fees are on us" stands on, and its `newReserves` is 0.
     public private(set) var setupFee: PlanFees?
     /// The ledger's base reserve in stroops (0.5 XLM today), from `/v1/fees`; nil until read.
     public private(set) var baseReserve: Int64?
@@ -190,11 +191,6 @@ public final class LiteSession {
     static let readTimeout: TimeInterval = 10
     /// A sign-in or a refresh: a little longer, they are two requests or one that rotates.
     static let authTimeout: TimeInterval = 20
-    /// How long the Set Up tap waits for an existing account's Friendbot claim (`claimFriendbot`) before it enables USDC
-    /// all the same: Friendbot and the merge after it took 9 to 23 s on testnet (2026-10-19). A slow or hung Friendbot
-    /// holds the setup no longer than this, and the phone stops waiting, not the claim: the server goes on with it.
-    static let claimTimeout: TimeInterval = 20
-
     /// - Parameters:
     ///   - stellarAddress: the account's Stellar address when the host knows it (stored at a sign-in, an import or a
     ///     past setup); nil for a passkey account before its first setup ceremony derives it.
@@ -688,9 +684,10 @@ public final class LiteSession {
         await activate(signer: { try await run.signer(reason: tr("Enable USDC")) }, gen)
     }
 
-    /// Creates the account (Friendbot on testnet, DyorHQ's sponsor on mainnet) and runs the plan that enables USDC, at
-    /// no more than the fee shown before the tap; then the account must read as set up. Without a price shown, nothing
-    /// is asked of the server: Try again reads the price first.
+    /// Runs the account's setup plan (DyorHQ's sponsored account with 0 XLM and USDC, one signature; USDC's sponsored
+    /// trustline alone for an account that exists), at no more than what was shown before the tap; then the account must
+    /// read as set up. Without a price shown, nothing is asked of the server: Try again reads the price first. Testnet's
+    /// one claim of Friendbot's test XLM is never made here: it is the user's own first task (`LiteStore.faucet()`).
     private func activate(signer: @escaping @Sendable () async throws -> any StellarHashSigner, _ gen: Int) async {
         guard let address else { return }
         guard let confirmed = setupFee else {
@@ -702,9 +699,7 @@ public final class LiteSession {
         defer { isSending = false }
         let sent = SentFlag()
         do {
-            await claimFriendbot()
-            guard gen == generation else { return }
-            // Friendbot can take 20 s on testnet: the activation keeps the API's long timeout.
+            // A stack that activates through Friendbot can take 20 s: the activation keeps the API's long timeout.
             let result = try await api.activate()
             if let plan = result.plan {
                 let priced = try PlanFees(plan: plan, pinned: env.pinned, estimates: fees)
@@ -725,16 +720,6 @@ public final class LiteSession {
             guard gen == generation else { return }
             fail(.setUp, Self.setUpFailure(for: error, sent: sent.value))
         }
-    }
-
-    /// The account step's "Fund with Friendbot" (§8.14) for an account that already existed (an imported wallet) and has
-    /// never claimed: the address's one claim, made as Deposit's is (`POST /v1/account/faucet`, decision 7), since the
-    /// activation funds only an account it creates (§4.3). A claim that doesn't go through (Friendbot slow or down, a
-    /// claim made meanwhile) stops nothing: USDC is enabled from the account's own XLM, and Deposit still offers the claim
-    /// while it is open. The tap waits for it `claimTimeout` at most.
-    private func claimFriendbot() async {
-        guard let account = store?.account, account.exists, account.firstFunding?.faucet?.claimed == false else { return }
-        _ = try? await api.faucet(timeout: Self.claimTimeout)
     }
 
     /// The account, after the sign-in: set up already (the run ends), or waiting for the user's tap on Set Up.
@@ -1163,13 +1148,18 @@ public final class LiteSession {
 
     // MARK: - The setup's price
 
-    /// The Enable USDC step as `/v1/fees` prices it before its plan exists: one user-paid trust step at its estimate,
-    /// holding one more base reserve.
-    nonisolated static func setupEstimate(fees: StellarFees, pinned: PinnedContracts) -> PlanFees? {
-        guard let estimate = fees.estimate("trust") ?? StellarFeeDefaults.estimate("trust") else { return nil }
-        let step: [String: Any] = ["id": "trust", "label": "Enable USDC", "status": "pending", "stepKind": "trust",
-                                   "maxFee": String(estimate), "feePayer": "user", "reserveDelta": 1]
-        let plan: [String: Any] = ["planId": "setup", "kind": "trust", "expiresAt": "", "steps": [step]]
+    /// The setup as it is priced before its plan exists (docs/DESIGN-stellar-native.md §2.3): the account's creation,
+    /// which is the sponsor's own transaction, or USDC's trustline alone, whose fee and reserve DyorHQ pays. Neither
+    /// holds anything back on the account, and the run signs neither if it is built at a cost to the user
+    /// (`confirmed`). `fees` only says the server was read.
+    nonisolated static func setupEstimate(fees _: StellarFees, pinned: PinnedContracts) -> PlanFees? {
+        let steps: [[String: Any]] = [
+            ["id": "activate", "label": "Create your account", "status": "pending", "stepKind": "activate",
+             "maxFee": String(pinned.feePolicy.maxFee), "feePayer": "sponsor", "sponsorReason": "setup", "reserveDelta": 0],
+            ["id": "trust", "label": "Enable USDC", "status": "pending", "stepKind": "trust",
+             "maxFee": "0", "feePayer": "sponsor", "sponsorReason": "network_fee", "reserveDelta": 0],
+        ]
+        let plan: [String: Any] = ["planId": "setup", "kind": "activate", "expiresAt": "", "steps": steps]
         guard let data = try? JSONSerialization.data(withJSONObject: plan),
               let view = try? JSONDecoder().decode(PlanView.self, from: data) else { return nil }
         return try? PlanFees(plan: view, pinned: pinned)
@@ -1179,6 +1169,11 @@ public final class LiteSession {
     /// shown (`priceSetUp`). A step built at once that costs more is refused before anything is signed; one built later
     /// must fit the figure that was shown.
     nonisolated static func confirmed(_ priced: PlanFees, plan: PlanView, by shown: PlanFees, pinned: PinnedContracts) throws -> PlanFees {
+        // Shown as DyorHQ's to pay, it stays DyorHQ's: a step that would cost the user anything, whatever kind the
+        // server calls it, is refused before anything is signed.
+        if shown.paidByDyorHQ, let mine = priced.steps.first(where: { $0.payer == .user }) {
+            throw PlanRunner.Failure.feeAboveConfirmed(step: plan.steps.first { $0.id == mine.id }?.label ?? mine.id)
+        }
         let cap: (String?) -> Int64? = { kind in kind.flatMap { k in shown.steps.first { $0.stepKind == k }?.maxFee } }
         for step in priced.steps where step.built {
             if let max = cap(step.stepKind), step.maxFee > max {

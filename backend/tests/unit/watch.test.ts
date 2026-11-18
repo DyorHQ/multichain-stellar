@@ -517,7 +517,7 @@ Deno.test("take-up: launches indexed before migration 07 get their terms, facts 
       return { error: "HostError: Error(Contract, #1)" };
     });
   };
-  const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [UNREADABLE], moments: [] } } };
+  const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [UNREADABLE] } } };
   assertEquals(await w.takeUp(smoke), 2);
   const kinds = writes.map(([q, p]) => [q.split(" set ")[0].split(" (")[0], q.includes("listed = false") ? "unlist" : q.includes("fee_bps") ? "terms" : q.includes("listed = listed and ?") ? "facts" : "watch", p]);
   // The smoke launch is unlisted first, then every launch whose metadata isn't on this deployment's media base (the
@@ -571,7 +571,7 @@ Deno.test("take-up: a launch listed on its media base with no metadata of its cr
     }
     throw new Error(`unexpected query: ${q}`);
   }));
-  const noSmoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [], moments: [] } } };
+  const noSmoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [] } } };
   assertEquals(await w.takeUp(noSmoke), 0);
   assertEquals(
     checked,

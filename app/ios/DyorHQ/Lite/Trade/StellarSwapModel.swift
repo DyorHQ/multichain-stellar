@@ -22,7 +22,7 @@ protocol StellarSwapSource: AnyObject {
     var fees: StellarFees? { get }
     func maxAmount(asset: String, stepKind: String, newReserves: Int) -> Int64
     func swapQuote(sell: String, buy: String, amount: Int64, slippageBps: Int) async throws -> SwapQuote
-    func swapPlan(_ quote: SwapQuote, venue: String?) async throws -> PreparedAction
+    func swapPlan(_ quote: SwapQuote, venue: String?, selling: LiteSpendAsset?, buying: LiteSpendAsset?) async throws -> PreparedAction
     func readActivity(section: String?, kind: String?, period: VolumePeriodKey?) async -> (items: [StellarActivityItem], status: LiteReadStatus)
 }
 
@@ -57,6 +57,32 @@ struct StellarSwapToken: Equatable {
 
     /// What its row says about it (`StellarTokenBadge.kind`): a look-alike's warning names the code it reads as.
     var badge: StellarTokenBadge.Kind? { StellarTokenBadge.kind(badges: badges, verified: verified, code: code, imitates: imitates) }
+
+    /// A classic asset's code is its own and it has 7 decimals, whatever a read says (`LiteSpendAsset`): the amount typed
+    /// is read, shown and signed in the asset that is moved.
+    init(id: String, code: String, name: String?, decimals: Int, classic: String?, contract: String?, image: String?, badges: [String],
+         verified: Bool, imitates: String?, phase: String?, priceUsd: Double?) {
+        self.id = id
+        self.code = classic.map(LiteSpendAsset.code(ofClassic:)) ?? code
+        self.name = name
+        self.decimals = classic == nil ? decimals : LiteSpendAsset.classicDecimals
+        self.classic = classic
+        self.contract = contract
+        self.image = image
+        self.badges = badges
+        self.verified = verified
+        self.imitates = imitates
+        self.phase = phase
+        self.priceUsd = priceUsd
+    }
+
+    /// The side as the review shows it, which the plan's cap (sold) or minimum (bought) is keyed by: a classic asset by
+    /// its classic form, any other token by its contract.
+    var spend: LiteSpendAsset? {
+        if let classic { return .classic(classic) }
+        let token = contract ?? (StrKey.isValid(.contract, id) ? id : nil)
+        return token.map { .token(contract: $0, code: code, decimals: decimals) }
+    }
 }
 
 /// One venue's answer for what is on screen: its output, and the least it may bring, which is exactly what the review
@@ -161,8 +187,6 @@ final class StellarSwapModel {
     private(set) var resultKey: String?
     private(set) var quoting = false
     private(set) var error: String?
-    /// The starter swap (§8.6.2) asked to fill the whole balance: done once the balance is read.
-    private(set) var fillsMaxWhenRead = false
     /// Swap History for the range last read, newest first.
     private(set) var history: [StellarSwapHistoryItem] = []
     /// The range `history` answers.
@@ -246,7 +270,7 @@ final class StellarSwapModel {
         if let row = source?.account?.balances.first(where: { matches($0.asset, $0.contract, $0.classic) }) {
             // A DyorHQ coin says where it was made, and keeps the server's warning when the server doesn't vouch for it (a
             // look-alike: its ticker reads as a listed asset's), naming what it reads as.
-            let made = row.kind == "launch" || row.kind == "moment" ? row.kind : nil
+            let made = row.kind == "launch" ? row.kind : nil
             let lookAlike = made != nil && row.verified == false
             return StellarSwapToken(id: id, code: row.code, name: row.name, decimals: row.decimals, classic: row.classic, contract: row.contract,
                                     image: nil, badges: (made.map { [$0] } ?? []) + (lookAlike ? ["lookAlike"] : []),
@@ -306,7 +330,7 @@ final class StellarSwapModel {
     }
 
     /// A side to look up: a coin (a contract) no market row describes, even one the account's balances name, since only
-    /// its market says its price, its badge and where it trades (a Moment's coin, a launch's coin on its curve). Never a
+    /// its market says its price, its badge and where it trades (a launch's coin on its curve). Never a
     /// classic asset: `/v1/markets/:id` names the registry's by their ids and contracts and lists no other (it answers a
     /// CODE:ISSUER 404), and its CODE:ISSUER says what it is (`token`).
     private func isUnknown(_ id: String) -> Bool {
@@ -358,25 +382,22 @@ final class StellarSwapModel {
         (source?.fees?.baseReserve ?? source?.account?.xlm?.baseReserve).flatMap { Int64($0) }
     }
 
-    /// Max (§4.5). XLM: what the account can swap and still pay the swap's network fee (the costliest venue's estimate,
-    /// kept with a quarter more), a trustline's fee when the bought asset needs one, and the reserves the swap adds,
-    /// from its own figures (`LiteStore.maxAmount`). Any other asset: the whole balance; its XLM fee is checked at review.
-    /// Nil until the figures are read.
+    /// Max (§4.5). XLM: everything the account can spend above its minimum balance, from its own figures
+    /// (`LiteStore.maxAmount`). Nothing is held back for the swap's network fee, or for the fee and the reserve of a
+    /// trustline the bought asset needs: DyorHQ pays them (docs/DESIGN-stellar-native.md §2.4). Any other asset: the
+    /// whole balance. Nil until the figures are read.
     var maxIn: Int64? {
         guard let source else { return nil }
         guard isXLM(sell) else { return balance(sell) }
         guard xlmReserve != nil else { return nil }
         let reserves = needsEnable ? 1 : 0
-        let swap = Self.swapStepKinds.map { source.maxAmount(asset: sell, stepKind: $0, newReserves: reserves) }.min() ?? 0
-        guard reserves > 0 else { return swap }
-        let trust = source.fees?.estimate("trust") ?? StellarFeeDefaults.estimate("trust") ?? 0
-        return max(0, swap - trust * 5 / 4)
+        return Self.swapStepKinds.map { source.maxAmount(asset: sell, stepKind: $0, newReserves: reserves) }.min() ?? 0
     }
 
     var amountIn: Int64 { Amount.parse(amountText, decimals: tokenIn.decimals).flatMap { Int64(exactly: $0) } ?? 0 }
 
-    /// The amount is more than can be swapped: more than the balance, or for XLM more than Max (it must pay its fee and
-    /// keep the minimum balance). A balance that couldn't be read doesn't count.
+    /// The amount is more than can be swapped: more than the balance, or for XLM more than Max (the account keeps its
+    /// minimum balance). A balance that couldn't be read doesn't count.
     var insufficient: Bool {
         guard amountIn > 0 else { return false }
         let limit = isXLM(sell) ? maxIn : balance(sell)
@@ -407,25 +428,12 @@ final class StellarSwapModel {
         amountText = StellarFormat.plain(units: amount, decimals: tokenIn.decimals)
     }
 
-    /// The starter swap's whole balance (§8.6.2), once the balance is read: the add-funds card offers to swap all of it.
-    func fillMaxIfRead() {
-        guard fillsMaxWhenRead, let max = maxIn else { return }
-        fillsMaxWhenRead = false
-        if max > 0 { applyMax() }
-    }
-
     // MARK: Picking
 
-    /// A Swap entry's pair (`Router.openStellarSwap`): either side may be left as it is. The starter swap fills the whole
-    /// balance of what it sells.
+    /// A Swap entry's pair (`Router.openStellarSwap`): either side may be left as it is.
     func apply(_ request: StellarSwapRequest) {
         if let sell = request.sell { select(sell, for: .pay) }
         if let buy = request.buy { select(buy, for: .receive) }
-        fillsMaxWhenRead = request.starter
-        if request.starter {
-            amountText = ""
-            fillMaxIfRead()
-        }
     }
 
     func select(_ id: String, for side: Side) {
@@ -499,7 +507,7 @@ final class StellarSwapModel {
         guard answers(review.quote, sell: review.sell.id, buy: review.buy.id, amount: review.amountIn, slippageBps: review.slippageBps) else {
             throw PlanRunner.Failure.refused(step: tr("Swap"), reason: "the quote isn't for the amount you typed")
         }
-        return try await source.swapPlan(review.quote, venue: review.route.venue)
+        return try await source.swapPlan(review.quote, venue: review.route.venue, selling: review.sell.spend, buying: review.buy.spend)
     }
 
     var payUSD: Double? { tokenIn.priceUsd.map { Self.units(amountIn, decimals: tokenIn.decimals) * $0 } }

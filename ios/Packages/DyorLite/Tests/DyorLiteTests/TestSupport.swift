@@ -35,7 +35,7 @@ enum TestAccount {
                               authenticate: { _ in tally.add("appLock") })
     }
 
-    /// A passkey account's provider: one passkey prompt per signature.
+    /// A passkey account's provider: one passkey prompt per confirmed action.
     static func passkeyKeys(tally: Tally) -> PhraseKeyProvider {
         PhraseKeyProvider(address: passkeyAddress, methodLabel: "Passkey") { _ in
             tally.add("passkey")
@@ -280,11 +280,9 @@ final class FakeLite: @unchecked Sendable {
             guard owner || r.route.contains("address=") else { return (400, Self.error("address_required", "An address is required.")) }
             return (200, Self.fixture(owner ? "holdings" : "holdings.public"))
         case ("GET", "/v1/earn/positions"): return (200, Self.fixture(owner ? "earn-positions" : "earn-positions.public"))
-        case ("GET", "/v1/moments/owned"): return (200, Self.fixture(owner ? "moments-owned" : "moments-owned.public"))
         case ("GET", "/v1/earn/markets"): return (200, Self.fixture("earn-markets"))
         case ("GET", "/v1/prices"): return (200, Self.fixture("prices"))
         case ("GET", "/v1/launches"): return (200, Self.fixture("launches"))
-        case ("GET", "/v1/moments"): return (200, Self.fixture("moments"))
         case ("GET", "/v1/markets"): return (200, Self.fixture("markets"))
         default: break
         }
@@ -345,20 +343,25 @@ final class FakeLite: @unchecked Sendable {
         try! JSONSerialization.data(withJSONObject: ["error": ["code": code, "message": message]])
     }
 
-    /// Blend's test USDC's contract, made with its checksum.
-    static let blendUSDC = StrKey.encode(.contract, Array(repeating: 4, count: 32))
+    /// Circle's testnet USDC, whose asset contract is CBIELTK…: the classic form the phone keys a USDC cap by.
+    static let circleUSDC = "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+
+    /// Blend's test USDC: the classic asset of Blend's own issuer, and its asset contract, which the testnet build pins as a
+    /// token (Earn's market spends it).
+    static let blendClassic = "USDC:GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56"
+    static let blendUSDC = "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"
 
     static func config(enabled: Bool = true, minBuild: Int = 1, sponsor: String = PinnedContracts.testnet.sponsor, privyWallets: Bool = true,
                        blendTestUSDC: Bool = false) -> Data {
         let busdc = blendTestUSDC
-            ? #",{"id":"BUSDC","code":"USDC","name":"Blend test USDC","decimals":7,"contract":"\#(blendUSDC)","classic":"USDC:G","note":null,"listed":false}"#
+            ? #",{"id":"BUSDC","code":"USDC","name":"Blend test USDC","decimals":7,"contract":"\#(blendUSDC)","classic":"\#(blendClassic)","note":null,"listed":false}"#
             : ""
         return Data("""
         {"network":"testnet","passphrase":"Test SDF Network ; September 2015","rpcUrl":"http://127.0.0.1:9/rpc",
          "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(sponsor)",
          "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","note":null},
-                   {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}\(busdc)],
-         "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
+                   {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"\(circleUSDC)","note":null}\(busdc)],
+         "contracts":{"launchpad":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
          "bridge":{"routes":[],"monad":null},"flags":{"enabled":\(enabled)},"minBuild":\(minBuild),"inviteRequired":false,
          "faucet":{"amount":"10000"},"privyWallets":\(privyWallets)}
         """.utf8)
@@ -378,20 +381,24 @@ final class FakeLite: @unchecked Sendable {
         """ : "null"
         let claim = claimed.map { String($0) } ?? "null"
         let firstFunding = funding
-            ? #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","starterSwap":"unavailable","faucet":{"amount":"10000","claimed":\#(claim)}}"#
+            ? #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","faucet":{"amount":"10000","claimed":\#(claim)}}"#
             : ""
         return Data("""
-        {"address":"G","exists":\(exists),"network":"testnet","activation":"friendbot","sponsor":"G","reserves":null,"view":"\(view)",
+        {"address":"G","exists":\(exists),"network":"testnet","activation":"sponsored","sponsor":"G","reserves":null,"view":"\(view)",
          "balances":[{"asset":"XLM","code":"XLM","name":"Stellar Lumens","contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","decimals":7,"balance":"100000000000","enabled":true},
-                     {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","decimals":7,"balance":"52300000","enabled":\(usdc)}],
+                     {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"\(FakeLite.circleUSDC)","decimals":7,"balance":"52300000","enabled":\(usdc)}],
          "xlm":\(xlm)\(firstFunding)}
         """.utf8)
     }
 
-    /// A plan whose steps the server hasn't built yet: each priced by its ceiling (`maxFee`).
-    static func plan(id: String, steps: [(id: String, kind: String, label: String, maxFee: Int)]) -> String {
+    /// A plan whose steps the server hasn't built yet, as it answers them now (docs/DESIGN-stellar-native.md §2.4): DyorHQ
+    /// pays each one, so each costs its signer 0 and holds nothing back. `maxFee` is what the sponsor's fee-bump would
+    /// cost, which the phone is never shown. `payer: "user"` answers them as a server did before, each at its ceiling.
+    static func plan(id: String, steps: [(id: String, kind: String, label: String, maxFee: Int)], payer: String = "sponsor") -> String {
         let rows = steps.map { step in
-            #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"\#(step.maxFee)","feePayer":"user","reserveDelta":\#(step.kind == "trust" ? 1 : 0)}"#
+            payer == "sponsor"
+                ? #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"0","feePayer":"sponsor","sponsorReason":"network_fee","reserveDelta":0}"#
+                : #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"\#(step.maxFee)","feePayer":"user","reserveDelta":\#(step.kind == "trust" ? 1 : 0)}"#
         }
         return #"{"planId":"\#(id)","kind":"\#(steps.last?.kind ?? "")","expiresAt":"2030-01-01T00:00:00.000Z","steps":[\#(rows.joined(separator: ","))]}"#
     }

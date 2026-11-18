@@ -1,5 +1,5 @@
 // Launchpad (§6.9): the board and a launch's page (viewer routes: no session needed, §6.0), trade quotes, a coin's
-// metadata and its plans (session routes), the launchpad's and Moments' economics (public, read live from the
+// metadata and its plans (session routes), the launchpad's economics (public, read live from the
 // contracts) and My Launchpad (session: DyorHQ's history).
 import { economics } from "../../_shared/economics.ts";
 import { amountArg, bad, json, PUBLIC_CACHE, rateLimit, readJson, Router } from "../../_shared/http.ts";

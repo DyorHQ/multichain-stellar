@@ -12,7 +12,9 @@
         "summary": "Enable USDC",
         "spend": {},
         "ops": [
-          "changeTrust"
+          "beginSponsoringFutureReserves",
+          "changeTrust",
+          "endSponsoringFutureReserves"
         ],
         "trust": [
           "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
@@ -21,29 +23,29 @@
           "asset": "USDC"
         }
       },
-      "xdr": "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAJxAAToEGAAAAAQAAAAEAAAAAas9OLAAAAABqz1CEAAAAAAAAAAEAAAAAAAAABgAAAAFVU0RDAAAAAEI+fQXy7K+/7BkrIVo/G+lq7bjY5wJUq+NBPgIH3layf/////////8AAAAAAAAAAA==",
-      "hash": "6d42d713ddbed1c51d1fb0b50d0e122602f712527ce8ee9d16ae981298525519",
+      "xdr": "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAAAAAToEGAAAAAQAAAAEAAAAAas9OLAAAAABqz1CEAAAAAAAAAAMAAAABAAAAAALsJUjkO9jwnuYmhSixWEpeQSn8MwoDyNDbi44e6cR+AAAAEAAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAAAEAAAAAlpMfuSKhw3SrUP2e+98VAWhkTcxYPK5ZUCIvGY6beeAAAAAGAAAAAVVTREMAAAAAQj59BfLsr7/sGSshWj8b6WrtuNjnAlSr40E+AgfeVrJ//////////wAAAAEAAAAAlpMfuSKhw3SrUP2e+98VAWhkTcxYPK5ZUCIvGY6beeAAAAARAAAAAAAAAAA=",
+      "hash": "354d1b77176265d553911700861b8950622744427420381667d999834797ea73",
       "builtAt": "2026-10-14T09:41:00.000Z",
       "stepKind": "trust",
-      "maxFee": "10000",
-      "feePayer": "user",
-      "sponsorReason": null,
-      "reserveDelta": 1
+      "maxFee": "0",
+      "feePayer": "sponsor",
+      "sponsorReason": "network_fee",
+      "reserveDelta": 0
     },
     {
       "id": "s2",
       "label": "Swap",
       "status": "pending",
       "stepKind": "swap_soroswap",
-      "maxFee": "500000",
-      "feePayer": "user",
-      "sponsorReason": null,
+      "maxFee": "0",
+      "feePayer": "sponsor",
+      "sponsorReason": "network_fee",
       "reserveDelta": 0
     }
   ],
   "fees": {
-    "userMax": "510000",
-    "sponsored": false,
-    "newReserves": 1
+    "userMax": "0",
+    "sponsored": true,
+    "newReserves": 0
   }
 }

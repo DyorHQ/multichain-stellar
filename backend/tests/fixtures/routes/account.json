@@ -14,7 +14,7 @@
       "address": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
       "exists": false,
       "network": "testnet",
-      "activation": "friendbot",
+      "activation": "sponsored",
       "balances": [
         {
           "asset": "XLM",

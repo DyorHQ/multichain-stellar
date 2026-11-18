@@ -315,8 +315,9 @@ class Ledger implements Chain {
         if (this.contracts.has(id)) throw new Error("the contract exists");
         const kind = this.wasmKinds.get(wasm)!;
         const args = c.constructorArgs().map((x) => scValToNative(x));
-        // Like the v2 contracts, the instance keeps its constructor arguments in its storage.
-        this.addContract(id, { ...this.instantiate(kind, wasm, id, args), storage: [{ key: xdr.ScVal.scvSymbol("Args"), val: sv(args) }] });
+        // Like the v2 contracts, the instance keeps its constructor arguments in its storage (Disperse keeps nothing).
+        const storage = kind === "disperse" ? [] : [{ key: xdr.ScVal.scvSymbol("Args"), val: sv(args) }];
+        this.addContract(id, { ...this.instantiate(kind, wasm, id, args), storage });
         this.ttl.set(id, this.ledger + MIN_TTL);
         this.log.push(`create ${kind}`);
         return new Address(id).toScVal();
@@ -348,6 +349,26 @@ class Ledger implements Chain {
     };
     const locker = (lockerId: unknown) => Number(this.call(String(lockerId), "harvest_interval", [], null));
     switch (kind) {
+      case "disperse":
+        // disperse(from, token, payouts): every payout through the token, all or nothing; the XLM contract creates a
+        // missing account (CAP-73). Answers the total.
+        return {
+          kind,
+          wasm,
+          fns: {
+            disperse: (args, source) => {
+              const [from, token, payouts] = args as [string, string, { to: string; amount: bigint }[]];
+              if (from !== source) throw new Error("Error(Auth, InvalidAction)");
+              if (!payouts.length) throw new Error("Error(Contract, #11101)");
+              if (payouts.some((p) => p.amount <= 0n)) throw new Error("Error(Contract, #11102)");
+              for (const p of payouts) {
+                if (token === XLM_SAC && !this.accounts.has(p.to)) this.fund(p.to, 0n);
+                this.call(token, "transfer", [from, p.to, p.amount], from);
+              }
+              return payouts.reduce((s, p) => s + p.amount, 0n);
+            },
+          },
+        };
       case "exec-soroswap":
         return { kind, wasm, fns: { factory: () => a[0], callers: () => a[1] } };
       case "exec-aquarius":
@@ -416,7 +437,7 @@ class Ledger implements Chain {
 
 /** A temporary repository root: synthesized dist WASMs (each declaring the constructor the builders expect), the
  *  reviewed list, fixtures.json and the economics files. */
-async function fakeRepo(ledger: Ledger, opts: { reviewed?: boolean } = {}): Promise<string> {
+async function fakeRepo(ledger: Ledger, opts: KitOptions = {}): Promise<string> {
   const root = await Deno.makeTempDir({ prefix: "ct11a-repo-" });
   for (const d of ["contracts/dist", "contracts/review", "contracts/testdata", "backend/scripts/economics", "deployments"]) await Deno.mkdir(`${root}/${d}`, { recursive: true });
   await Deno.copyFile(`${repo}contracts/testdata/fixtures.json`, `${root}/contracts/testdata/fixtures.json`);
@@ -431,6 +452,12 @@ async function fakeRepo(ledger: Ledger, opts: { reviewed?: boolean } = {}): Prom
     ledger.wasmKinds.set(h, k);
     lines.push(`${h}  dist/${WASMS[k].file}`);
   }
+  // Disperse: no constructor, deployed on its own (--disperse).
+  const disperse = wasmWithSections([["dyorhq-test", new TextEncoder().encode("disperse")]]);
+  await Deno.writeFile(`${root}/contracts/dist/dyor_disperse.wasm`, disperse);
+  const dh = await sha256Hex(disperse);
+  ledger.wasmKinds.set(dh, "disperse");
+  if (opts.disperseReviewed !== false) lines.push(`${dh}  dist/dyor_disperse.wasm`);
   if (opts.reviewed !== false) await Deno.writeTextFile(`${root}/contracts/review/reviewed-wasm.sha256`, `${lines.sort().join("\n")}\ncommit 9354d56\n`);
   return `${root}/`;
 }
@@ -458,6 +485,13 @@ function paramsByWasm() {
   return m;
 }
 
+interface KitOptions {
+  /** false: no reviewed list at all. */
+  reviewed?: boolean;
+  /** false: the reviewed list leaves dyor_disperse.wasm out. */
+  disperseReviewed?: boolean;
+}
+
 interface Kit {
   ledger: Ledger;
   root: string;
@@ -470,7 +504,7 @@ interface Kit {
   ttlSkip: string[];
 }
 
-async function kit(opts: { reviewed?: boolean } = {}): Promise<Kit> {
+async function kit(opts: KitOptions = {}): Promise<Kit> {
   const ledger = new Ledger();
   const root = await fakeRepo(ledger, opts);
   const secrets = await Deno.makeTempDir({ prefix: "ct11a-secrets-" });
@@ -1006,6 +1040,147 @@ function v1Contracts(l: Ledger, platformBps = 250, royaltyBps = 300) {
 async function copyV1(k: Kit) {
   await Deno.copyFile(`${repo}backend/supabase/functions/_shared/deployments/testnet.json`, `${k.deployments}/testnet.json`);
 }
+
+// ------------------------------------------------------------------------------------------------ --disperse
+
+const NOT_VIEWS = (l: string) => !l.startsWith("view") && l !== "prepare";
+
+Deno.test("deploy --disperse: the owner's testnet adds Disperse to its v2 file: dry run, deploy, an idempotent re-run, a second generation refused", async () => {
+  const k = await kit();
+  try {
+    await readyOwner(k);
+    // Before the v2 deployment there is no file to join.
+    const early = await deployDefault(k, ["--deployment", "testnet", "--disperse", "--dry-run"]);
+    assertEquals(early.code, 1);
+    assertStringIncludes(early.out, "Disperse joins a v2 deployment");
+    assertEquals((await deploy(k, ["--deployment", "testnet"])).code, 0);
+    const path = `${k.deployments}/testnet-v2.json`;
+    const v2 = await Deno.readTextFile(path);
+
+    const mark = k.ledger.log.length;
+    const dry = await deployDefault(k, ["--deployment", "testnet", "--disperse", "--dry-run"]);
+    assertEquals(dry.code, 0, dry.out);
+    for (
+      const s of [
+        "Disperse · testnet · generation 1 · DRY RUN: nothing is sent",
+        'salt sha256("dyorhq/v2/testnet/g1/disperse")',
+        "constructor none; admin none; storage none",
+        "✓ every WASM matches the reviewed list",
+        "✓ records no Disperse yet",
+        "to deploy  disperse",
+        "✓ deployer holds at least 100 XLM",
+        "A real deploy would go ahead.",
+      ]
+    ) assertStringIncludes(dry.out, s);
+    assertEquals(k.ledger.log.slice(mark).filter(NOT_VIEWS), [], "a dry run sends nothing");
+    assertEquals(await Deno.readTextFile(path), v2, "a dry run writes nothing");
+
+    keptAlive.length = 0;
+    const r = await deployDefault(k, ["--deployment", "testnet", "--disperse"]);
+    assertEquals(r.code, 0, r.out);
+    assertEquals(k.ledger.log.slice(mark).filter(NOT_VIEWS), ["upload disperse", "create disperse"], "the owner's keys sign no product call: no smoke");
+    const file = JSON.parse(await Deno.readTextFile(path));
+    const id = file.contracts.disperse;
+    const wasm = [...k.ledger.wasmKinds].find(([, kind]) => kind === "disperse")![0];
+    assertEquals(file.wasmHashes.disperse, wasm);
+    assertEquals(k.ledger.contracts.get(id)?.kind, "disperse");
+    assertEquals(k.ledger.contracts.get(id)?.storage, []);
+    const roles = await rolesOf(k);
+    assertEquals(keptAlive, [{ contracts: [id], hashes: [wasm], payer: roles.ADMIN_PUBLIC }], "75 days for the instance and the WASM, paid by the deployer");
+    for (const key of [id, wasm]) assert(k.ledger.ttl.get(key)! >= k.ledger.ledger + TTL_EXTEND_LEDGERS - 2, `${key} reaches ${TTL_EXTEND_DAYS} days`);
+    assertStringIncludes(r.out, `Wrote ${path}`);
+    // Everything else in the file is as the v2 deploy wrote it.
+    const { disperse: _c, ...contracts } = file.contracts;
+    const { disperse: _h, ...hashes } = file.wasmHashes;
+    assertEquals({ ...file, contracts, wasmHashes: hashes }, JSON.parse(v2));
+
+    // Again: the contract is there and recorded, so nothing is sent and the file is unchanged.
+    const recorded = await Deno.readTextFile(path);
+    const mark2 = k.ledger.log.length;
+    const again = await deployDefault(k, ["--deployment", "testnet", "--disperse"]);
+    assertEquals(again.code, 0, again.out);
+    assertEquals(k.ledger.log.slice(mark2).filter(NOT_VIEWS), []);
+    assertStringIncludes(again.out, `disperse is at ${id} already`);
+    assertStringIncludes(again.out, `Already recorded in ${path}`);
+    assertEquals(await Deno.readTextFile(path), recorded);
+
+    // A second generation would be another contract: the file records the first, so it is refused before sending.
+    const g2 = await deployDefault(k, ["--deployment", "testnet", "--disperse", "--generation", "2"]);
+    assertEquals(g2.code, 1);
+    assertStringIncludes(g2.out, `the file records Disperse at ${id}`);
+    assertStringIncludes(g2.out, "nothing was sent");
+    assertEquals(k.ledger.log.slice(mark2).filter(NOT_VIEWS), []);
+    await assertNoSecrets(k);
+  } finally {
+    await cleanup(k);
+  }
+});
+
+Deno.test("deploy --disperse: refused before anything is sent: an unreviewed WASM, another WASM at the planned id, a wrong deploy key, mixed flags", async () => {
+  const k = await kit({ disperseReviewed: false });
+  try {
+    await readyOwner(k);
+    assertEquals((await deploy(k, ["--deployment", "testnet"])).code, 0);
+    const mark = k.ledger.log.length;
+
+    const unreviewed = await deployDefault(k, ["--deployment", "testnet", "--disperse"]);
+    assertEquals(unreviewed.code, 1);
+    assertStringIncludes(unreviewed.out, "dyor_disperse.wasm is not in the reviewed list");
+    assertStringIncludes(unreviewed.out, "nothing was sent");
+    const dry = await deployDefault(k, ["--deployment", "testnet", "--disperse", "--dry-run"]);
+    assertEquals(dry.code, 0, dry.out);
+    assertStringIncludes(dry.out, "A real deploy would stop at: the reviewed-hash check.");
+    const id = dry.out.match(/disperse {4}(C[A-Z2-7]{55})/)![1];
+
+    // Reviewed now (its own block, as an approval appends it), but another contract sits at the planned id.
+    const wasm = await sha256Hex(await Deno.readFile(`${k.root}contracts/dist/dyor_disperse.wasm`));
+    const reviewed = `${k.root}contracts/review/reviewed-wasm.sha256`;
+    await Deno.writeTextFile(reviewed, `${await Deno.readTextFile(reviewed)}${wasm}  dist/dyor_disperse.wasm\ncommit 9354d56\n`);
+    k.ledger.addContract(id, { kind: "other", wasm: "f".repeat(64), fns: {} });
+    const taken = await deployDefault(k, ["--deployment", "testnet", "--disperse"]);
+    assertEquals(taken.code, 1);
+    assertStringIncludes(taken.out, `${id} runs another WASM than ${wasm}: nothing was sent`);
+    const takenDry = await deployDefault(k, ["--deployment", "testnet", "--disperse", "--dry-run"]);
+    assertStringIncludes(takenDry.out, `✗ another WASM is there:  disperse ${id}`);
+    assertStringIncludes(takenDry.out, "A real deploy would stop at: another WASM at the planned id (use a new --generation).");
+    k.ledger.contracts.delete(id);
+
+    // The owner's deploy key must be the admin's.
+    k.env.DEPLOYER_SECRET = Keypair.random().secret();
+    const wrongKey = await deployDefault(k, ["--deployment", "testnet", "--disperse"]);
+    assertEquals(wrongKey.code, 1);
+    assertStringIncludes(wrongKey.out, "the admin deploys (L-b)");
+    delete k.env.DEPLOYER_SECRET;
+
+    for (const extra of [["--smoke"], ["--aquarius", "auto"], ["--fund-aqua-float"]]) {
+      const mixed = await deployDefault(k, ["--deployment", "testnet", "--disperse", ...extra]);
+      assertEquals(mixed.code, 1, extra.join(" "));
+      assertStringIncludes(mixed.out, "--disperse deploys Disperse alone");
+    }
+    assertEquals(k.ledger.log.slice(mark).filter(NOT_VIEWS), [], "nothing was sent by any of them");
+    assertFalse("disperse" in JSON.parse(await Deno.readTextFile(`${k.deployments}/testnet-v2.json`)).contracts);
+    await assertNoSecrets(k);
+  } finally {
+    await cleanup(k);
+  }
+});
+
+Deno.test("deploy --disperse on testnet-qa: the QA deployer deploys it, then the smoke pays two new accounts 1 XLM each through it", async () => {
+  const { k, file: before } = await qaDeployed();
+  try {
+    const mark = k.ledger.log.length;
+    const r = await deployDefault(k, ["--deployment", "testnet-qa", "--disperse"]);
+    assertEquals(r.code, 0, r.out);
+    assertEquals(k.ledger.log.slice(mark).filter(NOT_VIEWS), ["upload disperse", "create disperse", "invoke disperse.disperse"]);
+    const file = JSON.parse(await Deno.readTextFile(`${k.deployments}/testnet-qa-v2.json`));
+    assertEquals(k.ledger.contracts.get(file.contracts.disperse)?.kind, "disperse");
+    assertMatch(r.out, /smoke: paid 1 XLM to each of 2 new accounts in [0-9a-f]{64}/);
+    assertEquals(k.ledger.calls.at(-1), { kind: "disperse", fn: "disperse", source: before.deployer });
+    await assertNoSecrets(k);
+  } finally {
+    await cleanup(k);
+  }
+});
 
 Deno.test("admin-v2 cutover-v1: reads config() first, writes two prepared unsigned envelopes; sign --decode-only shows the calls", async () => {
   const k = await kit();

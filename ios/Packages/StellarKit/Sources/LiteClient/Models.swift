@@ -26,9 +26,10 @@ public struct LiteConfig: Codable, Equatable, Sendable {
     public struct Contracts: Codable, Equatable, Sendable {
         public struct Pool: Codable, Equatable, Sendable { public let id: String; public let name: String }
         public let launchpad: String?
-        public let moments: String?
         public let soroswapRouter: String
         public let blendPools: [Pool]
+        /// The Disperse contract, where the deployment has one. Informational: the app signs only for its pinned one.
+        public let disperse: String?
     }
 
     public struct Flags: Codable, Equatable, Sendable {
@@ -46,18 +47,14 @@ public struct LiteConfig: Codable, Equatable, Sendable {
     public struct Deployment: Codable, Equatable, Sendable {
         public let id: String
         public let launchpad: String?
-        public let moments: String?
     }
 
     /// The network fee policy, in stroops. Informational: the caps the phone enforces are pinned in the app.
     public struct Fees: Codable, Equatable, Sendable {
-        /// "user": users pay their own network fees in XLM.
+        /// "sponsor": DyorHQ pays every network fee. The phone believes it only of a transaction it decoded.
         public let payer: String
         public let maxFee: String
         public let maxInclusionPerOp: String
-        public let starterInnerFeeMax: String
-        /// Whether DyorHQ offers the one sponsored starter swap into XLM on this network (mainnet only).
-        public let starterSwap: Bool
         /// The add-funds card shows while spendable XLM is below this.
         public let fundingFloor: String
     }
@@ -69,16 +66,15 @@ public struct LiteConfig: Codable, Equatable, Sendable {
 
     /// What the server accepts, so a form can say so before it asks.
     public struct Limits: Codable, Equatable, Sendable {
-        public let momentMaxEditions: Int
-        /// The shortest and the longest collect window, in seconds.
-        public let momentWindowSecs: [Int]
-        public let collectMax: Int
         /// A launch name's least and most UTF-8 bytes.
         public let launchName: [Int]
         /// A ticker's least and most characters.
         public let launchSymbol: [Int]
         public let uriMax: Int
         public let uploadBytes: Int
+        /// The most payouts one dispersal takes, and how many go in one transaction. Absent from older servers.
+        public let disperseMax: Int?
+        public let disperseBatch: Int?
     }
 
     public let network: String
@@ -122,9 +118,9 @@ public struct BalanceRow: Codable, Equatable, Sendable, Identifiable {
     public let balance: String
     public let enabled: Bool
     public let note: String?
-    /// "native", "classic", "sac", "launch" or "moment" (a Moment's coin).
+    /// "native", "classic", "sac" or "launch".
     public let kind: String?
-    /// False for an asset DyorHQ doesn't list, and for a launch's or a Moment's coin whose ticker reads as a reserved one.
+    /// False for an asset DyorHQ doesn't list, and for a launch whose ticker reads as a reserved one.
     public let verified: Bool?
     public let logo: String?
     /// A look-alike coin's: the reserved ticker it reads as ("U5DC" reads as "USDC"); nil otherwise, and from a server
@@ -202,11 +198,11 @@ public struct PlanStep: Codable, Equatable, Sendable, Identifiable {
     /// The most the step may cost in stroops: a built step's `tx.fee`, an unbuilt step's ceiling. The server's figure,
     /// for display; a built transaction's own fee is the one that counts.
     public let maxFee: String?
-    /// "user" or "sponsor": the server's word, for display.
+    /// "sponsor" (or "user", in a plan made before DyorHQ paid every fee): the server's word, for display.
     public let feePayer: String?
-    /// "setup" or "starter_swap", when `feePayer` is "sponsor".
+    /// "setup" or "network_fee", when `feePayer` is "sponsor".
     public let sponsorReason: String?
-    /// New base reserves the step holds back (a trustline is 1).
+    /// New base reserves the step holds back on the user's own balance (0: DyorHQ sponsors a trustline's).
     public let reserveDelta: Int?
 }
 
@@ -270,12 +266,6 @@ public struct SwapRoute: Codable, Equatable, Sendable {
 }
 
 public struct SwapQuote: Codable, Equatable, Sendable {
-    /// Whether DyorHQ would pay this swap's network fee (mainnet's one starter swap into XLM), and why not.
-    public struct StarterSwap: Codable, Equatable, Sendable {
-        public let eligible: Bool
-        public let reason: String?
-    }
-
     public let quoteId: String
     public let sell: String
     public let buy: String
@@ -288,7 +278,6 @@ public struct SwapQuote: Codable, Equatable, Sendable {
     public let routes: [StellarQuoteRoute]?
     /// Asset ids the user must enable before receiving the output.
     public let needsEnable: [String]?
-    public let starterSwap: StarterSwap?
 }
 
 public struct EarnMarket: Codable, Equatable, Sendable, Identifiable {
@@ -450,68 +439,10 @@ public struct TradeQuote: Codable, Equatable, Sendable {
     public let refund: String?
 }
 
-public struct StellarMoment: Codable, Equatable, Sendable, Identifiable {
-    public let id: Int
-    public let creator: String
-    public let uri: String
-    public let title: String?
-    public let mediaUrl: String?
-    public let price: String
-    public let quote: String
-    public let maxEditions: Int
-    public let minted: Int
-    public let deadline: String
-    public let open: Bool
-    public let createdAt: String
-    public let description: String?
-    public let place: String?
-    /// The day it was taken, "2026-10-14".
-    public let takenOn: String?
-    /// "image" or "video".
-    public let mediaType: String?
-    /// A still for the media (a video's poster, or the photo).
-    public let posterUrl: String?
-    public let quoteCode: String?
-    public let priceUsd: Double?
-    public let collects: Int?
-    public let collectors: Int?
-    /// "collecting", "sold_out" or "closed".
-    public let state: String?
-    public let platformBps: Int?
-    public let royaltyBps: Int?
-    public let publishedAt: String?
-}
-
-public struct StellarMomentDetail: Codable, Equatable, Sendable {
-    public struct Collector: Codable, Equatable, Sendable { public let collector: String; public let quantity: Int; public let firstTokenId: Int; public let ts: String }
-    public let moment: StellarMoment
-    public let collectors: [Collector]
-    public let collectorsSummary: CollectorsSummary?
-    public let you: You?
-    /// What the creator has been paid, in base units of the Moment's quote asset.
-    public let creatorEarned: String?
-    /// "owner" or "public" (no session: `you.spent` is nil, and `you` is nil without a viewer).
-    public let view: String?
-}
-
-/// A Moment edition (an NFT) in the user's account.
-public struct StellarEdition: Codable, Equatable, Sendable, Identifiable {
-    public let tokenId: Int
-    public let momentId: Int
-    public let title: String?
-    public let mediaUrl: String?
-    public let posterUrl: String?
-    public let mediaType: String?
-    /// The Moments contract that minted it.
-    public let contract: String?
-    public var id: Int { tokenId }
-}
-
 public struct StellarActivityItem: Codable, Equatable, Sendable, Identifiable {
-    /// What an item points at: a launch, a Moment or an Earn market.
+    /// What an item points at: a launch or an Earn market.
     public struct Ref: Codable, Equatable, Sendable {
         public let token: String?
-        public let momentId: Int?
         public let market: String?
     }
 
@@ -528,7 +459,7 @@ public struct StellarActivityItem: Codable, Equatable, Sendable, Identifiable {
     /// A transaction's intent display fields, or the asset of a cash transfer from before cash was removed: what the app
     /// words the item from. Absent from older servers' payloads.
     public let display: [String: StellarJSON]?
-    /// "spot", "earn", "launch", "moments", "bridge", "cash" or "account".
+    /// "spot", "earn", "launch", "bridge", "cash" or "account".
     public let section: String?
     public let hash: String?
     /// The network fee charged, in stroops.
@@ -543,6 +474,8 @@ public struct StellarActivityItem: Codable, Equatable, Sendable, Identifiable {
     public let title: String?
     public let subtitle: String?
     public let usd: Double?
+    /// A dispersal's recipients and what each received, in base units (kind "disperse"); nil for every other item.
+    public let payouts: [Intent.Payout]?
 }
 
 extension StellarActivityItem {
@@ -568,6 +501,8 @@ extension StellarActivityItem {
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil
         subtitle = (try? c.decodeIfPresent(String.self, forKey: .subtitle)) ?? nil
         usd = try c.decodeIfPresent(Double.self, forKey: .usd)
+        // A list the app can't read only costs the item its recipients, never the whole page.
+        payouts = (try? c.decodeIfPresent([Intent.Payout].self, forKey: .payouts)) ?? nil
     }
 }
 

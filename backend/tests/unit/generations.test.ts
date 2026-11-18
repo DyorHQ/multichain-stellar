@@ -1,12 +1,9 @@
-// Both generations in one database (DESIGN-stellar-contracts-v2 §17): lite.launches and lite.moments hold v1's
-// (retired) and v2's (live) rows once the indexer reads v2 (migration 20261015000012).
+// Both generations in one database (DESIGN-stellar-contracts-v2 §17): lite.launches holds v1's (retired) and v2's
+// (live) rows once the indexer reads v2 (migration 20261015000012).
 // - Launches: the board, a launch's page, My Launchpad and the markets list both generations, each row with its
 //   `generation`, so the app shows v1's as Retired; a launch's curve and creator fees are read from its own launchpad,
 //   and its holders leave out both launchpads. v1's plans act on v1's launches only.
-// - Moments: v1's feed and My Moments read v1's rows only (a v2 Moment has no number); v2's are served under
-//   /v1/moments/v2 (moments_v2_feed.ts, moments_v2_feed.test.ts).
-// A v1 launch is the one with a launch index and a v1 Moment the one with a number: v2's have neither, which also holds
-// before the migration.
+// A v1 launch is the one with a launch index: v2's have none, which also holds before the migration.
 //
 // The fake database answers each query from rows of both generations and applies the v1 condition only when the query
 // states it, so a query that leaves it out answers v2's rows too, and the route shows it.
@@ -20,7 +17,6 @@ const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts")
 const { env } = await import("../../supabase/functions/_shared/env.ts");
 const { ApiError } = await import("../../supabase/functions/_shared/http.ts");
 const lp = await import("../../supabase/functions/_shared/launchpad.ts");
-const moments = await import("../../supabase/functions/_shared/moments.ts");
 
 const PAD = TESTNET.contracts.launchpad!;
 /** The owner's launchpad-v2 (testnet-v2.json, bundled). */
@@ -74,43 +70,14 @@ function launch(token: string, creator: string, v2: boolean): Row {
   };
 }
 
-/** A Moment row: v1's keyed by its number, v2's by its NFT address with none. */
-function moment(id: number | null, creator: string): Row {
-  return {
-    id,
-    nft: id === null ? V2_NFT : null,
-    generation: id === null ? 2 : 1,
-    creator,
-    uri: "https://local.invalid/storage/v1/object/public/lite-media/moments/m.json",
-    title: id === null ? "A v2 Moment" : "A v1 Moment",
-    media_url: "https://local.invalid/storage/v1/object/public/lite-media/uploads/m.jpg",
-    price: "20000000",
-    quote: XLM,
-    max_editions: id === null ? 0 : 10,
-    minted: 2,
-    deadline: at("2099-01-01T00:00:00.000Z"),
-    created_at: at("2026-10-15T06:00:00.000Z"),
-    listed: true,
-    platform_bps: 500,
-    royalty_bps: 500,
-  };
-}
-
-/** I created the v2 launch and hold both coins; someone else created the v1 one. I published a Moment of each. */
+/** I created the v2 launch and hold both coins; someone else created the v1 one. */
 const LAUNCHES = [launch(V1_TOKEN, SOMEONE, false), launch(V2_TOKEN, ME, true)];
-const MOMENTS = [moment(7, ME), moment(null, ME)];
 
 /** The rows a query over `l` answers: v1's only when it says so, then its own conditions this file uses. */
 function launchesFor(q: string, p: unknown[]): Row[] {
   let rows = q.includes("l.launch_index is not null") ? LAUNCHES.filter((r) => r.launch_index !== null) : LAUNCHES;
   if (q.includes("l.token = ?")) rows = rows.filter((r) => p.includes(r.token));
   if (q.includes("l.creator = ?")) rows = rows.filter((r) => p.includes(r.creator));
-  return rows;
-}
-
-function momentsFor(q: string, p: unknown[]): Row[] {
-  let rows = q.includes("id is not null") ? MOMENTS.filter((r) => r.id !== null) : MOMENTS;
-  if (q.includes("creator = ?")) rows = rows.filter((r) => p.includes(r.creator));
   return rows;
 }
 
@@ -133,8 +100,7 @@ replaceSql(fakeSql((q, p) => {
     return launchesFor(q, p);
   }
   if (q.startsWith("select token, balance from lite.token_balances")) return LAUNCHES.map((r) => ({ token: r.token, balance: "1000000000" }));
-  if (q.startsWith("select * from lite.moments where")) return momentsFor(q, p);
-  // Prices, trades, editions, collects and DyorHQ's history: none.
+  // Prices, trades and DyorHQ's history: none.
   return [];
 }));
 
@@ -283,21 +249,4 @@ Deno.test("v1's plans: a v2 token isn't v1's to graduate (404), and claim all le
 Deno.test("the markets list launch tokens of both generations", async () => {
   const rows = await lp.launchMarketRows(NOW);
   assertEquals(rows.map((r) => r.id).sort(), [V1_TOKEN, V2_TOKEN].sort());
-});
-
-// ------------------------------------------------------------------------------------------------ Moments
-
-Deno.test("the Moments feed, collecting or closed: v1's Moments only", async () => {
-  for (const filter of ["all", "collecting", "closed"] as const) {
-    queries = [];
-    const rows = await moments.feed(filter, 50, NOW);
-    // The fake answers either filter with every row it has: v2's would show as Moment 0.
-    assertEquals(rows.map((r) => r.id), [7], filter);
-    assert(queries.some((q) => q.startsWith("select * from lite.moments where") && q.includes("id is not null")), filter);
-  }
-});
-
-Deno.test("My Moments: the v1 Moments I published only", async () => {
-  const mine = await moments.mine(ME, NOW);
-  assertEquals(mine.created.map((m) => [m.id, m.title]), [[7, "A v1 Moment"]]);
 });

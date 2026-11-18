@@ -26,9 +26,8 @@ struct SideMenuView: View {
                     profileRow
                     VStack(spacing: 10) {
                         #if STELLAR_LITE
-                        // The rows follow the network: Monad's as in build 23, or Stellar's, Earn in Perps' row.
-                        ForEach(MenuItem.items(for: router.network)) { item in
-                            MenuRow(item: item, isCurrent: isCurrent(item), network: router.network) { open(item) }
+                        ForEach(MenuItem.stellarItems) { item in
+                            MenuRow(item: item, isCurrent: isCurrent(item)) { open(item) }
                         }
                         #else
                         ForEach(MenuItem.allCases) { item in
@@ -105,23 +104,19 @@ struct SideMenuView: View {
     }
     #if STELLAR_LITE
 
-    /// The footer names the network on screen, the menu's only mention of it: build 23's on Monad.
+    /// The footer names the network, the menu's only mention of it.
     @ViewBuilder private var networkFooter: some View {
-        if router.network == .stellar {
-            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-            Group {
-                if AppNetwork.stellar.isTestnet {
-                    Paragraph(LocalizedStringResource("DyorHQ \(version) · Stellar testnet", table: "Lite", comment: "The side menu's footer on Stellar's test network. %@ is the app's version (1.1)"))
-                } else {
-                    Paragraph(verbatim: "DyorHQ \(version) · \(AppNetwork.stellar.name)")
-                }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        Group {
+            if StellarChain.isTestnet {
+                Paragraph(LocalizedStringResource("DyorHQ \(version) · Stellar testnet", table: "Lite", comment: "The side menu's footer on Stellar's test network. %@ is the app's version (1.1)"))
+            } else {
+                Paragraph(verbatim: "DyorHQ \(version) · \(StellarChain.name)")
             }
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-            .padding(.top, 8)
-        } else {
-            footer
         }
+        .font(.caption)
+        .foregroundStyle(.tertiary)
+        .padding(.top, 8)
     }
     #endif
 
@@ -140,7 +135,7 @@ struct SideMenuView: View {
     private var secondaryLine: String {
         guard let account = session.account else { return tr("Sign in to trade") }
         #if STELLAR_LITE
-        let short = shortAddress ?? account.address.short
+        let short = shortAddress ?? ""
         if account.method == .watchOnly { return tr("Watching \(short)") }
         if let label = account.label, !label.isEmpty, label != displayName { return label }
         if let handle = social.profile?.handle, !handle.isEmpty, "@\(handle)" != displayName { return "@\(handle)" }
@@ -156,14 +151,11 @@ struct SideMenuView: View {
     }
     #if STELLAR_LITE
 
-    /// The account's short address in the profile row: its Stellar wallet's on Stellar (the wallet Profile shows there),
-    /// build 23's Monad address otherwise.
+    /// The account's short address in the profile row: its Stellar wallet's, the only address the app shows.
     private var shortAddress: String? {
-        if router.network == .stellar, let owner = session.address,
-           let wallet = StellarAccountID.wallet(of: owner, session: stellar) {
-            return wallet.short
-        }
-        return session.address?.short
+        if let stellar = session.account?.stellar { return stellar.stellarShort }
+        guard let owner = session.address, let wallet = StellarAccountID.wallet(of: owner, session: stellar) else { return nil }
+        return wallet.short
     }
     #endif
 
@@ -180,8 +172,8 @@ struct SideMenuView: View {
 
     private func isCurrent(_ item: MenuItem) -> Bool {
         #if STELLAR_LITE
-        // On Stellar the "Now" badge follows Stellar's tab, and on its Earn tab, Spot and Earn follow its Swap | Earn switch.
-        if router.network == .stellar { return router.isCurrentOnStellar(item) }
+        // The "Now" badge follows Stellar's tab, and on its Earn tab, Spot and Earn follow its Swap | Earn switch.
+        return router.isCurrentOnStellar(item)
         #endif
         switch item {
         case .home: return router.tab == .home
@@ -191,7 +183,7 @@ struct SideMenuView: View {
         case .moments: return router.tab == .moments
         case .portfolio, .news, .help: return false
         #if STELLAR_LITE
-        case .earn: return false
+        case .earn, .disperse: return false
         #endif
         }
     }
@@ -212,10 +204,6 @@ struct SideMenuView: View {
 private struct MenuRow: View {
     let item: MenuItem
     let isCurrent: Bool
-    #if STELLAR_LITE
-    /// The network the menu lists: the row's line under its name follows it.
-    var network: AppNetwork = .monad
-    #endif
     let action: () -> Void
 
     var body: some View {
@@ -229,7 +217,7 @@ private struct MenuRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
                     #if STELLAR_LITE
-                    Text(item.subtitle(on: network)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(item.stellarSubtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     #else
                     Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     #endif

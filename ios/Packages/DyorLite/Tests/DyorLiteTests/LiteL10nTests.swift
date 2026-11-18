@@ -8,7 +8,7 @@ import XCTest
 final class LiteL10nTests: XCTestCase {
     private static let languages = ["es", "fr", "ko", "zh-Hans"]
     /// Names that are never translated.
-    private static let names = ["Monad", "Stellar", "DyorHQ", "Blend", "Soroswap", "Circle", "USDC", "XLM", "Moment", "Freighter", "LOBSTR", "xBull"]
+    private static let names = ["Monad", "Stellar", "DyorHQ", "Blend", "Soroswap", "Circle", "USDC", "XLM", "Freighter", "LOBSTR", "xBull"]
 
     private static func catalog() throws -> [String: [String: Any]] {
         var url = URL(fileURLWithPath: #filePath)

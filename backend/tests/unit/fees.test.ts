@@ -1,26 +1,26 @@
-// Hybrid fees on the server (docs/DESIGN-stellar-parity.md §4, §12.5): the inclusion bid's clamp and the resource-fee
-// margin; prepare() on a simulation recorded from testnet, whose headroom must reach the transaction a step declares;
-// minBalance and spendable from Horizon's accounts (a Friendbot one, a sponsored mainnet one, offers' selling
-// liabilities, an account that sponsors others); assertAffordable's order and codes; the estimates' history, defaults
-// and cap; feeCeiling; the add-funds card; starterSwapEligibility's truth table; a starter swap's SDEX fallback, taken
-// only when it qualifies; and the submit path: a fee above the cap is 422 fee_too_high when a step is built and when it
-// is sent, a user-paid step is sent as signed and logged as the user's, and an activation reserves its sponsorship,
-// releases it when RPC refused the transaction and keeps it when RPC didn't confirm it.
-import { Account, Address, Asset, Contract, Keypair, nativeToScVal, Operation, SorobanDataBuilder, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+// Network fees on the server (docs/DESIGN-stellar-parity.md §4, §12.5; docs/DESIGN-stellar-native.md §2.4): the
+// inclusion bid's clamp and the resource-fee margin; prepare() on a simulation recorded from testnet, whose headroom
+// must reach the transaction a step declares; minBalance and spendable from Horizon's accounts (a Friendbot one, a
+// sponsored one, offers' selling liabilities, an account that sponsors others); assertAffordable's order and codes; the
+// estimates' history, defaults and cap; feeCeiling; the add-funds card; and the submit path: every step of a user's
+// declares a fee of 0 and is sent inside the sponsor's fee-bump once its sponsorship is reserved, a trustline with the
+// sponsor's own signature too; what the sponsor would pay above the cap is 422 fee_too_high when a step is built and
+// when it is sent; an allowance used up is 429 sponsor_limit before anyone signs; and an activation reserves its
+// sponsorship, releases it when RPC refused the transaction and keeps it when RPC didn't confirm it.
+import { Account, Address, Asset, Contract, FeeBumpTransaction, Keypair, nativeToScVal, Operation, SorobanDataBuilder, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
 import { fakeSql, OTHER, setTestEnv, SPONSOR, USER, XLM_SAC } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const fees = await import("../../supabase/functions/_shared/fees.ts");
-const { classicBalances, invoke, sorobanDataOf, sv, withInclusionBid, withResourceMargin } = await import("../../supabase/functions/_shared/stellar.ts");
+const { classicBalances, invoke, sorobanDataOf, sponsoredFee, sponsoredInner, sv, withInclusionBid, withResourceMargin } = await import("../../supabase/functions/_shared/stellar.ts");
 const { ApiError, clientIp } = await import("../../supabase/functions/_shared/http.ts");
 const { createPlan, registerBuilder, submitStep } = await import("../../supabase/functions/_shared/plans.ts");
 // The send's and the swaps' builders, which register themselves.
 await import("../../supabase/functions/_shared/account.ts");
 await import("../../supabase/functions/_shared/swap.ts");
 const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
-type StarterInput = import("../../supabase/functions/_shared/fees.ts").StarterInput;
 
 const PASS = TESTNET.passphrase;
 const POLICY = TESTNET.feePolicy;
@@ -190,13 +190,25 @@ Deno.test("prepare(): the recorded simulation's resources and resource fee reach
   assertEquals(data.ext().toXDR("base64"), recorded.ext().toXDR("base64"));
   assertEquals((tx.operations[0] as Operation.InvokeHostFunction).auth?.map((a) => a.toXDR("base64")), RECORDED_TRANSFER.results[0].auth);
 
-  // A step's inclusion bid changes the fee and nothing else.
+  // An inclusion bid changes the fee and nothing else.
   const bid = withInclusionBid(tx, 250n);
   assertEquals([resourcesOf(bid), bid.fee], [HEADROOM, (HEADROOM.resourceFee + 250n).toString()]);
   assertEquals(sorobanDataOf(bid)!.toXDR("base64"), data.toXDR("base64"));
+
+  // The transaction a user signs declares a fee of 0 and keeps everything else: its resources, their resource fee, its
+  // operations and sequence. The sponsor's fee-bump then pays the bid for each operation and itself, and the resources.
+  const inner = sponsoredInner(tx);
+  assertEquals([inner.fee, resourcesOf(inner), inner.sequence, inner.source], ["0", HEADROOM, tx.sequence, tx.source]);
+  assertEquals(sorobanDataOf(inner)!.toXDR("base64"), data.toXDR("base64"));
+  assertEquals(inner.operations.length, 1);
+  assertEquals(sponsoredInner(inner), inner);
+  assertEquals([sponsoredFee(inner, 100n), sponsoredFee(inner, 250n), sponsoredFee(inner, 1n)], [HEADROOM.resourceFee + 200n, HEADROOM.resourceFee + 500n, HEADROOM.resourceFee + 200n]);
 });
 
-Deno.test("a send built on the recorded simulation declares that headroom, and its maxFee is the fee it declares", async () => {
+/** The read-only check a step makes of the account's allowance when it is built: allowed, unless `refusal`. */
+const allowance = (q: string, refusal: string | null = null) => (q.startsWith("select lite.sponsorship_refusal(") ? [{ refusal }] : null);
+
+Deno.test("a send built on the recorded simulation declares that headroom and a fee of 0: DyorHQ's to pay", async () => {
   horizonAccounts.set(FRIENDBOT, horizonAccount(FRIENDBOT, { xlm: "100000.0000000" }));
   rpc = (method) => {
     if (method === "getFeeStats") return { sorobanInclusionFee: { p90: "100" }, inclusionFee: { p90: "100" }, latestLedger: 1 };
@@ -204,7 +216,12 @@ Deno.test("a send built on the recorded simulation declares that headroom, and i
     if (method === "simulateTransaction") return RECORDED_TRANSFER;
     throw new Error(`unexpected RPC ${method}`);
   };
-  replaceSql(fakeSql((q) => {
+  const checks: unknown[][] = [];
+  replaceSql(fakeSql((q, ps) => {
+    if (allowance(q)) {
+      checks.push(ps);
+      return allowance(q)!;
+    }
     if (q.startsWith("insert into lite.plans")) return [{ id: "3c0e2b9a-0000-4000-8000-000000000005", expires_at: new Date(Date.now() + 1_800_000) }];
     throw new Error(`unexpected query: ${q}`);
   }));
@@ -212,8 +229,12 @@ Deno.test("a send built on the recorded simulation declares that headroom, and i
   const [step] = plan.steps;
   const tx = TransactionBuilder.fromXDR(step.xdr!, PASS) as Transaction;
   assertEquals(resourcesOf(tx), HEADROOM);
-  const fee = (HEADROOM.resourceFee + 100n).toString();
-  assertEquals([step.stepKind, step.feePayer, step.maxFee, tx.fee, plan.fees!.userMax], ["payment_token", "user", fee, fee, fee]);
+  assertEquals([step.stepKind, step.feePayer, step.sponsorReason, step.maxFee, tx.fee, step.reserveDelta], ["payment_token", "sponsor", "network_fee", "0", "0", 0]);
+  assertEquals(plan.fees, { userMax: "0", sponsored: true, newReserves: 0 });
+  // The allowance was asked for what the fee-bump would declare, with no IP (nothing is sent yet) and no reserve:
+  // 50 transactions and 5 XLM a day per address, under the sponsor's ceiling.
+  assertEquals(checks.length, 1);
+  assertEquals(checks[0], [FRIENDBOT, "fee", null, (HEADROOM.resourceFee + 200n).toString(), null, null, null, 500, "0", 50, "50000000", "50000000000"]);
 });
 
 Deno.test("minBalance and spendable from Horizon: Friendbot, sponsored mainnet, liabilities, sponsoring", async () => {
@@ -267,10 +288,11 @@ Deno.test("assertAffordable: the fee first, then the reserve, then the XLM spent
 
 Deno.test("estimates: history's p90 × 5/4, the defaults without it, never above maxFee; updatedAt the newest counted", () => {
   const none = fees.estimatesFrom([], POLICY.maxFee);
-  assertEquals([none.estimates.trust, none.estimates.launch_create, none.estimates.moment_collect, none.updatedAt], [10_000n, 10_000_000n, 10_000_000n, null]);
+  assertEquals([none.estimates.trust, none.estimates.launch_create, none.estimates.launch_buy, none.updatedAt], [10_000n, 10_000_000n, fees.DEFAULT_ESTIMATES.launch_buy, null]);
   assert(Object.values(none.basis).every((b) => b === "default"));
-  // v1's 18 kinds and contracts v2's 22.
-  assertEquals(Object.keys(none.estimates).length, 40);
+  // v1's 16 kinds, a dispersal's batch and contracts v2's 15.
+  assertEquals(Object.keys(none.estimates).length, 32);
+  assertEquals(none.estimates.disperse, 500_000n);
   const at = (s: string) => new Date(`2026-10-14T${s}.000Z`);
   const est = fees.estimatesFrom([
     { stepKind: "trust", p90: 8_000n, latest: at("09:40:00") },
@@ -296,33 +318,19 @@ Deno.test("feeCeiling: an activation's is the sponsor's cap; others are their ki
   assertEquals(await fees.feeCeiling("launch_create"), 10_000_000n);
 });
 
-Deno.test("the add-funds card: needsXlm under the floor, 2 XLM for a missing account, 1 XLM plus any reserve lacking", () => {
+Deno.test("the add-funds card: needsXlm under the floor, 1 XLM suggested, plus any reserve of its own an account lacks", () => {
   const p = (balance: string, min: string, spendable: string) => ({ balance, minBalance: min, sellingLiabilities: "0", spendable, baseReserve: "5000000", reserves: { base: 2, subentries: 1, sponsoring: 0, sponsored: 0 } });
   const faucet = { amount: "10000", claimed: false };
-  assertEquals(fees.firstFunding(null, POLICY, "unavailable", faucet), { needsXlm: true, suggestXlm: "20000000", starterSwap: "unavailable", faucet });
-  assertEquals(fees.firstFunding(p("100000000000", "15000000", "99985000000"), POLICY, "unavailable", faucet).suggestXlm, "10000000");
-  assertEquals(fees.firstFunding(p("100000000000", "15000000", "99985000000"), POLICY, null, null), { needsXlm: false, suggestXlm: "10000000", starterSwap: null, faucet: null });
-  const short = fees.firstFunding(p("12000000", "15000000", "0"), POLICY, "unavailable", faucet);
+  // A missing account is set up by DyorHQ: nothing is needed for reserves or fees.
+  assertEquals(fees.firstFunding(null, POLICY, faucet), { needsXlm: true, suggestXlm: "10000000", faucet });
+  assertEquals(fees.firstFunding(p("100000000000", "15000000", "99985000000"), POLICY, faucet).suggestXlm, "10000000");
+  assertEquals(fees.firstFunding(p("100000000000", "15000000", "99985000000"), POLICY, null), { needsXlm: false, suggestXlm: "10000000", faucet: null });
+  // DyorHQ's sponsored account: 0 XLM, nothing held back, and nothing lacking.
+  assertEquals(fees.firstFunding(p("0", "0", "0"), POLICY, faucet), { needsXlm: true, suggestXlm: "10000000", faucet });
+  const short = fees.firstFunding(p("12000000", "15000000", "0"), POLICY, faucet);
   assertEquals([short.needsXlm, short.suggestXlm], [true, "13000000"]);
-  assertEquals(fees.firstFunding(p("15999999", "15000000", "999999"), POLICY, null, null).needsXlm, true);
-  assertEquals(fees.firstFunding(p("16000000", "15000000", "1000000"), POLICY, null, null).needsXlm, false);
-});
-
-Deno.test("starterSwapEligibility: each condition in order, and the one case that is eligible", () => {
-  const ok: StarterInput = { activation: "sponsored", buysXlm: true, sellsRegistryAsset: true, spendable: 0n, minOut: 10_000_000n, used: false };
-  const verdict = (o: Partial<StarterInput>) => fees.starterSwapEligibility({ ...ok, ...o }, POLICY);
-  assertEquals(verdict({}), { eligible: true, reason: null });
-  assertEquals(verdict({ spendable: 499_999n, minOut: 10_000_001n }), { eligible: true, reason: null });
-  assertEquals(verdict({ activation: "friendbot" }), { eligible: false, reason: "activation" });
-  assertEquals(verdict({ buysXlm: false }), { eligible: false, reason: "buy_not_xlm" });
-  assertEquals(verdict({ sellsRegistryAsset: false }), { eligible: false, reason: "sell_not_registry" });
-  assertEquals(verdict({ spendable: 500_000n }), { eligible: false, reason: "has_xlm" });
-  assertEquals(verdict({ minOut: 9_999_999n }), { eligible: false, reason: "too_small" });
-  assertEquals(verdict({ used: true }), { eligible: false, reason: "used" });
-  // The first reason that applies is the one given.
-  assertEquals(verdict({ activation: "friendbot", used: true, spendable: 9n * ONE }), { eligible: false, reason: "activation" });
-  assertEquals(verdict({ spendable: 9n * ONE, minOut: 1n, used: true }), { eligible: false, reason: "has_xlm" });
-  assertEquals(verdict({ minOut: 1n, used: true }), { eligible: false, reason: "too_small" });
+  assertEquals(fees.firstFunding(p("15999999", "15000000", "999999"), POLICY, null).needsXlm, true);
+  assertEquals(fees.firstFunding(p("16000000", "15000000", "1000000"), POLICY, null).needsXlm, false);
 });
 
 // ------------------------------------------------------------------------------------------------ building and sending
@@ -340,6 +348,8 @@ function costlyTransfer(source: string, resourceFee: bigint): Transaction {
 const COSTLY_INTENT = { kind: "payment", summary: "Send 1 XLM", spend: { [XLM_SAC]: ONE.toString() }, calls: [{ contract: XLM_SAC, fn: "transfer" }], to: OTHER.publicKey() };
 
 registerBuilder("test_costly", (user) => Promise.resolve({ tx: costlyTransfer(user, 40_000_000n), intent: COSTLY_INTENT }));
+// Its resource fee fits the cap; with the fee-bump's bid for two operations (200) it doesn't.
+registerBuilder("test_at_the_cap", (user) => Promise.resolve({ tx: costlyTransfer(user, 29_999_900n), intent: COSTLY_INTENT }));
 
 /** The database behind a plan with one built step: records every query and answers the plan's own. */
 function planDb(planId: string, step: Record<string, unknown>, answer: (q: string, ps: unknown[]) => Record<string, unknown>[] | null = () => null) {
@@ -370,7 +380,7 @@ function sendAnswer(hash: string, error?: "txBadSeq") {
   return { status: "ERROR", hash, errorResultXdr: result.toXDR("base64"), latestLedger: 5_200_000, latestLedgerCloseTime: "0" };
 }
 
-Deno.test("a fee above maxFee is 422 fee_too_high when the step is built, before anything is stored", async () => {
+Deno.test("what DyorHQ would pay above maxFee is 422 fee_too_high when the step is built, before anything is stored", async () => {
   rpc = (method) => {
     if (method === "getFeeStats") return { sorobanInclusionFee: { p90: "100" }, inclusionFee: { p90: "100" }, latestLedger: 1 };
     throw new Error(`unexpected RPC ${method}`);
@@ -379,23 +389,29 @@ Deno.test("a fee above maxFee is 422 fee_too_high when the step is built, before
     throw new Error(`unexpected query: ${q}`);
   }));
   const e = await assertRejects(() => createPlan(USER.publicKey(), "test", [{ label: "Costly", spec: { kind: "test_costly" } }]), ApiError);
-  assertEquals([e.status, e.code, e.detail], [422, "fee_too_high", { fee: "40000100", max: "30000000" }]);
+  assertEquals([e.status, e.code, e.detail], [422, "fee_too_high", { fee: "40000200", max: "30000000" }]);
+  const at = await assertRejects(() => createPlan(USER.publicKey(), "test", [{ label: "Costly", spec: { kind: "test_at_the_cap" } }]), ApiError);
+  assertEquals([at.status, at.code, at.detail], [422, "fee_too_high", { fee: "30000100", max: "30000000" }]);
 });
 
-Deno.test("a signed step whose fee is above maxFee is 422 fee_too_high, and nothing is sent", async () => {
+Deno.test("a signed step whose fee-bump would cost more than maxFee is 422 fee_too_high: nothing is reserved or sent, and the step fails", async () => {
   const user = USER.publicKey();
-  const tx = costlyTransfer(user, 40_000_000n);
+  const tx = sponsoredInner(costlyTransfer(user, 29_999_900n));
   const planId = crypto.randomUUID();
-  planDb(planId, builtStep(tx, COSTLY_INTENT, { stepKind: "payment_token", feePayer: "user", sponsorReason: null }));
+  const seen = planDb(planId, builtStep(tx, COSTLY_INTENT, { stepKind: "payment_token", feePayer: "sponsor", sponsorReason: "network_fee" }));
   rpc = (method) => {
+    if (method === "getFeeStats") return { sorobanInclusionFee: { p90: "100" }, inclusionFee: { p90: "100" }, latestLedger: 1 };
     throw new Error(`nothing may reach RPC (${method})`);
   };
   tx.sign(USER);
   const e = await assertRejects(() => submitStep(user, planId, "s1", tx.toEnvelope().toXDR("base64"), "198.51.100.1"), ApiError);
-  assertEquals([e.status, e.code, e.detail], [422, "fee_too_high", { fee: "40000100", max: "30000000" }]);
+  assertEquals([e.status, e.code, e.detail], [422, "fee_too_high", { fee: "30000100", max: "30000000" }]);
+  assertEquals(seen.some((s) => s.q.includes("lite.reserve_sponsorship(")), false);
+  const saved = seen.filter((s) => s.q.startsWith("update lite.plans set steps")).at(-1)!.ps[0] as { status: string }[];
+  assertEquals(saved[0].status, "failed");
 });
 
-Deno.test("a user-paid step is sent exactly as signed and logged as the user's, with its kind and section", async () => {
+Deno.test("a step that declares a fee of the user's own is stale: 409 stale_step, and nothing is reserved or sent", async () => {
   const user = USER.publicKey();
   const tx = new TransactionBuilder(new Account(user, "22096910953218048"), { fee: "100", networkPassphrase: PASS })
     .addOperation(Operation.payment({ destination: OTHER.publicKey(), asset: Asset.native(), amount: "1" }))
@@ -404,22 +420,171 @@ Deno.test("a user-paid step is sent exactly as signed and logged as the user's, 
   const intent = { kind: "payment", summary: "Send 1 XLM", spend: { [XLM_SAC]: ONE.toString() }, ops: ["payment"], to: OTHER.publicKey() };
   const planId = crypto.randomUUID();
   const seen = planDb(planId, builtStep(tx, intent, { stepKind: "payment", feePayer: "user", sponsorReason: null }));
+  rpc = (method) => {
+    throw new Error(`nothing may reach RPC (${method})`);
+  };
+  tx.sign(USER);
+  const e = await assertRejects(() => submitStep(user, planId, "s1", tx.toEnvelope().toXDR("base64"), "198.51.100.1"), ApiError);
+  assertEquals([e.status, e.code], [409, "stale_step"]);
+  assertEquals(seen.map((s) => s.q), ["select kind, steps, expires_at from lite.plans where id = ? and address = ?"]);
+});
+
+/** What RPC was sent, read back: the fee-bump, its inner transaction and who signed each. */
+function sentFeeBump(envelope: string) {
+  const fb = TransactionBuilder.fromXDR(envelope, PASS) as FeeBumpTransaction;
+  const signedBy = (hash: Buffer, sigs: xdr.DecoratedSignature[], kp: Keypair) => sigs.some((s) => kp.verify(hash, s.signature()));
+  return { fb, inner: fb.innerTransaction, signedBy };
+}
+
+Deno.test("a step is sent inside the sponsor's fee-bump, its sponsorship reserved first, and logged by the fee-bump's hash", async () => {
+  const user = USER.publicKey();
+  const tx = sponsoredInner(
+    new TransactionBuilder(new Account(user, "22096910953218048"), { fee: "100", networkPassphrase: PASS })
+      .addOperation(Operation.payment({ destination: OTHER.publicKey(), asset: Asset.native(), amount: "1" }))
+      .setTimeout(600)
+      .build(),
+  );
+  assertEquals(tx.fee, "0");
+  const intent = { kind: "payment", summary: "Send 1 XLM", spend: { [XLM_SAC]: ONE.toString() }, ops: ["payment"], to: OTHER.publicKey() };
+  const planId = crypto.randomUUID();
+  const id = "8e1f6d2a-0000-4000-8000-000000000007";
+  const order: string[] = [];
+  const seen = planDb(planId, builtStep(tx, intent, { stepKind: "payment", feePayer: "sponsor", sponsorReason: "network_fee" }), (q) => {
+    if (q.startsWith("select id, refusal from lite.reserve_sponsorship(")) {
+      order.push("reserve");
+      return [{ id, refusal: null }];
+    }
+    if (q.startsWith("update lite.sponsorships set status = 'sent'")) return [];
+    return null;
+  });
   tx.sign(USER);
   const signed = tx.toEnvelope().toXDR("base64");
   const sent: string[] = [];
   rpc = (method, params) => {
+    if (method === "getFeeStats") return { sorobanInclusionFee: { p90: "100" }, inclusionFee: { p90: "100" }, latestLedger: 1 };
     if (method !== "sendTransaction") throw new Error(`unexpected RPC ${method}`);
+    order.push("send");
     sent.push(params.transaction);
-    return sendAnswer(tx.hash().toString("hex"));
+    return sendAnswer(TransactionBuilder.fromXDR(params.transaction, PASS).hash().toString("hex"));
   };
   const answer = await submitStep(user, planId, "s1", signed, "198.51.100.1");
-  assertEquals(answer, { hash: tx.hash().toString("hex"), status: "pending" });
-  assertEquals(sent, [signed]);
+  assertEquals(order, ["reserve", "send"]);
+  assertEquals(sent.length, 1);
+  const { fb, inner, signedBy } = sentFeeBump(sent[0]);
+  const outer = fb.hash().toString("hex");
+  assertEquals(answer, { hash: outer, status: "pending" });
+  // The sponsor pays 100 for the payment and 100 for the fee-bump; the user's transaction is the one signed, untouched.
+  assertEquals([fb.feeSource, fb.fee, inner.fee, inner.hash().toString("hex")], [SPONSOR.publicKey(), "200", "0", tx.hash().toString("hex")]);
+  assertEquals(inner.toEnvelope().toXDR("base64"), signed);
+  assert(signedBy(fb.hash(), fb.signatures, SPONSOR), "the sponsor signs the fee-bump");
+  assertEquals(inner.signatures.length, 1);
+  // Reserved as a fee of this address from this IP, at what the fee-bump declares, with no reserve.
+  const reserve = seen.find((s) => s.q.startsWith("select id, refusal from lite.reserve_sponsorship("))!;
+  assertEquals(reserve.ps.slice(0, 2), [user, "fee"]);
+  assert(/^[0-9a-f]{64}$/.test(String(reserve.ps[2])) && reserve.ps[2] !== "198.51.100.1", "the IP is stored only as its HMAC");
+  assertEquals(reserve.ps.slice(3), ["200", null, null, null, 500, "0", 50, "50000000", "50000000000"]);
+  assertEquals(seen.find((s) => s.q.startsWith("update lite.sponsorships set status = 'sent'"))?.ps, [outer, id]);
   const log = seen.find((s) => s.q.startsWith("insert into lite.tx_log"))!;
-  assertEquals(log.ps.slice(0, 6), [tx.hash().toString("hex"), tx.hash().toString("hex"), user, planId, "s1", "payment"]);
-  assertEquals(log.ps.slice(7), ["100", "user", "payment", "spot"]);
+  assertEquals(log.ps.slice(0, 6), [outer, tx.hash().toString("hex"), user, planId, "s1", "payment"]);
+  assertEquals(log.ps.slice(7), ["200", "sponsor", "payment", "spot"]);
   const saved = seen.filter((s) => s.q.startsWith("update lite.plans set steps")).at(-1)!.ps[0] as { status: string; txHash: string }[];
-  assertEquals([saved[0].status, saved[0].txHash], ["submitted", tx.hash().toString("hex")]);
+  assertEquals([saved[0].status, saved[0].txHash], ["submitted", outer]);
+});
+
+Deno.test("a step the network has is answered with its hash, even when logging it fails afterwards", async () => {
+  // Fails before the fix: the log's insert threw after sendTransaction, the phone got a 500 for a transaction on the
+  // network, and a dispersal's batch read as never sent.
+  const user = USER.publicKey();
+  const tx = sponsoredInner(
+    new TransactionBuilder(new Account(user, "22096910953218050"), { fee: "100", networkPassphrase: PASS })
+      .addOperation(Operation.payment({ destination: OTHER.publicKey(), asset: Asset.native(), amount: "1" }))
+      .setTimeout(600)
+      .build(),
+  );
+  const intent = { kind: "payment", summary: "Send 1 XLM", spend: { [XLM_SAC]: ONE.toString() }, ops: ["payment"], to: OTHER.publicKey() };
+  const planId = crypto.randomUUID();
+  planDb(planId, builtStep(tx, intent, { stepKind: "payment", feePayer: "sponsor", sponsorReason: "network_fee" }), (q) => {
+    if (q.startsWith("select id, refusal from lite.reserve_sponsorship(")) return [{ id: "8e1f6d2a-0000-4000-8000-000000000009", refusal: null }];
+    if (q.startsWith("update lite.sponsorships set status = 'sent'")) return [];
+    if (q.startsWith("insert into lite.tx_log")) throw new Error("connection reset");
+    return null;
+  });
+  tx.sign(USER);
+  let sent = 0;
+  rpc = (method, params) => {
+    if (method === "getFeeStats") return { sorobanInclusionFee: { p90: "100" }, inclusionFee: { p90: "100" }, latestLedger: 1 };
+    if (method !== "sendTransaction") throw new Error(`unexpected RPC ${method}`);
+    sent++;
+    return sendAnswer(TransactionBuilder.fromXDR(params.transaction, PASS).hash().toString("hex"));
+  };
+  const errors: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => errors.push(args);
+  try {
+    const answer = await submitStep(user, planId, "s1", tx.toEnvelope().toXDR("base64"), "198.51.100.1");
+    assertEquals(sent, 1);
+    assertEquals(answer.status, "pending");
+    assert(/^[0-9a-f]{64}$/.test(answer.hash), "the fee-bump's hash");
+    assertEquals(errors.length, 1, "the failure is logged");
+    assertEquals(errors[0][0], "submit: sent, bookkeeping failed");
+  } finally {
+    console.error = original;
+  }
+});
+
+Deno.test("a trustline is the user's with the sponsor's half: the reserve is reserved, and the sponsor signs only when it is sent", async () => {
+  const user = Keypair.random();
+  horizonAccounts.set(user.publicKey(), horizonAccount(user.publicKey(), { xlm: "0.0000000", sponsored: 2 }));
+  let stored: Record<string, unknown>[] = [];
+  const reserved: unknown[][] = [];
+  rpc = (method, params) => {
+    if (method === "getFeeStats") return { sorobanInclusionFee: { p90: "100" }, inclusionFee: { p90: "100" }, latestLedger: 1 };
+    if (method === "getLedgerEntries") return accountEntry(user.publicKey(), 22096910953218048n);
+    if (method === "sendTransaction") return sendAnswer(TransactionBuilder.fromXDR(params.transaction, PASS).hash().toString("hex"));
+    throw new Error(`unexpected RPC ${method}`);
+  };
+  const planId = "3c0e2b9a-0000-4000-8000-000000000008";
+  const sent: string[] = [];
+  const send = rpc;
+  rpc = (method, params) => {
+    if (method === "sendTransaction") sent.push(params.transaction);
+    return send(method, params);
+  };
+  replaceSql(fakeSql((q, ps) => {
+    if (allowance(q)) return allowance(q)!;
+    if (q.startsWith("insert into lite.plans")) {
+      stored = ps[2] as Record<string, unknown>[];
+      return [{ id: planId, expires_at: new Date(Date.now() + 1_800_000) }];
+    }
+    if (q === "select kind, steps, expires_at from lite.plans where id = ? and address = ?") return [{ kind: "trust", steps: stored, expires_at: new Date(Date.now() + 600_000) }];
+    if (q.startsWith("select id, refusal from lite.reserve_sponsorship(")) {
+      reserved.push(ps);
+      return [{ id: "8e1f6d2a-0000-4000-8000-000000000008", refusal: null }];
+    }
+    if (q.startsWith("update lite.sponsorships set status = 'sent'") || q.startsWith("update lite.plans set steps") || q.startsWith("insert into lite.tx_log")) return [];
+    if (q.startsWith("select token from lite.launches")) return [];
+    throw new Error(`unexpected query: ${q}`);
+  }));
+  const plan = await createPlan(user.publicKey(), "trust", [{ label: "Enable USDC", spec: { kind: "trust", asset: USDC.classic! } }]);
+  const [step] = plan.steps;
+  assertEquals([step.stepKind, step.feePayer, step.sponsorReason, step.maxFee, step.reserveDelta], ["trust", "sponsor", "network_fee", "0", 0]);
+  assertEquals(step.intent?.ops, ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"]);
+  const tx = TransactionBuilder.fromXDR(step.xdr!, PASS) as Transaction;
+  // The user's transaction: the sponsor's operation in it, and no signature of the sponsor's on what is handed out.
+  assertEquals([tx.source, tx.fee, tx.signatures.length], [user.publicKey(), "0", 0]);
+  assertEquals(tx.operations.map((op) => [op.type, op.source]), [
+    ["beginSponsoringFutureReserves", SPONSOR.publicKey()],
+    ["changeTrust", user.publicKey()],
+    ["endSponsoringFutureReserves", user.publicKey()],
+  ]);
+  tx.sign(user);
+  await submitStep(user.publicKey(), planId, "s1", tx.toEnvelope().toXDR("base64"), "198.51.100.8");
+  // One base reserve (0.5 XLM) is reserved with the fee: 100 for each of the three operations and the fee-bump.
+  assertEquals(reserved.length, 1);
+  assertEquals([reserved[0][1], reserved[0][3], reserved[0][8]], ["fee", "400", "5000000"]);
+  const { fb, inner, signedBy } = sentFeeBump(sent[0]);
+  assertEquals([fb.feeSource, fb.fee, inner.fee, inner.signatures.length], [SPONSOR.publicKey(), "400", "0", 2]);
+  assert(signedBy(inner.hash(), inner.signatures, user) && signedBy(inner.hash(), inner.signatures, SPONSOR), "the user and the sponsor both sign the trustline");
 });
 
 /** DyorHQ's setup of `user`: the sponsor's transaction, as the activate builder makes it. */
@@ -481,8 +646,11 @@ Deno.test("a sponsorship DyorHQ can't give is refused before anything is sent: 4
   };
   tx.sign(user);
   const e = await assertRejects(() => submitStep(user.publicKey(), planId, "s1", tx.toEnvelope().toXDR("base64"), "198.51.100.3"), ApiError);
-  assertEquals([e.status, e.code, e.detail], [429, "sponsor_limit", { limit: "ip" }]);
+  assertEquals([e.status, e.code, e.detail], [429, "sponsor_limit", { limit: "ip", kind: "activate" }]);
   assertEquals(seen.some((s) => s.q.startsWith("update lite.sponsorships")), false);
+  // A setup's limits: 3 attempts, 1,000 a day, 100 XLM of fees a day, 5 per IP; its three reserves; the ceiling.
+  const reserve = seen.find((s) => s.q.startsWith("select id, refusal from lite.reserve_sponsorship("))!;
+  assertEquals(reserve.ps.slice(3), ["400", 3, 1000, "1000000000", 5, "0", null, null, "50000000000"]);
 });
 
 Deno.test("the IP a sponsorship counts against: Cloudflare's, else the right-most X-Forwarded-For entry, never one the caller wrote", () => {
@@ -521,26 +689,10 @@ Deno.test("a setup RPC didn't confirm may land all the same: it counts as sent, 
   assertEquals([saved[0].status, saved[0].txHash], ["submitted", hash]);
 });
 
-// ------------------------------------------------------------------------------------------------ the starter swap
+// ------------------------------------------------------------------------------------------------ an account with 0 XLM
 
-/** A starter swap of 3 USDC into XLM through Soroswap (at least 2 XLM out), with its SDEX route to fall back on, whose
- *  minimum out is `sdexMinOut`. */
-function starterSpec(sdexMinOut: bigint) {
-  const swap = { sell: "USDC", buy: "XLM", amountIn: (3n * ONE).toString(), chainXdr: null };
-  return {
-    kind: "swap_soroswap",
-    ...swap,
-    minOut: (2n * ONE).toString(),
-    path: [USDC.contract, XLM_SAC],
-    starter: true,
-    fallback: { label: "Swap via SDEX", spec: { kind: "swap_sdex", ...swap, minOut: sdexMinOut.toString(), path: [USDC.classic!, "native"] } },
-  };
-}
-
-/** Activation sponsored; `user` set up by DyorHQ with 3 USDC and no XLM to spend; Soroswap's route simulating at a
- *  resource fee whose fee-bump (1,085,200 stroops) is above starterInnerFeeMax; no starter used yet. */
-function starterNetwork(user: string) {
-  Deno.env.set("LITE_ACTIVATION", "sponsored");
+/** `user` as DyorHQ set it up: 3 USDC and 0 XLM, its reserves sponsored; Soroswap's route simulating. */
+function sponsoredAccount(user: string, refusal: string | null = null) {
   const usdcLine = { balance: "3.0000000", limit: "922337203685.4775807", buying_liabilities: "0.0000000", selling_liabilities: "0.0000000", asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: USDC.classic!.split(":")[1], sponsor: SPONSOR.publicKey() };
   horizonAccounts.set(user, horizonAccount(user, { xlm: "0.0000000", subentries: 1, sponsored: 3, lines: [usdcLine] }));
   rpc = (method) => {
@@ -552,39 +704,55 @@ function starterNetwork(user: string) {
     }
     throw new Error(`unexpected RPC ${method}`);
   };
+  const stored: string[] = [];
   replaceSql(fakeSql((q) => {
-    if (q.startsWith("select 1 from lite.sponsorships where address = ? and kind = 'starter'")) return [];
-    if (q.startsWith("insert into lite.plans")) return [{ id: "3c0e2b9a-0000-4000-8000-000000000006", expires_at: new Date(Date.now() + 1_800_000) }];
+    if (allowance(q)) return allowance(q, refusal)!;
+    if (q.startsWith("insert into lite.plans")) {
+      stored.push(q);
+      return [{ id: "3c0e2b9a-0000-4000-8000-000000000006", expires_at: new Date(Date.now() + 1_800_000) }];
+    }
     throw new Error(`unexpected query: ${q}`);
   }));
+  return stored;
 }
 
-Deno.test("a starter swap its own route makes too costly for DyorHQ takes its SDEX route, named for it, when that route qualifies", async () => {
+const SWAP_SPEC = { kind: "swap_soroswap", sell: "USDC", buy: "XLM", amountIn: (3n * ONE).toString(), chainXdr: null, minOut: (2n * ONE).toString(), path: [USDC.contract, XLM_SAC] };
+
+Deno.test("an account with 0 XLM swaps: the step declares a fee of 0, and nothing of its XLM is counted", async () => {
   const user = Keypair.random().publicKey();
-  starterNetwork(user);
-  try {
-    const plan = await createPlan(user, "swap", [{ label: "Swap via Soroswap", spec: starterSpec(15_000_000n) }]);
-    const [step] = plan.steps;
-    assertEquals([step.label, step.stepKind, step.feePayer, step.sponsorReason], ["Swap via SDEX", "swap_sdex", "sponsor", "starter_swap"]);
-    assertEquals([plan.fees!.userMax, plan.fees!.sponsored], ["0", true]);
-    const op = (TransactionBuilder.fromXDR(step.xdr!, PASS) as Transaction).operations[0] as Operation.PathPaymentStrictSend;
-    assertEquals([op.type, op.destMin], ["pathPaymentStrictSend", "1.5000000"]);
-  } finally {
-    Deno.env.delete("LITE_ACTIVATION");
+  sponsoredAccount(user);
+  const plan = await createPlan(user, "swap", [{ label: "Swap via Soroswap", spec: SWAP_SPEC }]);
+  const [step] = plan.steps;
+  assertEquals([step.label, step.stepKind, step.feePayer, step.sponsorReason, step.maxFee], ["Swap via Soroswap", "swap_soroswap", "sponsor", "network_fee", "0"]);
+  assertEquals(plan.fees, { userMax: "0", sponsored: true, newReserves: 0 });
+  const tx = TransactionBuilder.fromXDR(step.xdr!, PASS) as Transaction;
+  assertEquals([tx.source, tx.fee, sorobanDataOf(tx)!.resourceFee().toString()], [user, "0", withResourceMargin(900_000n).toString()]);
+});
+
+Deno.test("an account that has used today's allowance is told before anything is stored or signed: 429 sponsor_limit", async () => {
+  const user = Keypair.random().publicKey();
+  for (const [refusal, message] of [["address_count", "You've used today's free transactions"], ["address_fee", "You've used today's free transactions"], ["ceiling", "DyorHQ has paused free transactions for today"]] as const) {
+    const stored = sponsoredAccount(user, refusal);
+    const e = await assertRejects(() => createPlan(user, "swap", [{ label: "Swap via Soroswap", spec: SWAP_SPEC }]), ApiError);
+    assertEquals([e.status, e.code, e.detail], [429, "sponsor_limit", { limit: refusal, kind: "fee" }]);
+    assert(e.message.startsWith(message), e.message);
+    assertEquals(stored, []);
   }
 });
 
-Deno.test("an SDEX route out under starterMinXlmOut isn't a starter swap: the step stays the user's, refused for its fee", async () => {
+Deno.test("a plan that sends more XLM than the account can spend is refused; the fee and the reserve are never the reason", async () => {
   const user = Keypair.random().publicKey();
-  starterNetwork(user);
-  try {
-    // 0.5 XLM is under the starter's 1 XLM: nothing marked as DyorHQ's for the user to sign, and the Soroswap route the
-    // user would pay for (1,085,100 stroops) is more than the account can spend.
-    const e = await assertRejects(() => createPlan(user, "swap", [{ label: "Swap via Soroswap", spec: starterSpec(5_000_000n) }]), ApiError);
-    assertEquals([e.status, e.code, e.detail], [409, "not_enough_xlm_for_fee", { need: "1085100", spendable: "0" }]);
-  } finally {
-    Deno.env.delete("LITE_ACTIVATION");
-  }
+  sponsoredAccount(user);
+  const send = (amount: bigint) => createPlan(user, "payment", [{ label: "Send", spec: { kind: "payment", asset: "XLM", to: OTHER.publicKey(), amount: amount.toString(), memo: null, memoType: null } }]);
+  horizonAccounts.set(OTHER.publicKey(), horizonAccount(OTHER.publicKey(), { xlm: "5.0000000" }));
+  const e = await assertRejects(() => send(1n), ApiError);
+  assertEquals([e.status, e.code, e.detail], [409, "not_enough_xlm", { need: "1", spendable: "0", minBalance: "0" }]);
+  // With 2 XLM of its own (nothing held back: its reserves are sponsored), all of it can go: no fee is kept aside.
+  horizonAccounts.set(user, horizonAccount(user, { xlm: "2.0000000", subentries: 1, sponsored: 3 }));
+  const plan = await send(2n * ONE);
+  assertEquals([plan.steps[0].stepKind, plan.steps[0].maxFee, plan.fees!.userMax], ["payment", "0", "0"]);
+  const over = await assertRejects(() => send(2n * ONE + 1n), ApiError);
+  assertEquals(over.code, "not_enough_xlm");
 });
 
 // ------------------------------------------------------------------------------------------------ restores
@@ -604,7 +772,7 @@ const STRANGER = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
 let archived: string[] = [];
 registerBuilder("test_archived", () => Promise.reject(new NeedsRestore(preamble(archived))));
 
-Deno.test("a simulation that finds archived data puts a user-paid restore step before the step, which waits to be built", async () => {
+Deno.test("a simulation that finds archived data puts a restore step before the step, which waits to be built", async () => {
   const user = USER.publicKey();
   horizonAccounts.set(user, horizonAccount(user, { xlm: "10000.0000000" }));
   rpc = (method) => {
@@ -613,18 +781,19 @@ Deno.test("a simulation that finds archived data puts a user-paid restore step b
     throw new Error(`unexpected RPC ${method}`);
   };
   replaceSql(fakeSql((q) => {
+    if (allowance(q)) return allowance(q)!;
     if (q.startsWith("insert into lite.plans")) return [{ id: "3c0e2b9a-0000-4000-8000-000000000004", expires_at: new Date(Date.now() + 1_800_000) }];
     throw new Error(`unexpected query: ${q}`);
   }));
   archived = [ROUTER];
   const plan = await createPlan(user, "test", [{ label: "Swap", spec: { kind: "test_archived" } }]);
   const [restore, waiting] = plan.steps;
-  assertEquals([restore.id, restore.label, restore.status, restore.stepKind, restore.feePayer, restore.reserveDelta], ["s1r", "Restore archived data for Swap", "built", "restore", "user", 0]);
+  assertEquals([restore.id, restore.label, restore.status, restore.stepKind, restore.feePayer, restore.sponsorReason, restore.reserveDelta], ["s1r", "Restore archived data for Swap", "built", "restore", "sponsor", "network_fee", 0]);
   assertEquals([restore.intent?.kind, restore.intent?.ops, restore.intent?.display], ["restore", ["restoreFootprint"], { for: "Swap" }]);
   const tx = TransactionBuilder.fromXDR(restore.xdr!, PASS) as Transaction;
-  assertEquals([tx.source, tx.operations[0].type, tx.fee], [user, "restoreFootprint", (100n + withResourceMargin(5_000n)).toString()]);
-  assertEquals([waiting.id, waiting.status, waiting.xdr], ["s1", "pending", undefined]);
-  assertEquals(plan.fees!.userMax, (BigInt(restore.maxFee!) + BigInt(waiting.maxFee!)).toString());
+  assertEquals([tx.source, tx.operations[0].type, tx.fee, sorobanDataOf(tx)!.resourceFee().toString()], [user, "restoreFootprint", "0", withResourceMargin(5_000n).toString()]);
+  assertEquals([waiting.id, waiting.status, waiting.xdr, waiting.maxFee, waiting.feePayer], ["s1", "pending", undefined, "0", "sponsor"]);
+  assertEquals(plan.fees!.userMax, "0");
 
   // Data that isn't the app's own is never restored by a user's step: the step's 409 needs_restore stands.
   archived = [STRANGER];
@@ -652,27 +821,23 @@ function described(k: xdr.LedgerKey) {
   return [Address.fromScAddress(d.contract()).toString(), d.durability().name, (d.key().vec() ?? []).map((v) => v.switch().name === "scvSymbol" ? v.sym().toString() : v.switch().name === "scvU32" ? v.u32() : Address.fromScVal(v).toString())];
 }
 
-Deno.test("the keys the keeper keeps alive: a launch's Launch and Curve entries, a Moment's, a quote's settings and protocol fees, persistent, in their contracts", () => {
+Deno.test("the keys the keeper keeps alive: a launch's Launch and Curve entries, a quote's settings and protocol fees, persistent, in their contracts", () => {
   const pad = TESTNET.contracts.launchpad!;
-  const moments = TESTNET.contracts.moments!;
   const token = "CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V";
   assertEquals(ttl.launchKeys(pad, token).map(described), [[pad, "persistent", ["Launch", token]], [pad, "persistent", ["Curve", token]]]);
-  assertEquals(described(ttl.momentKey(moments, 3)), [moments, "persistent", ["Moment", 3]]);
   assertEquals(described(ttl.quoteKey(pad, XLM_SAC)), [pad, "persistent", ["Quote", XLM_SAC]]);
-  assertEquals(described(ttl.quoteKey(moments, USDC.contract)), [moments, "persistent", ["Quote", USDC.contract]]);
+  assertEquals(described(ttl.quoteKey(pad, USDC.contract)), [pad, "persistent", ["Quote", USDC.contract]]);
   assertEquals(described(ttl.protocolFeesKey(pad, USDC.contract)), [pad, "persistent", ["ProtocolFees", USDC.contract]]);
 });
 
-Deno.test("what the keeper keeps alive: the deployment's instances and code, each quote's settings and protocol fees, live launches and collecting Moments", async () => {
+Deno.test("what the keeper keeps alive: the deployment's instances and code, each quote's settings and protocol fees, and live launches", async () => {
   const pad = TESTNET.contracts.launchpad!;
-  const moments = TESTNET.contracts.moments!;
   const [quiet, graduated, pool] = ["CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V", "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526", ROUTER];
   replaceSql(fakeSql((q, ps) => {
     if (q.startsWith("select l.token, l.pair from lite.launches l")) {
       assertEquals(ps, [90]);
       return [{ token: quiet, pair: null }, { token: graduated, pair: pool }];
     }
-    if (q.startsWith("select id from lite.moments where deadline > now()")) return [{ id: 3 }];
     // Contracts v2's rows (migration 20261015000012) aren't here: v2's own entries are its paths and quotes.
     if (q === "select to_regclass(?) is not null as present") return [{ present: false }];
     throw new Error(`unexpected query: ${q}`);
@@ -688,16 +853,12 @@ Deno.test("what the keeper keeps alive: the deployment's instances and code, eac
   assertEquals(entries.slice(entries.length - v2.length).map((e) => e.label), v2.map((e) => e.label));
   assertEquals(entries.slice(0, entries.length - v2.length).map((e) => e.label), [
     "instance launchpad",
-    "instance moments",
     "code launchpad",
-    "code moments",
     "code launch token",
     "quote launchpad XLM",
     "protocol fees XLM",
-    "quote moments XLM",
     "quote launchpad USDC",
     "protocol fees USDC",
-    "quote moments USDC",
     `instance ${quiet}`,
     `launch ${quiet}`,
     `curve ${quiet}`,
@@ -705,19 +866,18 @@ Deno.test("what the keeper keeps alive: the deployment's instances and code, eac
     `launch ${graduated}`,
     `curve ${graduated}`,
     `instance pool ${pool}`,
-    "moment 3",
   ]);
   const key = (label: string) => entries.find((e) => e.label === label)!.key.toXDR("base64");
   assertEquals(key("quote launchpad XLM"), ttl.quoteKey(pad, XLM_SAC).toXDR("base64"));
   assertEquals(key("protocol fees USDC"), ttl.protocolFeesKey(pad, USDC.contract).toXDR("base64"));
-  assertEquals(key("quote moments USDC"), ttl.quoteKey(moments, USDC.contract).toXDR("base64"));
+  assertEquals(key("quote launchpad USDC"), ttl.quoteKey(pad, USDC.contract).toXDR("base64"));
 });
 
 Deno.test("an upkeep run: checks the oldest first, extends the low entries from the keeper's account with prepare()'s headroom, logs it, records each check", async () => {
   const latest = 1_000_000;
   const low = ttl.instanceKey(ROUTER);
   const fine = ttl.instanceKey(TESTNET.contracts.launchpad!);
-  const gone = ttl.instanceKey(TESTNET.contracts.moments!);
+  const gone = ttl.instanceKey(TESTNET.contracts.soroswapFactory);
   // Past its TTL, so archived, though RPC still returns it: no extension can reach it.
   const lapsed = ttl.quoteKey(TESTNET.contracts.launchpad!, XLM_SAC);
   const keeperAddress = SPONSOR.publicKey();
@@ -764,7 +924,7 @@ Deno.test("an upkeep run: checks the oldest first, extends the low entries from 
     if (q.startsWith("insert into lite.keeper_log") || q.startsWith("insert into lite.ttl_checks") || q.startsWith("delete from lite.ttl_checks")) return [];
     throw new Error(`unexpected query: ${q}`);
   }));
-  const entries = [{ key: fine, label: "instance launchpad" }, { key: low, label: "instance router" }, { key: gone, label: "instance moments" }, { key: lapsed, label: "quote launchpad XLM" }];
+  const entries = [{ key: fine, label: "instance launchpad" }, { key: low, label: "instance router" }, { key: gone, label: "instance factory" }, { key: lapsed, label: "quote launchpad XLM" }];
   const report = await ttl.upkeep(entries, { thresholdDays: 10, extendToDays: 30, perRun: 400, idleDays: 90 }, Date.now() + 10_000);
   assertEquals([report.entries, report.checked, report.low, report.extended, report.missing, report.fee, report.hashes.length], [4, 4, 1, 1, 2, "70150", 1]);
   // One extension, from the keeper's account, of the low entry only.
@@ -783,7 +943,7 @@ Deno.test("an upkeep run: checks the oldest first, extends the low entries from 
   const recorded = seen.find((s) => s.q.startsWith("insert into lite.ttl_checks"))!;
   assertEquals(recorded.ps, [
     [l, g, x, f],
-    ["instance router", "instance moments", "quote launchpad XLM", "instance launchpad"],
+    ["instance router", "instance factory", "quote launchpad XLM", "instance launchpad"],
     [latest + 30 * 17_280, null, latest - 1, latest + 20 * 17_280],
   ]);
   assertEquals(seen.find((s) => s.q.startsWith("delete from lite.ttl_checks"))!.ps, [[f, l, g, x]]);

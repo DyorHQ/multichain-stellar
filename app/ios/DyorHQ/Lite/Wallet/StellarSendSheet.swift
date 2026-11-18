@@ -55,6 +55,12 @@ struct StellarSendAsset: Identifiable, Equatable {
     var issuer: StellarAccountID? { StellarDeposit.issuer(classic) }
     /// A row that could pass for another asset also shows who issued it, or its contract.
     var showsOrigin: Bool { unverified || looksAlike || !plainCode }
+
+    /// The asset as the review shows it, which the plan's cap is keyed by (`LiteSpendAsset`): a classic asset by its
+    /// classic form, whose code and issuer the review shows; any other token by the contract it shows in full.
+    var spend: LiteSpendAsset {
+        classic.map { .classic($0) } ?? .token(contract: contract, code: code, decimals: decimals)
+    }
 }
 
 /// The Send list as Monad's (`WalletHoldings`): every asset the account holds, highest dollar value first.
@@ -62,8 +68,12 @@ enum StellarSendAssets {
     /// Everything `holdings` holds a balance of: the enabled classic assets, then the launches' coins, ranked (`precedes`).
     static func ranked(_ holdings: StellarHoldings) -> [StellarSendAsset] {
         let spot = holdings.spot.filter { $0.enabled && $0.units > 0 }.map { row in
-            StellarSendAsset(id: row.id, code: row.code, name: row.name ?? row.code, contract: row.contract, classic: row.classic,
-                             decimals: row.decimals, units: row.units, valueUsd: row.valueUsd, image: nil,
+            // A classic asset's code is its own and it has 7 decimals, whatever the read says: the amount typed is read,
+            // shown and signed in the asset the review names (`LiteSpendAsset`).
+            StellarSendAsset(id: row.id, code: row.classic.map(LiteSpendAsset.code(ofClassic:)) ?? row.code, name: row.name ?? row.code,
+                             contract: row.contract, classic: row.classic,
+                             decimals: row.classic == nil ? row.decimals : LiteSpendAsset.classicDecimals, units: row.units, valueUsd: row.valueUsd,
+                             image: nil,
                              badge: StellarTokenBadge.kind(badges: row.badges, verified: row.verified, code: row.code),
                              isRegistry: row.kind == "registry")
         }
@@ -640,7 +650,7 @@ struct StellarSendSheet: View {
             build: {
                 guard let store else { throw LiteAPIError.notSignedIn }
                 return try await store.sendPlan(asset: review.asset.sendID, to: review.to.checksummed, amount: review.amount,
-                                                memo: review.memo?.value, memoType: review.memo?.kind.rawValue)
+                                                memo: review.memo?.value, memoType: review.memo?.kind.rawValue, spending: review.asset.spend)
             },
             onDone: { dismiss() }
         ) {
@@ -673,8 +683,8 @@ private struct StellarSendReview: Identifiable {
 // MARK: - The asset list
 
 /// Every asset the account holds, highest dollar value first (`StellarSendAssets.ranked`), searchable by code, name or
-/// pasted address. Unverified assets are listed where their value puts them, marked.
-private struct StellarSendAssetPicker: View {
+/// pasted address. Unverified assets are listed where their value puts them, marked. Disperse picks its token from it too.
+struct StellarSendAssetPicker: View {
     let assets: [StellarSendAsset]
     let selected: String?
     let onPick: (StellarSendAsset) -> Void
@@ -720,7 +730,7 @@ private struct StellarSendAssetPicker: View {
 /// One held asset: logo, code with its label (`StellarTokenBadge`: DyorHQ Launch, Unverified, a look-alike's "Not the real
 /// USDC", Blend test), name, balance and dollar value, or "No price". An asset that could pass for another also shows its
 /// issuer, or its contract.
-private struct StellarSendAssetRow: View {
+struct StellarSendAssetRow: View {
     let asset: StellarSendAsset
 
     var body: some View {

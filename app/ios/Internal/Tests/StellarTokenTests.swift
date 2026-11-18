@@ -3,7 +3,7 @@
 // warnings, XLM's locked and available parts, Swap's pair and the Earn tab it lands on, StellarExpert's pages, the
 // search's lists (held first, unverified only when searched, a pasted contract as unverified, Blend's test USDC with its
 // badge, a coin on its curve never offered to Swap), every form a search takes (a name or code, a contract, an issuer or
-// CODE:G…, in any case; a Moment's coin, wearing its Moment's picture, a look-alike's warned of), a failed search said as
+// CODE:G…, in any case; a look-alike warned of), a failed search said as
 // one with Retry and one not answered yet as searching, never as no match, a page the search opened knowing its asset at
 // once, and the source rules both files keep.
 @testable import DyorHQ
@@ -25,9 +25,6 @@ final class StellarTokenTests: XCTestCase {
     private let pasted = StrKey.encode(.contract, [UInt8](repeating: 9, count: 32))
     private let eurcContract = StrKey.encode(.contract, [UInt8](repeating: 5, count: 32))
     private let blendContract = StrKey.encode(.contract, [UInt8](repeating: 6, count: 32))
-    /// Two graduated Moments' coins: Sunset's, called USDC (the Moments contract takes any ticker), and Dusk's, WPMOM.
-    private let sunset = StrKey.encode(.contract, [UInt8](repeating: 21, count: 32))
-    private let dusk = StrKey.encode(.contract, [UInt8](repeating: 22, count: 32))
 
     private typealias Page = StellarTokenDetailView
 
@@ -62,11 +59,9 @@ final class StellarTokenTests: XCTestCase {
     }
 
     /// `/v1/holdings`: 100 XLM, 25 USDC, none of Blend's test USDC, an unverified classic asset, a coin on its curve and a
-    /// graduated one, then `moreLaunches` (each row after a comma), and the v2 Moments it has a stake in (`moments`, none
-    /// by default).
-    private func holdings(moreLaunches: String = "", moments: [String] = []) throws -> StellarHoldings {
-        let stakes = moments.isEmpty ? "" : #", "holdings": [\#(moments.joined(separator: ", "))]"#
-        return try decode(StellarHoldings.self, """
+    /// graduated one, then `moreLaunches` (each row after a comma).
+    private func holdings(moreLaunches: String = "") throws -> StellarHoldings {
+        try decode(StellarHoldings.self, """
             {"address": "\(stellar)", "exists": true, "asOf": "2026-10-16T09:41:00.000Z",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": \(xlmPosition()),
              "spot": [
@@ -86,34 +81,10 @@ final class StellarTokenTests: XCTestCase {
                {"token": "\(graduated)", "symbol": "GRAD", "name": "Graduate", "image": null, "balance": "5000000000", "priceUsd": 0.001,
                 "valueUsd": 0.5, "change24h": 0.01, "phase": "graduated", "progress": 1, "costBasisUsd": null, "pnlUsd": null, "stale": false}
                \(moreLaunches)],
-             "moments": {"count": 0, "editions": []\(stakes)},
-             "totals": {"spot": 44, "earn": 0, "launch": 0.87, "moments": 0, "total": 44.87, "complete": true},
-             "change24h": {"usd": 0.1, "pct": 0.002, "complete": true}, "parts": {"spot": "ok", "earn": "ok", "launch": "ok", "moments": "ok"},
+             "totals": {"spot": 44, "earn": 0, "launch": 0.87, "total": 44.87, "complete": true},
+             "change24h": {"usd": 0.1, "pct": 0.002, "complete": true}, "parts": {"spot": "ok", "earn": "ok", "launch": "ok"},
              "view": "public"}
             """)
-    }
-
-    /// A v2 Moment the account has a stake in, as its holdings list it: `balance` of its coin (`coin`, nil before it
-    /// graduated) in the account, and whether its ticker reads as a reserved one (`lookAlike`, with the USDC it reads as)
-    /// as a server with the flag says it; nil, from one without.
-    private func momentStake(_ coin: String?, symbol: String, title: String, balance: String, lookAlike: Bool? = nil) -> String {
-        let flag = lookAlike.map { "\"lookAlike\": \($0), \"imitates\": \($0 ? "\"USDC\"" : "null"), " } ?? ""
-        return """
-            {"nft": "\(StrKey.encode(.contract, [UInt8](repeating: UInt8(40 + title.count), count: 32)))", "number": 4, "title": "\(title)",
-             "symbol": "\(symbol)", \(flag)"image": null, "mediaType": "image", "state": "\(coin == nil ? "collecting" : "graduated")",
-             "progress": 1, "editions": [], "coin": \(text(coin)), "pool": null, "balance": "\(balance)", "owed": "0", "priceUsd": null,
-             "change24h": null, "valueUsd": null, "stale": false}
-            """
-    }
-
-    /// The account's balances' row of a Moment's coin, after a comma: unverified, naming the USDC it reads as, when
-    /// `lookAlike`.
-    private func momentRow(_ coin: String, symbol: String, balance: String, lookAlike: Bool) -> String {
-        """
-        , {"asset": "\(coin)", "code": "\(symbol)", "name": "\(symbol) Moment", "contract": "\(coin)", "classic": null, "decimals": 7,
-           "balance": "\(balance)", "enabled": true, "note": null, "kind": "moment", "verified": \(!lookAlike), "logo": null,
-           "imitates": \(lookAlike ? "\"USDC\"" : "null")}
-        """
     }
 
     /// `/v1/account`: 100 XLM and 25 USDC, then `more` (each row after a comma).
@@ -144,13 +115,13 @@ final class StellarTokenTests: XCTestCase {
     }
 
     private func result(_ id: String, kind: String, code: String, contract: String, classic: String? = nil, verified: Bool,
-                        phase: String? = nil, nft: String? = nil, decimals: Int? = nil, creator: String? = nil, generation: Int? = nil,
+                        phase: String? = nil, decimals: Int? = nil, creator: String? = nil, generation: Int? = nil,
                         badges: [String]? = nil, image: String? = nil, imitates: String? = nil) throws -> StellarAssetResult {
         let badges = badges.map { "[\($0.map { "\"\($0)\"" }.joined(separator: ", "))]" } ?? "null"
         return try decode(StellarAssetResult.self, """
             {"id": "\(id)", "kind": "\(kind)", "code": "\(code)", "name": "\(code) name", "contract": "\(contract)", "classic": \(text(classic)),
              "image": \(text(image)), "imitates": \(text(imitates)),
-             "verified": \(verified), "held": false, "phase": \(text(phase)), "nft": \(text(nft)), "decimals": \(decimals.map(String.init) ?? "null"),
+             "verified": \(verified), "held": false, "phase": \(text(phase)), "decimals": \(decimals.map(String.init) ?? "null"),
              "creator": \(text(creator)), "generation": \(generation.map(String.init) ?? "null"), "badges": \(badges)}
             """)
     }
@@ -336,11 +307,6 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertNil(Page.decimals(about: nil, row: nil, holding: nil, found: try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false),
                                    classic: nil), "a server that doesn't say: no row rather than a guess")
         XCTAssertEqual(Page.decimals(about: nil, row: nil, holding: nil, found: nil, classic: "FOO:\(issuer)"), 7, "every classic asset has 7")
-        let moment = try result(graduated, kind: "moment", code: "WPMOM", contract: graduated, verified: true, nft: pasted, decimals: 7, creator: issuer)
-        XCTAssertEqual(Page.decimals(about: nil, row: nil, holding: nil, found: moment, classic: nil), 7, "a Moment's coin, as the search said")
-        XCTAssertEqual(Page.decimals(about: nil, row: nil, holding: nil, found: try result(graduated, kind: "moment", code: "WPMOM", contract: graduated, verified: true),
-                                     classic: nil), 7, "and from a server that doesn't say: every Moment's coin has moment-coin's 7")
-        XCTAssertEqual(moment.creator, issuer, "its Moment's creator, for the Creator row")
         let held = try XCTUnwrap(try holdings().spot.first { $0.code == "FOO" })
         XCTAssertEqual(Page.decimals(about: nil, row: try market("XLM", code: "XLM"), holding: held, found: token, classic: nil), 7, "a market's row first")
     }
@@ -385,25 +351,17 @@ final class StellarTokenTests: XCTestCase {
 
     /// A launch coin's page said Your Balance 100 GH0, the account's balances' figure (an older server's: the net of its
     /// curve trades), while the search and My Holdings said 700, its holdings' (every move of the coin). A DyorHQ coin's
-    /// balance is its holding's, as they show it: a launch's, or a Moment coin's in the account. The account's row stands
-    /// when the holdings don't list it.
+    /// balance is its holding's, as they show it. The account's row stands when the holdings don't list it.
     func testADyorHQCoinsBalanceIsItsHoldingsAsTheSearchAndMyHoldingsShowIt() throws {
         let account = try account(more: """
             , {"asset": "\(graduated)", "code": "GRAD", "name": "Graduate", "contract": "\(graduated)", "classic": null, "decimals": 7,
                "balance": "1000000000", "enabled": true, "note": null, "kind": "launch", "verified": true, "logo": null}
-            """ + momentRow(sunset, symbol: "USDC", balance: "1000000000", lookAlike: true))
-        let holdings = try holdings(moments: [momentStake(sunset, symbol: "USDC", title: "Sunset", balance: "5000000000", lookAlike: true),
-                                              momentStake(dusk, symbol: "WPMOM", title: "Dusk", balance: "0", lookAlike: false)])
+            """)
+        let holdings = try holdings()
         XCTAssertEqual(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: holdings)?.units, 5_000_000_000,
                        "its holding's 500, as the search and My Holdings show it, never the balances' 100")
-        XCTAssertEqual(Page.balance(of: sunset, contract: sunset, isXLM: false, account: account, holdings: holdings)?.units, 5_000_000_000,
-                       "a Moment's coin: its holding's")
         XCTAssertEqual(Page.balance(of: graduated, contract: graduated, isXLM: false, account: account, holdings: nil)?.units, 1_000_000_000,
                        "the account's row while the holdings are unread")
-        XCTAssertEqual(Page.balance(of: sunset, contract: sunset, isXLM: false, account: account, holdings: try self.holdings())?.units,
-                       1_000_000_000, "and from holdings that don't list the account's Moments")
-        XCTAssertNil(Page.balance(of: dusk, contract: dusk, isXLM: false, account: account, holdings: holdings),
-                     "a Moment with none of its coin in the account (an edition, coins owed): no balance")
         XCTAssertEqual(Page.balance(of: "USDC", contract: usdcContract, isXLM: false, account: account, holdings: holdings)?.units, 250_000_000,
                        "any other asset: the account's row")
     }
@@ -567,72 +525,9 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(badge(launches: [try launchRead(pasted, phase: "graduated", graduated: true)]), .launch)
     }
 
-    /// A Moment's coin the account held never listed with what it holds: a look-alike (a coin called USDC, which the
-    /// Moments contract takes) was missing from the unverified assets and look-alikes, and the server's row for it said no
-    /// balance. A held Moment coin lists as a held launch does: in the main list after the launches, or, a look-alike,
-    /// with the unverified when a search matches it, never in the main list; the server's row for one it holds says what
-    /// it holds.
-    func testAHeldMomentCoinListsWithWhatItHoldsAndALookAlikeWithTheUnverified() throws {
-        let holdings = try holdings(moments: [momentStake(sunset, symbol: "USDC", title: "Sunset", balance: "5000000000", lookAlike: true),
-                                              momentStake(dusk, symbol: "WPMOM", title: "Dusk", balance: "3000000000", lookAlike: false),
-                                              momentStake(nil, symbol: "SOON", title: "Not yet", balance: "0", lookAlike: false)])
-        let moments = StellarSearchList.heldMoments(holdings)
-        XCTAssertEqual(moments.map(\.id), [sunset, dusk], "a coin in the account only: never a Moment still collecting")
-        XCTAssertEqual(moments.map(\.units), [5_000_000_000, 3_000_000_000])
-        XCTAssertEqual(moments.map(\.detail), ["Sunset", "Dusk"], "named by its Moment")
-        XCTAssertEqual(moments.map(\.badge), [.imitation("USDC"), .moment])
-        XCTAssertEqual(moments.map(\.onCurve), [false, false], "a graduated Moment's coin swaps")
-
-        let registry = StellarSearchList.registry(try registryAssets(), holdings: holdings, account: nil)
-        let launches = StellarSearchList.heldLaunches(holdings)
-        XCTAssertEqual(StellarSearchList.main(registry: registry, launches: launches + moments, query: "").map(\.id),
-                       ["XLM", "USDC", coin, graduated, dusk, "EURC"], "held first, after the launches it holds; never the look-alike")
-        for query in ["usd", "usdc", "sunset", sunset] {
-            XCTAssertFalse(StellarSearchList.main(registry: registry, launches: launches + moments, query: query).contains { $0.id == sunset },
-                           "never in the main list: \(query)")
-        }
-        let held = StellarSearchList.heldOthers(holdings, registry: Set(registry.map(\.id))) + launches + moments
-        XCTAssertEqual(StellarSearchList.unverified(held, query: "", excluding: []), [], "never without a search")
-        let found = StellarSearchList.unverified(held, query: "usdc", excluding: [])
-        XCTAssertEqual(found.map(\.id), [sunset], "with the account's unverified assets and look-alikes")
-        XCTAssertEqual(found.first?.units, 5_000_000_000, "saying what the account holds")
-        XCTAssertEqual(StellarSearchList.check(found), .contract, "a Moment's coin has no issuer: its contract")
-        XCTAssertEqual(StellarSearchList.unverified(held, query: "sunset", excluding: []).map(\.id), [sunset], "by its Moment's name")
-        XCTAssertEqual(StellarSearchList.unverified(held, query: sunset.lowercased(), excluding: []).map(\.id), [sunset], "pasted")
-
-        // The server's DyorHQ Moments: one the account holds is its own row, with what it holds.
-        let answer = try result(dusk, kind: "moment", code: "WPMOM", contract: dusk, verified: true, nft: eurcContract)
-        XCTAssertEqual(StellarSearchList.moments([answer], shown: [], held: moments).map(\.units), [3_000_000_000])
-        XCTAssertEqual(StellarSearchList.moments([answer], shown: []).map(\.units), [0], "one it doesn't hold")
-
-        let source = try Self.source("StellarSearchSheet.swift")
-        XCTAssertTrue(source.contains("let main = StellarSearchList.main(registry: registry + others, launches: heldLaunches + heldMoments, query: query)"))
-        XCTAssertTrue(source.contains("let held = others + heldLaunches + heldMoments"))
-        XCTAssertTrue(source.contains("let moments = StellarSearchList.moments(current, shown: listed, held: heldMoments)"))
-    }
-
-    /// A server whose holdings don't say a Moment's coin is a look-alike: the account's balances or the search's answer
-    /// for it still warn, naming what it reads as.
-    func testAHeldMomentCoinIsALookAlikeWhenTheBalancesOrTheSearchSaySoThoughItsHoldingDoesnt() throws {
-        let holdings = try holdings(moments: [momentStake(sunset, symbol: "USDC", title: "Sunset", balance: "5000000000")])
-        func badge(results: [StellarAssetResult] = [], account: AccountView? = nil) -> StellarTokenBadge.Kind? {
-            StellarSearchList.heldMoments(holdings, results: results, account: account).first?.badge
-        }
-        XCTAssertEqual(badge(), .moment, "nothing the phone read says it")
-        XCTAssertEqual(badge(account: try account(more: momentRow(sunset, symbol: "USDC", balance: "5000000000", lookAlike: true))), .imitation("USDC"),
-                       "the account's balances")
-        let answer = try result(sunset, kind: "moment", code: "USDC", contract: sunset, verified: false, nft: eurcContract, imitates: "USDC")
-        XCTAssertEqual(badge(results: [answer]), .imitation("USDC"), "the search's answer for it")
-        XCTAssertEqual(badge(account: try account(more: momentRow(dusk, symbol: "USDC", balance: "1", lookAlike: true))), .moment,
-                       "another coin's row says nothing of this one")
-    }
-
     /// Review 4, problem 2: a folded look-alike was warned of under its own code ("Not the real U5DC"); its warning names
     /// the asset it reads as, as Monad's names the token it imitates.
     func testALookAlikeIsWarnedOfAsTheCodeItReadsAsNeverItsOwn() throws {
-        let coinResult = try result(graduated, kind: "moment", code: "U5DC", contract: graduated, verified: false, nft: pasted, imitates: "USDC")
-        XCTAssertEqual(StellarSearchList.moments([coinResult], shown: []).map(\.badge), [.imitation("USDC")], "under DyorHQ Moments")
-        XCTAssertEqual(StellarSearchList.byAddress(graduated, results: [coinResult], shown: []).map(\.badge), [.imitation("USDC")], "pasted")
         let launch = try result(pasted, kind: "launch", code: "X1M", contract: pasted, verified: false, phase: "graduated", imitates: "XLM")
         XCTAssertEqual(StellarSearchList.launches([launch], query: "x1m", shown: []).map(\.badge), [.imitation("XLM")], "under DyorHQ launches")
         // Its page: by its market row, by the search before the market answers, or by the account's holding of it.
@@ -647,16 +542,8 @@ final class StellarTokenTests: XCTestCase {
                        "the holding's word warns whatever else was read")
         let plain = try XCTUnwrap(try holdings().launch.first { $0.token == coin })
         XCTAssertNil(Page.warning(row: nil, found: nil, holding: nil, unlisted: false, classic: false, launch: plain), "any other coin: none")
-        // A Moment's coin's page.
-        let momentRow = try market(graduated, kind: "moment", code: "U5DC", badges: ["moment", "lookAlike"], verified: false, source: "pool",
-                                   imitates: "USDC")
-        XCTAssertEqual(StellarMomentCoinText.imitated(momentRow), "USDC")
-        let source = try Self.source("../Moments/StellarMomentCoinView.swift")
-        XCTAssertTrue(source.contains("Text(\"Not the real \\(StellarMomentCoinText.imitated(row))\", tableName: \"StellarCommon\""))
         // A server that doesn't name it: its own code, as before.
         XCTAssertEqual(StellarTokenBadge.kind(badges: ["launch", "lookAlike"], verified: false, code: "USDC"), .imitation("USDC"))
-        XCTAssertEqual(StellarMomentCoinText.imitated(try market(graduated, kind: "moment", code: "USDC", badges: ["moment", "lookAlike"],
-                                                                 verified: false, source: "pool")), "USDC")
     }
 
     func testAPastedContractShowsByAddressAsUnverified() throws {
@@ -730,57 +617,6 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(StellarSearchList.byAddress(issuer, results: [bar, baz], shown: ["BAR:\(issuer)"]).map(\.id), ["BAZ:\(issuer)"], "never twice")
     }
 
-    func testAMomentsCoinIsADyorHQMomentWithItsMomentAndNoUnverifiedCard() throws {
-        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted)
-        let launch = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
-        let rows = StellarSearchList.moments([moment, launch], shown: [])
-        XCTAssertEqual(rows.map(\.id), [graduated], "Moment coins only")
-        XCTAssertEqual(rows.first?.kind, .moment)
-        XCTAssertEqual(rows.first?.badge, .moment)
-        XCTAssertEqual(rows.first?.onCurve, false, "a graduated Moment's coin swaps")
-        XCTAssertEqual(StellarSearchList.moments([moment], shown: [graduated]), [], "a list shows it already")
-        XCTAssertEqual(StellarTokenBadge.kind(badges: StellarSearchList.badges(of: moment), verified: true, code: "QAHOST"), .moment)
-        XCTAssertNil(Page.warning(row: nil, found: moment, holding: nil, unlisted: true, classic: false), "made on DyorHQ, not Unverified")
-        XCTAssertEqual(StellarSearchList.byAddress(graduated.lowercased(), results: [moment], shown: []).map(\.kind), [.moment], "pasted")
-        // Found by its Moment's address (the NFT, its page's Collection): listed with the DyorHQ Moments, as the server
-        // matched it, never as that address's own token.
-        XCTAssertEqual(StellarSearchList.byAddress(pasted, results: [moment], shown: []), [], "the NFT isn't the coin's own address")
-        XCTAssertEqual(StellarSearchList.moments([moment], shown: []).map(\.id), [graduated], "its coin, under DyorHQ Moments")
-        XCTAssertEqual(StellarSearchList.launches([moment, launch], query: "", shown: []).map(\.id), [coin], "never among the launches")
-    }
-
-    func testAMomentsCoinWithALookAlikeTickerSaysItIsntTheRealOneAsALaunchDoes() throws {
-        // The Moments contract takes any ticker of 2 to 10 letters or digits; the search marks a look-alike unverified.
-        let fake = try result(graduated, kind: "moment", code: "USDC", contract: graduated, verified: false, nft: pasted, creator: issuer)
-        XCTAssertEqual(StellarSearchList.badges(of: fake), ["moment", "lookAlike"])
-        let rows = StellarSearchList.moments([fake], shown: [])
-        XCTAssertEqual(rows.map(\.badge), [.imitation("USDC")], "under DyorHQ Moments, saying it isn't the real USDC")
-        XCTAssertEqual(StellarSearchList.byAddress(graduated, results: [fake], shown: []).map(\.badge), [.imitation("USDC")], "pasted")
-        XCTAssertEqual(Page.warning(row: nil, found: fake, holding: nil, unlisted: true, classic: false), .imitation("USDC"),
-                       "its page warns, in place of where it was made, as Monad's does")
-        XCTAssertEqual(Page.warning(row: nil, found: fake, holding: nil, unlisted: false, classic: false), .imitation("USDC"),
-                       "and while its market is read")
-        XCTAssertTrue(Page.isMomentCoin(detail: nil, row: nil, found: fake), "its own page, which warns of it as Monad's does")
-        let source = try Self.source("StellarTokenDetailView.swift")
-        XCTAssertTrue(source.contains("if let warning {\n                warningSection(warning)\n            } else if launch.isLaunch {"),
-                      "the warning comes first")
-    }
-
-    func testAMomentsCoinWearsItsMomentsPictureInTheSearchAndOnItsPage() throws {
-        let picture = "https://example.supabase.co/storage/v1/object/public/lite-media/moments/dusk.jpg"
-        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted, image: picture)
-        let fake = try result(coin, kind: "moment", code: "USDC", contract: coin, verified: false, nft: eurcContract, image: picture)
-        XCTAssertEqual(StellarSearchList.moments([moment, fake], shown: []).map(\.image), [picture, picture], "each row, a look-alike's too")
-        XCTAssertEqual(StellarSearchList.byAddress(graduated, results: [moment], shown: []).map(\.image), [picture], "pasted")
-        let none = try result(pasted, kind: "contract", code: "WAVE", contract: pasted, verified: false)
-        XCTAssertNil(StellarSearchList.entry(none).image, "a server that gives none: letters")
-        XCTAssertEqual(Page.image(row: nil, found: moment), picture, "its page, opened from the search")
-        XCTAssertNil(Page.image(row: try market("XLM", code: "XLM", classic: "native"), found: nil), "XLM: its bundled logo")
-        let source = try Self.source("StellarTokenDetailView.swift")
-        XCTAssertTrue(source.contains("StellarTokenLogo.init(symbol: code, classic: classic, image: Self.image(row: row, found: found), size: 44)"),
-                      "the page's logo")
-    }
-
     func testALaunchTheSearchFoundIsOnItsCurveByItsPhase() throws {
         let curve = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
         let pool = try result(graduated, kind: "launch", code: "GRAD", contract: graduated, verified: true, phase: "graduated")
@@ -809,8 +645,6 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertEqual(Page.searched[coin], launch)
         XCTAssertFalse(Page.mayHaveMarket(eurc), "a classic asset outside the registry has no market to wait for")
         XCTAssertFalse(Page.mayHaveMarket(try result(pasted, kind: "contract", code: "TKN", contract: pasted, verified: false)))
-        XCTAssertTrue(Page.mayHaveMarket(try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true)),
-                      "a graduated Moment's coin, priced in its pool once the server lists it")
         XCTAssertTrue(Page.mayHaveMarket(launch))
         XCTAssertTrue(Page.mayHaveMarket(try result("XLM", kind: "registry", code: "XLM", contract: xlmContract, classic: "native", verified: true)))
         Page.remember((0..<Page.searchedLimit).map { _ in eurc })
@@ -938,7 +772,7 @@ final class StellarTokenTests: XCTestCase {
                        "also beside what the phone's lists match: what the server would have found is missing")
         let source = (try? Self.source("StellarSearchSheet.swift")) ?? ""
         // A name the server hasn't answered for yet (the hosted search takes a second or more) is being searched, never
-        // “No token matches”: only the server finds DyorHQ's launches and Moment coins by name.
+        // “No token matches”: only the server finds DyorHQ's launches by name.
         XCTAssertTrue(StellarSearchList.isPending("Roadster", searched: "Roadste"), "typed on, not answered yet")
         XCTAssertTrue(StellarSearchList.isPending("Roadster", searched: ""), "nothing answered yet")
         XCTAssertFalse(StellarSearchList.isPending("Roadster", searched: "Roadster"), "answered")
@@ -987,66 +821,6 @@ final class StellarTokenTests: XCTestCase {
         guard case .failed = await Page.readMarket(foo, found: nil, session: session) else { return XCTFail("unheld, the failed search says so") }
     }
 
-    func testAMomentsCoinTheSearchFoundReadsItsMarketOnceAndNoSearch() async throws {
-        URLProtocol.registerClass(TokenStub.self)
-        defer { URLProtocol.unregisterClass(TokenStub.self) }
-        let moment = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted, creator: issuer)
-        let address = graduated
-        let unpriced = TokenServer { path in
-            path == "/v1/markets/\(address)" ? (404, #"{"error": {"code": "not_found", "message": "Market not found."}}"#, 0) : nil
-        }
-        guard case .unlisted = await Page.readMarket(graduated, found: moment, session: publicSession(unpriced)) else {
-            return XCTFail("no market yet: No market")
-        }
-        XCTAssertEqual(unpriced.requests, ["/v1/markets/\(graduated)"], "its market, and no search: the search named it")
-        // Once the server prices its pool, the page shows its price and chart.
-        let row = """
-            {"row": {"id": "\(graduated)", "kind": "moment", "contract": "\(graduated)", "classic": null, "code": "QAHOST", "name": "DyorHQ Hosted Moment",
-             "decimals": 7, "logo": null, "image": null, "verified": true, "badges": ["moment"], "note": null, "priceUsd": 0.0004, "change24h": 0.02,
-             "isNew": false, "volume24hUsd": null, "marketCapUsd": null,
-             "priceSource": {"kind": "pool", "market": null, "quote": "XLM", "quotePrice": "0.0021", "at": null}, "stale": false, "launch": null},
-             "about": {"contract": "\(graduated)", "classic": null, "issuer": null, "decimals": 7, "homeDomain": null}}
-            """
-        let priced = TokenServer { path in path == "/v1/markets/\(address)" ? (200, row, 0) : nil }
-        guard case .listed(let market) = await Page.readMarket(graduated, found: moment, session: publicSession(priced)) else {
-            return XCTFail("its pool's price")
-        }
-        XCTAssertEqual(market.row.priceUsd, 0.0004)
-        XCTAssertNil(Page.warning(row: market.row, found: moment, holding: nil, unlisted: false, classic: false), "made on DyorHQ, not Unverified")
-        XCTAssertFalse(Page.Launched(row: market.row, read: nil, holding: nil, found: moment, generations: [:]).isLaunch, "its Moment, not a launch")
-    }
-
-    func testAMomentsCoinOpensItsOwnPageByItsMarketTopTokensOrTheSearch() throws {
-        let found = try result(graduated, kind: "moment", code: "QAHOST", contract: graduated, verified: true, nft: pasted, creator: issuer)
-        XCTAssertTrue(Page.isMomentCoin(detail: nil, row: nil, found: found), "the search found it: its own page at once")
-        let detail = try decode(StellarMarketDetail.self, """
-            {"row": {"id": "\(graduated)", "kind": "moment", "contract": "\(graduated)", "classic": null, "code": "QAHOST", "name": "DyorHQ Hosted Moment",
-             "decimals": 7, "logo": null, "image": null, "verified": true, "badges": ["moment"], "note": null, "priceUsd": 0.0004, "change24h": 0.02,
-             "isNew": false, "volume24hUsd": null, "marketCapUsd": null,
-             "priceSource": {"kind": "pool", "market": null, "quote": "USDC", "quotePrice": "0.0004", "at": null}, "stale": false, "launch": null},
-             "about": {"contract": "\(graduated)", "classic": null, "issuer": null, "decimals": 7, "homeDomain": null},
-             "moment": {"generation": 2, "nft": "\(pasted)", "number": 4, "creator": "\(issuer)", "uri": "", "name": "DyorHQ Hosted Moment",
-                        "symbol": "QAHOST", "title": "Accra at dusk", "description": null, "place": null, "takenOn": null, "mediaUrl": null,
-                        "mediaType": null, "posterUrl": null, "price": "100000000", "quote": "\(usdcContract)", "quoteCode": "USDC", "priceUsd": 10,
-                        "threshold": "100000000", "totalGross": "133333334", "reserve": "0", "progress": 1, "minted": 2, "collects": 2,
-                        "collectors": 1, "creatorAllocBps": 1000, "platformBps": 500, "royaltyBps": 500, "deadline": "2026-11-16T13:58:57.000Z",
-                        "state": "graduated", "open": false, "coin": "\(graduated)", "pool": null,
-                        "durations": {"vestPeriod": 2592000, "stuckExpiry": 604800, "pendingBackstop": 2592000, "timelock": 172800,
-                                      "timelockWindow": 604800, "minWindow": 3600, "maxWindow": 2592000, "harvestInterval": 3600},
-                        "publishedAt": "2026-10-17T13:58:57.000Z", "completedAt": null, "graduatedAt": null, "expiredAt": null}}
-            """)
-        XCTAssertTrue(Page.isMomentCoin(detail: detail, row: nil, found: nil), "its market says it: a pasted coin nothing named")
-        XCTAssertTrue(Page.isMomentCoin(detail: nil, row: detail.row, found: nil), "Top Tokens' row of it")
-        let launch = try result(coin, kind: "launch", code: "ECAT", contract: coin, verified: true, phase: "curve")
-        XCTAssertFalse(Page.isMomentCoin(detail: nil, row: try market(coin, kind: "launch", code: "ECAT", badges: ["launch"], phase: "curve"), found: launch),
-                       "a launch keeps this page")
-        XCTAssertFalse(Page.isMomentCoin(detail: nil, row: nil, found: nil), "nothing read yet: this page reads its market first")
-        let source = try Self.source("StellarTokenDetailView.swift")
-        XCTAssertTrue(source.contains("StellarMomentCoinView(coin: detail?.row.contract ?? found?.contract ?? asset, detail: detail)"),
-                      "the market read here, handed over")
-        XCTAssertTrue(source.contains("if market.isMomentCoin { return }"), "its chart is its own page's to read")
-    }
-
     func testTheSearchAsksThePublicSearchWithOrWithoutTheAccountAndAPastedAddressAtOnce() throws {
         let source = try Self.source("StellarSearchSheet.swift")
         XCTAssertTrue(source.contains("let answer = try await StellarSearchList.ask(text, session: session)"))
@@ -1069,7 +843,7 @@ final class StellarTokenTests: XCTestCase {
         XCTAssertTrue(StellarSearchList.asksServer(issuer), "an issuer")
         XCTAssertTrue(StellarSearchList.asksServer("ABCDEFGHIJKL:\(issuer)"), "the longest CODE:G…")
         XCTAssertFalse(StellarSearchList.asksServer("ABCDEFGHIJKLM:\(issuer)"), "longer than the server reads")
-        XCTAssertTrue(StellarSearchList.asksServer("DyorHQ Hosted Moment"), "a name")
+        XCTAssertTrue(StellarSearchList.asksServer("E2E Cat"), "a name")
         let secret = StrKey.encode(.seed, [UInt8](repeating: 7, count: 32))
         XCTAssertFalse(StellarSearchList.asksServer(secret), "a Stellar secret key")
         XCTAssertFalse(StellarSearchList.asksServer(StellarSearchList.searchText(" \(secret.lowercased()) ")), "in any case")

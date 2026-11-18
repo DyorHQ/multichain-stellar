@@ -13,9 +13,8 @@ public protocol PlanBackend: Sendable {
 
 extension LiteAPI: PlanBackend {}
 
-/// Recognises the contracts created at runtime on chain by the WASM they run: v1's launch tokens, and v2's launch
-/// tokens, Moment NFTs and Moment coins (DESIGN-stellar-contracts-v2 §20.1). `ContractInspector` is one; tests pass
-/// fakes.
+/// Recognises the contracts created at runtime on chain by the WASM they run: v1's launch tokens and v2's
+/// (DESIGN-stellar-contracts-v2 §20.1). `ContractInspector` is one; tests pass fakes.
 public protocol LaunchTokenInspecting: Sendable {
     /// The contracts among `contracts` whose code is the pinned v1 launch-token WASM.
     func launchTokens(among contracts: [String], pinned: PinnedContracts) async throws -> Set<String>
@@ -49,6 +48,12 @@ public struct PlanBindings: Equatable, Sendable {
         /// A destination that is neither the user's choice nor part of the transaction: a pending fee recipient change
         /// applied by anyone, whose new recipient the contract already holds. A step may name any destination, no memo.
         case unchecked
+        /// The recipients the user confirmed for a dispersal, in order, each with its amount in base units
+        /// (docs/DESIGN-stellar-native.md §3.5). Every step calls the pinned Disperse contract and nothing else, and
+        /// pays exactly the next of these (`intent.payouts`, which the verifier holds the transaction to); the plan's
+        /// last step pays the last of them. A step that names a destination or a memo is refused. Only this
+        /// destination lets a step carry payouts at all: under any other, a step that lists recipients is refused.
+        case confirmedList([Intent.Payout])
     }
 
     /// A minimum for whatever the step receives, for an asset whose contract doesn't exist yet (a new coin's first buy).
@@ -62,18 +67,17 @@ public struct PlanBindings: Equatable, Sendable {
     public var minimums: [String: Int64]
     public var destination: Destination
     /// The settings the user chose that a step shows in its display and the verifiers bind to its call, by the step's
-    /// intent kind or by the function it calls ("moment_publish" and "publish", "launch_create" and "launch"): display
+    /// intent kind or by the function it calls ("launch_create" and "launch"): display
     /// field → value. Every step that matches, built for the review or during the run, must show exactly these values,
     /// and one that doesn't state a field is refused; the plan's last step must match. Keyed by the function too, so a
     /// step can't escape them under another kind: the verifier holds every call a transaction makes to `intent.calls`.
-    /// A step matching a launch's or a publish's entry must also call only the pinned launchpad-v2 or moments-v2
-    /// (`shownContracts`): another generation's launch or publish binds none of these settings, so showing them would
-    /// prove nothing.
+    /// A step matching a launch's entry must also call only the pinned launchpad-v2 (`shownContracts`): another
+    /// generation's launch binds none of these settings, so showing them would prove nothing.
     public var shown: [String: [String: StellarJSON]]
 
     /// The pinned contract (by role) a step matching a `shown` entry must call, by the entry's key.
     public static let shownContracts: [String: String] = [
-        "launch_create": "launchpadV2", "launch": "launchpadV2", "moment_publish": "momentsV2", "publish": "momentsV2",
+        "launch_create": "launchpadV2", "launch": "launchpadV2",
     ]
 
     public init(minimums: [String: Int64] = [:], destination: Destination = .own, shown: [String: [String: StellarJSON]] = [:]) {
@@ -102,6 +106,8 @@ public struct PlanBindings: Equatable, Sendable {
         public let pinned: PinnedContracts?
         /// Minimums no step has named yet.
         public private(set) var outstanding: Set<String>
+        /// How many of a confirmed list's recipients (`Destination.confirmedList`) the steps so far pay.
+        public private(set) var paid = 0
 
         public init(_ bindings: PlanBindings, user: String, pinned: PinnedContracts? = nil) {
             self.bindings = bindings
@@ -179,7 +185,12 @@ public struct PlanBindings: Equatable, Sendable {
             if (spends || last) && !outstanding.isEmpty { throw Refusal.minimum(reason: "the transaction names no minimum") }
         }
 
-        private func destination(_ intent: Intent, last: Bool) throws {
+        private mutating func destination(_ intent: Intent, last: Bool) throws {
+            // A step that lists recipients is a dispersal: its transfers go wherever the list says, so it is signed
+            // only for a list the user confirmed.
+            if case .confirmedList = bindings.destination {} else if intent.payouts != nil {
+                throw Refusal.destination(reason: "the transaction pays recipients you didn't confirm")
+            }
             switch bindings.destination {
             case .own:
                 if let to = intent.to, to != user { throw Refusal.destination(reason: "the transaction pays an address you didn't confirm") }
@@ -194,7 +205,43 @@ public struct PlanBindings: Equatable, Sendable {
                     if last { throw Refusal.destination(reason: "the transaction names no destination") }
                     if intent.memo != nil { throw Refusal.destination(reason: "the memo is not the one you confirmed") }
                 }
+            case let .confirmedList(list):
+                guard intent.to == nil else { throw Refusal.destination(reason: "the transaction pays an address you didn't confirm") }
+                guard intent.memo == nil else { throw Refusal.destination(reason: "the transaction carries a memo you didn't confirm") }
+                // Archived data brought back before a batch pays nobody; a plan never ends on it. Only the restore itself:
+                // no other operation (a trustline would hold the user's own reserve), nothing enabled, nothing received.
+                if intent.kind == "restore", intent.payouts == nil, intent.spend.isEmpty, (intent.calls ?? []).isEmpty,
+                   intent.ops == ["restoreFootprint"], (intent.trust ?? []).isEmpty, (intent.receive ?? [:]).isEmpty {
+                    if last { throw Refusal.destination(reason: "the transaction pays none of the recipients you confirmed") }
+                    return
+                }
+                // Only the pinned Disperse's own call: the one whose list and transfers the verifiers hold to the payouts.
+                let calls = intent.calls ?? []
+                guard let contract = pinned?.contracts("disperse").first, !calls.isEmpty, (intent.ops ?? []).isEmpty,
+                      calls.allSatisfy({ $0.contract == contract && $0.fn == "disperse" }) else {
+                    throw Refusal.destination(reason: "the transaction isn't a payment to the recipients you confirmed")
+                }
+                guard let payouts = intent.payouts, !payouts.isEmpty, payouts.count <= list.count - paid,
+                      zip(payouts, list[paid...]).allSatisfy({ Self.same($0, $1) }) else {
+                    throw Refusal.destination(reason: "the transaction pays other recipients or amounts than the ones you confirmed")
+                }
+                paid += payouts.count
+                if last, paid != list.count { throw Refusal.destination(reason: "the transaction doesn't pay every recipient you confirmed") }
             }
+        }
+
+        /// After a plan's last step: a confirmed list was paid to its last recipient. A plan whose steps paid fewer (or
+        /// that had none) is never reported as sent.
+        public func finish() throws {
+            if case let .confirmedList(list) = bindings.destination, paid != list.count {
+                throw Refusal.destination(reason: "the transaction doesn't pay every recipient you confirmed")
+            }
+        }
+
+        /// Two payouts are the same: the same address, byte for byte, and the same whole number of base units.
+        static func same(_ a: Intent.Payout, _ b: Intent.Payout) -> Bool {
+            guard let x = TxVerifier.units(a.amount), let y = TxVerifier.units(b.amount) else { return false }
+            return x == y && a.to.utf8.elementsEqual(b.to.utf8)
         }
 
         /// Two destinations are the same address: exactly, or for Monad's 0x… hex, in either case.
@@ -212,6 +259,11 @@ public struct PlanRunner: Sendable {
     public enum Event: Sendable, Equatable {
         case building(stepId: String, label: String)
         case signing(stepId: String, label: String)
+        /// Signed, and about to be sent: from here the step's outcome is unknown until `submitted` (the network may hold
+        /// it even when the answer to the submission is lost). `hash`: the transaction's own hash, to look it up by.
+        /// `payouts`: how many of a confirmed list's recipients the step was checked to pay, the next ones in the list's
+        /// order (`PlanBindings.Destination.confirmedList`); 0 for any other step.
+        case signed(stepId: String, hash: String, payouts: Int)
         case submitted(stepId: String, hash: String)
         case confirmed(stepId: String, hash: String)
     }
@@ -227,8 +279,8 @@ public struct PlanRunner: Sendable {
         case minimumNotConfirmed(step: String)
         /// The step pays an address, or carries a memo, other than the one the user confirmed (`PlanBindings.destination`).
         case destinationNotConfirmed(step: String)
-        /// The step shows other settings than the ones the user chose (a Moment's price, a launch's fee recipient and
-        /// exemptions), or doesn't state them (`PlanBindings.shown`).
+        /// The step shows other settings than the ones the user chose (a launch's fee recipient and exemptions), or
+        /// doesn't state them (`PlanBindings.shown`).
         case settingsNotConfirmed(step: String)
 
         public var errorDescription: String? {
@@ -281,6 +333,8 @@ public struct PlanRunner: Sendable {
         signer: @Sendable () async throws -> any StellarHashSigner,
         onEvent: @Sendable (Event) -> Void = { _ in }
     ) async throws -> [TxStatus] {
+        // A plan with nothing to sign is never reported as sent.
+        guard !plan.steps.isEmpty else { throw Failure.refused(step: plan.kind, reason: "the plan has no transaction") }
         var spent: [String: Int64] = [:]
         var results: [TxStatus] = []
         var check = PlanBindings.Check(bindings, user: user, pinned: pinned)
@@ -325,6 +379,7 @@ public struct PlanRunner: Sendable {
                 guard let cap = limits[asset], spent[asset]! <= cap else { throw Failure.overLimit(asset: asset) }
             }
             // What it brings back and where it pays, against the user's own figures and address, not the server's.
+            let paidBefore = check.paid
             do {
                 try check.step(intent, spends: outflow.values.contains { $0 > 0 }, last: index == plan.steps.count - 1)
             } catch PlanBindings.Refusal.minimum {
@@ -340,14 +395,23 @@ public struct PlanRunner: Sendable {
             guard key.address == user else { throw Failure.refused(step: step.label, reason: "wrong signing key") }
             // A key held elsewhere (Privy) signs over the network: its signature is attached only once it verifies.
             try await envelope.sign(using: key, network: pinned.network)
+            onEvent(.signed(stepId: step.id, hash: Self.hex(envelope.hash(network: pinned.network)), payouts: check.paid - paidBefore))
             let sent = try await api.submit(planId: plan.planId, stepId: step.id, signedXdr: envelope.base64())
             onEvent(.submitted(stepId: step.id, hash: sent.hash))
             let settled = try await waitFor(sent.hash, step: step.label)
             onEvent(.confirmed(stepId: step.id, hash: sent.hash))
             results.append(settled)
         }
+        do {
+            try check.finish()
+        } catch {
+            throw Failure.destinationNotConfirmed(step: plan.steps.last?.label ?? plan.kind)
+        }
         return results
     }
+
+    /// Bytes as lowercase hex: a transaction's hash as the network names it.
+    static func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
 
     /// The same run, with the fees worked out from `plan` and the pins as it starts: an unbuilt step may then cost
     /// up to its ceiling (or the pinned cap). For callers that don't show the fees yet.
@@ -362,7 +426,7 @@ public struct PlanRunner: Sendable {
         try await run(plan, limits: limits, bindings: bindings, fees: PlanFees(plan: plan, pinned: pinned), signer: signer, onEvent: onEvent)
     }
 
-    /// The contracts the verifier may need to know as runtime contracts (launch tokens, Moment NFTs and coins): the
+    /// The contracts the verifier may need to know as runtime contracts (launch tokens): the
     /// calls the intent names, and for a restore the contracts whose data it brings back (§4.9). Any other step's
     /// footprint plays no part in the checks, so it costs no RPC lookup and an RPC that's down can't stop it.
     static func launchTokenCandidates(_ tx: Transaction, intent: Intent) -> [String] {
@@ -373,7 +437,7 @@ public struct PlanRunner: Sendable {
 
     /// The runtime-contract check (DESIGN-stellar-contracts-v2 §20.1): of the contracts read on chain, v1's launch tokens
     /// are the ones that run the pinned launch-token WASM, and v2's runtime contracts the ones that run one of
-    /// `pinned.runtimeWasmHashes` (launch-token-v2, moment-nft, moment-coin), each with its hash. A contract that runs
+    /// `pinned.runtimeWasmHashes` (launch-token-v2), each with its hash. A contract that runs
     /// any other WASM is neither, so the verifier refuses a call to it, or a restore of its data.
     static func runtimeContracts(_ hashes: [String: String], pinned: PinnedContracts) -> (launchTokens: Set<String>, v2: [String: String]) {
         let v1 = pinned.launchTokenWasmHash.lowercased()
@@ -396,7 +460,7 @@ public struct PlanRunner: Sendable {
 }
 
 /// Reads contract instances straight from Stellar RPC (not through the Lite API) to recognise the contracts created at
-/// runtime: a contract counts as a launch token, a Moment NFT or a Moment coin only if its WASM hash is the pinned one
+/// runtime: a contract counts as a launch token only if its WASM hash is the pinned one
 /// (`PlanRunner.runtimeContracts`) and, for v2, the pinned singleton created it (`RuntimeProvenance`).
 public struct ContractInspector: Sendable {
     public let rpcURL: URL

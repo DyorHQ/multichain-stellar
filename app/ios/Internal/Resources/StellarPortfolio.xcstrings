@@ -1,31 +1,31 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Across Spot, Earn, Launch and Moments" : {
-      "comment" : "Stellar Portfolio, under the cumulative volume: the four sections it adds up, as the cards below name them",
+    "Across Spot, Earn and Launch" : {
+      "comment" : "Stellar Portfolio, under the cumulative volume: the three sections it adds up, as the cards below name them",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En Spot, Rendimientos, Lanzamientos y Moments"
+            "value" : "En Spot, Rendimientos y Lanzamientos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur Spot, Rendement, Lancement et Moments"
+            "value" : "Sur Spot, Rendement et Lancement"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "현물, 예치, 런칭, Moments 전체 기준"
+            "value" : "현물, 예치, 런칭 전체 기준"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "涵盖现货、理财、发射和 Moments"
+            "value" : "涵盖现货、理财和发射"
           }
         }
       }
@@ -55,35 +55,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "美元价值采用主网市场价格。测试网资产没有价值。"
-          }
-        }
-      }
-    },
-    "Moment #%lld" : {
-      "comment" : "Stellar Portfolio, My Holdings' NFTs: a Moment edition whose Moment has no title, named by the Moment's number. %lld is the number",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment n.º %lld"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment nº %lld"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment #%lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment #%lld"
           }
         }
       }
@@ -118,7 +89,7 @@
       }
     },
     "Retired" : {
-      "comment" : "[tight] Stellar Portfolio, My Holdings: a coin or Moment edition of DyorHQ's first (v1) Stellar contracts, which are retired: it can be viewed and sold or claimed, never bought or collected",
+      "comment" : "[tight] Stellar Portfolio, My Holdings: a coin of DyorHQ's first (v1) Stellar launchpad, which is retired: it can be viewed and sold or claimed, never bought",
       "localizations" : {
         "es" : {
           "stringUnit" : {

@@ -9,16 +9,17 @@ public enum StellarFeeDefaults {
         "swap_sdex": 10_000, "swap_soroswap": 500_000, "swap_aquarius": 500_000,
         "blend_submit_deposit": 5_000_000, "blend_submit_withdraw": 500_000,
         "launch_create": 10_000_000, "launch_buy": 500_000, "launch_sell": 500_000, "launch_graduate": 15_000_000,
-        "launch_claim": 500_000, "moment_publish": 3_000_000, "moment_collect": 10_000_000,
-        "token_approve": 300_000, "cctp_burn": 500_000,
+        "launch_claim": 500_000,
+        "token_approve": 300_000, "cctp_burn": 500_000, "disperse": 500_000,
     ]
 
     public static func estimate(_ stepKind: String) -> Int64? { estimates[stepKind] }
 }
 
-/// What the review's "Max network fee" row says (§4.6), mirroring Monad's `FeePreview.summary`: up to the fees of the
-/// steps built so far, plus how many of the user's steps can only be priced as they are signed; or that DyorHQ pays,
-/// when the phone checked it (§4.3) and the user pays no step.
+/// What the review's network fee row says (§4.6; docs/DESIGN-stellar-native.md §2.4): that DyorHQ pays, when no step is
+/// the user's (each built step's own transaction declares a fee of 0, or is the sponsor's setup; each one not built yet
+/// is confirmed at 0). For a plan with a step the user would pay: up to the fees of the steps built so far, plus how
+/// many of the user's steps can only be priced as they are signed.
 public struct StellarFeeSummary: Equatable, Sendable {
     public enum Value: Equatable, Sendable {
         /// "Up to %@": every one of the user's steps is built; their fees together, in stroops.
@@ -27,7 +28,7 @@ public struct StellarFeeSummary: Equatable, Sendable {
         case upToAndMore(stroops: Int64, steps: Int)
         /// "Priced as each step is signed": none of the user's steps is built yet.
         case pricedAsSigned
-        /// DyorHQ pays every step, as checked on the phone: the review's sponsored row (§4.6).
+        /// DyorHQ pays every step, as read from the transactions on the phone: the review's sponsored row (§4.6).
         case paidByDyorHQ
     }
 

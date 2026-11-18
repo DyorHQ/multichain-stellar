@@ -3,8 +3,8 @@ import XCTest
 @testable import DyorKit
 
 /// The app's wiring of its language (build 18, L1), read from the app's sources and project: the store writes only
-/// `LanguageResolution`'s keys (R4), the locale reaches every screen without rebuilding RootView, Delete Account brings
-/// English back, the screens read the store, and the catalogs agree with the project.
+/// `LanguageResolution`'s keys, the locale reaches every screen without rebuilding RootView, Delete Account decides
+/// the language as on a new install, the screens read the store, and the catalogs agree with the project.
 final class LanguageWiringTests: XCTestCase {
     private static func ios() throws -> URL {
         var ios = URL(fileURLWithPath: #filePath)
@@ -93,9 +93,9 @@ final class LanguageWiringTests: XCTestCase {
         XCTAssertGreaterThan(titles, 50, "the scan reads the app's titles")
     }
 
-    /// Delete Account and Forget This Device erase the app's defaults, the saved language with them; the erase then sets
-    /// the language back to English, saved and on screen, before the sign-out.
-    func testTheEraseSetsTheLanguageBackToEnglish() throws {
+    /// Delete Account and Forget This Device erase the app's defaults, the saved language with them; the erase then
+    /// decides the language as on a new install, saved and on screen, before the sign-out.
+    func testTheEraseDecidesTheLanguageAsANewInstall() throws {
         let session = try Self.source("DyorHQ/Wallet/Session.swift")
         let erase = try Self.between(session, "func eraseLocalData() async {", "private var relyingParty")
         let wipe = try XCTUnwrap(erase.range(of: "AppLockStore.erase(UserDefaults.standard"))
@@ -106,7 +106,9 @@ final class LanguageWiringTests: XCTestCase {
         XCTAssertTrue(session.contains("@ObservationIgnored weak var language: LanguageStore?"))
         XCTAssertTrue(try Self.source("DyorHQ/App/AppEnvironment.swift").contains("session.language = language"))
         let store = Self.squeezed(try Self.source("DyorHQ/App/LanguageStore.swift"))
-        XCTAssertTrue(store.contains("func reset() { apply(LanguageResolution.erased(device: Self.deviceLanguages(defaults), shipped: shipped)) }"))
+        XCTAssertTrue(store.contains("func reset() { apply(LanguageResolution.erased(process: processLanguages, shipped: shipped)) }"))
+        XCTAssertTrue(store.contains("processLanguages = bundle.preferredLocalizations"),
+                      "the language iOS started the process in, read at launch: what it draws in until the next launch")
     }
 
     /// The Language screen offers System and the languages the bundle ships, in their own names; Profile shows the

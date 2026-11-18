@@ -249,7 +249,7 @@ function answer(contract: string, fn: string, args: xdr.ScVal[]): xdr.ScVal | { 
   if (contract === e.launchpad.contract && fn === "config") {
     return struct({
       admin: addr(ME),
-      treasury: addr(e.moments.treasury),
+      treasury: addr(ME),
       token_wasm_hash: xdr.ScVal.scvBytes(Buffer.alloc(32, 1)),
       soroswap_factory: addr(TESTNET.contracts.soroswapFactory),
       supply: i128(BigInt(e.launchpad.supply)),
@@ -263,14 +263,6 @@ function answer(contract: string, fn: string, args: xdr.ScVal[]): xdr.ScVal | { 
   if (contract === e.launchpad.contract && fn === "quote_economics") {
     const q = e.launchpad.quotes.find((x: Row) => x.contract === arg(0));
     return q ? struct({ phantom: i128(BigInt(q.phantom)), threshold: i128(BigInt(q.threshold)), enabled: bool(q.enabled) }) : xdr.ScVal.scvVoid();
-  }
-  if (contract === e.moments.contract && fn === "config") {
-    return struct({ admin: addr(ME), treasury: addr(e.moments.treasury), platform_bps: u32(e.moments.platformBps), royalty_bps: u32(e.moments.royaltyBps), publishing_enabled: bool(e.moments.publishingEnabled) });
-  }
-  if (contract === e.moments.contract && fn === "quote_rule") {
-    const id = TESTNET.assets.find((a) => a.contract === arg(0))?.id;
-    const q = e.moments.quotes.find((x: Row) => x.asset === id);
-    return q ? struct({ min_price: i128(BigInt(q.minPrice)), enabled: bool(q.enabled) }) : xdr.ScVal.scvVoid();
   }
   return { error: "HostError: Error(Contract, #1)" };
 }
@@ -444,7 +436,7 @@ Deno.test("My Launchpad's activity words each of launchpad v2's own kinds by wha
 Deno.test("GET /v1/economics equals economics.json, read from the contracts it names", async () => {
   forgetEconomics();
   const e = fixture("economics");
-  const net = { ...TESTNET, contracts: { ...TESTNET.contracts, launchpad: e.launchpad.contract, moments: e.moments.contract } };
+  const net = { ...TESTNET, contracts: { ...TESTNET.contracts, launchpad: e.launchpad.contract } };
   assertEquals(await economics(net, NOW), e);
 });
 

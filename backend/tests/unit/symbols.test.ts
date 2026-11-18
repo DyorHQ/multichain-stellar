@@ -54,7 +54,7 @@ Deno.test("a look-alike names the reserved ticker it reads as, never its own: wh
     assertEquals(imitatedSymbol(symbol, TESTNET), code, symbol);
     assertEquals(symbolLooksReserved(symbol, TESTNET), code !== null, symbol);
   }
-  // A row says it only when it is a look-alike: the indexer's verdict for a launch, the fold for a Moment's coin.
+  // A row says it only when it is a look-alike: the indexer's verdict for a launch.
   assertEquals(imitates("U5DC", true, TESTNET), { imitates: "USDC" });
   assertEquals(imitates("U5DC", false, TESTNET), {}, "a row that isn't a look-alike says nothing");
   assertEquals(imitates("ECAT", true, TESTNET), {}, "flagged under a reserved list that no longer has it: its own code stands");

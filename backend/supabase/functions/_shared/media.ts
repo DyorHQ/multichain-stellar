@@ -1,8 +1,8 @@
-// Media for launches and Moments (docs/DESIGN-stellar-parity.md §6.9): the phone uploads each file straight to storage
+// Media for launches (docs/DESIGN-stellar-parity.md §6.9): the phone uploads each file straight to storage
 // with a one-time signed URL, and the API writes the metadata JSON itself. The bucket `lite-media` is public-read and
 // write-once (migration 09's trigger), and is written only these two ways:
 //   uploads/<address>/<uuid>.<ext>          a photo, a video or a video's poster, uploaded by the phone;
-//   launches|moments/<address>/<uuid>.json  metadata, written by the API.
+//   launches/<address>/<uuid>.json  metadata, written by the API.
 // Storage is Supabase Storage, or on a local testnet stack the API's own stand-in (localmedia.ts). An upload ticket is
 // counted against the user's daily budget before its URL is issued: 50 uploads and 200 MB (lite.media_uploads).
 import { sql } from "./db.ts";

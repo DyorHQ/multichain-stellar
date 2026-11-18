@@ -6,7 +6,6 @@ import { Address, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, Transa
 import { assert, assertEquals, assertFalse, assertRejects } from "jsr:@std/assert@1";
 import type { Economics } from "../../supabase/functions/_shared/contract.ts";
 import type { LaunchpadV2Economics } from "../../supabase/functions/_shared/launchpad_v2.ts";
-import type { MomentsV2Economics, MomentsV2Policy } from "../../supabase/functions/_shared/moments_v2.ts";
 import { fakeSql, setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
@@ -16,7 +15,6 @@ const G = (n: number) => StrKey.encodeEd25519PublicKey(new Uint8Array(32).fill(n
 const H = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
 
 const PAD = C(4);
-const MOMENTS = C(5);
 /** Launches the indexer has a row for: one per generation. */
 const V1_TOKEN = C(30);
 const V2_TOKEN = C(31);
@@ -35,12 +33,12 @@ const { BUNDLED_V2, DURATION_SETS_V2 } = await import("../../supabase/functions/
   name: "testnet-v2",
   generation: 1,
   deployer: G(1),
-  contracts: { execSoroswap: C(1), lpLocker: C(2), momentsGraduator: C(3), launchpadV2: PAD, momentsV2: MOMENTS },
-  wasmHashes: { launchpadV2: H(1), launchTokenV2: H(2), execSoroswap: H(3), lpLocker: H(4), momentsV2: H(5), momentNft: H(6), momentCoin: H(7), momentsGraduator: H(8) },
+  contracts: { execSoroswap: C(1), lpLocker: C(2), launchpadV2: PAD },
+  wasmHashes: { launchpadV2: H(1), launchTokenV2: H(2), execSoroswap: H(3), lpLocker: H(4) },
   venues: [{ id: 0, kind: "Soroswap", executor: C(1), feeFraction: 0, enabled: true }],
   quotes: {},
   aquarius: { enabled: false, reason: "--aquarius off" },
-  durations: { set: "production", launch: DURATION_SETS_V2.production.launch, moments: DURATION_SETS_V2.production.moments },
+  durations: { set: "production", launch: DURATION_SETS_V2.production.launch },
   ttl: { threshold: 120_960, extend_to: 518_400 },
   deployLedger: 5_300_000,
   deployedAt: "2026-10-15T18:00:00.000Z",
@@ -202,29 +200,20 @@ Deno.test("POST /v1/launches/build: create and v2's own actions are v2's; harves
   assertFalse(await lite.isLaunchV2Request(net, { action: "sell", token: NOT_V2_TOKEN }), "and launchpad-v2 where it has none");
 });
 
-Deno.test("POST /v1/moments/build: every v2 action is v2's but a collect naming a v1 Moment's number", () => {
-  for (const action of ["publish", "collect", "claim", "claim_all", "withdraw", "graduate", "expire"]) {
-    assert(lite.isMomentV2Request({ action, nft: C(40) }), action);
-  }
-  assertFalse(lite.isMomentV2Request({ action: "collect", momentId: 3, quantity: 1 }), "v1's collect names momentId");
-  assertFalse(lite.isMomentV2Request({ action: "collect", momentId: 3, nft: C(40) }), "momentId decides");
-  for (const b of [{ action: "bogus" }, { action: "toString" }, { action: 1 }, {}]) assertFalse(lite.isMomentV2Request(b), JSON.stringify(b));
-});
-
 // ------------------------------------------------------------------------------------------------ the shared routes
 
 Deno.test("the shared routes wrap their module's v1 handler, and only they do", () => {
   const router = new lite.LiteRouter();
   const plain: Handler = () => Promise.resolve(new Response("plain"));
   for (const spec of Object.keys(lite.SHARED_ROUTES)) router.on(spec, plain);
-  router.on("GET /v1/moments/:id", plain);
+  router.on("GET /v1/markets/:id", plain);
   for (const spec of Object.keys(lite.SHARED_ROUTES)) {
     const path = spec.split(" ")[1].replace(":token", V1_TOKEN);
     const m = router.match(spec.split(" ")[0], path)!;
     assertEquals(m.spec, spec);
     assert(m.handler !== plain, `${spec} is wrapped`);
   }
-  assert(router.match("GET", "/v1/moments/3")!.handler === plain, "any other route is registered as given");
+  assert(router.match("GET", "/v1/markets/XLM")!.handler === plain, "any other route is registered as given");
 
   for (const spec of Object.keys(lite.SHARED_ROUTES)) {
     assertEquals(lite.router.specs.filter((s) => s === spec).length, 1, `the API registers ${spec} once`);
@@ -235,8 +224,6 @@ Deno.test("v2's own routes: registered where they match, with their auth classes
   const routes: [string, string, string, "public" | "viewer" | "session"][] = [
     ["POST /v1/launches/preview", "POST", "/v1/launches/preview", "session"],
     ["GET /v1/launches/:token/state", "GET", `/v1/launches/${V2_TOKEN}/state`, "viewer"],
-    ["GET /v1/moments/:nft/status", "GET", `/v1/moments/${C(40)}/status`, "public"],
-    ["GET /v1/moments/:nft/vesting", "GET", `/v1/moments/${C(40)}/vesting`, "viewer"],
   ];
   for (const [spec, method, path, auth] of routes) {
     assertEquals(lite.router.match(method, path)?.spec, spec, `${method} ${path}`);
@@ -246,7 +233,10 @@ Deno.test("v2's own routes: registered where they match, with their auth classes
   // v1's routes beside them still match as before.
   assertEquals(lite.router.match("GET", `/v1/launches/${V1_TOKEN}`)?.spec, "GET /v1/launches/:token");
   assertEquals(lite.router.match("POST", `/v1/launches/${V1_TOKEN}/quote`)?.spec, "POST /v1/launches/:token/quote");
-  assertEquals(lite.router.match("GET", "/v1/moments/3")?.spec, "GET /v1/moments/:id");
+  // Routes this API no longer has match nothing.
+  for (const [method, path] of [["GET", "/v1/moments"], ["GET", "/v1/moments/3"], ["POST", "/v1/moments/build"], ["GET", `/v1/moments/${C(40)}/status`]]) {
+    assertEquals(lite.router.match(method, path), null, `${method} ${path}`);
+  }
 });
 
 Deno.test("without a v2 deployment every shared route is v1's, its request intact", async () => {
@@ -255,7 +245,6 @@ Deno.test("without a v2 deployment every shared route is v1's, its request intac
       ["GET /v1/economics", "/v1/economics", undefined, {}],
       ["POST /v1/launches/:token/quote", `/v1/launches/${V2_TOKEN}/quote`, { side: "buy", amount: "10000000" }, { token: V2_TOKEN }],
       ["POST /v1/launches/build", "/v1/launches/build", { action: "create", name: "Cat", symbol: "CAT" }, {}],
-      ["POST /v1/moments/build", "/v1/moments/build", { action: "publish", uri: "u" }, {}],
     ];
     for (const [spec, path, body, params] of cases) {
       fresh();
@@ -278,14 +267,6 @@ Deno.test("with v2 deployed, each shared route answers v2's requests and leaves 
     const v1 = v1Handler();
     await v2Answered(ask(launchBuild, v1.handler, "/v1/launches/build", body), v1, `${launchBuild} ${JSON.stringify(body)}`);
   }
-
-  const momentBuild = "POST /v1/moments/build";
-  const v1Collect = { action: "collect", momentId: 3, quantity: 1 };
-  const m1 = v1Handler();
-  assertEquals(await (await ask(momentBuild, m1.handler, "/v1/moments/build", v1Collect)).text(), "v1");
-  assertEquals(m1.bodies, [v1Collect]);
-  const m2 = v1Handler();
-  await v2Answered(ask(momentBuild, m2.handler, "/v1/moments/build", { action: "collect", nft: C(40), quantity: 1 }), m2, "a v2 collect");
 
   const quote = "POST /v1/launches/:token/quote";
   const trade = { side: "buy", amount: "10000000" };
@@ -317,19 +298,6 @@ Deno.test("a launch quote's body is checked before its launch's generation: 400 
 });
 
 // ------------------------------------------------------------------------------------------------ the economics
-
-const POLICY: MomentsV2Policy = {
-  threshold: "100000000",
-  minPrice: "1000000",
-  creatorBps: 2_000,
-  platformBps: 500,
-  reserveBps: 7_500,
-  maxCreatorAllocBps: 1_000,
-  expiryCreatorBps: 5_000,
-  royaltyBps: 500,
-  platform: G(6),
-  treasury: G(5),
-};
 
 const LAUNCHPAD: LaunchpadV2Economics = {
   contract: PAD,
@@ -387,39 +355,6 @@ const LAUNCHPAD: LaunchpadV2Economics = {
   aquariusFloat: null,
 };
 
-function momentsBlock(paused: { publishing?: boolean; guardian?: boolean } = {}): MomentsV2Economics {
-  return {
-    generation: 2,
-    contract: MOMENTS,
-    quote: { asset: "USDC", contract: USDC },
-    supply: "1000000000000000",
-    maxPerCollect: 20,
-    maxClaimIds: 25,
-    policy: POLICY,
-    pendingPolicy: null,
-    terms: {
-      policy: POLICY,
-      externalBase: "https://dyorhq.fun/m/",
-      nftWasmHash: H(6),
-      coinWasmHash: H(7),
-      graduator: C(3),
-      executor: C(1),
-      locker: C(2),
-      durations: { vestPeriod: 86_400, stuckExpiry: 86_400, pendingBackstop: 259_200, timelock: 172_800, timelockWindow: 604_800, minWindow: 3_600, maxWindow: 2_592_000, harvestInterval: 86_400 },
-      harvestBps: 5_000,
-      harvestCreatorBps: 5_000,
-      harvest: { intervalSecs: 86_400, harvestedBps: 5_000, compoundedBps: 5_000, ratio: "1:1", quoteSide: { creatorBps: 5_000, platformBps: 5_000 }, coinSide: "burned" },
-    },
-    publishingPaused: paused.publishing ?? false,
-    guardianPaused: paused.guardian ?? false,
-    completionGross: "133333334",
-    maxPrice: "133333334",
-    fdvAtOpen: "1500000000",
-    fdvAtOpenUsd: 150,
-    fdvByAllocation: [{ allocationBps: 0, fdv: "1333333340", fdvUsd: 133.33 }],
-  };
-}
-
 type Field = "string" | "int" | "boolean" | "array";
 
 /** StellarEconomics, v1's model (StellarKit Models+Launch.swift): every field it decodes, none optional inside a block,
@@ -436,17 +371,6 @@ const V1_MODEL: Record<string, Record<string, Field>> = {
     quotes: "array",
   },
   launchpadQuote: { asset: "string", contract: "string", phantom: "string", threshold: "string", enabled: "boolean" },
-  moments: {
-    contract: "string",
-    platformBps: "int",
-    royaltyBps: "int",
-    publishingEnabled: "boolean",
-    treasury: "string",
-    maxPerCollect: "int",
-    maxEditions: "int",
-    quotes: "array",
-  },
-  momentsQuote: { asset: "string", minPrice: "string", enabled: "boolean" },
 };
 
 /** Whether `v` decodes as `field`. */
@@ -465,38 +389,18 @@ function decodes(what: string, v: Record<string, unknown>, model: Record<string,
   }
 }
 
-Deno.test("GET /v1/economics' v2 body still decodes as the app's v1 model, and its v2 blocks are untouched", () => {
-  const net = env.network;
-  const moments = momentsBlock();
-  const body = lite.economicsBodyV2(LAUNCHPAD, moments, net);
+Deno.test("GET /v1/economics' v2 body still decodes as the app's v1 model, and its v2 block is untouched", () => {
+  const body = lite.economicsBodyV2(LAUNCHPAD);
   // The API contract's v1 shape (contract.ts Economics), checked by the compiler.
   const asV1: Economics = body;
-  assert(asV1.moments !== null);
+  assert(asV1.launchpad !== null);
 
   const wire = JSON.parse(JSON.stringify(body));
+  assertEquals(Object.keys(wire), ["launchpad"]);
   decodes("launchpad", wire.launchpad, V1_MODEL.launchpad);
   assert(wire.launchpad.snipeSchedule.every(Number.isInteger));
   for (const q of wire.launchpad.quotes) decodes("launchpad.quotes[]", q, V1_MODEL.launchpadQuote);
-  decodes("moments", wire.moments, V1_MODEL.moments);
-  for (const q of wire.moments.quotes) decodes("moments.quotes[]", q, V1_MODEL.momentsQuote);
-
-  // v1's names state v2's terms.
-  assertEquals(wire.moments.platformBps, POLICY.platformBps);
-  assertEquals(wire.moments.royaltyBps, POLICY.royaltyBps);
-  assertEquals(wire.moments.treasury, POLICY.treasury);
-  assertEquals(wire.moments.maxEditions, net.limits.momentMaxEditions);
-  assertEquals(wire.moments.publishingEnabled, true);
-  assertEquals(wire.moments.quotes, [{ asset: "USDC", minPrice: POLICY.minPrice, enabled: true }]);
-
-  // StellarEconomicsV2 reads each block by its generation 2; v1's names add to the Moments block and replace nothing.
+  // StellarEconomicsV2 reads the block by its generation 2.
   assertEquals(wire.launchpad, JSON.parse(JSON.stringify(LAUNCHPAD)));
-  for (const [key, value] of Object.entries(JSON.parse(JSON.stringify(moments)))) assertEquals(wire.moments[key], value, `moments.${key}`);
-  assertEquals(wire.moments.generation, 2);
-
-  for (const paused of [{ publishing: true }, { guardian: true }]) {
-    const closed = lite.economicsBodyV2(LAUNCHPAD, momentsBlock(paused), net).moments;
-    assertFalse(closed.publishingEnabled, JSON.stringify(paused));
-    assertFalse(closed.quotes[0].enabled, JSON.stringify(paused));
-  }
-  assertEquals(lite.economicsBodyV2(null, moments, net).launchpad, null, "v1's model reads a missing launchpad as not deployed");
+  assertEquals(lite.economicsBodyV2(null).launchpad, null, "v1's model reads a missing launchpad as not deployed");
 });

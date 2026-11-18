@@ -89,6 +89,7 @@ public final class LaunchV2Store {
     public func createPlan(_ form: LaunchV2Form, terms: StellarLaunchTermsV2, image: Data?) async throws -> PreparedAction {
         guard let ticker = StellarTickerV2.normalized(form.symbol) else { throw StellarTickerV2.refusal }
         try check(terms)
+        let cap = try createCap(terms: terms, form: form)
         try await store.ensureSession()
         var imageUrl: String?
         if let image { imageUrl = try await store.upload(image, contentType: "image/jpeg") }
@@ -102,7 +103,8 @@ public final class LaunchV2Store {
         // What the user chose, as the create binds it: the server can't change the form either (verify.ts and
         // TxVerifier bind these fields to the transaction).
         if !Self.formChanges(built.plan, form: form, user: store.address).isEmpty { throw Self.formChanged }
-        return try store.prepare(built.plan, limits: Self.createLimits(terms: terms, developerBuy: form.developerBuy),
+        try LiteStore.spendsOnly(cap.limits, plan: built.plan)
+        return try store.prepare(built.plan, limits: cap.limits, spendNames: cap.names,
                                  bindings: Self.createBindings(form, user: store.address), title: tr("Launch a coin"),
                                  titles: Self.titles(built.plan, main: tr("Launch \(ticker)"), symbol: ticker), section: .launch, reference: nil,
                                  summary: .launchCreate(symbol: ticker, name: form.name))
@@ -110,17 +112,26 @@ public final class LaunchV2Store {
 
     /// The trade `quote` priced: a buy spends at most its amount of `asset` (the launch's quote), a sale and a refund
     /// their coins, each bringing at least the quote's minimum.
+    /// `asset` is the launch read's: the quote must be one the build pins, by the code the screen shows (`asset.code`),
+    /// which a buy's cap and a sale's minimum are keyed by and named from.
     public func tradePlan(_ quote: LaunchV2Quote, token: String, symbol: String, asset: StellarLaunchStateV2.Quote) async throws -> PreparedAction {
         try requirePinned()
+        let step = quote.side == .buy ? tr("Buy") : quote.side == .sell ? tr("Sell") : words("Refund")
+        let quoted = try store.pinnedLimit(asset.contract, quote.amount, shown: nil, step: step)
+        guard let quoteContract = quoted.limits.keys.first, let quoteName = quoted.names[quoteContract], quoteName.code == asset.code else {
+            throw PlanRunner.Failure.refused(step: step, reason: "the asset on screen isn't the one the plan spends")
+        }
+        let coin = try store.limit(.token(contract: token, code: symbol, decimals: StellarFormatDecimals.coin), String(quote.amount), step: step)
+        let cap = quote.side == .buy ? quoted : coin
         try await store.ensureSession()
         let action: LiteAPI.LaunchRequestV2.Action
         let title: String
         let summary: LiteActionSummary
         switch quote.side {
         case .buy:
-            (action, title, summary) = (.buy, tr("Buy"), .launchTrade(buy: true, symbol: symbol, amount: quote.amount, quoteCode: asset.code))
+            (action, title, summary) = (.buy, tr("Buy"), .launchTrade(buy: true, symbol: symbol, amount: quote.amount, quoteCode: quoteName.code))
         case .sell:
-            (action, title, summary) = (.sell, tr("Sell"), .launchTrade(buy: false, symbol: symbol, amount: quote.amount, quoteCode: asset.code))
+            (action, title, summary) = (.sell, tr("Sell"), .launchTrade(buy: false, symbol: symbol, amount: quote.amount, quoteCode: quoteName.code))
         case .refund:
             (action, title, summary) = (.refund, words("Refund"),
                                         .launchV2(kind: "launch_refund", title: words("Refunded \(symbol)"), body: "\(Self.written(quote.amount)) \(symbol)"))
@@ -133,10 +144,11 @@ public final class LaunchV2Store {
         // fixed on chain and its intent names no minimum.
         let bindings = switch quote.side {
         case .buy: PlanBindings(minimums: [token: quote.minOut])
-        case .sell: PlanBindings(minimums: [asset.contract: quote.minOut])
+        case .sell: PlanBindings(minimums: [quoteContract: quote.minOut])
         case .refund: PlanBindings.none
         }
-        return try store.prepare(built.plan, limits: [quote.side == .buy ? asset.contract : token: quote.amount], bindings: bindings, title: title,
+        try LiteStore.spendsOnly(cap.limits, plan: built.plan)
+        return try store.prepare(built.plan, limits: cap.limits, spendNames: quoted.names.merging(coin.names) { $1 }, bindings: bindings, title: title,
                                  titles: Self.titles(built.plan, main: main, symbol: symbol), section: .launch,
                                  reference: "stellar:launch/\(token)", summary: summary)
     }
@@ -266,11 +278,24 @@ public final class LaunchV2Store {
     // MARK: - Inside
 
     /// The most a create confirms spending: the launch fee in XLM, and the developer buy in the quote (both in XLM for an
-    /// XLM quote).
-    nonisolated static func createLimits(terms: StellarLaunchTermsV2, developerBuy: Int64) -> [String: Int64] {
-        var limits = [terms.feeAsset: Int64(terms.launchFee) ?? 0]
-        if developerBuy > 0 { limits[terms.quote, default: 0] += developerBuy }
-        return limits
+    /// XLM quote). The terms' fee asset and quote are the server's contracts: each must be one the build pins
+    /// (`LiteStore.pinnedSpend`), which keys and names its cap; the fee asset must be XLM's, and a developer buy's quote
+    /// the one the form chose.
+    func createCap(terms: StellarLaunchTermsV2, form: LaunchV2Form) throws -> (limits: [String: Int64], names: [String: LiteSpendName]) {
+        let step = tr("Launch a coin")
+        let fee = try store.pinnedLimit(terms.feeAsset, Int64(terms.launchFee) ?? 0, shown: LiteSpendName(code: "XLM", decimals: 7), step: step)
+        var limits = fee.limits
+        var names = fee.names
+        if form.developerBuy > 0 {
+            let buy = try store.pinnedLimit(terms.quote, form.developerBuy, shown: nil, step: step)
+            let chosen = store.pinnedSpend(id: form.quote)?.key(network: pinned.network)?.contract
+            guard chosen != nil, buy.limits.keys.first == chosen else {
+                throw PlanRunner.Failure.refused(step: step, reason: "the asset on screen isn't the one the plan spends")
+            }
+            limits.merge(buy.limits) { $0 + $1 }
+            names.merge(buy.names) { $1 }
+        }
+        return (limits, names)
     }
 
     /// What a create binds besides its spends: the developer buy's minimum (for the new coin, whose contract exists only

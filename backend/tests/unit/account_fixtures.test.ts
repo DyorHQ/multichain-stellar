@@ -141,6 +141,8 @@ replaceSql(fakeSql((q, ps) => {
     return ps[0] === QUOTE_ID ? [{ ...STORED_QUOTE, expires_at: new Date(Date.now() + 60_000) }] : [];
   }
   if (q.startsWith("insert into lite.plans")) return [{ id: crypto.randomUUID(), expires_at: new Date(Date.now() + 1_800_000) }];
+  // The account's allowance of sponsored fees, asked when a step is built: nothing used.
+  if (q.startsWith("select lite.sponsorship_refusal(")) return [{ refusal: null }];
   throw new Error(`unexpected query: ${q}`);
 }));
 
@@ -215,7 +217,7 @@ Deno.test("GET /v1/fees is fees.json: public, cached 30 s, estimates from the hi
   assertEquals(Object.keys(a.body.estimateBasis).sort(), Object.keys(expected.estimates).sort());
 });
 
-Deno.test("POST /v1/swap/quote is swap-quote.json: every venue's route, what needs enabling, the starter swap", async () => {
+Deno.test("POST /v1/swap/quote is swap-quote.json: every venue's route and what needs enabling", async () => {
   account(ME, [usdcLine("5.2300000")]);
   const a = await ask("POST", "/swap/quote", { token, body: { sell: "XLM", buy: "USDC", amount: "100000000", slippageBps: 50 } });
   assertEquals([a.status, a.body], [200, await fixture("swap-quote")]);
@@ -236,7 +238,7 @@ function steady(plan: any) {
   return { kind: plan.kind, steps, sponsored: plan.fees.sponsored, newReserves: plan.fees.newReserves };
 }
 
-Deno.test("POST /v1/send is plan-send.json: the destination and memo bound, paid by the user", async () => {
+Deno.test("POST /v1/send is plan-send.json: the destination and memo bound, the fee DyorHQ's", async () => {
   account(ME, [usdcLine("5.2300000")]);
   account(FRIEND, [usdcLine("0.0000000")]);
   const a = await ask("POST", "/send", { token, body: { asset: "USDC", to: FRIEND, amount: "125000000", memo: "invoice 42" } });
@@ -247,7 +249,7 @@ Deno.test("POST /v1/send is plan-send.json: the destination and memo bound, paid
   assertEquals(a.body.fees.userMax, a.body.steps[0].maxFee);
 });
 
-Deno.test("POST /v1/swap/build is plan.json: USDC enabled first at the user's cost, the swap priced at its ceiling", async () => {
+Deno.test("POST /v1/swap/build is plan.json: USDC enabled first with its reserve sponsored, nothing for the user to pay", async () => {
   account(ME, []);
   const a = await ask("POST", "/swap/build", { token, body: { quoteId: QUOTE_ID } });
   assertEquals(a.status, 200, a.text);

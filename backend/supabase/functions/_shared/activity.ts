@@ -2,7 +2,7 @@
 // logged transactions, bridge transfers and anchor transfers, newest first, and for Recent Activity (`onchain`) the
 // account's payments on the ledger that DyorHQ didn't make (activity_chain.ts: a deposit from another wallet), each
 // transaction once. Each item carries its section, its network fee and who paid it, what it delivered, what it is
-// about (a launch, a Moment or an Earn market), the asset's real symbol and name (never a stand-in, §9), and the
+// about (a launch or an Earn market), the asset's real symbol and name (never a stand-in, §9), and the
 // server's English title and subtitle with its USD value at today's price, to the cent (the phone words the kinds it
 // knows itself). Filters: section, kind (one, or several), period and market (an Earn market, `<pool>:<asset>` or the
 // two ids run together as the phone keys it, or an asset's id or contract). Pages: `next`, a cursor, until the last.
@@ -10,12 +10,11 @@
 //   section filter and the items read that one, and a row of a kind no section counts is the account's.
 // - An API before WP-10 logged a token it couldn't name by a stand-in (STAND_IN), in a swap's or a payment's summary
 //   and display: such a row is shown with the token's code, or its short contract id, in its place.
-// - A v2 Moment's items are named by the Moment its NFT names, in the words the phone gives them when they settle.
 // - An anchor transfer (cash, before decision 7) names no Stellar transaction: while the ledger's payments are listed,
 //   its payment to or from the anchor is the ledger's item, with its transaction, and the transfer's own row is left out.
 import type postgres from "postgres";
 import { CHAIN_KINDS, CHAIN_PAGE, chainItem, horizonPayments } from "./activity_chain.ts";
-import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Period, Section, Usd } from "./contract.ts";
+import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Payout, Period, Section, Usd } from "./contract.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { bad } from "./http.ts";
@@ -45,7 +44,7 @@ export function periodArg(v: string | null, fallback: Period): Period {
   throw bad("bad_arg", "period is day, week, month or all.");
 }
 
-const SECTIONS: Section[] = ["spot", "earn", "launch", "moments", "bridge", "cash", "account"];
+const SECTIONS: Section[] = ["spot", "earn", "launch", "bridge", "cash", "account"];
 
 export function sectionArg(v: string | null): Section | null {
   if (v === null || v === "") return null;
@@ -165,21 +164,13 @@ interface Named {
   launch: Row | null;
 }
 
-/** What naming the items needs: today's prices, the launches and Moments they mention (v1's by number, v2's by NFT). */
+/** What naming the items needs: today's prices and the launches they mention. */
 class Names {
   constructor(
     readonly net: NetworkConfig,
     readonly refs: Record<PriceRef, RefPrice>,
     readonly launches: Map<string, Row>,
-    readonly moments: Map<number, Row>,
-    readonly momentsByNft: Map<string, Row> = new Map(),
   ) {}
-
-  /** The v2 Moment an item's display names by its NFT, or null. */
-  momentOf(d: Record<string, DisplayValue>): Row | null {
-    const nft = text(d.nft);
-    return nft ? this.momentsByNft.get(nft) ?? null : null;
-  }
 
   registry(a: AssetInfo | undefined): Named | null {
     return a ? { contract: a.contract, code: a.code, name: a.name, decimals: a.decimals, usd: usdOf(a, this.refs), launch: null } : null;
@@ -294,6 +285,22 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
         usd: n.value(asset, spend?.amount ?? null),
       };
     }
+    case "disperse": {
+      // One batch: what it sent in all, and to how many (the item lists them: txItem's `payouts`).
+      const asset = n.of(spend?.asset ?? null);
+      const symbol = asset?.code ?? text(d.asset);
+      const code = symbol ?? shortOf(spend) ?? "";
+      const count = intent.payouts?.length ?? (typeof d.count === "number" ? d.count : null);
+      const to = count === null ? "" : ` to ${count} ${count === 1 ? "recipient" : "recipients"}`;
+      return {
+        ref: asset?.launch ? { token: asset.contract } : null,
+        symbol,
+        name: asset?.name ?? null,
+        title: `Sent ${code}`.trim(),
+        subtitle: spend?.amount != null ? `${amountText(spend.amount, asset?.decimals)} ${code}${to}` : null,
+        usd: n.value(asset, spend?.amount ?? null),
+      };
+    }
     case "earn_deposit":
     case "earn_withdraw": {
       const deposit = kind === "earn_deposit";
@@ -311,45 +318,6 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
         usd: n.value(asset, side?.amount ?? null),
       };
     }
-    case "moment_publish": {
-      // A v1 publish answers the new Moment's id, kept as what it delivered; a v2 one names its Moment and coin.
-      const m = out !== null ? n.moments.get(Number(out)) ?? null : null;
-      const price = units(d.price);
-      const name = m?.title ? String(m.title) : text(d.name);
-      return {
-        ...none,
-        ref: out !== null ? { momentId: Number(out) } : null,
-        symbol: text(d.symbol),
-        name: text(d.name),
-        title: name ? `Published ${name}` : "Published a Moment",
-        subtitle: price !== null && text(d.quote) ? `${amountText(price)} ${d.quote} per edition` : null,
-      };
-    }
-    case "moment_collect": {
-      // A v1 Moment by its number, a v2 one by its NFT.
-      const id = typeof d.momentId === "number" ? d.momentId : null;
-      const m = id !== null ? n.moments.get(id) ?? null : n.momentOf(d);
-      const quantity = typeof d.quantity === "number" ? d.quantity : null;
-      const total = units(d.total) ?? spend?.amount ?? null;
-      const quote = n.of(spend?.asset ?? null) ?? n.of(text(d.quote));
-      const editions = quantity === null ? null : `${quantity} ${quantity === 1 ? "edition" : "editions"}`;
-      const name = m?.title ?? m?.name ?? null;
-      return {
-        ...none,
-        ref: id !== null ? { momentId: id } : null,
-        symbol: m?.symbol ? String(m.symbol) : null,
-        name: m?.name ? String(m.name) : null,
-        title: name ? `Collected ${name}` : id !== null ? `Collected Moment #${id}` : "Collected a Moment",
-        subtitle: [editions, total !== null ? `${amountText(total)} ${quote?.code ?? text(d.quote) ?? ""}`.trim() : null].filter(Boolean).join(" · ") || null,
-        usd: n.value(quote, total),
-      };
-    }
-    case "moment_claim":
-    case "moment_claim_all":
-    case "moment_withdraw":
-    case "moment_graduate":
-    case "moment_expire":
-      return momentV2Words(kind, d, n);
     case "approve":
     case "bridge_out": {
       const asset = n.of(spend?.asset ?? null);
@@ -376,43 +344,6 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
       return { ...none, title: "Restored data" };
     default:
       return { ...none, title: String(intent.summary ?? "") || kind };
-  }
-}
-
-/** A v2 Moment's claims, proceeds, graduation and expiry, worded as the phone titles them when they settle
- *  (MomentsV2Store): "Claimed $DUSK", "Collected $DUSK proceeds", "Graduated $DUSK", never the intent's imperative
- *  summary. The Moment is the one its NFT names; a claim from several Moments names none. */
-function momentV2Words(kind: string, d: Record<string, DisplayValue>, n: Names): Words {
-  const m = n.momentOf(d);
-  const symbol = m?.symbol ? String(m.symbol) : null;
-  const name = m?.name ? String(m.name) : null;
-  const label = symbol ? `$${symbol}` : name ?? "a Moment";
-  const usdc = n.registry(assetById(n.net, "USDC"));
-  const base = { ref: null, symbol, name, usd: null };
-  switch (kind) {
-    case "moment_claim": {
-      const total = units(d.total);
-      return { ...base, title: `Claimed ${label}`, subtitle: total !== null ? `${amountText(total)} vested coins` : null };
-    }
-    case "moment_claim_all": {
-      const count = typeof d.moments === "number" ? d.moments : null;
-      return { ...base, title: "Claimed vested coins", subtitle: count !== null ? `across ${count} ${count === 1 ? "Moment" : "Moments"}` : null };
-    }
-    case "moment_withdraw": {
-      const amount = units(d.amount);
-      return {
-        ...base,
-        title: `Collected ${label} proceeds`,
-        subtitle: amount !== null ? `${amountText(amount)} USDC creator proceeds` : null,
-        usd: n.value(usdc, amount),
-      };
-    }
-    case "moment_graduate":
-      return { ...base, title: d.outcome === "failed" ? `Recorded a failed graduation of ${label}` : `Graduated ${label}`, subtitle: null };
-    default: {
-      const reserve = units(d.reserve);
-      return { ...base, title: `Expired ${name ?? label}`, subtitle: reserve !== null && reserve > 0n ? `${amountText(reserve)} USDC reserve wound down` : null };
-    }
   }
 }
 
@@ -496,6 +427,15 @@ function asLogged(kind: string, intent: Partial<Intent>, n: Names): { summary: s
   };
 }
 
+/** A dispersal's recipients as its intent lists them: each address and its amount in base units; null when the
+ *  logged intent has none to read. */
+function payoutsOf(intent: Partial<Intent>): Payout[] | null {
+  const list = intent.payouts;
+  if (!Array.isArray(list)) return null;
+  const read = list.filter((p) => p !== null && typeof p === "object" && typeof p.to === "string" && units(p.amount) !== null);
+  return read.length === list.length ? read.map((p) => ({ to: p.to, amount: p.amount })) : null;
+}
+
 function txItem(r: Row, n: Names): ActivityItem {
   const intent = (r.intent ?? {}) as Partial<Intent>;
   const result = (r.result ?? null) as { amountOut?: unknown } | null;
@@ -509,11 +449,13 @@ function txItem(r: Row, n: Names): ActivityItem {
     status: String(r.status),
     at: iso(r.created_at),
     display,
-    section: (r.section ?? "account") as Section,
+    // A row logged in a section no longer served counts as the account's, as a row without one does.
+    section: SECTIONS.includes(r.section as Section) ? r.section as Section : "account",
     hash: String(r.hash),
     feeCharged: known(r.fee_charged) ? String(r.fee_charged) : null,
     feePayer: known(r.fee_payer) ? r.fee_payer as FeePayer : null,
     result: result ? { amountOut: out } : null,
+    ...(r.kind === "disperse" ? { payouts: payoutsOf(intent) } : {}),
     ...txWords(r, intent, units(out), n),
   };
 }
@@ -592,11 +534,9 @@ async function logged(
     prices,
   ]);
 
-  // The launches and Moments the transactions mention, by token, by a create's ticker, by Moment id or NFT.
+  // The launches the transactions mention, by token or by a create's ticker.
   const tokens = new Set<string>();
   const symbols = new Set<string>();
-  const momentIds = new Set<number>();
-  const nfts = new Set<string>();
   for (const r of txs) {
     const intent = (r.intent ?? {}) as Partial<Intent>;
     const d = (intent.display ?? {}) as Record<string, DisplayValue>;
@@ -604,26 +544,11 @@ async function logged(
       if (c && isContractId(c) && !assetById(net, c)) tokens.add(c);
     }
     if (r.kind === "launch_create" && text(d.symbol)) symbols.add(String(d.symbol));
-    if (r.kind === "moment_collect" && typeof d.momentId === "number") momentIds.add(d.momentId);
-    const out = units((r.result as { amountOut?: unknown } | null)?.amountOut);
-    if (r.kind === "moment_publish" && out !== null) momentIds.add(Number(out));
-    const nft = text(d.nft);
-    if (String(r.kind).startsWith("moment_") && nft && isContractId(nft)) nfts.add(nft);
   }
-  const [launches, moments, momentsV2] = await Promise.all([
-    tokens.size || symbols.size
-      ? sql()`select * from lite.launches where token = any(${[...tokens]}::text[]) or (creator = ${user} and symbol = any(${[...symbols]}::text[]))`
-      : [],
-    momentIds.size ? sql()`select id, title from lite.moments where id = any(${[...momentIds]}::int[])` : [],
-    nfts.size ? sql()`select nft, name, symbol from lite.moments where nft = any(${[...nfts]}::text[])` : [],
-  ]);
-  const n = new Names(
-    net,
-    refs,
-    new Map(launches.map((l) => [String(l.token), l])),
-    new Map(moments.map((m) => [Number(m.id), m])),
-    new Map(momentsV2.map((m) => [String(m.nft), m])),
-  );
+  const launches = tokens.size || symbols.size
+    ? await sql()`select * from lite.launches where token = any(${[...tokens]}::text[]) or (creator = ${user} and symbol = any(${[...symbols]}::text[]))`
+    : [];
+  const n = new Names(net, refs, new Map(launches.map((l) => [String(l.token), l])));
 
   const items = [
     ...txs.map((r) => txItem(r, n)),

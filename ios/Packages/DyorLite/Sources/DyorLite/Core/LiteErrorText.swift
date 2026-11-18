@@ -44,6 +44,18 @@ public enum LiteErrorText {
         }
     }
 
+    /// A cap on what DyorHQ pays (docs/DESIGN-stellar-native.md §2.4), said plainly rather than as a failure: the
+    /// account's own daily allowance of sponsored network fees, DyorHQ's pause for everyone, or a busy day for setups.
+    private static func sponsorLimit(_ detail: [String: String]) -> String {
+        guard detail["kind"] == "fee" else { return tr("DyorHQ's free setup is busy today. Try again tomorrow.") }
+        switch detail["limit"] {
+        case "address_count", "address_fee":
+            return tr("You've used today's free transactions. DyorHQ pays your network fees again tomorrow.")
+        default:
+            return tr("DyorHQ has paused free transactions for today. Nothing was sent. Try again tomorrow.")
+        }
+    }
+
     /// The API's codes (§6.13), the contracts' stable codes included.
     static func describe(code: String, message: String, detail: [String: String]) -> String {
         switch code {
@@ -54,7 +66,7 @@ public enum LiteErrorText {
         case "tx_rejected":
             // Stellar's own result code: the fee and reserve ones have words of their own; any other is the server's.
             return detail["code"].flatMap(resultCode) ?? message
-        case "sponsor_limit": return tr("DyorHQ's free setup is busy today. Try again tomorrow.")
+        case "sponsor_limit": return sponsorLimit(detail)
         case "already_set_up": return tr("Your account is already set up.")
         case "unsupported_asset": return tr("DyorHQ doesn't support that token on Stellar.")
         case "bad_symbol": return tr("Use 2 to 10 letters or digits for the symbol.")
@@ -71,11 +83,6 @@ public enum LiteErrorText {
         case "launch.closed": return tr("This curve isn't taking trades now.")
         case "launch.disabled": return tr("New launches are paused.")
         case "launch.nothing_to_claim": return tr("Nothing to claim yet.")
-        case "moment.closed": return tr("This Moment's collect window has closed.")
-        case "moment.sold_out": return tr("This Moment is sold out.")
-        case "moment.price_too_low":
-            guard let price = units(detail["minPrice"]), let quote = detail["quoteCode"] else { return tr("The price is below the Moment's minimum.") }
-            return tr("The price is below the minimum (\("\(price) \(quote)")).")
         case "trust.missing":
             guard let code = assetCode(detail) else { return tr("Enable this token first.") }
             return tr("Enable \(code) first.")
@@ -123,8 +130,7 @@ public enum LiteErrorText {
     /// The reasons StellarKit refuses a fee above the pinned caps with (`TxVerifier`, `PlanFees`, §4.4): §4.6 words a cap
     /// refusal as a fee that is unusually high right now. StellarKit says them only in its own English and with no fee,
     /// so they are matched here until it has a failure of their own (a test runs PlanFees over the cap to keep them in step).
-    static let capRefusals: Set<String> = ["The network fee is above the limit.", "The inclusion fee is above the limit.",
-                                           "The sponsored step's network fee is above the limit."]
+    static let capRefusals: Set<String> = ["The network fee is above the limit.", "The inclusion fee is above the limit."]
 
     /// "Not signed: the network fee is unusually high right now (3.1 XLM)…", with the fee when it is known.
     private static func feeTooHigh(_ stroops: String?) -> String {

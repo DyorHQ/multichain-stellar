@@ -128,7 +128,7 @@ export function decodeClaim({ topics, data }: Decodable): Claimed {
 
 /** What a launch shows besides its event: listed, look_alike, and the metadata joined by its URI, only when its creator
  *  wrote it for this name and ticker (metadataFor). Listed only on its creator's own metadata or picture (metadataFor's
- *  `own`), as Moments' feeds list only what their creator wrote (v2_events.ts listedV2): a launch made on the shared
+ *  `own`): a launch made on the shared
  *  launchpad directly with another launch's URI (the board serves them) is never listed; nor is one off this
  *  deployment's media base (onOwnMedia), or a smoke launch of the deployment. */
 export async function launchFacts(l: Pick<Launched, "token" | "creator" | "name" | "symbol" | "uri">, net: NetworkConfig = env.network) {
@@ -144,7 +144,7 @@ export async function launchFacts(l: Pick<Launched, "token" | "creator" | "name"
 }
 
 /** Whether a launch's URI is on this deployment's own media base (media.ts), where the API writes the metadata every
- *  launch made in DyorHQ carries, as Moments' feeds list only DyorHQ's own metadata (v2_events.ts listedV2). A launch
+ *  launch made in DyorHQ carries. A launch
  *  made from another stack against the same contracts (a local stack's test coin: its metadata and picture on
  *  127.0.0.1, which no phone loads) or with no metadata is never listed. No media base: nothing is DyorHQ's own. */
 export function onOwnMedia(uri: string): boolean {

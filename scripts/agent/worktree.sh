@@ -2,12 +2,12 @@
 # A work package's worktree of this repository (docs/DESIGN-stellar-parity.md §13.4):
 #   ~/Hackathon-b17/wt/WP-xx/multichain-stellar   branch stellar/WP-xx from --base (default: main)
 # The app copy is its app/ (A = $S/app), so the app and package changes of one package land on one branch, and
-# app/ios/Internal/generate.py's default --lite (../../ios/Packages) finds the packages.
+# app/ios/project.yml's package paths (../../ios/Packages) find the Stellar packages.
 #
 #   scripts/agent/worktree.sh WP-xx [--base <branch>]     then run the line it prints last: export S=… A=…
 #
 # --base is the branch to start from: the current integration branch (integrate/m0, …) when there is one, else main.
-# It also writes the untracked app/ios/project.local.yml, the internal project's local spec: a copy of the netswitch
+# It also writes the untracked app/ios/project.local.yml, the app project's local spec: a copy of the netswitch
 # checkout's, or, when that is missing, the same include of project.yml with Secrets.example.xcconfig for both
 # configurations. It keeps /.secrets and that spec out of git (.git/info/exclude), and links S/.secrets to the main
 # checkout's .secrets so that local-stack.sh can start. It never opens anything under .secrets, nor Secrets.xcconfig.
@@ -81,7 +81,7 @@ mkdir -p "$WT/$WP"
 git -C "$ROOT" worktree add -q -b "$BRANCH" "$S" "$BASE"
 made=1
 say "S: $S on $BRANCH from $BASE ($(git -C "$S" rev-parse --short HEAD))"
-[ -f "$S/app/ios/Internal/generate.py" ] || die "$BASE has no app copy (app/ios/Internal/generate.py)"
+[ -f "$S/app/ios/project.yml" ] || die "$BASE has no app copy (app/ios/project.yml)"
 
 # The local spec and .secrets stay out of git: .gitignore's `.secrets/` matches a directory, not a link to one, and
 # info/exclude is shared by every worktree.
@@ -91,7 +91,7 @@ for pattern in /.secrets "/$SPEC"; do
   grep -qxF -e "$pattern" -e "${pattern#/}" "$exclude" 2>/dev/null || printf '%s\n' "$pattern" >>"$exclude"
 done
 
-# The internal project's local spec is untracked: from the netswitch checkout, or written here, never from git.
+# The app project's local spec is untracked: from the netswitch checkout, or written here, never from git.
 if [ -f "$LOCAL_SPEC" ]; then
   cp -p "$LOCAL_SPEC" "$S/$SPEC"
   say "A: copied $SPEC from $LOCAL_SPEC"

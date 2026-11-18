@@ -22,14 +22,14 @@ enum StellarLiveQA {
         return (base, pinned)
     }
 
-    /// Why a live test may not launch or publish against a server that serves the deployment `served` from a build that
+    /// Why a live test may not launch against a server that serves the deployment `served` from a build that
     /// pins testnet-qa or not; nil on testnet-qa.
     static func refusal(served: String?, pinsTestnetQA: Bool) -> String? {
         guard pinsTestnetQA else {
-            return "coins and Moments are made on testnet-qa only: this build doesn't pin it (generate with its pins, build with LITE_PINNED=testnet-qa)"
+            return "coins are made on testnet-qa only: this build doesn't pin it (generate with its pins, build with LITE_PINNED=testnet-qa)"
         }
         guard served == "testnet-qa" else {
-            return "coins and Moments are made on testnet-qa only: this server serves \(served ?? "no named deployment") (start it with --deployment testnet-qa)"
+            return "coins are made on testnet-qa only: this server serves \(served ?? "no named deployment") (start it with --deployment testnet-qa)"
         }
         return nil
     }
@@ -46,18 +46,18 @@ enum StellarLiveQA {
 
 @MainActor
 final class StellarLiveQATests: XCTestCase {
-    func testCoinsAndMomentsAreMadeOnTestnetQAOnly() {
+    func testCoinsAreMadeOnTestnetQAOnly() {
         XCTAssertNil(StellarLiveQA.refusal(served: "testnet-qa", pinsTestnetQA: true))
         XCTAssertEqual(StellarLiveQA.refusal(served: "testnet", pinsTestnetQA: true),
-                       "coins and Moments are made on testnet-qa only: this server serves testnet (start it with --deployment testnet-qa)")
+                       "coins are made on testnet-qa only: this server serves testnet (start it with --deployment testnet-qa)")
         XCTAssertNotNil(StellarLiveQA.refusal(served: nil, pinsTestnetQA: true))
         XCTAssertEqual(StellarLiveQA.refusal(served: "testnet-qa", pinsTestnetQA: false),
-                       "coins and Moments are made on testnet-qa only: this build doesn't pin it (generate with its pins, build with LITE_PINNED=testnet-qa)")
+                       "coins are made on testnet-qa only: this build doesn't pin it (generate with its pins, build with LITE_PINNED=testnet-qa)")
         XCTAssertFalse(StellarLiveQA.pinsTestnetQA(.testnet), "the live deployment's pins")
     }
 
     /// A build without testnet-qa's pins (every build of this repository: they are written only where the owner allows
-    /// that deployment) skips a live launch or publish before it asks anything of the server.
+    /// that deployment) skips a live launch before it asks anything of the server.
     func testABuildWithoutTestnetQAsPinsSkipsBeforeAskingTheServer() async throws {
         guard !StellarLiveQA.pinsTestnetQA(LiteGate.pinned) else { throw XCTSkip("this build pins testnet-qa") }
         do {

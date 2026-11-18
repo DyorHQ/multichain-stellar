@@ -45,16 +45,6 @@ public enum LiteLegacyScreens {
         LiteLegacyHost(session: session, style: style, chrome: chrome) { LaunchDetailView(token: token) }
     }
 
-    /// The Moments board and the account's collection, with Publish. Its own navigation stack.
-    public static func moments(session: LiteSession, style: LiteStyle = .default, chrome: LiteChrome = .none) -> some View {
-        LiteLegacyHost(session: session, style: style, chrome: chrome) { LiteMomentsView() }
-    }
-
-    /// A Moment, read by its id, with its collect ticket (it brings its own navigation and Close).
-    public static func moment(id: Int, session: LiteSession, style: LiteStyle = .default, chrome: LiteChrome = .none) -> some View {
-        LiteLegacyHost(session: session, style: style, chrome: chrome) { LiteLegacyMomentPage(id: id) }
-    }
-
     /// Deposit: the address and its QR code, and test XLM on testnet. A sheet, with its Close.
     public static func receive(session: LiteSession, style: LiteStyle = .default) -> some View {
         LiteDepositSheet(session: session).environment(\.liteStyle, style)
@@ -132,29 +122,6 @@ private struct LiteLegacyEarnMarket: View {
             }
         }
         .task { if store.earnMarkets.isEmpty { await store.refreshEarn() } }
-    }
-}
-
-/// A Moment read by its id, then its sheet.
-private struct LiteLegacyMomentPage: View {
-    let id: Int
-    @Environment(LiteStore.self) private var store
-    @State private var moment: StellarMoment?
-    @State private var error: String?
-
-    var body: some View {
-        Group {
-            if let moment {
-                MomentSheet(moment: moment)
-            } else if let error {
-                LiteInlineError(message: error).padding(40)
-            } else {
-                ProgressView()
-            }
-        }
-        .task {
-            do { moment = try await store.momentDetail(id).moment } catch { self.error = LiteErrorText.describe(error) }
-        }
     }
 }
 

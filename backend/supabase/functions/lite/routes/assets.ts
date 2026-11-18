@@ -6,10 +6,6 @@
 //   one DyorHQ doesn't list (Blend's test USDC) says so (`badges`, as its market row does);
 // - listed DyorHQ launches (launchpad.ts launchSearch): the token id exactly, or the ticker or name containing q, each
 //   with its image, its phase, its creator and its launchpad's generation;
-// - graduated Moments' coins (`momentCoins`): the coin or its Moment (the NFT's address) exactly, or its ticker or the
-//   Moment's name or title containing q, each with its Moment and its Moment's picture; one whose ticker reads as a
-//   reserved one is not verified and names the ticker it reads as (`imitates`), as a look-alike launch does; `held` by
-//   the index of their transfers (moment_coins.ts);
 // - the account's other trustlines whose code, or name as their issuer publishes it (directory.ts), contains q, or
 //   whose issuer is q, then an exact CODE:G…, then the assets an issuer q issues (`issuedBy`): unverified, named as
 //   their issuers publish them or not at all. Outside the account's own trustlines, a classic asset is found only once
@@ -30,8 +26,6 @@ import { directory, publishedBy } from "../../_shared/directory.ts";
 import { env } from "../../_shared/env.ts";
 import { bad, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
 import { launchSearch } from "../../_shared/launchpad.ts";
-import { momentCoinsHeld } from "../../_shared/moment_coins.ts";
-import { coinImage } from "../../_shared/moments_v2_feed.ts";
 import { AssetInfo } from "../../_shared/networks.ts";
 import { ClassicAccount, classicBalances, horizon, isAccountId, isContractId, sv, toStroops, view } from "../../_shared/stellar.ts";
 import { imitates, symbolLooksReserved } from "../../_shared/symbols.ts";
@@ -208,42 +202,6 @@ export async function isIssued(asset: string): Promise<boolean> {
   return (await supplyOf(asset)) > 0n;
 }
 
-/** Every Moment's coin's decimals (moment-coin DECIMALS). */
-const MOMENT_COIN_DECIMALS = 7;
-
-/** The coins of graduated Moments (the main Moments v2 stack's, with DyorHQ's metadata: the feed's) whose coin or
- *  Moment (its NFT's address, the Moment page's Collection) is q, or whose ticker or Moment's name or title contains
- *  it: at most 30, an exact ticker first, then the newest graduation, each with its Moment, its decimals, its creator
- *  and its Moment's picture (moments_v2_feed.ts coinImage). A Moment's coin exists on chain only once it graduated (the
- *  address lite.moments holds before that is predicted). One whose ticker reads as a reserved one (symbols.ts) is not
- *  verified and names the ticker it reads as (`imitates`), as a launch's does (launchpad.ts launchSearch): the contract
- *  takes any ticker of 2 to 10 letters or digits, so a Moment published on it directly can be called USDC. None before
- *  Moments v2 is deployed; a read that fails finds none, logged. */
-export async function momentCoins(q: string): Promise<AssetResult[]> {
-  const contract = env.network.contracts.momentsV2;
-  if (!q || !contract || !env.network.deploymentV2) return [];
-  const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  try {
-    const rows = await sql()`
-      select m.coin, m.symbol, m.name, m.nft, m.creator, m.poster_url, m.media_url, m.media_type from lite.moments m
-       where m.generation = 2 and m.contract = ${contract} and m.listed and m.title is not null
-         and m.state = 'graduated' and m.coin is not null
-         and (m.coin = ${q} or m.nft = ${q} or m.symbol ilike ${pattern} or m.name ilike ${pattern} or m.title ilike ${pattern})
-       order by upper(m.symbol) = upper(${q}) desc, m.graduated_at desc nulls last limit 30`;
-    return rows.map((r) => {
-      const lookAlike = symbolLooksReserved(String(r.symbol));
-      return {
-        id: String(r.coin), kind: "moment", code: String(r.symbol), name: String(r.name), contract: String(r.coin), classic: null,
-        image: coinImage(r), verified: !lookAlike, ...imitates(String(r.symbol), lookAlike), held: false, nft: String(r.nft),
-        decimals: MOMENT_COIN_DECIMALS, creator: String(r.creator),
-      };
-    });
-  } catch (err) {
-    console.warn("assets: no Moment coins found", String((err as Error)?.message ?? err).slice(0, 200));
-    return [];
-  }
-}
-
 export async function searchAssets(raw: string, account: string | null): Promise<AssetResult[]> {
   const net = env.network;
   const q = searchText(raw);
@@ -252,19 +210,16 @@ export async function searchAssets(raw: string, account: string | null): Promise
   const issuer = isAccountId(q) ? q : null;
   const registered = (asset: string) => net.assets.some((a) => a.classic === asset);
   const exactClassic = classicSpec(q) && !registered(q) ? q : null;
-  const [acct, launches, heldLaunches, moments, heldCoins, issued, exactIssued] = await Promise.all([
+  const [acct, launches, heldLaunches, issued, exactIssued] = await Promise.all([
     account ? balancesOf(account) : Promise.resolve(null),
     launchSearch(q),
     account && q ? sql()`select token from lite.token_balances where address = ${account} and balance > 0` : Promise.resolve([]),
-    momentCoins(q),
-    account && q ? momentCoinsHeld(account) : Promise.resolve(new Set<string>()),
     issuer ? issuedBy(issuer) : Promise.resolve([]),
     exactClassic ? isIssued(exactClassic) : Promise.resolve(false),
   ]);
   const balance = (classic: string | null) => BigInt(acct?.balances.find((b) => b.asset === classic)?.balance ?? "0");
   const out: AssetResult[] = [];
-  // Each kind up to MAX_RESULTS of its own: a launch the search matches by part of its name never takes a Moment coin's
-  // place, whose ticker may be exactly q.
+  // Each kind up to MAX_RESULTS of its own.
   const add = (r: AssetResult) => {
     if (out.filter((x) => x.kind === r.kind).length < MAX_RESULTS && !out.some((x) => x.id === r.id)) out.push(r);
   };
@@ -276,7 +231,6 @@ export async function searchAssets(raw: string, account: string | null): Promise
   }
   const held = new Set(heldLaunches.map((t) => String(t.token)));
   for (const l of launches) add({ ...(l as Omit<AssetResult, "held">), held: held.has(String(l.id)) });
-  for (const m of moments) add({ ...m, held: heldCoins.has(m.contract) });
 
   const lines = (acct?.balances ?? []).map((b) => b.asset).filter((asset) => asset !== "native" && !registered(asset));
   const exact = exactClassic && (exactIssued || lines.includes(exactClassic)) ? [exactClassic] : [];
@@ -288,16 +242,15 @@ export async function searchAssets(raw: string, account: string | null): Promise
     for (const asset of new Set([...found, ...exact, ...others])) add(classicResult(asset, name(asset), balance(asset) > 0n));
   }
 
-  if (isContractId(q) && !out.some((r) => r.contract === q || r.nft === q)) {
-    // A launch is found above when it is listed, a Moment's coin by its Moment too; resolveAsset names any other contract
-    // as it names itself.
+  if (isContractId(q) && !out.some((r) => r.contract === q)) {
+    // A launch is found above when it is listed; resolveAsset names any other contract as it names itself.
     const asset = await resolveAsset(q).catch(() => null);
     if (asset && asset.kind === "sac") {
       add({
         id: asset.id, kind: "contract", code: asset.code, name: asset.name, contract: asset.contract, classic: null, verified: false,
         held: account ? await holdsToken(q, account) : false, decimals: asset.decimals,
       });
-    } else if (asset && asset.kind !== "launch" && asset.kind !== "moment") {
+    } else if (asset && asset.kind !== "launch") {
       const registry = net.assets.find((a) => a.contract === asset.contract);
       const classic = asset.classic!;
       if (registry) add(registryResult(registry, balance(registry.classic) > 0n));

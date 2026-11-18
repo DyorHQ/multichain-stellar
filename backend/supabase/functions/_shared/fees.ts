@@ -1,15 +1,16 @@
-// Network fees (docs/DESIGN-stellar-parity.md §4). Users pay every network fee in XLM, so the API bids the network's
-// going rate for inclusion, prices each step kind from what it recently cost, works out what an account can spend and
-// refuses a plan the account can't pay for before anyone signs it. DyorHQ pays only an account's setup and, where
-// activation is sponsored (mainnet), one starter swap into XLM: starterSwapEligibility() decides that one.
-import type { Fees, FirstFunding, StarterSwapReason, StepKind, XlmPosition } from "./contract.ts";
+// Network fees (docs/DESIGN-stellar-parity.md §4, docs/DESIGN-stellar-native.md §2.4). DyorHQ's sponsor pays every
+// network fee, so the API bids the network's going rate for inclusion in the sponsor's fee-bump, prices each step kind
+// from what it recently cost the sponsor, works out what an account can spend and refuses a plan that sends more XLM
+// than the account has before anyone signs it.
+import type { Fees, FirstFunding, StepKind, XlmPosition } from "./contract.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { ApiError } from "./http.ts";
 import { FeePolicy } from "./networks.ts";
 import { ClassicAccount, fromStroops, horizon, rpcServer } from "./stellar.ts";
 
-/** Step kinds a user pays for, each with an estimate. An activation is the sponsor's, capped by activationMaxFee. */
+/** Step kinds the sponsor's fee-bump pays for, each with an estimate. An activation is the sponsor's own transaction,
+ *  capped by activationMaxFee. */
 export type EstimatedKind = Exclude<StepKind, "activate">;
 
 /** What a step costs with no history to go on (§6.3), in stroops. The app ships the same table (StellarFeeDefaults). */
@@ -28,13 +29,12 @@ export const DEFAULT_ESTIMATES: Readonly<Record<EstimatedKind, bigint>> = {
   launch_sell: 500_000n,
   launch_graduate: 15_000_000n,
   launch_claim: 500_000n,
-  moment_publish: 3_000_000n,
-  moment_collect: 10_000_000n,
   token_approve: 300_000n,
   cctp_burn: 500_000n,
-  // Contracts v2, as their v1 counterparts where there is one. Creating a launch or publishing a Moment deploys a
-  // contract, as a v1 launch does; graduating a Moment deploys its coin and pool, as a launch's graduation does; a
-  // harvest or a claim over up to 20 Moments takes several token calls.
+  // One batch of up to 50 payouts through the Disperse contract: 0.029 XLM declared for 50 on testnet (2026-11-15).
+  disperse: 500_000n,
+  // Contracts v2, as their v1 counterparts where there is one. Creating a launch deploys a contract, as a v1 launch
+  // does; a harvest takes several token calls.
   launch_v2_create: 10_000_000n,
   launch_v2_buy: 500_000n,
   launch_v2_sell: 500_000n,
@@ -50,13 +50,6 @@ export const DEFAULT_ESTIMATES: Readonly<Record<EstimatedKind, bigint>> = {
   launch_v2_recipient_transfer: 500_000n,
   launch_v2_recipient_cancel: 500_000n,
   launch_v2_recipient_execute: 500_000n,
-  moment_v2_publish: 10_000_000n,
-  moment_v2_collect: 10_000_000n,
-  moment_v2_claim: 500_000n,
-  moment_v2_claim_all: 3_000_000n,
-  moment_v2_withdraw: 500_000n,
-  moment_v2_graduate: 15_000_000n,
-  moment_v2_expire: 500_000n,
 };
 
 export const ESTIMATED_KINDS = Object.keys(DEFAULT_ESTIMATES) as EstimatedKind[];
@@ -233,8 +226,8 @@ export function positionOf(acct: ClassicAccount | null, reserve: bigint): XlmPos
   }, reserve);
 }
 
-/** What a plan takes from an account's spendable XLM, in stroops: the network fees it pays, the base reserves its new
- *  entries hold back, and the XLM it sends or spends. */
+/** What a plan takes from an account's spendable XLM, in stroops: the XLM it sends or spends. Its network fees and its
+ *  new entries' base reserves are DyorHQ's (0 here, unless a plan names some of the account's own). */
 export interface Need {
   fee: bigint;
   reserve: bigint;
@@ -259,54 +252,21 @@ export function assertAffordable(position: { spendable: bigint; minBalance: bigi
   }
 }
 
-/** The add-funds card (§4.5): whether the account needs XLM (spendable under the funding floor), how much to send
- *  (2 XLM to a missing account; otherwise 1 XLM plus any reserve it lacks), the starter swap's state and testnet's
- *  faucet. `starterSwap` and the faucet's `claimed` are DyorHQ's records: null in the public view. */
+/** The add-funds card (§4.5): whether the account has next to no XLM to use (spendable under the funding floor; a
+ *  missing account has none), how much to send it (1 XLM, plus any reserve of its own it lacks) and testnet's faucet.
+ *  Nothing needs that XLM: DyorHQ pays the fees and the reserves. The faucet's `claimed` is DyorHQ's record: null in the
+ *  public view. */
 export function firstFunding(
   position: XlmPosition | null,
   policy: Pick<FeePolicy, "fundingFloor">,
-  starterSwap: FirstFunding["starterSwap"],
   faucet: FirstFunding["faucet"],
 ): FirstFunding {
   const ONE = 10_000_000n;
-  if (!position) return { needsXlm: true, suggestXlm: (2n * ONE).toString(), starterSwap, faucet };
+  if (!position) return { needsXlm: true, suggestXlm: ONE.toString(), faucet };
   const lacking = BigInt(position.minBalance) + BigInt(position.sellingLiabilities) - BigInt(position.balance);
   return {
     needsXlm: BigInt(position.spendable) < policy.fundingFloor,
     suggestXlm: (ONE + (lacking > 0n ? lacking : 0n)).toString(),
-    starterSwap,
     faucet,
   };
-}
-
-// ------------------------------------------------------------------------------------------------ the starter swap
-
-export interface StarterInput {
-  activation: "friendbot" | "sponsored";
-  buysXlm: boolean;
-  /** The swap sells a registry asset other than XLM. */
-  sellsRegistryAsset: boolean;
-  /** The account's spendable XLM, in stroops (0 for a missing account). */
-  spendable: bigint;
-  /** The least XLM the quote delivers, in stroops. */
-  minOut: bigint;
-  /** The address already has a reserved, sent or successful starter swap. */
-  used: boolean;
-}
-
-/** Whether DyorHQ pays this swap's fee as the starter swap (§4.3), and if not why, in this order: activation isn't
- *  sponsored here; it doesn't buy XLM; it doesn't sell a registry asset; the account already has XLM to spend; it
- *  delivers too little XLM; the one starter swap is used. */
-export function starterSwapEligibility(
-  input: StarterInput,
-  policy: Pick<FeePolicy, "starterThreshold" | "starterMinXlmOut">,
-): { eligible: boolean; reason: StarterSwapReason | null } {
-  const no = (reason: StarterSwapReason) => ({ eligible: false, reason });
-  if (input.activation !== "sponsored") return no("activation");
-  if (!input.buysXlm) return no("buy_not_xlm");
-  if (!input.sellsRegistryAsset) return no("sell_not_registry");
-  if (input.spendable >= policy.starterThreshold) return no("has_xlm");
-  if (input.minOut < policy.starterMinXlmOut) return no("too_small");
-  if (input.used) return no("used");
-  return { eligible: true, reason: null };
 }

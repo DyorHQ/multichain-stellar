@@ -11,40 +11,6 @@ import Foundation
 import Observation
 import StellarKit
 
-/// Whether the owner lets Privy sign-ins use Stellar (`LiteConfig.privyWallets`, the Lite API's LITE_PRIVY_WALLETS):
-/// until a server says so, a Privy account sees "Not available for … sign-in yet" (`LiteGate.availability`). Read as
-/// `StellarRemoteFlag` is: when the signed-in app appears and on every return to the foreground, at most once every ten
-/// minutes; a failed read keeps the last value, which is kept between launches.
-@Observable
-@MainActor
-final class PrivyWalletsFlag {
-    static let shared = PrivyWalletsFlag()
-
-    /// The Lite API's config said `privyWallets: true` the last time it was read.
-    private(set) var isOn: Bool
-    @ObservationIgnored private var lastCheck: Date?
-    @ObservationIgnored private var checking = false
-    @ObservationIgnored private let defaults: UserDefaults
-    private static let interval: TimeInterval = 10 * 60
-    private static let key = "lite.privyWallets"
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        isOn = defaults.bool(forKey: Self.key)
-    }
-
-    func check() async {
-        guard !checking, let api = LiteGate.apiURL else { return }
-        if let lastCheck, Date().timeIntervalSince(lastCheck) < Self.interval { return }
-        checking = true
-        defer { checking = false }
-        lastCheck = Date()
-        guard let config = try? await LiteAPI(baseURL: api, network: LiteGate.pinned.network.name).config(timeout: 10) else { return }
-        isOn = config.privyWallets == true
-        defaults.set(isOn, forKey: Self.key)
-    }
-}
-
 extension DyorHQLiteKeys {
     /// The sign-in methods whose keys Privy holds.
     static func isPrivy(_ method: Session.Method) -> Bool {
@@ -83,9 +49,9 @@ extension DyorHQLiteKeys {
     static func privyKey(_ evm: Address) -> String { "lite.privyWallet.\(evm)" }
 
     /// "Not available for Google sign-in yet.": what a Privy account reads when its sign-in can't have a Stellar wallet
-    /// (no Monad wallet id at Privy to compare with, or no identity token from the Privy app), as the sheet says it.
-    private static func notForThisSignIn(_ method: Session.Method) -> LiteSession.Failure {
-        .server(NetworkAvailability.Reason.signInMethod(method).message)
+    /// (no embedded wallet id at Privy to compare with, or no identity token from the Privy app).
+    static func notForThisSignIn(_ method: Session.Method) -> LiteSession.Failure {
+        .server(liteTr(LocalizedStringResource("Not available for \(method.nameInSentence) sign-in yet.", table: "Lite", comment: "When this account can't use Stellar: %@ is the sign-in method as written in a sentence (Apple, Google, email, passkey (Privy))")))
     }
 
     /// Privy's client API for the signed-in user (their access token, DyorHQ's app and iOS client, this app's bundle

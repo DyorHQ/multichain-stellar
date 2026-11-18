@@ -16,14 +16,15 @@ checked against live endpoints or primary docs on 2026-10-11.
 | Swap (aggregated) | Best of SDEX, Soroswap, Aquarius | Ready | Horizon path finding and Aquarius `find-path` need no key; Soroswap's API needs one (router is called directly without it) |
 | Perps (Perpl) | **Yield** (Blend v2 lending) | Ready | No Stellar perps venue with Perpl's depth. Blend v2 pools are live on testnet (XLM, USDC, wETH, wBTC) |
 | Launchpad | Soroban bonding curve that graduates into Soroswap with locked LP | Ready (our contracts) | Same economics as Monad: 1B supply, 1% fee, 10x launch-to-graduation FDV, anti-snipe schedule |
-| Moments | In-app collectible editions (SEP-50 NFTs, OpenZeppelin base) | Changed | **OpenSea does not support Stellar.** No marketplace indexes Soroban NFTs, so Lite Moments stay in-app; Moments with coins stay on Monad |
+| Moments | **None on Stellar** | Removed (2026-11) | **OpenSea does not support Stellar** and no marketplace indexes Soroban NFTs. Moments were built in-app on Stellar first, then taken out of the Stellar side (API, indexer, phone and app): Moments stay on Monad. See §4.3 |
+| (none) | **Disperse**: pay many addresses in one confirmation | Ready (our contract) | One Soroban call pays up to 50 recipients; a longer list (up to 500) goes as one transaction after another, confirmed once. DESIGN-stellar-native.md §3 |
 | Bridge | Monad ↔ Stellar USDC | Ready on mainnet, testnet via CCTP | NEAR Intents 1Click moved 10 USDC Monad → Stellar in ~35 s (mainnet only). CCTP v2 runs on both testnets (Stellar domain 27, Monad 15) |
 | Cash in/out | SEP-24 anchors | Ready | testanchor.stellar.org (testnet). MoneyGram needs allowlisting; Africa: Link (NGN), ClickPesa (KES); no GHS rail found |
 
 **The critic's best shots, answered**
 
 1. *"Two chains doubles the surface and halves the focus."* Lite is not a port. It is a different product for a
-   different user: save, earn, swap, launch, collect, cash out. Monad Pro keeps perps, memecoins and Moments coins.
+   different user: save, earn, swap, launch, pay many at once, cash out. Monad Pro keeps perps, memecoins and Moments.
    One toggle, one account, two interfaces. The Monad app is not touched before the Oct 13 submission.
 2. *"Stellar users don't want memecoins."* Then the launchpad is the cheapest experiment we will ever run: the same
    curve math as Monad, ~1,000 lines of Rust, no new liquidity venue. If it doesn't move, Lite still stands on
@@ -46,9 +47,9 @@ checked against live endpoints or primary docs on 2026-10-11.
 │  Home's balance card:  [ ◉ Monad ⌄ ]  ⇄  [ ◉ Stellar ⌄ ]        │
 │                                                                 │
 │  Monad (unchanged)            Stellar (new, testnet)            │
-│  Home · Launch · Trade ·      Home · Earn · Launch · Moments    │
-│  Moments                      (Bridge, Deposit, Withdraw, Swap  │
-│  perps, memecoins,            and Add cash are actions on Home) │
+│  Home · Launch · Trade ·      Home · Launch · Earn · Disperse   │
+│  Moments                      (Deposit, Withdraw, Transfer and  │
+│  perps, memecoins,            Disperse are actions on Home)     │
 │  Moments coins                                                  │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -84,7 +85,7 @@ flowchart LR
   I -- getEvents --> RPC
   K -- SEP-10 / SEP-24 --> AN[Anchors]
   RPC --> C1[DyorHQ Launchpad]
-  RPC --> C2[DyorHQ Moments]
+  RPC --> C2[DyorHQ Disperse]
   RPC --> V[Soroswap · Aquarius · Blend · CCTP]
 ```
 
@@ -171,17 +172,26 @@ older SDK run unchanged on protocol 29.
 OpenZeppelin `FungibleToken` with `Base` storage and the burnable extension, metadata set at construction,
 `transfer` / `transfer_from` overridden with the pre-graduation lock, `unlock()` callable once by the launchpad.
 
-### 4.3 `moments` (one SEP-50 collection: "DyorHQ Moments")
+### 4.3 `disperse` (pay many in one call)
 
-- `publish(creator, uri, price, quote, max_editions, window_secs) -> moment_id` (window 1 hour to 30 days, the
-  Monad bounds; `max_editions` 0 = open edition).
-- `collect(collector, moment_id, quantity, max_total) -> first_token_id`: pays `price × quantity` from the collector,
-  95% to the creator and 5% to the treasury (`platform_bps` = 500, a policy cap of 10%), mints editions
-  sequentially to the collector.
-- SEP-50 interface through OpenZeppelin `NonFungibleToken` (`balance`, `owner_of`, `transfer`, `transfer_from`,
-  `approve`, `approve_for_all`, `get_approved`, `is_approved_for_all`, `name`, `symbol`, `token_uri`).
-  `token_uri(id)` returns its Moment's metadata URI. Royalties: OpenZeppelin royalty extension, 5% to the creator,
-  recorded for future marketplaces.
+`contracts/disperse` holds nothing and has no admin, no storage of its own and no fee (DESIGN-stellar-native.md §3).
+
+- `disperse(from, token, payouts: Vec<Payout{to, amount}>)`: `from` authorizes the call, and the contract moves
+  `amount` of `token` from `from` straight to each `to`, in order. It never holds a balance. An empty list or an
+  amount of zero or less fails the whole call: all of a batch is paid, or none of it.
+- The server builds one plan step per 50 payouts, what one transaction carries (`POST /v1/disperse`, at most 500
+  payouts). Every step is built with fee 0 and sent in the sponsor's fee bump, like every other step.
+- The phone confirms the whole list once and signs a step only when its call is the pinned Disperse contract's
+  `disperse`, its payouts are exactly the next slice of the confirmed list, and the transfers the user authorizes are
+  those and nothing else (`PlanBindings.Destination.confirmedList`; `TxVerifier` and `_shared/verify.ts`, held equal by
+  the shared vectors). A batch that fails stops the run; the batches before it stay paid.
+
+**Moments are not on Stellar.** The Moments contracts (`moments`, and v2's `moments-v2`, `moment-nft`, `moment-coin`)
+stay in `contracts/` because their WASM hashes must keep reproducing, and the instances already deployed on testnet
+stay where they are. Nothing in the API, the indexer, the phone's packages or the app calls or reads them any more:
+the routes, the indexer's jobs, the phone's verification of their calls and every screen were removed. Their tables
+in the `lite` schema are kept, unread and unwritten; a row logged under the old "moments" section lists under
+"account" in Activity.
 
 ### 4.4 External contracts used (testnet)
 
@@ -204,7 +214,8 @@ Full addresses live in `backend/supabase/functions/_shared/networks.ts`, the sin
 | Contract | Address |
 |---|---|
 | Launchpad | `CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I` |
-| Moments | `CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR` |
+| Moments (retired: nothing calls it) | `CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR` |
+| Disperse | `CCCAZGM7QF64LMQFDMRQRVWFIYE4HALQONMS7MX72SA6CNS4YPSCWSXG` |
 | Launch-token WASM | `c7916839…c84a2c` |
 
 ### 4.5 Who pays rent
@@ -215,7 +226,7 @@ Soroban archives any entry whose TTL runs out.
   costs about 70 XLM a month. So contracts never extend their own instance inside a user's call. The `lite-indexer`
   keeper extends the instances, the WASMs and every launch token's instance from the sponsor account, when fewer than
   10 days remain.
-- **User data:** users pay only for their own small entries (balances, a launch's curve, a Moment), at 30 days.
+- **User data:** users pay only for their own small entries (balances, a launch's curve), at 30 days.
 
 What a call costs on testnet, all paid by the sponsor:
 
@@ -237,16 +248,16 @@ because state moves between simulation and execution.
 
 **`lite-indexer`** runs every minute through `pg_cron` + `pg_net`. Each run does five things:
 
-1. Pages `getEvents` for the launchpad and Moments contracts from the last cursor until the cursor reaches the latest
+1. Pages `getEvents` for the launchpad's contracts from the last cursor until the cursor reaches the latest
    ledger. RPC keeps about 7 days; if the cursor is older, the run restarts from the retention window.
-2. Upserts launches, trades, Moments and collects.
+2. Upserts launches and trades.
 3. Settles pending transactions.
 4. Graduates completed curves (the keeper).
 5. Advances CCTP transfers once Circle attests, and keeps contracts alive (§4.5).
 
 All client traffic goes through `lite`. Tables have RLS enabled with **no** policies for `anon` or `authenticated`,
 so PostgREST exposes nothing; the functions connect as `lite_api` (`LITE_DB_URL`), which has one policy per table and
-no access outside `lite`. Public data (launch lists, Moments) is still served only by the API.
+no access outside `lite`. Public data (launch lists) is still served only by the API.
 
 ### 5.1 Database schema (`lite` schema)
 
@@ -261,8 +272,7 @@ no access outside `lite`. Public data (launch lists, Moments) is still served on
 | `swap_quotes` | Quotes the build step redeems | `id`, `address`, `request`, `best`, `alternatives`, `expires_at` |
 | `launches` | Indexed launches + curve state | `token`, `creator`, `name`, `symbol`, `uri`, `quote`, reserves, `completed`, `graduated`, `pair`, `last_price`, `volume`, `trades` |
 | `launch_trades` | Curve and pool trades | `event_id`, `token`, `trader`, `side`, `quote_amount`, `token_amount`, `fee`, `price`, `ledger`, `ts` |
-| `moments` | Indexed Moments | `id`, `creator`, `uri`, `title`, `media_url`, `price`, `quote`, `max_editions`, `minted`, `deadline` |
-| `moment_collects` | Collects | `event_id`, `moment_id`, `collector`, `quantity`, `first_token_id`, `paid`, `ledger`, `ts` |
+| `moments`, `moment_collects` and v2's Moments tables | Kept from before Moments left Stellar: no longer read or written | |
 | `bridge_transfers` | CCTP / 1Click transfers | `id`, `address`, `direction`, `route`, `amount`, `source_tx`, `message`, `attestation`, `dest_tx`, `status` |
 | `anchor_transfers` | SEP-24 deposits and withdrawals | `id`, `address`, `anchor`, `kind`, `asset`, `amount`, `anchor_tx_id`, `status` |
 | `indexer_cursors` | Indexer progress | `name`, `ledger`, `cursor`, `network_id` |
@@ -281,7 +291,7 @@ active tester. Rate limits per address and per IP.
 | POST | `/auth/verify` | `{address, nonce, signature, inviteCode?}` → ed25519 check, invite binding, JWT (12 h) |
 | GET | `/config` | Network, passphrase, RPC/Horizon URLs, asset registry, contract IDs, feature flags |
 | GET | `/account` | Exists?, balances (classic + Soroban tokens), sponsored reserves |
-| POST | `/account/activate` | Testnet: Friendbot, then a plan for the sponsored USDC trustline. Mainnet: a plan for a sponsored account (0 XLM) + USDC |
+| POST | `/account/activate` | A plan for a sponsored account (0 XLM) + USDC, one signature; DyorHQ pays this and every later network fee |
 | POST | `/account/trust` | `{asset}` → plan: sponsored trustline |
 | POST | `/account/faucet` | Testnet only: 10,000 test XLM, once a day |
 | POST | `/send` | `{asset, to, amount, memo?, memoType?}` → plan (classic payment, account creation, or Soroban token transfer) |
@@ -298,11 +308,8 @@ active tester. Rate limits per address and per IP.
 | POST | `/launches/{token}/quote` | `{side, amount}` → curve quote for this buyer (snipe tax included) |
 | POST | `/launches/build` | `{action: create|buy|sell|graduate|claim, …}` → plan |
 | POST | `/media/upload-url` | `{contentType, bytes}` → signed upload URL + public URL (images ≤ 5 MB) |
-| GET | `/moments` | Feed |
-| GET | `/moments/{id}` | Detail + collectors |
-| GET | `/moments/owned` | The user's editions (ownership checked live) |
-| POST | `/moments/metadata` | `{title, description, mediaUrl, mediaType}` → metadata JSON written by the API → URI |
-| POST | `/moments/build` | `{action: publish|collect, …}` → plan |
+| POST | `/disperse/check` | `{asset, recipients}` → whether each address exists and can receive the asset |
+| POST | `/disperse` | `{asset, payouts: [{to, amount}]}` → plan, one step per 50 payouts |
 | POST | `/bridge/quote` | `{direction, amount}` → route (CCTP testnet / 1Click mainnet), fee, time |
 | POST | `/bridge/start` | Monad → Stellar: EVM steps for the account's Monad wallet to sign. Stellar → Monad: a plan (approve, then `deposit_for_burn`) |
 | POST | `/bridge/{id}/source` | `{txHash}`: the burn's hash (Iris indexes Stellar burns by the fee-bump hash) |
@@ -355,7 +362,7 @@ another base (see its README).
 ```
 NetworkRoot (app): the account's network, remembered per account; a new account starts on Monad
 ├── Monad: build 23's MainTabView (Home · Launch · Trade · Moments); Home's balance card starts with the chip
-└── Stellar: LiteRootView (Home · Earn · Launch · Moments), in DyorHQ's tokens (LiteStyle.dyorHQ)
+└── Stellar: StellarRootView (Home · Launch · Earn · Disperse), the app's own screens under ios/DyorHQ/Lite
     ├── Home
     │   ├── The app's HomeHeader (menu · search · bell · avatar); search finds assets and launches
     │   ├── BalanceCard: network chip "◉ Stellar [Testnet] ⌄", total in USD at reference prices
@@ -370,10 +377,11 @@ NetworkRoot (app): the account's network, remembered per account; a new account 
     │   ├── New · Hot · Graduated
     │   ├── LaunchDetail (price, curve progress, trades, Buy / Sell)
     │   └── CreateLaunch (name, ticker, image, quote, initial buy) → ConfirmSheet
-    ├── Moments
-    │   ├── Discover (grid) · My collection
-    │   ├── MomentDetail (media, editions left, time left, Collect)
-    │   └── PublishMoment (photo/video, title, price, editions, window)
+    ├── Disperse (Lite/Disperse; its list's rules are DyorLite's `DisperseList`)
+    │   ├── Token · Recipients & amounts (a row each: short address, the address whole, amount, remove; swipe to remove)
+    │   ├── Paste list → Review lines (All / Valid / Duplicates / Invalid; Merge or Skip a duplicate) · Import · Export
+    │   ├── Split equally · Merge duplicates · the issues to fix before Review
+    │   └── Review (one confirmation for every batch) → the result, batch by batch, with who was and wasn't paid
     └── Sheets: SwapSheet · SendSheet (Withdraw) · ReceiveSheet (Deposit, QR) · CashSheet (SEP-24) · BridgeSheet ·
         ConfirmSheet (steps in words built on the phone, "Network fee: Paid by DyorHQ", one confirmation)
 

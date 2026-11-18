@@ -8,14 +8,14 @@ import DyorLite
 import StellarKit
 import SwiftUI
 
-/// The rules behind Stellar Home's add-funds card, as `FirstFunding` holds Monad's. Every Stellar transaction pays its
-/// network fee in XLM, so an account short of XLM (`firstFunding.needsXlm`, from `/v1/account`) is asked for some: "Add
-/// funds to start trading" while it holds nothing worth $1, "Get XLM for network fees" while it holds another asset that
-/// is. When a balance rises the card says "Funds arrived", then offers the first trade, until the account has traded
+/// The rules behind Stellar Home's add-funds card. DyorHQ pays every network fee (docs/DESIGN-stellar-native.md §2.4),
+/// so an account needs no XLM to act: the card asks for funds only of an account with nothing to use, next to no XLM
+/// (`firstFunding.needsXlm`, from `/v1/account`) and no other asset worth $1: "Add funds to start trading". When a
+/// balance rises the card says "Funds arrived", then offers the first trade, until the account has traded
 /// (`/v1/activity`) or the card is closed. On testnet an address that never had Friendbot's test XLM gets "Fund with
 /// Friendbot", once (decision 7); nothing offers cash.
 enum StellarFunding {
-    /// Another asset worth this many dollars or more is funds the account can swap for its fee.
+    /// Another asset worth this many dollars or more is funds the account can use.
     static let fundsFloorUsd = 1.0
     /// A rise in an asset other than XLM worth less than this, in dollars, is dust, never "Funds arrived".
     static let dustUsd = 0.01
@@ -38,8 +38,6 @@ enum StellarFunding {
         var needsXlm: Bool
         /// How much XLM to send, in stroops.
         var suggestXlm: Int64
-        /// "available", "used" or "unavailable"; nil in the public view.
-        var starterSwap: String?
         /// Friendbot's grant in XLM ("10000") while the address may still claim it: testnet, an account that exists, and
         /// `faucet.claimed` false.
         var friendbot: String?
@@ -51,17 +49,18 @@ enum StellarFunding {
         /// Another asset worth $1 or more.
         var hasOtherFunds: Bool { balances.contains { !$0.isXLM && ($0.valueUsd ?? 0) >= StellarFunding.fundsFloorUsd } }
 
+        /// Nothing to use: next to no XLM, and no other asset worth $1.
+        var isEmpty: Bool { needsXlm && !hasOtherFunds }
+
         func balance(_ id: String) -> Balance? { balances.first { $0.id == id } }
     }
 
-    /// What the card offers an account short of XLM.
+    /// What the card offers an account with nothing to use.
     struct Offer: Equatable, Sendable {
         /// How much XLM to send, in stroops.
         let suggestXlm: Int64
         /// "Fund with Friendbot": the grant in XLM, while the address may claim it (testnet).
         let friendbot: String?
-        /// The starter swap (mainnet: DyorHQ pays its fee): the USDC it would sell, in base units.
-        let starterUSDC: Int64?
     }
 
     /// What arrived: the asset and the account's balance of it now.
@@ -80,10 +79,8 @@ enum StellarFunding {
     enum Phase: Equatable, Sendable {
         /// Not read yet. Nothing shows.
         case checking
-        /// Nothing worth $1 and too little XLM: "Add funds to start trading", watching the balance.
+        /// Nothing worth $1 and next to no XLM: "Add funds to start trading", watching the balance.
         case addFunds(Offer)
-        /// Another asset worth $1 or more but too little XLM: "Get XLM for network fees".
-        case needsXLM(Offer)
         /// A deposit just landed: "Funds arrived" until `since + FirstFunding.arrivalPause`.
         case arrived(Arrival, since: Date)
         /// "Make your first trade".
@@ -93,7 +90,7 @@ enum StellarFunding {
 
         var isVisible: Bool {
             switch self {
-            case .addFunds, .needsXLM, .arrived, .firstTrade: return true
+            case .addFunds, .arrived, .firstTrade: return true
             case .checking, .done: return false
             }
         }
@@ -124,8 +121,7 @@ enum StellarFunding {
         }
         // An account not open yet claims through the setup's account step (decision 7): the faucet refuses it.
         let friendbot = isTestnet && account.exists && funding.faucet?.claimed == false ? funding.faucet?.amount : nil
-        return Reading(needsXlm: funding.needsXlm, suggestXlm: Int64(funding.suggestXlm) ?? 0, starterSwap: funding.starterSwap,
-                       friendbot: friendbot, balances: balances, traded: traded)
+        return Reading(needsXlm: funding.needsXlm, suggestXlm: Int64(funding.suggestXlm) ?? 0, friendbot: friendbot, balances: balances, traded: traded)
     }
 
     /// Whether `activity` shows a trade: anything the account did past its setup and funding (a past bridge in from Monad
@@ -135,17 +131,19 @@ enum StellarFunding {
     }
 
     static func offer(_ reading: Reading) -> Offer {
-        let usdc = reading.balance("USDC")?.units ?? 0
-        return Offer(suggestXlm: reading.suggestXlm, friendbot: reading.friendbot,
-                     starterUSDC: reading.starterSwap == "available" && usdc > 0 ? usdc : nil)
+        Offer(suggestXlm: reading.suggestXlm, friendbot: reading.friendbot)
     }
 
     /// The first trade: the XLM it has, for USDC.
     static let firstTrade = Trade(sell: "XLM", buy: "USDC")
 
-    /// Short of XLM: "Get XLM for network fees" with another asset worth $1, else "Add funds".
-    static func short(_ reading: Reading) -> Phase {
-        reading.hasOtherFunds ? .needsXLM(offer(reading)) : .addFunds(offer(reading))
+    /// Where a read of the account leaves the card: "Add funds" with nothing to use; the first trade with XLM to sell
+    /// and no trade yet; nothing for an account that holds another asset and no XLM (it has funds, and needs no XLM for
+    /// its fees).
+    static func settled(_ reading: Reading) -> Phase {
+        if reading.isEmpty { return .addFunds(offer(reading)) }
+        if reading.needsXlm { return .done }
+        return reading.traded == false ? .firstTrade(firstTrade) : .done
     }
 
     /// What rose since `previous`: XLM first, then the first other asset whose rise isn't dust.
@@ -162,26 +160,27 @@ enum StellarFunding {
 
     /// The card's next phase after a read (`reading` nil: it failed), `previous` the last read that answered, at `now`.
     /// - A trade ends it from any phase.
-    /// - The first read decides: short of XLM, "Add funds" or "Get XLM"; funded and not traded, the first trade; funded
-    ///   with its history unknown, nothing.
-    /// - A rise turns "Add funds" or "Get XLM" into "Funds arrived", which after `FirstFunding.arrivalPause` is the first
-    ///   trade, or "Get XLM" again while the account is still short of XLM.
+    /// - The first read decides: with nothing to use, "Add funds"; with XLM and no trade yet, the first trade; otherwise
+    ///   (its history unknown, or funds in another asset) nothing.
+    /// - A rise turns "Add funds" into "Funds arrived", which after `FirstFunding.arrivalPause` is the first trade, or
+    ///   "Add funds" again while the account still has nothing to use.
     static func next(after phase: Phase, reading: Reading?, previous: Reading?, now: Date) -> Phase {
         if phase == .done { return .done }
         if reading?.traded == true { return .done }
         switch phase {
         case .checking:
             guard let reading else { return .checking }
-            if reading.needsXlm { return short(reading) }
-            return reading.traded == false ? .firstTrade(firstTrade) : .done
-        case .addFunds, .needsXLM:
+            return settled(reading)
+        case .addFunds:
             guard let reading else { return phase }
             if let previous, let arrived = arrival(from: previous, to: reading) { return .arrived(arrived, since: now) }
-            return reading.needsXlm ? short(reading) : .firstTrade(firstTrade)
+            if reading.isEmpty { return .addFunds(offer(reading)) }
+            return reading.needsXlm ? .done : .firstTrade(firstTrade)
         case .arrived(let arrived, let since):
             guard now.timeIntervalSince(since) >= FirstFunding.arrivalPause else { return phase }
             guard let latest = reading ?? previous else { return .arrived(arrived, since: since) }
-            return latest.needsXlm ? short(latest) : .firstTrade(firstTrade)
+            if latest.isEmpty { return .addFunds(offer(latest)) }
+            return latest.needsXlm ? .done : .firstTrade(firstTrade)
         case .firstTrade:
             return phase
         case .done:
@@ -198,9 +197,8 @@ enum StellarFunding {
 
 /// Stellar Home's "Add funds to start trading" card, as Monad's `AddFundsCard` with no bridge (Stellar has none for
 /// now): the address (tap to reveal it in full), a QR code, Copy, Share and, on testnet while the address may claim it,
-/// Fund with Friendbot; it watches the balance (`StellarFundingWatch`). An account short of XLM but holding another
-/// asset gets "Get XLM for network fees" instead. When a deposit lands it says "Funds arrived", then offers the first
-/// trade.
+/// Fund with Friendbot; it watches the balance (`StellarFundingWatch`). When a deposit lands it says "Funds arrived",
+/// then offers the first trade.
 struct StellarAddFundsCard: View {
     let phase: StellarFunding.Phase
     let address: StellarAccountID
@@ -209,8 +207,8 @@ struct StellarAddFundsCard: View {
     let onShowQR: () -> Void
     /// Claims Friendbot's test XLM (`LiteStore.faucet`).
     let onFriendbot: () async throws -> Void
-    /// Opens Swap selling `sell` for `buy`, on the starter swap's terms when `starter` is true.
-    let onSwap: (_ sell: String, _ buy: String, _ starter: Bool) -> Void
+    /// Opens Swap selling `sell` for `buy`.
+    let onSwap: (_ sell: String, _ buy: String) -> Void
     let onClose: () -> Void
     @State private var qr: UIImage?
     @State private var revealed = false
@@ -223,7 +221,6 @@ struct StellarAddFundsCard: View {
             switch phase {
             case .arrived(let arrival, _): arrived(arrival)
             case .firstTrade(let trade): firstTrade(trade)
-            case .needsXLM(let offer): needsXLM(offer)
             case .addFunds(let offer): addFunds(offer)
             case .checking, .done: EmptyView()
             }
@@ -370,40 +367,6 @@ struct StellarAddFundsCard: View {
         }
     }
 
-    // MARK: Get XLM
-
-    private func needsXLM(_ offer: StellarFunding.Offer) -> some View {
-        let xlm = StellarFormat.units(offer.suggestXlm)
-        return VStack(alignment: .leading, spacing: 14) {
-            header("drop.fill", tint: .attention,
-                   title: LocalizedStringResource("Get XLM for network fees", table: "StellarHome", comment: "Stellar Home, the add-funds card's title for an account that holds other assets but too little XLM: every Stellar transaction pays a small network fee in XLM. XLM is never translated"),
-                   detail: LocalizedStringResource("Every Stellar transaction pays a small network fee in XLM. Send about \(xlm) XLM to your account.", table: "StellarHome", comment: "Stellar Home, the add-funds card for an account short of XLM. %@ is an amount of XLM (1). XLM and Stellar are never translated"))
-            if let usdc = offer.starterUSDC {
-                VStack(alignment: .leading, spacing: 8) {
-                    PrimaryButton(title: Text("Swap \(StellarFormat.units(usdc)) USDC for XLM", tableName: "StellarHome", comment: "Stellar Home, the add-funds card: opens the account's first swap, DyorHQ paying its network fee. %@ is an amount of USDC (25). USDC and XLM are never translated"),
-                                  systemImage: "arrow.left.arrow.right") {
-                        onSwap("USDC", "XLM", true)
-                    }
-                    Paragraph(LocalizedStringResource("DyorHQ pays this first swap's network fee.", table: "StellarHome", comment: "Under the starter swap's button on Stellar Home: DyorHQ pays the network fee of the account's first swap into XLM; every later one the user pays. DyorHQ is never translated"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            HStack(spacing: 8) {
-                copyButton("Copy address")
-                Button { Haptics.tap(); onShowQR() } label: { Label("QR code of your address", systemImage: "qrcode") }
-                    .labelStyle(.iconOnly)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            if let amount = offer.friendbot {
-                Divider()
-                friendbotRow(amount)
-            }
-            if let failure { InlineError(message: failure) }
-        }
-    }
-
     // MARK: Funds arrived
 
     private func arrived(_ arrival: StellarFunding.Arrival) -> some View {
@@ -431,7 +394,7 @@ struct StellarAddFundsCard: View {
                 .accessibilityLabel("Hide")
             }
             PrimaryButton(title: "Swap \(trade.sell) for \(trade.buy)", systemImage: "arrow.left.arrow.right") {
-                onSwap(trade.sell, trade.buy, false)
+                onSwap(trade.sell, trade.buy)
             }
         }
     }

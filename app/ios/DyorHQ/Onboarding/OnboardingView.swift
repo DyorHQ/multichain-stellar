@@ -126,7 +126,7 @@ private struct Feature {
 }
 
 /// A gentle, swipeable carousel of the four things DyorHQ does. Auto-advances — unless the user prefers reduced motion,
-/// VoiceOver or Switch Control is running (a card moving under the cursor, AI-12), or the user has swiped it themselves
+/// VoiceOver or Switch Control is running (a card moving under the cursor), or the user has swiped it themselves
 /// — and loops forward seamlessly: it never visibly rewinds to the first card.
 private struct FeatureTour: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -535,6 +535,41 @@ struct EmailPasswordView: View {
     @Environment(Session.self) private var session
     @Environment(AppEnvironment.self) private var env
     @Binding var path: [OnboardingStep]
+    /// What the screen opens on (`Entry`).
+    let entry: Entry
+
+    /// Where the screen starts: the app's own switch between Sign Up and Log In, or one of the older flows the Stellar
+    /// build's email sign-in opens, with what was typed there already filled in.
+    enum Entry {
+        /// The Sign Up and Log In switch, with the email field focused.
+        case choose
+        /// Log In with this email and password, offering the check for an account created before v2. When the
+        /// check finds the account's first wallet still funded, the screen lets that wallet go and calls `onFundedLegacy`
+        /// instead of offering to log in to it.
+        case olderAccount(email: String, password: String, onFundedLegacy: @MainActor () -> Void)
+        /// The forgot-password reset for this email.
+        case reset(email: String)
+    }
+
+    /// Fills in what `entry` brings. The values are the screen's starting state, so the changes that hide the older
+    /// account check (`onChange(of: email)`, `onChange(of: password)`) don't run for them.
+    init(path: Binding<[OnboardingStep]>, entry: Entry = .choose) {
+        _path = path
+        self.entry = entry
+        switch entry {
+        case .choose:
+            break
+        case .olderAccount(let email, let password, _):
+            _mode = State(initialValue: .logIn)
+            _email = State(initialValue: email)
+            _password = State(initialValue: password)
+            _offerLegacyCheck = State(initialValue: true)
+        case .reset(let email):
+            _mode = State(initialValue: .logIn)
+            _email = State(initialValue: email)
+            _reset = State(initialValue: true)
+        }
+    }
 
     enum Mode: String, CaseIterable, Identifiable {
         case signUp, logIn
@@ -564,22 +599,23 @@ struct EmailPasswordView: View {
     @State private var offerVerification = false
     /// The code step is proving the email for log-in (not for sign-up or a reset); log-in runs again once it is done.
     @State private var verifyingLogIn = false
-    /// Log-in found no v2 account: offer the check for one created before v2, which only the user can ask for (IOSK-2).
+    /// Log-in found no v2 account: offer the check for one created before v2, which only the user can ask for, so a
+    /// v2 user's typo never derives a legacy address.
     @State private var offerLegacyCheck = false
-    /// That check found the account's legacy wallet still funded: log in to it to move them out (GE-4).
+    /// That check found the account's legacy wallet still funded: log in to it to move them out.
     @State private var fundedLegacy: Address?
     @State private var email = ""
     @State private var password = ""
     @State private var confirm = ""
     @State private var code = ""
     @State private var acknowledged = false
-    /// A reset's own acknowledgement: the current wallet's funds don't move to the new one (GE-2).
+    /// A reset's own acknowledgement: the current wallet's funds don't move to the new one.
     @State private var fundsStay = false
     /// The email's code was accepted. Its Privy token proves the email to `email-rebind` for 15 minutes, so a bind that
-    /// failed — or whose answer was lost after the server saved it — is retried with it, not with a new code (GE-5).
+    /// failed — or whose answer was lost after the server saved it — is retried with it, not with a new code.
     /// The server's same-wallet re-bind changes nothing, so a retry after a lost answer simply finishes.
     @State private var verified: VerifiedEmail?
-    /// The email is linked to another wallet (`email-rebind`'s 409, GE-1): what replacing it would leave behind.
+    /// The email is linked to another wallet (`email-rebind`'s 409): what replacing it would leave behind.
     @State private var conflict: Conflict?
     @State private var replaceAcknowledged = false
     @State private var busy = false
@@ -632,6 +668,8 @@ struct EmailPasswordView: View {
         }
     }
 
+    /// The screen opened on the Sign Up and Log In switch, not on an older flow (`Entry`).
+    private var isChoose: Bool { if case .choose = entry { true } else { false } }
     /// Sign-up and reset share the same "set a password" form and OTP verification; only login is different.
     private var setsPassword: Bool { mode == .signUp || reset }
     private var emailValid: Bool { email.contains("@") && email.contains(".") && !email.hasSuffix(".") }
@@ -664,7 +702,7 @@ struct EmailPasswordView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     } header: { Text("Reset password") }
                     .listRowBackground(Color.clear)
-                } else {
+                } else if isChoose {
                     Section {
                         Picker("Mode", selection: $mode) { ForEach(Mode.allCases) { $0.title.tag($0) } }
                             .pickerStyle(.segmented).labelsHidden()
@@ -704,7 +742,7 @@ struct EmailPasswordView: View {
                             Label(rejection, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color.attention)
                         }
                         // The derivation takes the exact characters typed, so a password another keyboard may type
-                        // differently is only warned about, never rewritten (IOSK-9).
+                        // differently is only warned about, never rewritten.
                         if EmailWallet.hasHardToRetypeCharacters(password) {
                             Label("This password has characters beyond a standard keyboard, like curly quotes, long dashes or accents. It opens your wallet only when typed exactly the same way, so make sure you can type it on every device you’ll use.", systemImage: "character.cursor.ibeam")
                                 .font(.caption).foregroundStyle(Color.attention)
@@ -799,11 +837,11 @@ struct EmailPasswordView: View {
         .navigationTitle(otpStage ? tr("Verify Email") : (upgrade != nil ? tr("Security Upgrade") : reset ? tr("Reset Password") : tr("Email & Password")))
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
-        // No way back mid-request: a reset or sign-up the server may already have saved can't be left half-seen (GE-5).
+        // No way back mid-request: a reset or sign-up the server may already have saved can't be left half-seen.
         .navigationBarBackButtonHidden(busy)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                if reset, !busy { Button("Cancel") { cancelReset() } }
+                if reset, !busy, isChoose { Button("Cancel") { cancelReset() } }
             }
             ToolbarItem(placement: .confirmationAction) {
                 if busy { ProgressView() }
@@ -812,7 +850,7 @@ struct EmailPasswordView: View {
                 else { Button("Continue") { startSignUp() }.disabled(!formValid) }
             }
         }
-        .onAppear { focus = .email }
+        .onAppear { if isChoose { focus = .email } }
         // Email proofs only live for this screen's flow; they never outlast it, and neither does a held legacy wallet.
         .onDisappear {
             let backend = env.social.client
@@ -828,7 +866,7 @@ struct EmailPasswordView: View {
         .onChange(of: password) { _, _ in offerLegacyCheck = false; dropFundedLegacy() }
     }
 
-    // MARK: Verified email (GE-1, GE-5)
+    // MARK: Verified email (a retry with the same code, and the confirmed move off a linked wallet)
 
     @ViewBuilder private var verifiedSections: some View {
         Section {
@@ -885,7 +923,7 @@ struct EmailPasswordView: View {
 
         if let holdings = conflict.holdings {
             if holdings.mayBeLegacy, holdings.isFunded {
-                // Never off a funded legacy wallet: no password this app knows could reach it again (GE-1).
+                // Never off a funded legacy wallet: no password this app knows could reach it again.
                 Section {
                     InlineError(message: "\(conflict.current.short) was created before our security upgrade and still holds \(holdings.summary). Moving your email off it would leave that out of reach in DyorHQ. Log in with its password (Signed up before September 24, 2026?) to move the funds out first.")
                 }
@@ -939,7 +977,7 @@ struct EmailPasswordView: View {
                 await env.social.client.signOut() // never leave a check-in session behind a failed log-in
                 // The email's anonymous budget is spent (or a proof went stale): offer the one-time code, not a wait.
                 offerVerification = error is EmailPepperError
-                // No v2 account for this email and password: the older-account check is the user's call (IOSK-2).
+                // No v2 account for this email and password: the older-account check is the user's call.
                 if case SessionError.emailNotVerified = error { offerLegacyCheck = true }
                 self.error = logInMessage(for: error)
             }
@@ -947,8 +985,8 @@ struct EmailPasswordView: View {
         }
     }
 
-    /// "Signed up before September 24, 2026?" — the log-in check for an account created before v2 (IOSK-2). Empty, it
-    /// upgrades; still funded, it offers to log in to that wallet so the funds can be moved out first (GE-4).
+    /// "Signed up before September 24, 2026?" — the log-in check for an account created before v2. Empty, it
+    /// upgrades; still funded, it offers to log in to that wallet so the funds can be moved out first.
     private func logInLegacy() {
         dismissKeyboard(); busy = true; error = nil; offerVerification = false
         dropFundedLegacy()
@@ -963,9 +1001,18 @@ struct EmailPasswordView: View {
                     offerLegacyCheck = false
                     beginUpgrade(Upgrade(legacy: legacy, used: used, oldPassword: password))
                 case .legacyHoldsFunds(let legacy):
-                    // Its check-in session stays: if the user logs in to that wallet, it is theirs.
-                    offerLegacyCheck = false
-                    fundedLegacy = legacy
+                    if case .olderAccount(_, _, let ended) = entry {
+                        // The Stellar build would open that wallet with no Stellar key, and so straight into Blocked:
+                        // the wallet and its check-in session are let go, and the Stellar screen says why.
+                        offerLegacyCheck = false
+                        session.forgetPendingLegacy()
+                        await env.social.client.signOut()
+                        ended()
+                    } else {
+                        // Its check-in session stays: if the user logs in to that wallet, it is theirs.
+                        offerLegacyCheck = false
+                        fundedLegacy = legacy
+                    }
                 case .signedIn:
                     break
                 }
@@ -977,7 +1024,7 @@ struct EmailPasswordView: View {
         }
     }
 
-    /// Logs in to the funded legacy wallet the older-account check found (GE-4).
+    /// Logs in to the funded legacy wallet the older-account check found.
     private func continueWithLegacy() {
         busy = true
         Task {
@@ -997,8 +1044,8 @@ struct EmailPasswordView: View {
         Task { await backend.signOut() }
     }
 
-    /// What a failed log-in says. An outage never reads as a wrong password (GE-6). A password with plain quotes or
-    /// dashes gets a hint: the field no longer lets iOS turn them into curly quotes or long dashes (IOSK-9), which a
+    /// What a failed log-in says. An outage never reads as a wrong password. A password with plain quotes or
+    /// dashes gets a hint: the field no longer lets iOS turn them into curly quotes or long dashes, which a
     /// password typed with the eye button on may contain.
     private func logInMessage(for error: Error) -> String {
         if SupabaseError.isOutage(error) {
@@ -1081,7 +1128,7 @@ struct EmailPasswordView: View {
     }
 
     /// Binds the verified email to the new password's wallet with the verified token: the first attempt, a retry after
-    /// a failure (GE-5), or — `replacing` — the confirmed move off the wallet the email is linked to (GE-1).
+    /// a failure, or — `replacing` — the confirmed move off the wallet the email is linked to.
     private func runBind(replacing current: Address?) async {
         guard let verified, verified.isFresh else {
             self.verified = nil; conflict = nil
@@ -1091,7 +1138,7 @@ struct EmailPasswordView: View {
         busy = true; error = nil
         defer { busy = false }
         do {
-            // A wallet that may be legacy is checked again right before the email moves off it (GE-1): what the user
+            // A wallet that may be legacy is checked again right before the email moves off it: what the user
             // saw may be out of date. Unknown counts as maybe.
             let mayBeLegacy = current != nil && conflict?.current == current && conflict?.holdings?.mayBeLegacy != false
             try await session.bindEmailPassword(email: email, password: password, token: verified.token,
@@ -1122,7 +1169,7 @@ struct EmailPasswordView: View {
         }
     }
 
-    /// Reads what the linked wallet holds (GE-1). A failed read allows nothing: an unknown balance is not an empty one.
+    /// Reads what the linked wallet holds. A failed read allows nothing: an unknown balance is not an empty one.
     private func readConflictHoldings() async {
         guard let current = conflict?.current else { return }
         conflict?.readFailed = false
@@ -1138,7 +1185,7 @@ struct EmailPasswordView: View {
     /// Push the OTP proof (Privy token) and the wallet's signature to the `email-rebind` function, which verifies both
     /// and writes the binding with the service role. This is the ONLY path that writes the email → wallet row — direct
     /// PostgREST writes are revoked (migration 16) — so an email that wasn't OTP-verified can never be bound. `replace`
-    /// names the wallet the user confirmed moving off (GE-1); without it, a binding to another wallet is answered 409
+    /// names the wallet the user confirmed moving off; without it, a binding to another wallet is answered 409
     /// with that wallet, and nothing is written.
     private func bindViaServer(_ token: String, _ message: String, _ signature: String, _ replace: Address?) async throws {
         struct Body: Encodable { let message: String; let signature: String; let replace: String? }
@@ -1206,8 +1253,8 @@ struct EmailPasswordView: View {
         return all.filter { $0.amount > 0 }
     }
 
-    /// What the wallet an email is linked to holds, for the GE-1 confirmation: its balances, how many transactions it
-    /// has sent, and whether it may be a legacy wallet (its public profile predates v2; unknown counts as maybe).
+    /// What the wallet an email is linked to holds, for the replace confirmation: its balances, how many transactions
+    /// it has sent, and whether it may be a legacy wallet (its public profile predates v2; unknown counts as maybe).
     private func walletHoldings(_ wallet: Address) async throws -> Holdings {
         let rpc = env.rpc, backend = env.social.client
         let held = try await balances(of: wallet)
@@ -1230,8 +1277,13 @@ struct EmailPasswordView: View {
     /// A wrong password derives a wallet with no binding: it reads nothing, the temporary session is dropped, and no
     /// profile row is created for it.
     private func verifyBinding(_ email: String, _ account: Secp256k1Account) async throws -> Bool {
+        try await Self.verifyBinding(email, account, backend: env.social.client)
+    }
+
+    /// `verifyBinding` against `backend`: the one implementation of the log-in gate, which the Stellar build's email
+    /// sign-in also calls.
+    static func verifyBinding(_ email: String, _ account: Secp256k1Account, backend: SupabaseClient) async throws -> Bool {
         let signer = LocalWallet(account: account)
-        let backend = env.social.client
         _ = try await backend.signIn(address: account.address.checksummed) { message in try await signer.signMessage(message) }
         struct Binding: Decodable { let email: String }
         let wallet = account.address.checksummed.lowercased()
@@ -1263,7 +1315,7 @@ enum EmailAuthError: LocalizedError {
 
 /// A password field with a reveal toggle — reveal matters here because a mistyped password derives a different
 /// wallet, and iOS's password content type lets the user save/autofill it (so they don't forget it). A UIKit text
-/// field, so that nothing rewrites what is typed (IOSK-9): no smart quotes, smart dashes or smart insert/delete, no
+/// field, so that nothing rewrites what is typed: no smart quotes, smart dashes or smart insert/delete, no
 /// autocorrection, autocapitalization, spell checking or inline predictions, revealed or not. The password is the
 /// wallet, so its characters must be exactly the keys pressed.
 private struct PasswordField: View {

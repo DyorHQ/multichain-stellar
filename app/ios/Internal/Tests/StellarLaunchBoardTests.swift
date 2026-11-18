@@ -1324,7 +1324,7 @@ private final class BoardServer: @unchecked Sendable {
         switch (request.method, request.path) {
         case ("GET", "/v1/config"): return (200, Data(config.utf8))
         case ("GET", "/v1/fees"): return (200, Data(Self.fees.utf8))
-        case ("GET", "/v1/economics"): return (200, Data(#"{"launchpad": null, "moments": null}"#.utf8))
+        case ("GET", "/v1/economics"): return (200, Data(#"{"launchpad": null}"#.utf8))
         case ("POST", "/v1/auth/challenge"):
             let address = request.body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }?["address"] ?? ""
             let nonce = "board-nonce-0123456789"
@@ -1349,7 +1349,7 @@ private final class BoardServer: @unchecked Sendable {
         {"network":"testnet","passphrase":"Test SDF Network ; September 2015","rpcUrl":"http://127.0.0.1:9/rpc",
          "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(PinnedContracts.testnet.sponsor)",
          "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"\(BoardJSON.xlm)","classic":"native","note":null}],
-         "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
+         "contracts":{"launchpad":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
          "bridge":{"routes":[],"monad":null},"flags":{"enabled":true},"minBuild":1,"inviteRequired":false,"faucet":{"amount":"10000"}}
         """
     }

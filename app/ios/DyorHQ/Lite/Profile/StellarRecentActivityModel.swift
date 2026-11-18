@@ -22,7 +22,7 @@ extension LiteStore: StellarActivitySource {}
 /// Withdraw and Transfer. Each is a read of its own, so every page of it holds only its kind of activity. There is no
 /// Bridge filter (the Bridge is removed from Stellar for now, WP-48); a bridge transfer from before lists under All.
 enum StellarActivityFilter: String, CaseIterable, Identifiable {
-    case all, swaps, earn, launch, moments, transfers, withdrawals, deposits
+    case all, swaps, earn, launch, transfers, withdrawals, deposits
 
     var id: String { rawValue }
 
@@ -33,7 +33,6 @@ enum StellarActivityFilter: String, CaseIterable, Identifiable {
         case .swaps: tr(LocalizedStringResource("Swaps", comment: "A notification center filter [tight]"))
         case .earn: MenuItem.earnTitle
         case .launch: tr(LocalizedStringResource("Launch", comment: "A noun: the Launch tab, the launchpad's coins [tight]"))
-        case .moments: tr(LocalizedStringResource("Moments", comment: "The Moments feature's name [tight]"))
         case .transfers:
             liteTr(LocalizedStringResource("Transfers", table: "StellarProfile", comment: "[tight] A filter of Recent Activity on Stellar, in Profile: moves between the wallet (Spot) and Earn, as Home's Transfer makes them"))
         case .withdrawals:
@@ -44,10 +43,10 @@ enum StellarActivityFilter: String, CaseIterable, Identifiable {
     }
 
     /// What the filter asks `/v1/activity` for: a section, or any of some kinds.
-    /// - Swaps: every swap, a launch coin's or a Moment coin's too, and one made outside DyorHQ;
-    /// - Earn, Launch, Moments: the section's whole history (a launch coin's swaps count in Launch);
+    /// - Swaps: every swap, a launch coin's too, and one made outside DyorHQ;
+    /// - Earn, Launch: the section's whole history (a launch coin's swaps count in Launch);
     /// - Transfers: supplies to Earn and withdrawals back to the wallet, Home's Transfer between Spot and Earn;
-    /// - Withdrawals: sends to another account, from DyorHQ or from another wallet app;
+    /// - Withdrawals: sends to another account, to one or to many (a dispersal), from DyorHQ or from another wallet app;
     /// - Deposits: payments from another account, and Friendbot's test XLM.
     var query: (section: String?, kinds: [String]?) {
         switch self {
@@ -55,9 +54,8 @@ enum StellarActivityFilter: String, CaseIterable, Identifiable {
         case .swaps: (nil, ["swap"])
         case .earn: ("earn", nil)
         case .launch: ("launch", nil)
-        case .moments: ("moments", nil)
         case .transfers: (nil, ["earn_deposit", "earn_withdraw"])
-        case .withdrawals: (nil, ["payment"])
+        case .withdrawals: (nil, ["payment", "disperse"])
         case .deposits: (nil, ["deposit", "faucet"])
         }
     }

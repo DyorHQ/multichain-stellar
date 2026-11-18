@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the 13 contracts for wasm32v1-none and applies soroban-sdk spec shaking v2 (tools/spec-shake does what
+# Builds the 14 contracts for wasm32v1-none and applies soroban-sdk spec shaking v2 (tools/spec-shake does what
 # `stellar contract build` does), so a full stellar-cli install is optional. Output: dist/*.wasm (what we deploy) and
 # dist/SHA256SUMS. dist/ is committed only by CT-10 (DESIGN-stellar-contracts-v2 §22).
 #
@@ -39,7 +39,7 @@ V1=(dyor-launch-token dyor-launchpad dyor-moments)
 # v2 (§3.1). The integration-tests crate is host-only and never built here.
 V2=(
   dyor-launchpad-v2 dyor-launch-token-v2 dyor-exec-soroswap dyor-exec-aquarius dyor-qa-exec-fail dyor-lp-locker
-  dyor-moments-v2 dyor-moment-nft dyor-moment-coin dyor-moments-graduator
+  dyor-moments-v2 dyor-moment-nft dyor-moment-coin dyor-moments-graduator dyor-disperse
 )
 
 build() {
@@ -68,6 +68,6 @@ for pkg in "${V2[@]}"; do
   wasm-opt -Oz --converge --mvp-features --enable-mutable-globals --enable-sign-ext "target/v2/$c.shaken.wasm" -o "dist/$c.wasm"
   wasms+=("dist/$c.wasm")
 done
-# Exactly the 13 WASMs built above, in name order, so a stale file in dist/ never lands in SHA256SUMS.
+# Exactly the 14 WASMs built above, in name order, so a stale file in dist/ never lands in SHA256SUMS.
 # shellcheck disable=SC2046 # the paths hold no spaces
 sha256sum $(printf '%s\n' "${wasms[@]}" | LC_ALL=C sort) | tee dist/SHA256SUMS

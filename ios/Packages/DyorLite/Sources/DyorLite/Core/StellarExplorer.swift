@@ -17,7 +17,7 @@ public enum StellarExplorer {
         return page("account/\(address)", network: network)
     }
 
-    /// A contract (C…): a launch's coin, the Moments collection, a pool.
+    /// A contract (C…): a launch's coin, a pool.
     public static func contract(_ contract: String, network: StellarNetwork) -> URL? {
         guard StrKey.isValid(.contract, contract) else { return nil }
         return page("contract/\(contract)", network: network)

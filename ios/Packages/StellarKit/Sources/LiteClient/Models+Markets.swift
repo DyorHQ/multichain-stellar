@@ -20,11 +20,11 @@ public struct StellarPricing: Codable, Equatable, Sendable {
     public let note: String?
 }
 
-/// A Top Tokens row: a registry asset, a listed DyorHQ launch, or (a token page's) a DyorHQ Moment's coin.
+/// A Top Tokens row: a registry asset or a listed DyorHQ launch.
 public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
     /// Where `priceUsd` comes from.
     public struct PriceSource: Codable, Equatable, Sendable {
-        /// "reference", "curve" or "pool"; "none" while there is no market (a Moment's coin before its graduation).
+        /// "reference", "curve" or "pool".
         public let kind: String
         /// A reference price's market ("Kraken XLM/USD").
         public let market: String?
@@ -42,9 +42,9 @@ public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
         public let pair: String?
     }
 
-    /// The registry id ("XLM", "USDC"), or the launch token's or Moment coin's contract.
+    /// The registry id ("XLM", "USDC"), or the launch token's contract.
     public let id: String
-    /// "registry", "launch" or "moment" (a Moment's coin).
+    /// "registry" or "launch".
     public let kind: String
     public let contract: String
     public let classic: String?
@@ -93,11 +93,6 @@ public struct StellarMarketDetail: Codable, Equatable, Sendable {
 
     public let row: StellarMarketRow
     public let about: About
-    /// A Moment coin's Moment (`row.kind` "moment"); nil for every other asset.
-    public let moment: StellarMomentRowV2?
-
-    /// Whether this is a DyorHQ Moment's coin.
-    public var isMomentCoin: Bool { row.kind == "moment" && moment != nil }
 }
 
 /// `GET /v1/markets/:id/history?range=` (public): USD prices over a period, oldest first.
@@ -119,18 +114,17 @@ public struct StellarPriceHistory: Codable, Equatable, Sendable {
 /// `GET /v1/assets?q=`: a search result.
 public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let id: String
-    /// "registry", "launch", "moment" (a graduated Moment's coin), "classic" or "contract".
+    /// "registry", "launch", "classic" or "contract".
     public let kind: String
     public let code: String
     public let name: String?
     public let contract: String
     public let classic: String?
-    /// The picture a launch or a Moment's coin wears for a logo, on DyorHQ's media storage: a launch's image, as its board
-    /// row carries it; a Moment's coin's, its Moment's (the photo, or the video's poster). nil without one, for every
-    /// other kind, and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
+    /// The picture a launch wears for a logo, on DyorHQ's media storage: its image, as its board row carries it. nil
+    /// without one, for every other kind, and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
     public let image: String?
     public let verified: Bool
-    /// A look-alike launch's or Moment coin's (`verified` false): the reserved ticker its code reads as, as a market
+    /// A look-alike launch's (`verified` false): the reserved ticker its code reads as, as a market
     /// row's `imitates`; nil for anything else, and from a server that doesn't say.
     public let imitates: String?
     /// The user holds it.
@@ -138,13 +132,10 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     /// A launch's phase ("curve", "completed", "graduated", "rescued"); nil for anything else, and from a server that
     /// doesn't say.
     public let phase: String?
-    /// A Moment coin's Moment, by its NFT's address; nil for anything else.
-    public let nft: String?
-    /// A token found by its contract ("contract"): its own decimals, read live; a Moment's coin's (7); nil for anything
-    /// else, and from a server that doesn't say.
+    /// A token found by its contract ("contract"): its own decimals, read live; nil for anything else, and from a
+    /// server that doesn't say.
     public let decimals: Int?
-    /// A launch's creator, or a Moment coin's (its Moment's), a G…; nil for anything else, and from a server that doesn't
-    /// say.
+    /// A launch's creator, a G…; nil for anything else, and from a server that doesn't say.
     public let creator: String?
     /// A launch's launchpad: 1 (the retired v1 launchpad) or 2 (launchpad-v2); nil for anything else, and from a server
     /// that doesn't say.

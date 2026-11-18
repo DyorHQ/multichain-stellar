@@ -48,12 +48,12 @@ const DURATIONS = DURATION_SETS_V2.production.launch;
   name: "testnet-v2",
   generation: 1,
   deployer: G(1),
-  contracts: { execSoroswap: EXEC, lpLocker: LOCKER, momentsGraduator: C(3), launchpadV2: PAD, momentsV2: C(5) },
-  wasmHashes: { launchpadV2: H(1), launchTokenV2: H(2), execSoroswap: H(3), lpLocker: H(4), momentsV2: H(5), momentNft: H(6), momentCoin: H(7), momentsGraduator: H(8) },
+  contracts: { execSoroswap: EXEC, lpLocker: LOCKER, launchpadV2: PAD },
+  wasmHashes: { launchpadV2: H(1), launchTokenV2: H(2), execSoroswap: H(3), lpLocker: H(4) },
   venues: [{ id: 0, kind: "Soroswap", executor: EXEC, feeFraction: 0, enabled: true }],
   quotes: {},
   aquarius: { enabled: false, reason: "--aquarius off" },
-  durations: { set: "production", launch: DURATIONS, moments: DURATION_SETS_V2.production.moments },
+  durations: { set: "production", launch: DURATIONS },
   ttl: { threshold: 120_960, extend_to: 518_400 },
   deployLedger: 5_300_000,
   deployedAt: "2026-10-15T18:00:00.000Z",
@@ -1406,14 +1406,14 @@ Deno.test("plans.ts builds every v2 step through the verifier: each one built, w
     // createPlan builds the step at once (plans.ts build()): the builder, the fee caps, then verifyTransaction.
     const plan = await createPlan(ME, `launch_${name}`, [{ label: name, spec }]);
     const [s] = plan.steps;
-    assertEquals([s.status, s.stepKind, s.feePayer], ["built", spec.kind, "user"], name);
+    assertEquals([s.status, s.stepKind, s.feePayer, s.sponsorReason, s.maxFee], ["built", spec.kind, "sponsor", "network_fee", "0"], name);
     assert(estimates[spec.kind] > 0n, `${name}: ${spec.kind} has a fee estimate`);
   }
-  // Unbuilt, a v2 step is priced at its own kind's estimate, under the kind it is built as.
+  // Unbuilt, a v2 step is named by the kind it is built as, and costs its signer nothing either: DyorHQ pays.
   reset(GRADUATED(nowS() - 3_601, 99_000n));
   const plan = await v2.buildLaunchV2(ME, { action: "recipient_transfer", token: TOKEN, to: NEXT });
   assertEquals(plan.steps.map((s) => [s.status, s.stepKind]), [["built", v2.LAUNCH_V2_STEPS.harvest], ["pending", v2.LAUNCH_V2_STEPS.recipient_transfer]]);
-  assertEquals(plan.steps[1].maxFee, estimates[v2.LAUNCH_V2_STEPS.recipient_transfer].toString());
+  assertEquals([plan.steps[1].maxFee, plan.steps[1].feePayer, plan.fees!.userMax], ["0", "sponsor", "0"]);
 });
 
 Deno.test("plans.ts hands out no v2 step its verifier refuses: 500 self_check_failed", async () => {

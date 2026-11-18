@@ -8,7 +8,5 @@ DerivedData*/
 # Per-user Xcode state written into the package when it is opened in Xcode.
 xcuserdata/
 .swiftpm/
-# Archive/export output of scripts/testflight.sh
+# Archive/export output of scripts/testflight.sh and Internal/testflight-internal.sh
 build/
-# The internal (Lite) project's spec, generated from project.yml by Internal/generate.py
-project-internal.json

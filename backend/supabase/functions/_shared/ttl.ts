@@ -1,15 +1,13 @@
 // Rent upkeep (docs/DESIGN-stellar-parity.md §4.8b). Soroban archives any entry whose TTL runs out, and extending a
 // contract instance doesn't extend its WASM. That cost is protocol upkeep, DyorHQ's: the keeper extends, from its own
-// account, the app's contract instances (the launchpad, Moments, every live launch token and its pool), the WASMs they
-// run, each quote's settings in the launchpad and Moments, and the launchpad's entries of every live launch and the
-// Moments still collecting. A launch with no trade in `idleDays` and no holders is left to archive, which bounds what
-// spam launches can cost. Each run checks the entries checked longest ago first, at most `perRun`, and extends those
+// account, the app's contract instances (the launchpad, every live launch token and its pool), the WASMs they run, each
+// quote's settings in the launchpad, and the launchpad's entries of every live launch. A launch with no trade in
+// `idleDays` and no holders is left to archive, which bounds what spam launches can cost. Each run checks the entries checked longest ago first, at most `perRun`, and extends those
 // under the threshold while it has time, in transactions whose fee stays under the cap: each WASM alone, a few weeks at
 // a time (extensionPlan).
 //
-// Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §13) adds its singletons, every WASM its deployment uploaded, the
-// quotes' settings, and per launch, Moment, locked position, unvested collector and owed balance the entries their
-// calls read, up to 12 months after their last activity (v2UpkeepEntries). The graduation and harvest paths come
+// Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §13) adds its singletons and Disperse, the WASMs they run, the
+// quotes' settings, and per launch, locked position and owed balance the entries their calls read, up to 12 months after their last activity (v2UpkeepEntries). The graduation and harvest paths come
 // first (v2PathEntries): the v2 singletons and code, and the Soroswap factory and pair code that DyorHQ doesn't own but
 // every graduation runs. A graduation fits the per-transaction memory limit only while all of that code is live: an
 // archived WASM misses the module cache and compiles inside the call, which goes over the limit, and that abort can't
@@ -50,13 +48,8 @@ export function launchKeys(launchpad: string, token: string): xdr.LedgerKey[] {
   return [persistentKey(launchpad, variant("Launch", t)), persistentKey(launchpad, variant("Curve", t))];
 }
 
-/** The Moments contract's persistent DataKey::Moment(id). */
-export function momentKey(moments: string, id: number): xdr.LedgerKey {
-  return persistentKey(moments, variant("Moment", xdr.ScVal.scvU32(id)));
-}
-
 /** A quote's settings, DataKey::Quote(quote), persistent in the launchpad (its economics, which every launch in it
- *  reads) and in Moments (its rule, which every Moment published in it reads). */
+ *  reads). */
 export function quoteKey(contract: string, quote: string): xdr.LedgerKey {
   return persistentKey(contract, variant("Quote", new Address(quote).toScVal()));
 }
@@ -66,7 +59,7 @@ export function protocolFeesKey(launchpad: string, quote: string): xdr.LedgerKey
   return persistentKey(launchpad, variant("ProtocolFees", new Address(quote).toScVal()));
 }
 
-/** The assets launches and Moments are priced in (launchpad.ts, moments.ts). */
+/** The assets launches are priced in (launchpad.ts). */
 const QUOTES = ["XLM", "USDC"];
 
 /** Code hashes of the given contracts' instances. */
@@ -130,7 +123,7 @@ async function extendTx(source: string, keys: xdr.LedgerKey[], extendTo: number)
  *  WASM (the largest the network takes) costs about 10.4 XLM a day: 25 days is about 260 XLM, 340 XLM with prepare's
  *  headroom. v2's WASMs together (about 26 XLM a day) can't gain even 30 days in one transaction: each goes alone. */
 export const CODE_STEP_DAYS = 25;
-/** Data entries (instances, a launch's or a Moment's entries, each a few hundred bytes) to a transaction. */
+/** Data entries (instances, a launch's entries, each a few hundred bytes) to a transaction. */
 export const DATA_PER_TX = 20;
 
 const isCode = (key: xdr.LedgerKey) => key.switch().name === "contractCode";
@@ -183,26 +176,23 @@ export interface TtlEntry {
   critical?: boolean;
 }
 
-/** Everything the keeper keeps alive now (§4.8b): the deployment's instances and WASMs; each quote's settings in the
- *  launchpad and Moments, and its protocol fees in the launchpad; each live launch's token instance, its pool's after
- *  graduation, and its Launch and Curve entries; each Moment still collecting. A launch is live with a trade in the
- *  last `idleDays`, or with holders (traders whose indexed trades leave them tokens). Then contracts v2's
- *  (v2UpkeepEntries). v1's rows are those with a launch index or a Moment number: v2's have neither. */
+/** Everything the keeper keeps alive now (§4.8b): the deployment's instances and WASMs; each quote's settings and
+ *  protocol fees in the launchpad; each live launch's token instance, its pool's after graduation, and its Launch and
+ *  Curve entries. A launch is live with a trade in the last `idleDays`, or with holders (traders whose indexed trades
+ *  leave them tokens). Then contracts v2's (v2UpkeepEntries). v1's rows are those with a launch index: v2's have none. */
 export async function upkeepEntries(policy: TtlPolicy = env.network.ttlPolicy): Promise<TtlEntry[]> {
   const { contracts: c, deployment: d } = env.network;
   const entries: TtlEntry[] = [];
   if (c.launchpad) entries.push({ key: instanceKey(c.launchpad), label: "instance launchpad" });
-  if (c.moments) entries.push({ key: instanceKey(c.moments), label: "instance moments" });
-  const code: [string | undefined, string][] = [[d?.launchpadWasmHash, "launchpad"], [d?.momentsWasmHash, "moments"], [d?.launchTokenWasmHash, "launch token"]];
+  const code: [string | undefined, string][] = [[d?.launchpadWasmHash, "launchpad"], [d?.launchTokenWasmHash, "launch token"]];
   for (const [hash, name] of code) if (hash) entries.push({ key: codeKey(hash), label: `code ${name}` });
   // Only set_quote extends a quote's settings, and only a trade with a protocol fee its protocol fees: left alone,
-  // they archive, and the next launch, publish or trade in that quote makes its user pay to restore them (§4.9).
+  // they archive, and the next launch or trade in that quote makes its user pay to restore them (§4.9).
   for (const q of env.network.assets.filter((a) => QUOTES.includes(a.id))) {
     if (c.launchpad) {
       entries.push({ key: quoteKey(c.launchpad, q.contract), label: `quote launchpad ${q.id}` });
       entries.push({ key: protocolFeesKey(c.launchpad, q.contract), label: `protocol fees ${q.id}` });
     }
-    if (c.moments) entries.push({ key: quoteKey(c.moments, q.contract), label: `quote moments ${q.id}` });
   }
   const launches = await sql()`
     select l.token, l.pair from lite.launches l
@@ -218,10 +208,6 @@ export async function upkeepEntries(policy: TtlPolicy = env.network.ttlPolicy): 
       entries.push({ key: launch, label: `launch ${token}` }, { key: curve, label: `curve ${token}` });
     }
     if (l.pair) entries.push({ key: instanceKey(String(l.pair)), label: `instance pool ${l.pair}` });
-  }
-  if (c.moments) {
-    const moments = await sql()`select id from lite.moments where deadline > now() and (max_editions = 0 or minted < max_editions) and id is not null`;
-    for (const m of moments) entries.push({ key: momentKey(c.moments, Number(m.id)), label: `moment ${m.id}` });
   }
   entries.push(...await v2UpkeepEntries(env.network));
   return entries;
@@ -269,20 +255,20 @@ export async function soroswapCode(factory: string, now = Date.now()): Promise<S
   return soroswapRead.code;
 }
 
-/** v2's singletons: the deployment file's role and the contract's name. */
+/** v2's singletons and Disperse: the deployment file's role and the contract's name. Disperse keeps no state, so its
+ *  instance and code are all there is to keep alive, and never in a user's call. */
 const V2_SINGLETONS = [
   ["launchpadV2", "launchpad-v2"],
-  ["momentsV2", "moments-v2"],
   ["lpLocker", "lp-locker"],
   ["execSoroswap", "exec-soroswap"],
   ["execAquarius", "exec-aquarius"],
-  ["momentsGraduator", "moments-graduator"],
+  ["disperse", "disperse"],
 ] as const;
 
 /** The graduation and harvest paths (lead note on CT-15): the instance of every v2 singleton (testnet-qa's failing
- *  venue and Moments stack too), every WASM the deployment uploaded (the launch tokens', Moment NFTs' and coins' that
- *  the singletons deploy among them), and Soroswap's factory: its instance, its PairWasmHash, its code and the pair
- *  code, where `soroswap` could be read. Every entry is critical. */
+ *  venue too) and of Disperse, the WASMs they run (the launch token's that the launchpad deploys among them), and
+ *  Soroswap's factory: its instance, its PairWasmHash, its code and the pair code, where `soroswap` could be read.
+ *  Every entry is critical. */
 export function v2PathEntries(net: Pick<NetworkConfig, "deploymentV2" | "contracts">, soroswap: SoroswapCode | null): TtlEntry[] {
   const d = net.deploymentV2;
   if (!d) return [];
@@ -294,8 +280,6 @@ export function v2PathEntries(net: Pick<NetworkConfig, "deploymentV2" | "contrac
   }
   if (d.qa) {
     push(instanceKey(d.qa.qaExecFail), "instance qa-exec-fail");
-    push(instanceKey(d.qa.momentsV2QaFail), "instance moments-v2 (failing stack)");
-    push(instanceKey(d.qa.momentsGraduatorQaFail), "instance moments-graduator (failing stack)");
   }
   for (const [name, hash] of Object.entries(d.wasmHashes)) push(codeKey(hash), `code ${name}`);
   const factory = net.contracts.soroswapFactory;
@@ -317,16 +301,14 @@ function v2Quotes(net: Pick<NetworkConfig, "deploymentV2" | "assets">): [string,
   });
 }
 
-/** How long after its last activity a v2 launch's, Moment's or position's entries are kept alive (§13). */
+/** How long after its last activity a v2 launch's or position's entries are kept alive (§13). */
 const ACTIVE_DAYS = 365;
 
 /** What contracts v2 adds to the rotation (§13): the paths (v2PathEntries, `soroswap` read when not given); each quote's
  *  settings in launchpad-v2 and its asset contract; per launch its token instance, Launch, Curve and Recipient (a
  *  graduated launch's Curve is read by every harvest and never written again, CT-05 N2), its token's Sharing state, and
- *  after graduation its pool's instance and the locker's Position and Tracked entries; per Moment (both stacks on
- *  testnet-qa) its NFT instance, Moment and Ledger, and after graduation its coin's and pool's instances and the
- *  locker's entries; each collector's Position while unvested coins remain; and every owed balance, CreatorOwed in
- *  launchpad-v2 and Owed in the locker. A launch or a Moment counts while it waits for graduation, while a rescued
+ *  after graduation its pool's instance and the locker's Position and Tracked entries; and every owed balance,
+ *  CreatorOwed in launchpad-v2 and Owed in the locker. A launch counts while it waits for graduation, while a rescued
  *  launch still has refunds, with holders before graduation, and up to 12 months after its last activity: the last
  *  event the indexer recorded for it, or its position's last harvest. */
 export async function v2UpkeepEntries(net: NetworkConfig = env.network, soroswap?: SoroswapCode | null): Promise<TtlEntry[]> {
@@ -341,7 +323,6 @@ export async function v2UpkeepEntries(net: NetworkConfig = env.network, soroswap
   }
   const entries = v2PathEntries(net, code);
   const { launchpadV2: pad, lpLocker: locker } = d.contracts;
-  const stacks = [d.contracts.momentsV2, ...(d.qa ? [d.qa.momentsV2QaFail] : [])];
   for (const [id, contract] of v2Quotes(net)) {
     entries.push({ key: v2DataKey(pad, "Quote", addr(contract)), label: `quote launchpad-v2 ${id}` });
     entries.push({ key: instanceKey(contract), label: `instance asset ${id}` });
@@ -370,27 +351,6 @@ export async function v2UpkeepEntries(net: NetworkConfig = env.network, soroswap
     for (const name of ["Launch", "Curve", "Recipient"]) entries.push({ key: v2DataKey(pad, name, addr(token)), label: `${name.toLowerCase()} ${token}` });
     if (l.holder_sharing) entries.push({ key: v2DataKey(token, "Sharing"), label: `sharing ${token}` });
     if (l.pair) position(String(l.pair), l.lp_token);
-  }
-  const moments = await sql()`
-    select m.nft, m.contract, m.coin, m.pool, m.state, p.lp_token from lite.moments m left join lite.locker_positions p on p.pool = m.pool
-     where m.generation = 2 and m.contract = any(${stacks}::text[])
-       and (m.state in ('collecting', 'graduation_pending')
-         or greatest(m.updated_at, p.last_harvest_at) > now() - make_interval(days => ${ACTIVE_DAYS}))`;
-  for (const m of moments) {
-    const [nft, contract] = [String(m.nft), String(m.contract)];
-    entries.push({ key: instanceKey(nft), label: `instance ${nft}` });
-    entries.push({ key: v2DataKey(contract, "Moment", addr(nft)), label: `moment ${nft}` });
-    entries.push({ key: v2DataKey(contract, "Ledger", addr(nft)), label: `ledger ${nft}` });
-    if (m.state === "graduated" && m.coin) entries.push({ key: instanceKey(String(m.coin)), label: `instance coin ${m.coin}` });
-    if (m.pool) position(String(m.pool), m.lp_token);
-  }
-  // A collector's coins vest over two periods after graduation; each claim extends its Position, but one that isn't
-  // claimed would archive before the rest vests.
-  const vesting = await sql()`
-    select p.nft, p.account, m.contract from lite.moment_positions p join lite.moments m on m.nft = p.nft
-     where m.generation = 2 and m.contract = any(${stacks}::text[]) and m.state <> 'expired' and p.entitlement > p.collector_claimed`;
-  for (const p of vesting) {
-    entries.push({ key: v2DataKey(String(p.contract), "Position", addr(String(p.nft)), addr(String(p.account))), label: `vesting ${p.nft} ${p.account}` });
   }
   const owed = await sql()`select contract, account, asset from lite.creator_owed where owed > 0 and contract = any(${[pad, locker]}::text[])`;
   for (const o of owed) {
@@ -455,7 +415,7 @@ async function readTtl(entries: { key: xdr.LedgerKey; id: string }[]) {
   return { latest, liveUntil, readAt, live };
 }
 
-/** Sends `tx`, prepared from the keeper's account, with the inclusion bid of the moment, logs it as the ttl job's and
+/** Sends `tx`, prepared from the keeper's account, with the going inclusion bid, logs it as the ttl job's and
  *  waits for it until `deadline`: its hash and fee when it applied, null when it didn't. */
 async function sendUpkeep(tx: Transaction, detail: Record<string, unknown>, deadline: number): Promise<{ hash: string; fee: bigint } | null> {
   const prepared = withInclusionBid(tx, await inclusionFee("soroban"));
@@ -584,7 +544,7 @@ export async function upkeep(entries: TtlEntry[], policy: TtlPolicy, deadline: n
       select * from unnest(${done.map((e) => e.id)}::text[], ${done.map((e) => e.label)}::text[], ${until}::int[])
       on conflict (key) do update set label = excluded.label, live_until = excluded.live_until, checked_at = now()`;
   }
-  // Entries the keeper no longer keeps alive (a dead launch, a closed Moment, another deployment) leave the rotation.
+  // Entries the keeper no longer keeps alive (a dead launch, another deployment) leave the rotation.
   await sql()`delete from lite.ttl_checks where not (key = any(${ids}))`;
   return report;
 }

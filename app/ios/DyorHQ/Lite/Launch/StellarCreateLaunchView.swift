@@ -501,6 +501,9 @@ struct StellarCreateLaunchView: View {
 
     @ViewBuilder private var confirmation: some View {
         if let launches, let terms, let ticker {
+            // The quote as the build pins it, which the plan's cap is keyed by: the plan is refused unless it is the one
+            // the screen paired the coin with.
+            let pinnedCode = launches.store.pinnedName(terms.quote)?.code ?? quoteCode
             StellarConfirmationSheet(
                 title: "Launch \(ticker)", confirmTitle: "Launch \(ticker)",
                 build: { try await launches.createPlan(form(ticker: ticker, terms: terms), terms: terms, image: imageData) },
@@ -526,8 +529,8 @@ struct StellarCreateLaunchView: View {
                 }
             ) {
                 DetailRow("Coin", verbatim: "\(trimmedName) ($\(ticker))")
-                DetailRow("Paired with", verbatim: quoteCode)
-                DetailRow("Graduation", verbatim: "\(StellarFormat.units(terms.threshold, compact: true)) \(quoteCode)")
+                DetailRow("Paired with", verbatim: pinnedCode)
+                DetailRow("Graduation", verbatim: "\(StellarFormat.units(terms.threshold, compact: true)) \(pinnedCode)")
                 DetailRow("Graduation venue", verbatim: terms.venue.name)
                 if terms.fallback.id != terms.venue.id {
                     DetailRow(Text("Fallback venue", tableName: "StellarLaunch", comment: "In the review of a Stellar launch: where the coin graduates if its own venue keeps failing"), Text(verbatim: terms.fallback.name))
@@ -544,10 +547,10 @@ struct StellarCreateLaunchView: View {
                 }
                 DetailRow("Launch fee", verbatim: "\(StellarFormat.units(Int64(terms.launchFee) ?? 0)) XLM")
                 if let firstBuy {
-                    DetailRow("Developer buy", verbatim: StellarFormat.amount(initialBuy, code: quoteCode))
+                    DetailRow("Developer buy", verbatim: StellarFormat.amount(initialBuy, code: pinnedCode))
                     DetailRow("You receive", verbatim: "\(StellarFormat.units(firstBuy.tokensOut, compact: true)) \(ticker)")
                     if let refund = Self.curveRefund(initialBuy: initialBuy, firstBuy: firstBuy) {
-                        DetailRow("Refunded (curve full)", verbatim: StellarFormat.amount(refund, code: quoteCode))
+                        DetailRow("Refunded (curve full)", verbatim: StellarFormat.amount(refund, code: pinnedCode))
                     }
                 }
                 DetailRow("Curve fee", verbatim: NumberStyle.basisPoints(terms.feeBps))

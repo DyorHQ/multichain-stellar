@@ -36,35 +36,6 @@
         }
       }
     },
-    "%@ per edition" : {
-      "comment" : "A row of Stellar activity, under a published Moment: what one edition costs. The value is an amount with its code (1.5 USDC)",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ por edición"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ par édition"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "에디션당 %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每版 %@"
-          }
-        }
-      }
-    },
     "%@ to %@" : {
       "comment" : "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the short address it went to (GBQ4…7ZKD)",
       "localizations" : {
@@ -473,35 +444,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用你的通行密钥登录"
-          }
-        }
-      }
-    },
-    "Sold out" : {
-      "comment" : "[tight] A Stellar Moment's badge: every edition of it was collected",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Agotado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Épuisé"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "매진"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已售罄"
           }
         }
       }

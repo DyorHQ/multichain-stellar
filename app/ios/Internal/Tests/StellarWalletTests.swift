@@ -46,7 +46,7 @@ final class StellarWalletTests: XCTestCase {
                 "balance": "647000000", "enabled": \(exists), "note": null, "kind": "native", "verified": true, "logo": "XLM"},
                {"asset": "USDC", "code": "USDC", "name": "USD Coin", "contract": "\(usdcContract)", "classic": "USDC:\(issuer)",
                 "decimals": 7, "balance": "0", "enabled": \(usdcEnabled), "note": null, "kind": "classic", "verified": true, "logo": "USDC"}],
-             "firstFunding": {"needsXlm": false, "suggestXlm": "10000000", "starterSwap": null, "faucet": \(faucet ?? "null")},
+             "firstFunding": {"needsXlm": false, "suggestXlm": "10000000", "faucet": \(faucet ?? "null")},
              "view": "\(view)"}
             """)
     }
@@ -57,7 +57,7 @@ final class StellarWalletTests: XCTestCase {
              "horizonUrl": "http://127.0.0.1:9/horizon", "activation": "friendbot", "sponsor": "\(stellar)",
              "assets": [{"id": "XLM", "code": "XLM", "name": "Stellar Lumens", "decimals": 7, "contract": "\(xlmContract)", "classic": "native", "note": null},
                         {"id": "USDC", "code": "USDC", "name": "USD Coin", "decimals": 7, "contract": "\(usdcContract)", "classic": "USDC:\(issuer)", "note": null}],
-             "contracts": {"launchpad": null, "moments": null, "soroswapRouter": "C", "blendPools": []}, "allowlist": {},
+             "contracts": {"launchpad": null, "soroswapRouter": "C", "blendPools": []}, "allowlist": {},
              "bridge": {"routes": [], "monad": null}, "flags": {"enabled": true}, "minBuild": 1, "faucet": {"amount": "10000"}}
             """)
     }
@@ -97,10 +97,9 @@ final class StellarWalletTests: XCTestCase {
             {"address": "\(stellar)", "exists": true, "asOf": "2026-10-16T09:41:00.000Z",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": null,
              "spot": [\(rows.joined(separator: ","))], "earn": [], "launch": [\(coins.joined(separator: ","))],
-             "moments": {"count": 0, "editions": []},
-             "totals": {"spot": 162.3, "earn": 0, "launch": 0.37, "moments": 0, "total": 162.67, "complete": true},
+             "totals": {"spot": 162.3, "earn": 0, "launch": 0.37, "total": 162.67, "complete": true},
              "change24h": {"usd": null, "pct": null, "complete": false},
-             "parts": {"spot": "ok", "earn": "ok", "launch": "ok", "moments": "ok"}, "view": "owner"}
+             "parts": {"spot": "ok", "earn": "ok", "launch": "ok"}, "view": "owner"}
             """)
     }
 
@@ -485,7 +484,8 @@ final class StellarWalletTests: XCTestCase {
 
         let transfer = try XCTUnwrap(try walletSources().first { $0.name == "StellarTransferSheet.swift" }).text
         XCTAssertTrue(transfer.contains("code: market.map { name(of: $0) }"), "the amount field names it as the sheet does")
-        XCTAssertTrue(transfer.contains("let shown = StellarBoundRows.Name(code: name(of: market), decimals: market.decimals)"))
+        XCTAssertTrue(transfer.contains("let shown = StellarBoundRows.Name(code: name(of: market), decimals: store?.pinnedName(market.asset)?.decimals ?? market.decimals)"),
+                      "its decimals as the build pins the asset, which the plan's cap is keyed by")
         XCTAssertTrue(transfer.contains("named: [market.asset: shown]"), "the plan's rows, by the contract its limits and minimums are bound to")
         XCTAssertTrue(transfer.contains("StellarFormat.amount(review.amount, code: shown.code, decimals: shown.decimals)"), "the review's Amount")
         XCTAssertTrue(transfer.contains("all: review.all, name: shown.code)"), "its steps' titles, the passkey prompt and the notification")
@@ -775,7 +775,8 @@ final class StellarWalletTests: XCTestCase {
     func testTheSendReviewBindsTheAddressAndMemoTyped() throws {
         let send = try XCTUnwrap(try walletSources().first { $0.name == "StellarSendSheet.swift" }).text
         XCTAssertTrue(send.contains("store.sendPlan(asset: review.asset.sendID, to: review.to.checksummed, amount: review.amount,"))
-        XCTAssertTrue(send.contains("memo: review.memo?.value, memoType: review.memo?.kind.rawValue)"))
+        XCTAssertTrue(send.contains("memo: review.memo?.value, memoType: review.memo?.kind.rawValue, spending: review.asset.spend)"),
+                      "the cap is keyed by the asset the review shows")
         XCTAssertTrue(send.contains("StellarConfirmationSheet("), "the review is Stellar's review sheet, which shows the whole address bound")
     }
 

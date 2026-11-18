@@ -9,24 +9,20 @@ public extension PinnedContracts {
         launchTokenWasmHash: "c79168394a6da65b58201c3e73587197e3b6f3157b06fcb1b784a1b6f8c84a2c",
         roles: [
             "launchpad": ["CDZD53SNMXM4H7GUHHCCMCCS3W3VRNSG63NXB4OPVK7OELYYIGKC5I6I"],
-            "moments": ["CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR"],
             "launchpadV2": ["CAEEBNR6DDXCRCHBDUGPG5AWND5L2PHHEK4A77PDPHR4MTS5XVFRTMPS"],
-            "momentsV2": ["CDABBNTQD2IOJMAFH75MKP4OKZJSGTFILZUBG4X5VSL4LMOX3HLPDOQL"],
             "lpLocker": ["CDIZ4NTKKCEETUL6RUPHCI35IRHAB7RKB5EOZFGHN7ZFPBXPCNCCWDMP"],
             "execSoroswap": ["CA7RDHGNXATQNQSIPA5P7U36NY33OPMLWICI4FFWXPYXZIWTAEBHV5BF"],
-            "momentsGraduator": ["CB7MBSRVNSQCTLG35NDX7B2XUOYRZMVFB6Q32ANANZQLNEGJFKLW2VIA"],
+            "disperse": ["CCCAZGM7QF64LMQFDMRQRVWFIYE4HALQONMS7MX72SA6CNS4YPSCWSXG"],
             "soroswapRouter": ["CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD"],
             "aquariusRouter": ["CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD"],
             "blendPool": ["CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF"],
             "cctpTokenMessenger": ["CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"],
             "token": ["CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA", "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"],
         ],
-        feePolicy: FeePolicy(maxFee: 30_000_000, maxInclusionFeePerOp: 200_000, starterInnerFeeMax: 1_000_000),
+        feePolicy: FeePolicy(maxFee: 30_000_000, maxInclusionFeePerOp: 200_000),
         rpcURL: URL(string: "https://soroban-testnet.stellar.org")!,
         runtimeWasmHashes: [
             "launchTokenV2": "f09bc5743aaf94626d04f5831759abf7ed9d03fa42f3ac791b7d9d747a256707",
-            "momentNft": "e14e1676a4071b6e5f3bdf7335250fb6439251e3ffd11d12db5815bd1207a2c9",
-            "momentCoin": "9106f6a8a0513bedec4ec33f6a200acadcf0f2f79b6158609b71c1cdf3dc6e2a",
         ],
         durations: PinnedDurations(
             launch: PinnedDurations.Launch(
@@ -39,16 +35,6 @@ public extension PinnedContracts {
                 takeoverWindow: 259_200,
                 timelock: 172_800,
                 timelockWindow: 604_800,
-                harvestInterval: 3_600
-            ),
-            moments: PinnedDurations.Moments(
-                vestPeriod: 2_592_000,
-                stuckExpiry: 604_800,
-                pendingBackstop: 2_592_000,
-                timelock: 172_800,
-                timelockWindow: 604_800,
-                minWindow: 3_600,
-                maxWindow: 2_592_000,
                 harvestInterval: 3_600
             )
         ),

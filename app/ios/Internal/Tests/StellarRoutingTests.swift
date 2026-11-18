@@ -13,13 +13,11 @@ final class StellarRoutingTests: XCTestCase {
     private let token = StrKey.contractID([UInt8](repeating: 7, count: 32))
     private let owner = Address(data: Data(repeating: 1, count: 20))!
 
-    /// A router on `network`, where the account can use Stellar unless `available` is false, and is set up on this iPhone
-    /// unless `setUp` is false.
-    private func makeRouter(on network: AppNetwork = .stellar, available: Bool = true, setUp: Bool = true) -> Router {
+    /// A router whose account shows its Stellar screens, unless `available` is false (nobody signed in, or the
+    /// account's onboarding still on screen).
+    private func makeRouter(available: Bool = true) -> Router {
         let router = Router()
-        router.network = network
         router.stellarAvailable = available
-        router.stellarIsSetUp = { available && setUp }
         return router
     }
 
@@ -35,37 +33,35 @@ final class StellarRoutingTests: XCTestCase {
     // MARK: - Tabs and menu
 
     func testTheTabsAreMonadsWithEarnInTradesSlot() {
-        XCTAssertEqual(StellarTab.allCases, [.home, .launch, .earn, .moments])
+        XCTAssertEqual(StellarTab.allCases, [.home, .launch, .earn, .disperse])
         XCTAssertEqual(AppTab.allCases.firstIndex(of: .trade), StellarTab.allCases.firstIndex(of: .earn), "Earn sits in Trade's slot")
+        XCTAssertEqual(AppTab.allCases.firstIndex(of: .moments), StellarTab.allCases.firstIndex(of: .disperse), "Disperse sits in Moments' slot")
         XCTAssertEqual(StellarTradeMode.allCases, [.swap, .earn], "the switch reads Swap | Earn")
         XCTAssertEqual(Router().stellarTradeMode, .earn, "the Earn tab opens on Earn")
         XCTAssertEqual(StellarTradeMode.swap.label, TradeMode.swap.label)
         XCTAssertEqual(StellarTradeMode.earn.label, MenuItem.earnTitle)
     }
 
-    func testTheMenuIsMonadsListWithEarnInPerpsRow() {
-        XCTAssertEqual(MenuItem.items(for: .stellar), [.home, .spot, .earn, .launch, .moments, .news, .portfolio, .help])
-        XCTAssertEqual(MenuItem.items(for: .monad), [.home, .spot, .perps, .launch, .moments, .news, .portfolio, .help],
-                       "Monad's menu is build 23's")
+    func testTheMenuIsStellarsSections() {
+        XCTAssertEqual(MenuItem.stellarItems, [.home, .spot, .earn, .launch, .disperse, .portfolio, .help],
+                       "no Moments, Perps or News: the app is Stellar's only")
     }
 
     func testEachRowsStellarTab() {
-        let tabs: [MenuItem: StellarTab?] = [.home: .home, .spot: .earn, .earn: .earn, .launch: .launch, .moments: .moments,
-                                             .perps: nil, .news: nil, .portfolio: nil, .help: nil]
+        let tabs: [MenuItem: StellarTab?] = [.home: .home, .spot: .earn, .earn: .earn, .launch: .launch, .disperse: .disperse,
+                                             .moments: nil, .perps: nil, .news: nil, .portfolio: nil, .help: nil]
         for item in MenuItem.allCases { XCTAssertEqual(item.stellarTab, tabs[item] ?? nil, "\(item)") }
     }
 
-    func testTheRowsLinesOnStellar() {
-        XCTAssertEqual(MenuItem.home.subtitle(on: .stellar), "Balances and markets")
-        XCTAssertEqual(MenuItem.spot.subtitle(on: .stellar), "Swap across Stellar's venues")
-        XCTAssertEqual(MenuItem.earn.subtitle(on: .stellar), "Lend XLM and USDC on Blend")
-        XCTAssertEqual(MenuItem.launch.subtitle(on: .stellar), "Launch and trade coins on Stellar")
-        XCTAssertEqual(MenuItem.portfolio.subtitle(on: .stellar), "Volume, fees and P&L on Stellar")
-        // A Stellar Moment graduates into its coin, as a Monad one does: Monad's line, never "Collect editions".
-        for item in [MenuItem.moments, .news, .help] { XCTAssertEqual(item.subtitle(on: .stellar), item.subtitle, "\(item) is both networks'") }
-        XCTAssertEqual(MenuItem.moments.subtitle(on: .stellar), "Collect moments, graduate coins")
-        for item in MenuItem.items(for: .monad) { XCTAssertEqual(item.subtitle(on: .monad), item.subtitle, "\(item) on Monad") }
-        XCTAssertEqual(AppNetwork.stellar.summary, "Launch, swap, earn and collect")
+    func testTheRowsLines() {
+        XCTAssertEqual(MenuItem.home.stellarSubtitle, "Balances and markets")
+        XCTAssertEqual(MenuItem.spot.stellarSubtitle, "Swap across Stellar's venues")
+        XCTAssertEqual(MenuItem.earn.stellarSubtitle, "Lend XLM and USDC on Blend")
+        XCTAssertEqual(MenuItem.launch.stellarSubtitle, "Launch and trade coins on Stellar")
+        XCTAssertEqual(MenuItem.disperse.stellarSubtitle, "Pay many addresses at once")
+        XCTAssertEqual(MenuItem.portfolio.stellarSubtitle, "Volume, fees and P&L on Stellar")
+        XCTAssertEqual(MenuItem.help.stellarSubtitle, MenuItem.help.subtitle, "Get Help is the app's")
+        XCTAssertEqual(MenuItem.disperse.title, StellarDisperseText.title)
     }
 
     // MARK: - References
@@ -77,7 +73,7 @@ final class StellarRoutingTests: XCTestCase {
             .swap(StellarSwapRequest(sell: nil, buy: token)), .swap(StellarSwapRequest(sell: "USDC", buy: nil)),
             .earn(market: nil), .earn(market: "\(token)XLM"),
             .launch(token: nil), .launch(token: token),
-            .moment(id: nil), .moment(id: 0), .moment(id: 42), .momentV2(nft: token), .momentCoin(coin: token),
+            .disperse,
         ]
         for destination in destinations {
             XCTAssertTrue(destination.reference.hasPrefix("stellar:"), destination.reference)
@@ -86,10 +82,7 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(StellarDestination.home.reference, "stellar:home")
         XCTAssertEqual(StellarDestination.swap(StellarSwapRequest(sell: "XLM", buy: "USDC")).reference, "stellar:swap/XLM,USDC")
         XCTAssertEqual(StellarDestination.launch(token: token).reference, "stellar:launch/\(token)")
-        XCTAssertEqual(StellarDestination.moment(id: 42).reference, "stellar:moment/42")
-        XCTAssertEqual(StellarDestination.momentCoin(coin: token).reference, "stellar:coin/\(token)")
-        // The starter swap is never in a reference.
-        XCTAssertEqual(StellarDestination.swap(StellarSwapRequest(sell: "USDC", buy: "XLM", starter: true)).reference, "stellar:swap/USDC,XLM")
+        XCTAssertEqual(StellarDestination.disperse.reference, "stellar:disperse")
         XCTAssertEqual(StellarDestination(reference: "stellar:swap/USDC,XLM"), .swap(StellarSwapRequest(sell: "USDC", buy: "XLM")))
     }
 
@@ -98,7 +91,7 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(StellarDestination(reference: "stellar:swap"), .swap(StellarSwapRequest()))
         XCTAssertEqual(StellarDestination(reference: "stellar:earn/\(token)XLM"), .earn(market: "\(token)XLM"))
         XCTAssertEqual(StellarDestination(reference: "stellar:launch"), .launch(token: nil))
-        XCTAssertEqual(StellarDestination(reference: "stellar:moment"), .moment(id: nil))
+        XCTAssertEqual(StellarDestination(reference: "stellar:disperse"), .disperse)
     }
 
     func testMonadReferencesAreRefused() {
@@ -106,145 +99,121 @@ final class StellarRoutingTests: XCTestCase {
                      "", "stellar", "Stellar:home", "STELLAR:home", " stellar:home"]
         for reference in monad {
             XCTAssertNil(StellarDestination(reference: reference), reference)
-            let router = makeRouter(on: .monad)
+            let router = makeRouter()
+            router.stellarTab = .launch
             XCTAssertFalse(router.openStellar(reference: reference), reference)
-            XCTAssertEqual(router.network, .monad, reference)
+            XCTAssertEqual(router.stellarTab, .launch, reference)
         }
-        XCTAssertFalse(makeRouter(on: .monad).openStellar(reference: nil))
+        XCTAssertFalse(makeRouter().openStellar(reference: nil))
     }
 
     func testMalformedStellarReferencesAreNotDestinations() {
         let malformed = ["stellar:", "stellar:home/1", "stellar:portfolio/2", "stellar:swap/", "stellar:swap/,", "stellar:swap/XLM",
                          "stellar:swap/XLM,USDC,EURC", "stellar:launch/0xabc", "stellar:launch/G\(String(repeating: "A", count: 55))",
-                         "stellar:moment/-1", "stellar:moment/one", "stellar:moment/+5", "stellar:bridge/a/b", "stellar:bridge/a b",
-                         "stellar:earn/\(String(repeating: "x", count: 129))", "stellar:trade", "stellar:moments/7", "stellar:coin",
-                         "stellar:coin/42", "stellar:coin/G\(String(repeating: "A", count: 55))", "stellar:coin/USDC"]
+                         "stellar:disperse/1", "stellar:bridge/a/b", "stellar:bridge/a b",
+                         "stellar:earn/\(String(repeating: "x", count: 129))", "stellar:trade",
+                         // Moments left Stellar: what named one names nothing now.
+                         "stellar:moment", "stellar:moment/42", "stellar:moments/7", "stellar:coin", "stellar:coin/\(token)"]
         for reference in malformed { XCTAssertNil(StellarDestination(reference: reference), reference) }
     }
 
     // MARK: - Opening a destination
 
-    func testAStellarNotificationSwitchesToStellar() {
-        let router = makeRouter(on: .monad)
-        router.tab = .launch
+    func testAStellarNotificationOpensItsScreen() {
+        let router = makeRouter()
+        router.stellarTab = .launch
         router.presented = .notifications
         router.open(route: .home, reference: "stellar:swap/XLM,USDC")
-        XCTAssertEqual(router.network, .stellar)
         XCTAssertNil(router.presented)
         XCTAssertEqual(router.stellarTab, .earn)
         XCTAssertEqual(router.stellarTradeMode, .swap)
         XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest(sell: "XLM", buy: "USDC")))
-        XCTAssertEqual(router.tab, .launch, "Monad's tab is left as it was")
     }
 
-    /// A Moment's coin, from anywhere (My Holdings, Portfolio, a notification): the Moments tab, which pushes its coin page,
-    /// over whatever was presented.
-    func testAMomentCoinOpensItsPageOverTheMomentsTab() {
-        let router = makeRouter(on: .stellar)
+    /// A notification an earlier build filed for a Monad screen opens its Stellar counterpart: no Monad screen is
+    /// reachable (docs/DESIGN-stellar-native.md §2.6).
+    func testAMonadNotificationOpensItsStellarCounterpart() {
+        let cases: [(NotificationRoute, String?, StellarTab, StellarTradeMode?, StellarDestination?, PresentedScreen?)] = [
+            (.home, nil, .home, nil, nil, nil),
+            (.trade, nil, .earn, .swap, .swap(StellarSwapRequest()), nil),
+            (.perps, "perp:16", .home, nil, nil, nil),
+            (.launch, "0x\(String(repeating: "ab", count: 20))", .launch, nil, nil, nil),
+            (.moments, "42", .home, nil, nil, nil),
+            (.portfolio, nil, .disperse, nil, nil, .portfolio),
+        ]
+        for (route, reference, tab, mode, pending, presented) in cases {
+            let router = makeRouter()
+            router.stellarTab = .disperse
+            router.stellarTradeMode = .earn
+            router.presented = .notifications
+            router.open(route: route, reference: reference)
+            XCTAssertEqual(router.stellarTab, tab, "\(route)")
+            if let mode { XCTAssertEqual(router.stellarTradeMode, mode, "\(route)") }
+            XCTAssertEqual(router.pendingStellar, pending, "\(route)")
+            XCTAssertEqual(router.presented, presented, "\(route)")
+            XCTAssertNil(router.pendingPerpMarket, "\(route)")
+        }
+        let router = makeRouter()
+        router.stellarTab = .launch
+        router.open(route: .none, reference: "stellar:home")
+        XCTAssertEqual(router.stellarTab, .launch, "a notification that names no screen opens nothing")
+    }
+
+    /// Disperse, from Home's button or a settled dispersal's notification: its tab, over whatever was presented, with
+    /// nothing pending (the tab keeps its own list).
+    func testDisperseOpensItsTab() {
+        let router = makeRouter()
         router.stellarTab = .home
         router.presented = .portfolio
-        router.openStellar(.momentCoin(coin: token))
+        router.pendingStellar = .launch(token: token)
+        router.openStellar(.disperse)
         XCTAssertNil(router.presented)
-        XCTAssertEqual(router.stellarTab, .moments)
-        XCTAssertEqual(router.pendingStellar, .momentCoin(coin: token))
-        XCTAssertTrue(router.openStellar(reference: "stellar:coin/\(token)"))
-        XCTAssertEqual(router.pendingStellar, .momentCoin(coin: token))
+        XCTAssertEqual(router.stellarTab, .disperse)
+        XCTAssertNil(router.pendingStellar)
+        router.stellarTab = .home
+        XCTAssertTrue(router.openStellar(reference: "stellar:disperse"))
+        XCTAssertEqual(router.stellarTab, .disperse)
     }
 
+    /// A notification an earlier build posted for a Stellar Moment or its coin names no destination now: it opens
+    /// Stellar Home, with nothing pending.
+    func testAMomentsNotificationFromAnEarlierBuildOpensStellarHome() {
+        for reference in ["stellar:moment/3", "stellar:coin/\(token)"] {
+            let router = makeRouter()
+            router.stellarTab = .launch
+            XCTAssertTrue(router.openStellar(reference: reference), reference)
+            XCTAssertEqual(router.stellarTab, .home, reference)
+            XCTAssertNil(router.pendingStellar, reference)
+        }
+    }
+
+    /// Nobody signed in, or the account's onboarding still on screen: the app stays where it is and says why.
     func testAStellarReferenceWithoutStellarStaysAndSaysWhy() {
-        let router = makeRouter(on: .monad, available: false)
-        router.tab = .moments
-        router.open(route: .home, reference: "stellar:moment/3")
-        XCTAssertEqual(router.network, .monad)
-        XCTAssertEqual(router.tab, .moments, "not Monad's Home either")
-        XCTAssertNil(router.pendingStellar)
-        XCTAssertEqual(router.linkNotice, "Stellar isn't available for this account.")
+        for route in [NotificationRoute.home, .trade] {
+            let router = makeRouter(available: false)
+            router.stellarTab = .launch
+            router.open(route: route, reference: route == .home ? "stellar:launch/\(token)" : nil)
+            XCTAssertEqual(router.stellarTab, .launch, "\(route)")
+            XCTAssertNil(router.pendingStellar, "\(route)")
+            XCTAssertEqual(router.linkNotice, "Stellar isn't available for this account.", "\(route)")
+        }
     }
 
-    /// Not set up on this iPhone (or signed out of Stellar): Stellar would only show its tabs waiting, so the app stays on
-    /// Monad and the network sheet opens once the center has closed, its switch running the setup first.
-    func testAStellarReferenceForAnAccountNotSetUpHereOpensTheNetworkSheet() async throws {
-        let router = makeRouter(on: .monad, setUp: false)
-        router.tab = .launch
-        router.presented = .notifications
-        router.open(route: .home, reference: "stellar:swap/XLM,USDC")
-        XCTAssertEqual(router.network, .monad)
-        XCTAssertNil(router.presented)
-        XCTAssertNil(router.networkSheet, "not while the center is still closing")
-        XCTAssertNil(router.pendingStellar)
-        XCTAssertNil(router.linkNotice)
-        try await waitUntil("the network sheet") { router.networkSheet != nil }
-        XCTAssertEqual(router.networkSheet?.origin, .home)
-        XCTAssertEqual(router.networkSheet?.startAt, .select)
-        XCTAssertEqual(router.network, .monad)
-        XCTAssertEqual(router.tab, .launch, "Monad's tab is left as it was")
-    }
-
-    func testOnStellarWithoutItsSetupAReferenceGoesBackToMonadForTheSheet() async throws {
-        let router = makeRouter(on: .stellar, setUp: false)
-        router.menuOpen = true
-        XCTAssertTrue(router.openStellar(reference: "stellar:launch"))
-        XCTAssertEqual(router.network, .monad, "the sheet's Stellar row is the current network's otherwise, and off")
-        XCTAssertFalse(router.menuOpen)
-        try await waitUntil("the network sheet") { router.networkSheet != nil }
-    }
-
-    func testTheNetworkSheetDoesntOpenOverWhatOpenedMeanwhile() async throws {
-        let router = makeRouter(on: .monad, setUp: false)
-        router.open(route: .home, reference: "stellar:home")
-        router.presented = .profile
-        try await Task.sleep(for: Router.coverCloses + .milliseconds(300))
-        XCTAssertNil(router.networkSheet)
-        XCTAssertEqual(router.presented, .profile)
-    }
-
-    func testASetUpAccountsReferenceNeverOpensTheSheet() async throws {
-        let router = makeRouter(on: .monad)
-        router.open(route: .home, reference: "stellar:home")
-        XCTAssertEqual(router.network, .stellar)
-        try await Task.sleep(for: Router.coverCloses + .milliseconds(300))
-        XCTAssertNil(router.networkSheet)
-    }
-
-    /// `NetworkRoot.keep`'s wiring: the session's plan is read each time it is asked, so a setup or a Sign out of Stellar
-    /// counts at once.
-    func testTheRouterReadsTheSessionsPlanWhenAsked() {
+    /// The root's wiring: a Stellar destination opens once the account's Stellar screens are on, and not after.
+    func testTheRouterFollowsTheSessionTheRootKeeps() {
         let address = StrKey.accountID([UInt8](repeating: 9, count: 32))
-        let keys = [LiteSession.activatedKey(address), LiteSession.signedOutKey(address)]
-        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
-        defer { keys.forEach { UserDefaults.standard.removeObject(forKey: $0) } }
         let router = Router()
         XCTAssertFalse(router.stellarAvailable)
-        XCTAssertFalse(router.stellarIsSetUp())
-        let lite = LiteSession(env: LiteGate.environment, stellarAddress: address, monad: nil, keys: nil)
-        router.keepStellar(lite)
+        router.keepStellar(LiteSession(env: LiteGate.environment, stellarAddress: address, monad: nil, keys: nil))
         XCTAssertTrue(router.stellarAvailable)
-        XCTAssertFalse(router.stellarIsSetUp(), "not set up on this iPhone")
-        UserDefaults.standard.set(true, forKey: LiteSession.activatedKey(address))
-        XCTAssertTrue(router.stellarIsSetUp())
-        UserDefaults.standard.set(true, forKey: LiteSession.signedOutKey(address))
-        XCTAssertFalse(router.stellarIsSetUp(), "signed out of Stellar: the next switch signs in")
-        UserDefaults.standard.removeObject(forKey: LiteSession.signedOutKey(address))
-        XCTAssertTrue(router.stellarIsSetUp())
         router.keepStellar(nil)
         XCTAssertFalse(router.stellarAvailable)
-        XCTAssertFalse(router.stellarIsSetUp())
-    }
-
-    func testAMonadNotificationOnStellarSwitchesToMonad() {
-        let router = makeRouter(on: .stellar)
-        router.open(route: .perps, reference: "perp:16")
-        XCTAssertEqual(router.network, .monad)
-        XCTAssertEqual(router.tab, .trade)
-        XCTAssertEqual(router.tradeMode, .perps)
-        XCTAssertEqual(router.pendingPerpMarket, 16)
     }
 
     func testAReferenceThisBuildCantReadOpensStellarHome() {
-        let router = makeRouter(on: .monad)
-        router.stellarTab = .moments
+        let router = makeRouter()
+        router.stellarTab = .disperse
         XCTAssertTrue(router.openStellar(reference: "stellar:vaults/9"))
-        XCTAssertEqual(router.network, .stellar)
         XCTAssertEqual(router.stellarTab, .home)
     }
 
@@ -254,12 +223,11 @@ final class StellarRoutingTests: XCTestCase {
         let references = ["stellar:bridge", "stellar:bridge/6f1c2a4e-0b7d-4c55-9a51-2d1e0f3b8c90", "stellar:bridge/abc-123"]
         for reference in references {
             XCTAssertNil(StellarDestination(reference: reference), reference)
-            let router = makeRouter(on: .monad)
-            router.stellarTab = .moments
-            router.pendingStellar = .moment(id: 5)
+            let router = makeRouter()
+            router.stellarTab = .disperse
+            router.pendingStellar = .launch(token: token)
             router.presented = .notifications
             router.open(route: .home, reference: reference)
-            XCTAssertEqual(router.network, .stellar, reference)
             XCTAssertEqual(router.stellarTab, .home, reference)
             XCTAssertNil(router.pendingStellar, reference)
             XCTAssertNil(router.presented, reference)
@@ -287,8 +255,8 @@ final class StellarRoutingTests: XCTestCase {
             }
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: lite.appending(path: "Bridge").path), "the Stellar bridge screen is gone")
-        let root = try String(contentsOf: lite.appending(path: "NetworkRoot.swift"), encoding: .utf8)
-        XCTAssertTrue(root.contains("monad: nil,"), "the Stellar session has no Monad wallet")
+        let sessions = try String(contentsOf: lite.appending(path: "Account/StellarAccounts.swift"), encoding: .utf8)
+        XCTAssertTrue(sessions.contains("monad: nil,"), "the Stellar session has no Monad wallet")
     }
 
     func testEachDestinationsTabSideAndPending() {
@@ -299,12 +267,11 @@ final class StellarRoutingTests: XCTestCase {
             (.earn(market: "m1"), .earn, .earn, .earn(market: "m1")),
             (.launch(token: nil), .launch, .earn, nil),
             (.launch(token: token), .launch, .earn, .launch(token: token)),
-            (.moment(id: nil), .moments, .earn, nil),
-            (.moment(id: 5), .moments, .earn, .moment(id: 5)),
+            (.disperse, .disperse, .earn, nil),
         ]
         for (destination, tab, mode, pending) in cases {
             let router = makeRouter()
-            router.pendingStellar = .moment(id: 99)
+            router.pendingStellar = .launch(token: "C99")
             router.menuOpen = true
             router.presented = .profile
             router.openStellar(destination)
@@ -313,7 +280,6 @@ final class StellarRoutingTests: XCTestCase {
             XCTAssertEqual(router.pendingStellar, pending, "\(destination)")
             XCTAssertFalse(router.menuOpen, "\(destination)")
             XCTAssertNil(router.presented, "\(destination)")
-            XCTAssertEqual(router.network, .stellar)
         }
         let router = makeRouter()
         router.stellarTab = .launch
@@ -322,21 +288,37 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(router.stellarTab, .launch, "Portfolio opens over the tab")
     }
 
+    /// Another account, or nobody: the last account's cover, menu, tab and waiting screen go (Profile, from which it signed
+    /// out, never opens over the next account).
+    func testAnAccountChangeLeavesNothingOpen() {
+        let router = makeRouter()
+        router.presented = .profile
+        router.menuOpen = true
+        router.stellarTab = .disperse
+        router.stellarTradeMode = .swap
+        router.pendingStellar = .launch(token: token)
+        router.resetStellar()
+        XCTAssertNil(router.presented)
+        XCTAssertFalse(router.menuOpen)
+        XCTAssertEqual(router.stellarTab, .home)
+        XCTAssertEqual(router.stellarTradeMode, .earn)
+        XCTAssertNil(router.pendingStellar)
+    }
+
     func testEverySwapEntryOpensTheSwapSide() {
         let router = makeRouter()
-        router.openStellarSwap(sell: "USDC", buy: "XLM", starter: true)
+        router.openStellarSwap(sell: "USDC", buy: "XLM")
         XCTAssertEqual(router.stellarTab, .earn)
         XCTAssertEqual(router.stellarTradeMode, .swap)
-        XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest(sell: "USDC", buy: "XLM", starter: true)))
+        XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest(sell: "USDC", buy: "XLM")))
     }
 
     // MARK: - The side menu on Stellar
 
-    func testEveryMenuRowOnStellar() {
-        for item in MenuItem.allCases {
+    func testEveryMenuRow() {
+        for item in MenuItem.stellarItems + [.news] {
             let router = makeRouter()
             router.menuOpen = true
-            router.tab = .moments
             router.open(item)
             XCTAssertFalse(router.menuOpen, "\(item)")
             switch item {
@@ -351,54 +333,48 @@ final class StellarRoutingTests: XCTestCase {
                 XCTAssertEqual(router.stellarTradeMode, .earn)
             case .launch:
                 XCTAssertEqual(router.stellarTab, .launch)
-            case .moments:
-                XCTAssertEqual(router.stellarTab, .moments)
+            case .disperse:
+                XCTAssertEqual(router.stellarTab, .disperse)
             case .portfolio:
-                XCTAssertEqual(router.presented, .portfolio, "Stellar's Portfolio (AppCovers)")
+                XCTAssertEqual(router.presented, .portfolio, "Stellar's Portfolio")
             case .news:
                 XCTAssertEqual(router.presented, .news)
             case .help:
                 XCTAssertEqual(router.presented, .help)
-            case .perps:
-                XCTAssertEqual(router.network, .monad, "Perps is Monad's")
-                XCTAssertEqual(router.tab, .trade)
-                XCTAssertEqual(router.tradeMode, .perps)
-                continue
+            case .perps, .moments:
+                XCTFail("\(item) isn't listed")
             }
-            XCTAssertEqual(router.network, .stellar, "\(item) stays on Stellar")
-            XCTAssertEqual(router.tab, .moments, "\(item): Monad's tab is left as it was")
+        }
+    }
+
+    /// Rows the menu doesn't list (Monad's) open Stellar Home, never a Monad tab.
+    func testAnUnlistedRowOpensStellarHome() {
+        for item in [MenuItem.perps, .moments] {
+            let router = makeRouter()
+            router.stellarTab = .launch
+            router.open(item)
+            XCTAssertEqual(router.stellarTab, .home, "\(item)")
         }
     }
 
     func testOpenOnStellarHandlesStellarsRowsOnly() {
         for item in MenuItem.allCases {
             let handled = makeRouter().openOnStellar(item)
-            XCTAssertEqual(handled, ![.news, .help, .perps].contains(item), "\(item)")
+            XCTAssertEqual(handled, ![.news, .help].contains(item), "\(item)")
         }
-    }
-
-    func testTheMenuOnMonadIsBuild23s() {
-        let router = makeRouter(on: .monad)
-        router.open(.spot)
-        XCTAssertEqual(router.tab, .trade)
-        XCTAssertEqual(router.tradeMode, .swap)
-        XCTAssertNil(router.pendingStellar)
-        router.open(.portfolio)
-        XCTAssertEqual(router.presented, .portfolio)
-        XCTAssertEqual(router.network, .monad)
     }
 
     func testTheNowBadgeFollowsTheTabAndTheSwitch() {
         let router = makeRouter()
         router.stellarTab = .earn
         router.stellarTradeMode = .swap
-        XCTAssertEqual(MenuItem.items(for: .stellar).filter(router.isCurrentOnStellar), [.spot])
+        XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.spot])
         router.stellarTradeMode = .earn
-        XCTAssertEqual(MenuItem.items(for: .stellar).filter(router.isCurrentOnStellar), [.earn])
+        XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.earn])
         router.stellarTab = .launch
-        XCTAssertEqual(MenuItem.items(for: .stellar).filter(router.isCurrentOnStellar), [.launch])
+        XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.launch])
         router.stellarTab = .home
-        XCTAssertEqual(MenuItem.items(for: .stellar).filter(router.isCurrentOnStellar), [.home])
+        XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.home])
     }
 
     // MARK: - Notifications
@@ -437,9 +413,7 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(StellarActivityRecorder.kind(of: settled(kind: "swap", section: .spot)), .swap)
         XCTAssertEqual(StellarActivityRecorder.kind(of: settled(kind: "swap", section: .launch)), .swap, "a swap of a coin is a swap")
         XCTAssertEqual(StellarActivityRecorder.kind(of: settled(kind: "bridge_out", section: .bridge)), .swap)
-        XCTAssertEqual(StellarActivityRecorder.kind(of: settled(kind: "moment_collect", section: .moments)), .moments)
-        XCTAssertEqual(StellarActivityRecorder.kind(of: settled(kind: "moment_publish", section: .moments)), .moments)
-        for (kind, section) in [("payment", LiteSection.spot), ("earn_deposit", .earn), ("earn_withdraw", .earn), ("launch_buy", .launch),
+        for (kind, section) in [("payment", LiteSection.spot), ("disperse", .spot), ("earn_deposit", .earn), ("earn_withdraw", .earn), ("launch_buy", .launch),
                                 ("launch_sell", .launch), ("launch_create", .launch), ("launch_graduate", .launch), ("launch_claim", .launch)] {
             XCTAssertEqual(StellarActivityRecorder.kind(of: settled(kind: kind, section: section)), .transaction, kind)
         }
@@ -489,8 +463,8 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(kept.last, "plan.\(StellarActivityRecorder.remembered + 4)", "the newest are kept")
     }
 
-    /// Through the app's own center: a settled swap is filed once in the account's bell, and its row, tapped while on
-    /// Monad, opens Stellar's Swap. (The account isn't the one the center shows, so nothing is mirrored anywhere.)
+    /// Through the app's own center: a settled swap is filed once in the account's bell, and its row, tapped,
+    /// opens Stellar's Swap. (The account isn't the one the center shows, so nothing is mirrored anywhere.)
     func testASettledSwapAppearsOnceInTheAccountsBell() throws {
         let account = Address(data: Data(repeating: 0x5e, count: 20))!
         XCTAssertNotEqual(NotificationHub.shared.owner, account)
@@ -508,22 +482,20 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(row.title, "Swap complete")
         XCTAssertEqual(row.body, "Swapped 10 XLM → 1.2 USDC · Stellar testnet")
         XCTAssertEqual(row.route, .home)
-        let router = makeRouter(on: .monad)
+        let router = makeRouter()
         router.open(row)
-        XCTAssertEqual(router.network, .stellar)
         XCTAssertEqual(router.stellarTab, .earn)
         XCTAssertEqual(router.stellarTradeMode, .swap)
     }
 
-    /// The posted reference opens the action's screen: a Stellar notification tapped while on Monad.
+    /// The posted reference opens the action's screen: a Stellar notification tapped.
     func testAPostedNotificationOpensItsStellarScreen() throws {
         let (recorder, posts, _) = recorder()
         recorder.record(settled(kind: "launch_buy", section: .launch, title: "Bought ABC", body: "10 XLM", reference: "stellar:launch/\(token)"),
                         account: "G1")
         let post = try XCTUnwrap(posts().first)
-        let router = makeRouter(on: .monad)
+        let router = makeRouter()
         router.open(route: post.route, reference: post.reference)
-        XCTAssertEqual(router.network, .stellar)
         XCTAssertEqual(router.stellarTab, .launch)
         XCTAssertEqual(router.pendingStellar, .launch(token: token))
     }
@@ -578,7 +550,7 @@ final class StellarRoutingTests: XCTestCase {
         await StellarLiveSession.signOut(owner: Address(data: Data(repeating: 2, count: 20))!)
         XCTAssertFalse(fake.signedOut)
         XCTAssertTrue(StellarLiveSession.holds(fake))
-        // Dropped with the account (`NetworkRoot.keep(nil)`): nothing left to sign out.
+        // Dropped with the account (`StellarSessions.drop()`): nothing left to sign out.
         StellarLiveSession.hold(nil, owner: nil)
         XCTAssertFalse(StellarLiveSession.holds(fake))
         await StellarLiveSession.signOut(owner: owner)

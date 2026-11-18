@@ -427,7 +427,9 @@ struct StellarTransferSheet: View {
         let store = store
         let deposit = review.direction == .toEarn
         let market = review.market
-        let shown = StellarBoundRows.Name(code: name(of: market), decimals: market.decimals)
+        // Its decimals as the build pins the asset, which the plan's cap is keyed by (the plan is refused unless they are
+        // the market's); the name, Blend's test USDC's own where it shares Circle's code.
+        let shown = StellarBoundRows.Name(code: name(of: market), decimals: store?.pinnedName(market.asset)?.decimals ?? market.decimals)
         return StellarConfirmationSheet(
             title: deposit
                 ? LocalizedStringResource("Supply to Earn", table: "StellarWallet", comment: "Transfer on Stellar, Spot → Earn: the header over the amount supplied to a Blend lending market; also the title of its review")

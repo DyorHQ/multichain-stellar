@@ -24,7 +24,7 @@ export S=~/Hackathon-b17/wt/WP-21/multichain-stellar A=~/Hackathon-b17/wt/WP-21/
 - **S** is this repository on `stellar/WP-21`, from `--base`: the current integration branch when there is one,
   otherwise `main` (the default).
 - **A** is S's `app/`, the copy of the public app (owner decision 2026-10-14). App and package changes of one package
-  land on one branch. `app/ios/Internal/generate.py` finds the packages in S's `ios/Packages` by default.
+  land on one branch. `app/ios/project.yml` finds the packages in S's `ios/Packages`.
 - `app/ios/project.local.yml` (untracked) is copied from `~/Hackathon-b17/netswitch/ios`, or, when that is missing,
   written as the same include of `project.yml` with `Secrets.example.xcconfig` for Debug and Release.
 - `S/.secrets` links to the main checkout's `.secrets`, so `backend/scripts/local-stack.sh` can start. `/.secrets` and
@@ -133,5 +133,5 @@ It refuses the default stack's ports and a port in use. Use `55NN` for package W
 ## The public app
 
 `scripts/app-subtree-pull.sh <public app checkout> <branch>` takes a newer public app into `app/` with
-`git subtree pull --prefix=app --squash`, on a clean working tree. It prints only the conflicts, if there are any,
-then runs `check-build23.py` against the new snapshot and `check-copies.py` (see `ios/Integration/README.md`).
+`git subtree pull --prefix=app --squash`, on a clean working tree. It prints only the conflicts, if there are any;
+`verify-app.sh` checks the result (see `ios/Integration/README.md`).

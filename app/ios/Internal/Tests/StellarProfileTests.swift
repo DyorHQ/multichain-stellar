@@ -186,7 +186,7 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertEqual(server.revoked, ["lrt_1"], "the refresh token's family is revoked")
         XCTAssertNil(StellarKeychain.refreshToken(account: address, network: "testnet"), "the saved session is erased")
         XCTAssertNil(saved.load(Figure.self, .home, owner: owner), "and the Stellar figures saved for the account")
-        XCTAssertEqual(asked.signedOut, [address], "the host is told, and goes back to Monad (NetworkRoot)")
+        XCTAssertEqual(asked.signedOut, [address], "the host is told")
         XCTAssertNil(session.store)
         XCTAssertEqual(session.access, .publicView)
         XCTAssertEqual(session.plan(), .setup([.signIn]), "the next switch shows only the Sign in step")
@@ -292,10 +292,10 @@ final class StellarProfileTests: XCTestCase {
         return sources
     }
 
-    func testTheProfilePiecesAreMonadsWithNoSeamNoLegacyScreenNoFaucetAndNoSponsoredFees() throws {
+    func testTheProfilePiecesAreMonadsWithNoSeamNoLegacyScreenAndNoFaucet() throws {
         for (name, text) in try profileSources() {
             for gone in ["SEAM(", "LiteLegacyScreens", "LiteAccountView", "LiteDepositSheet", "LiteWithdrawSheet", "liteStyle", "LiteStyle",
-                         "LiteChrome", "Reserves paid by DyorHQ", "DyorHQ pays", "faucet", "Friendbot", "Fund with", "Add cash", "Cash out",
+                         "LiteChrome", "Reserves paid by DyorHQ", "faucet", "Friendbot", "Fund with", "Add cash", "Cash out",
                          "unlock", "Unlock", "env.history", "confirmationDialog",
                          // No Learn more: the docs have no Stellar pages (docs/DESIGN-stellar-parity.md §1, §12 rule 6).
                          "LearnMoreLink", "DocsLinks", "dyorhq.gitbook.io"] {
@@ -335,7 +335,7 @@ final class StellarProfileTests: XCTestCase {
         let sources = try profileSources()
         let profile = try XCTUnwrap(sources.last).text
         XCTAssertTrue(profile.contains("NavigationLink { StellarManageWalletsView() }"), "Manage Wallets on Stellar")
-        XCTAssertTrue(profile.contains("NavigationLink { ManageWalletsView() }"), "Monad's on Monad")
+        XCTAssertFalse(profile.contains("NavigationLink { ManageWalletsView() }"), "never Monad's: the app is Stellar's only")
         XCTAssertTrue(profile.contains("StellarAddressRow(title: \"Address\", address: wallet)"), "the header's address on Stellar")
 
         var ios = URL(fileURLWithPath: #filePath)
@@ -352,12 +352,14 @@ final class StellarProfileTests: XCTestCase {
                                                    "Text(social.profile?.display_name ?? account.label ?? account.address.short).font(.title3.weight(.semibold))",
                                                    "#endif"]),
                       "the header's name, when it is the address, too")
-        XCTAssertTrue(profile.contains("let wallet = StellarAccountID.wallet(of: account.address, session: stellarSession) {\n            return wallet.short"))
+        XCTAssertTrue(profile.contains("if let stellar = account.stellar, let id = StellarAccountID(stellar) { return id }"),
+                      "the account's own Stellar address first (`Session.Account.stellar`)")
         let menu = try String(contentsOf: ios.appendingPathComponent("DyorHQ/Menu/SideMenuView.swift"), encoding: .utf8)
         let menuStellar = try XCTUnwrap(menu.range(of: "private var shortAddress: String? {"))
         XCTAssertTrue(menu[menuStellar.upperBound...].prefix(400).contains("StellarAccountID.wallet(of: owner, session: stellar)"))
         XCTAssertTrue(menu.contains("return shortAddress ?? tr(\"Not signed in\")"))
-        XCTAssertTrue(menu.contains("let short = shortAddress ?? account.address.short"))
+        XCTAssertTrue(menu.contains("let short = shortAddress ?? \"\""), "never the Monad address")
+        XCTAssertTrue(menu[menuStellar.upperBound...].prefix(200).contains("session.account?.stellar"))
 
         let wallets = try XCTUnwrap(sources.first { $0.name == "Profile/StellarManageWalletsView.swift" }).text
         for monad in ["Monad.explorerAddress", "Monadscan", "Chain ID", "\"143\"", "env.config.rpcURL", "account.address.checksummed",
@@ -365,7 +367,7 @@ final class StellarProfileTests: XCTestCase {
             XCTAssertFalse(wallets.contains(monad), monad)
         }
         for stellar in ["StellarAddressRow(title: \"Address\", address: wallet)", "wallet.explorerURL()", "wallet.copy()",
-                        "StellarWalletExportView(wallet: wallet)", "AppNetwork.stellar.chainLabel", "network.passphrase", "network.rpcHost",
+                        "StellarWalletExportView(wallet: wallet)", "StellarChain.chainLabel", "network.passphrase", "network.rpcHost",
                         "network.horizonHost", "RecoveryPhraseView(stellarWallet: wallet)", "StellarSecretKeySection(session: stellar)"] {
             XCTAssertTrue(wallets.contains(stellar), stellar)
         }
@@ -386,7 +388,7 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertEqual(mainnet.passphrase, "Public Global Stellar Network ; September 2015")
         XCTAssertEqual(mainnet.rpcHost, "rpc.mainnet.example")
         XCTAssertEqual(mainnet.horizonHost, "horizon.stellar.org")
-        XCTAssertEqual(AppNetwork.stellar.chainLabel, LiteGate.isTestnet ? "Stellar testnet" : "Stellar")
+        XCTAssertEqual(StellarChain.chainLabel, LiteGate.isTestnet ? "Stellar testnet" : "Stellar")
     }
 
     /// The wallet Profile shows on Stellar: the session's address (a seed account's, a passkey account's, the Privy wallet a
@@ -594,7 +596,8 @@ final class StellarProfileTests: XCTestCase {
                 XCTAssertFalse(text.contains(claim), "never Monad's export alone: \(claim)\n\(text)")
             }
         }
-        XCTAssertTrue(texts[0].contains("the Stellar secret key on Stellar, the private key on Monad"), "each wallet's own key")
+        XCTAssertTrue(texts[0].contains("the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet"),
+                      "each wallet's own key, where this app exports it: the Monad key from Profile's Monad wallet row")
         XCTAssertTrue(texts[1].contains("to back it up"), "the secret key is this wallet's backup")
     }
 
@@ -603,10 +606,14 @@ final class StellarProfileTests: XCTestCase {
     /// backup, exported on its network. Every other account's dialog is build 23's, which holds for it on Stellar too.
     func testOnStellarSigningOutOfAnImportedAccountSaysWhatBringsItsWalletsBack() throws {
         let imported = try XCTUnwrap(ProfileView.stellarSignOutMessage(.imported))
-        XCTAssertEqual(imported, "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first (Manage Wallets → Export Wallet): the Stellar secret key on Stellar, the private key on Monad.")
+        XCTAssertEqual(imported, "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first: the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet.")
         for method: Session.Method? in [nil, .watchOnly, .emailPassword, .meraPasskey, .apple, .google, .email, .passkey] {
             XCTAssertNil(ProfileView.stellarSignOutMessage(method), "build 23's dialog holds for \(String(describing: method))")
         }
+        // A wallet imported from its Stellar phrase or secret key has no Monad wallet: its own key is its backup.
+        let stellarOnly = try XCTUnwrap(ProfileView.stellarSignOutMessage(.imported, stellarOnly: true))
+        XCTAssertFalse(stellarOnly.contains("Monad"), stellarOnly)
+        XCTAssertTrue(stellarOnly.contains("recovery phrase or secret key you imported"), stellarOnly)
 
         var ios = URL(fileURLWithPath: #filePath)
         for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
@@ -614,7 +621,7 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertTrue(Self.contains(profile, lines: ["private var signOutMessage: String {", "#if STELLAR_LITE",
                                                      "// Whichever network is on screen: signing out erases the account's Stellar wallet too.",
                                                      "if let account = session.account, DyorHQLiteKeys.stellarAddress(for: account.address) != nil,",
-                                                     "let message = Self.stellarSignOutMessage(account.method) { return message }",
+                                                     "let message = Self.stellarSignOutMessage(account.method, stellarOnly: StellarOnlyStore.isStellarOnly(account)) { return message }",
                                                      "#endif", "switch session.account?.method {"]),
                       "the dialog's text follows the account's Stellar wallet on either network, build 23's after the block")
     }
@@ -721,7 +728,7 @@ final class ProfileServer: @unchecked Sendable {
      "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(PinnedContracts.testnet.sponsor)",
      "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","note":null},
                {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}],
-     "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
+     "contracts":{"launchpad":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
      "bridge":{"routes":[],"monad":null},"flags":{"enabled":true},"minBuild":1,"inviteRequired":false,
      "faucet":{"amount":"10000"}}
     """.utf8)

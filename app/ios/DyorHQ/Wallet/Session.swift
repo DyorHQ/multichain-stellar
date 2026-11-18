@@ -4,6 +4,10 @@ import Foundation
 import Observation
 import PrivySDK
 import Security
+#if STELLAR_LITE
+import DyorLite
+import StellarKit
+#endif
 
 /// Who is signed in and with what wallet. Privy handles Apple, Google, email and passkey sign-in and holds the
 /// embedded wallet's key; a watch-only address lets someone follow a wallet without signing anything.
@@ -49,10 +53,16 @@ final class Session {
     }
 
     struct Account: Equatable, Codable {
+        /// The sign-in's internal id (docs/DESIGN-stellar-native.md §2.2): the wallet an account from before had on
+        /// Monad, or for an account made from a Stellar key or a watched Stellar address, an id made from that address.
+        /// What this iPhone saved is filed under it. It is never shown: the app shows `stellar`.
         let address: Address
         let method: Method
         /// The email or display name the account signed in with, when known.
         let label: String?
+        /// The account's Stellar address (G…): the one every screen shows and reads. Nil until this iPhone has it (a
+        /// passkey's first ceremony derives it, a Privy sign-in's first setup finds its wallet).
+        var stellar: String? = nil
         var canSign: Bool { method != .watchOnly }
     }
 
@@ -81,7 +91,7 @@ final class Session {
     @ObservationIgnored weak var settings: AppSettings?
     /// The DyorHQ coin registry, whose file an erase of this device's data deletes (`eraseLocalData`).
     @ObservationIgnored weak var dyorCoins: DyorCoinsModel?
-    /// The app's language, English again once this device's data is erased (`eraseLocalData`).
+    /// The app's language, set as a new install has it once this device's data is erased (`eraseLocalData`).
     @ObservationIgnored weak var language: LanguageStore?
     /// The chain facts kept between launches (`ChainStore`) and the reads the screens share (`ChainCache`), both gone once
     /// this device's data is erased (`eraseLocalData`).
@@ -173,18 +183,26 @@ final class Session {
         if let address = MeraCredentialStore.address, hasMera {
             // Locked until the first signature asks for the passkey; reads work immediately.
             wallet = MeraWallet(address: address, session: mera)
-            state = .signedIn(Account(address: address, method: .meraPasskey, label: tr("Passkey")))
+            state = signedIn(address, .meraPasskey, tr("Passkey"))
             return true
         }
         if let account = ImportedWalletStore.loadAccount() {
             wallet = LocalWallet(account: account)
             if let meta = LocalWalletMeta.load(), meta.kind == .emailPassword {
-                state = .signedIn(Account(address: account.address, method: .emailPassword, label: meta.email))
+                state = signedIn(account.address, .emailPassword, meta.email)
             } else {
-                state = .signedIn(Account(address: account.address, method: .imported, label: nil))
+                state = signedIn(account.address, .imported, nil)
             }
             return true
         }
+        #if STELLAR_LITE
+        // An account made from a Stellar key of the user's own, or a watched Stellar address: no wallet on Monad.
+        if let account = StellarOnlyStore.load() {
+            wallet = nil
+            state = .signedIn(account)
+            return true
+        }
+        #endif
         if let watched = WatchOnlyStore.load() {
             wallet = nil
             state = .signedIn(watched)
@@ -192,6 +210,67 @@ final class Session {
         }
         return false
     }
+
+    /// The signed-in state of an account, with the Stellar address this iPhone has for it.
+    private func signedIn(_ address: Address, _ method: Method, _ label: String?) -> State {
+        #if STELLAR_LITE
+        return .signedIn(Account(address: address, method: method, label: label, stellar: DyorHQLiteKeys.stellarAddress(for: address)))
+        #else
+        return .signedIn(Account(address: address, method: method, label: label))
+        #endif
+    }
+
+    /// Forgets an account made from a Stellar key or a watched Stellar address: another sign-in takes its place.
+    private func clearStellarOnlyAccount() {
+        #if STELLAR_LITE
+        StellarOnlyStore.clear()
+        #endif
+    }
+
+    #if STELLAR_LITE
+    /// Publishes the account's Stellar address once this iPhone has it: a passkey account's after its first ceremony, a
+    /// Privy account's once its wallet is found, an email account's when its log-in derived it. Nothing changes when the
+    /// account already carries it.
+    func refreshStellarAddress() {
+        guard case .signedIn(var account) = state else { return }
+        let stellar = DyorHQLiteKeys.stellarAddress(for: account.address)
+        guard account.stellar != stellar else { return }
+        account.stellar = stellar
+        state = .signedIn(account)
+    }
+
+    /// Signs in with a Stellar key of the user's own: a recovery phrase's (SEP-5) or a secret key (S…) as it is. The
+    /// seed is kept in this iPhone's Keychain and signs here; nothing is sent anywhere. The account has no wallet on
+    /// Monad. It supersedes any other session. False (with `lastError` set, and the session not switched to it) when
+    /// the Keychain refused the seed, so the caller keeps the user's input.
+    @discardableResult
+    func importStellar(_ signer: StellarSigner) async -> Bool {
+        guard let account = StellarOnlyStore.keep(signer) else {
+            lastError = tr("Couldn't save the key in this iPhone's Keychain. Unlock your iPhone and try again.")
+            return false
+        }
+        WatchOnlyStore.clear()
+        ImportedWalletStore.clear()
+        mera.forget()
+        if let privy, case .authenticated(let user) = await privy.getAuthState() { await user.logout() }
+        wallet = nil
+        lastError = nil
+        state = .signedIn(account)
+        return true
+    }
+
+    /// Follows a Stellar account without a key: every screen reads it, nothing signs.
+    func watch(stellar: StellarAccountID) {
+        guard stellar.kind == .account else { return }
+        let account = StellarOnlyStore.watch(stellar.checksummed)
+        WatchOnlyStore.clear()
+        ImportedWalletStore.clear()
+        mera.forget()
+        wallet = nil
+        lastError = nil
+        state = .signedIn(account)
+    }
+    #endif
 
     /// The adoption in flight. An Apple/Google sign-in awaits its own adoption while the auth-state stream sees the same
     /// login, so both share one task: at most one wallet is created, and both callers get the same outcome.
@@ -217,14 +296,20 @@ final class Session {
                 embedded = try await user.createEthereumWallet()
             }
             guard let address = Address(embedded.address) else { throw SessionError.invalidWalletAddress }
+            #if STELLAR_LITE
+            // The embedded wallet is only the anchor the phone checks the Stellar wallet against: nothing uses it on
+            // Monad, so its provider is left as Privy made it.
+            #else
             await embedded.provider.switchChain(chainId: Monad.chainId, rpcUrl: config.rpcURL.absoluteString)
+            #endif
             let (method, label) = signInIdentity(of: user)
             wallet = PrivyWallet(address: address, provider: embedded.provider)
             WatchOnlyStore.clear()
+            clearStellarOnlyAccount()
             ImportedWalletStore.clear() // a fresh Privy sign-in supersedes any imported wallet
             mera.forget()
             lastError = nil
-            state = .signedIn(Account(address: address, method: method, label: label))
+            state = signedIn(address, method, label)
         } catch {
             lastError = error.localizedDescription
             await user.logout()
@@ -296,14 +381,19 @@ final class Session {
     func signInWithMera(create: Bool) async throws {
         let address = create ? try await mera.create() : try await mera.signIn()
         WatchOnlyStore.clear()
+        clearStellarOnlyAccount()
         ImportedWalletStore.clear()
         if let privy, case .authenticated(let user) = await privy.getAuthState() {
             await user.logout()
         }
         wallet = MeraWallet(address: address, session: mera)
         lastError = nil
-        state = .signedIn(Account(address: address, method: .meraPasskey, label: tr("Passkey")))
+        state = signedIn(address, .meraPasskey, tr("Passkey"))
+        #if STELLAR_LITE
+        // The Stellar app has no backend sign-in of the Monad wallet: the account's Stellar session is the Lite API's.
+        #else
         backend.startSignIn(address: address, wallet: MeraBackgroundSigner(address: address, session: mera), profileInBackground: true)
+        #endif
     }
 
     func sendEmailCode(to email: String) async throws {
@@ -353,6 +443,7 @@ final class Session {
     func watch(_ address: Address) {
         let account = Account(address: address, method: .watchOnly, label: nil)
         WatchOnlyStore.save(account)
+        clearStellarOnlyAccount()
         wallet = nil
         lastError = nil
         state = .signedIn(account)
@@ -368,6 +459,7 @@ final class Session {
             return false
         }
         WatchOnlyStore.clear()
+        clearStellarOnlyAccount()
         mera.forget()
         // If a Privy session is lingering, end it so it can't override the imported wallet on the next auth event.
         if let privy, case .authenticated(let user) = await privy.getAuthState() {
@@ -375,7 +467,7 @@ final class Session {
         }
         wallet = LocalWallet(account: account)
         lastError = nil
-        state = .signedIn(Account(address: account.address, method: .imported, label: nil))
+        state = signedIn(account.address, .imported, nil)
         return true
     }
 
@@ -446,11 +538,12 @@ final class Session {
         // previous key and its tag, so that tag must not be rewritten (this session still signs in memory).
         if ImportedWalletStore.save(privateKey: account.privateKey) { LocalWalletMeta.setEmailPassword(email: email) }
         WatchOnlyStore.clear()
+        clearStellarOnlyAccount()
         mera.forget()
         if let privy, case .authenticated(let user) = await privy.getAuthState() { await user.logout() }
         wallet = LocalWallet(account: account)
         lastError = nil
-        state = .signedIn(Account(address: account.address, method: .emailPassword, label: email))
+        state = signedIn(account.address, .emailPassword, email)
     }
 
     /// How an email + password log-in ended.
@@ -486,6 +579,7 @@ final class Session {
         await commitPasswordWallet(keys.wallet, email: keys.email)
         #if STELLAR_LITE
         LiteKeyBootstrap.didDeriveEmailWallet(seed: keys.seed, pepper: keys.pepper, evm: keys.wallet.address)
+        refreshStellarAddress()
         #endif
         return .signedIn
     }
@@ -616,6 +710,7 @@ final class Session {
         await commitPasswordWallet(keys.wallet, email: keys.email)
         #if STELLAR_LITE
         LiteKeyBootstrap.didDeriveEmailWallet(seed: keys.seed, pepper: keys.pepper, evm: keys.wallet.address)
+        refreshStellarAddress()
         #endif
     }
 
@@ -629,6 +724,7 @@ final class Session {
         }
         #endif
         WatchOnlyStore.clear()
+        clearStellarOnlyAccount()
         ImportedWalletStore.clear()
         mera.forget()
         wallet = nil
@@ -707,6 +803,7 @@ final class Session {
         // no suspension between them, so no load in flight resumes for the erased wallet and writes its keys back.
         await dyorCoins?.erase()
         WatchOnlyStore.clear()
+        clearStellarOnlyAccount()
         ImportedWalletStore.clear()
         mera.forget()
         #if STELLAR_LITE
@@ -721,8 +818,8 @@ final class Session {
             let appLock = AppLockStore.erase(UserDefaults.standard, domain: bundle, canAuthenticateOwner: BiometricGate.canAuthenticateOwner)
             settings?.requireBiometrics = appLock
         }
-        // The erase removed the saved language with the rest: English again, saved as a new install has it, on screen
-        // at once.
+        // The erase removed the saved language with the rest: the language a new install gets, saved as it has it, on
+        // screen at once.
         language?.reset()
         // Every Keychain item this app created (imported wallet keys, Perpl trading keys, backend session tokens).
         for itemClass in [kSecClassGenericPassword, kSecClassInternetPassword, kSecClassKey] {

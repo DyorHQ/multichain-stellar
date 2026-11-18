@@ -13,7 +13,7 @@ import StellarCore
 public enum LiteAPIError: Error, Equatable, LocalizedError {
     /// The API refused: its code (`not_invited`, `not_enough_xlm_for_fee`, …) and plain-language message. When a
     /// contract refused (`simulation_failed` naming one), the code is the contract's stable code (`launch.slippage`,
-    /// `moment.sold_out`, …), so the app can word it. `detail` holds the facts the refusal carries, as text (`need`,
+    /// `launch.closed`, …), so the app can word it. `detail` holds the facts the refusal carries, as text (`need`,
     /// `spendable`, `minBalance`, `fee`, `max`, `asset`, `assetCode`, `minPrice`, `quoteCode`, …: every value its copy
     /// shows); nil when it carries none.
     case server(status: Int, code: String, message: String, detail: [String: String]? = nil)
@@ -47,7 +47,7 @@ public enum LiteAPIError: Error, Equatable, LocalizedError {
 ///
 /// Each route belongs to one of three classes (docs/API-lite.md §0). Public routes never carry the session token,
 /// except the four today's server still guards (`Access.publicPending`). Viewer routes (the account's balances,
-/// positions and editions, the boards, a launch or a Moment, asset search) carry it when one is held, and otherwise ask
+/// and positions, the launch board, a launch, asset search) carry it when one is held, and otherwise ask
 /// for the public view of `viewerAddress`: on-chain facts only, DyorHQ's own history left null. A route about an
 /// account isn't asked at all without a session or a viewer (`notSignedIn`). Session routes (history, plans, every
 /// write) need the token. When a request that carried it is refused with 401, the renewal set with `setRenewal(_:)`
@@ -279,6 +279,19 @@ public actor LiteAPI {
         return try await request("POST", "send", body: body)
     }
 
+    /// What each of `recipients` (G… or C…, up to 500) needs to receive `asset`, in the order asked.
+    public func disperseCheck(asset: String, recipients: [String]) async throws -> StellarDisperseCheck {
+        struct Body: Encodable { let asset: String; let recipients: [String] }
+        return try await request("POST", "disperse/check", body: Body(asset: asset, recipients: recipients))
+    }
+
+    /// The plan that pays `payouts` of `asset` in order through the Disperse contract, one step per batch. Amounts are
+    /// base units.
+    public func buildDisperse(asset: String, payouts: [Intent.Payout]) async throws -> PlanView {
+        struct Body: Encodable { let asset: String; let payouts: [Intent.Payout] }
+        return try await request("POST", "disperse", body: Body(asset: asset, payouts: payouts))
+    }
+
     /// Whether `address` can receive `asset` (a registry id or token contract) before a send is reviewed.
     public func recipient(_ address: String, asset: String) async throws -> StellarRecipient {
         try await request("GET", Self.path("recipient/\(Self.segment(address))", ["asset": asset]))
@@ -415,7 +428,7 @@ public actor LiteAPI {
         return r.uri
     }
 
-    /// The launchpad's and the Moments contract's terms, read live from the contracts. Public, like `earnMarkets`.
+    /// The launchpad's terms, read live from the contract. Public, like `earnMarkets`.
     public func economics() async throws -> StellarEconomics { try await request("GET", "economics", access: .publicPending) }
 
     public func myLaunchpad() async throws -> StellarMyLaunchpad { try await request("GET", "launchpad/me") }
@@ -434,50 +447,6 @@ public actor LiteAPI {
         req.httpBody = data
         let (_, response) = try await perform(req)
         guard (200..<300).contains(response.statusCode) else { throw LiteAPIError.server(status: response.statusCode, code: "upload_failed", message: "The upload didn't finish. Try again.") }
-    }
-
-    /// `filter`: "all", "collecting" or "closed"; nil asks for the server's default (all). A viewer read.
-    public func moments(filter: String? = nil, limit: Int? = nil) async throws -> [StellarMoment] {
-        struct R: Decodable { let moments: [StellarMoment] }
-        let r: R = try await request("GET", Self.path("moments", ["filter": filter, "limit": limit.map(String.init)]), access: .viewer(aboutAccount: false))
-        return r.moments
-    }
-
-    /// A viewer read. In the public view `you.spent` is nil, and `you` is nil without a viewer.
-    public func moment(_ id: Int) async throws -> StellarMomentDetail { try await request("GET", "moments/\(id)", access: .viewer(aboutAccount: false)) }
-
-    /// A viewer read about the account: the session's editions, or the viewer's.
-    public func ownedEditions() async throws -> [StellarEdition] {
-        struct R: Decodable { let editions: [StellarEdition] }
-        let r: R = try await request("GET", "moments/owned", access: .viewer(aboutAccount: true))
-        return r.editions
-    }
-
-    public func myMoments() async throws -> StellarMomentsMine { try await request("GET", "moments/mine") }
-
-    public func momentMetadata(title: String, description: String, mediaUrl: String, video: Bool) async throws -> String {
-        struct R: Decodable { let uri: String }
-        let r: R = try await request("POST", "moments/metadata", body: ["title": title, "description": description, "mediaUrl": mediaUrl, "mediaType": video ? "video" : "image"])
-        return r.uri
-    }
-
-    /// Writes a Moment's metadata and returns its URI and poster. `mediaType`: "image" or "video"; a video needs
-    /// `posterUrl` (a frame the phone uploaded). `takenOn`: "2026-10-14".
-    public func momentMetadata(title: String, description: String?, mediaUrl: String, mediaType: String, posterUrl: String?, place: String?, takenOn: String?) async throws -> (uri: String, posterUrl: String?) {
-        struct Body: Encodable { let title: String; let description: String?; let mediaUrl: String; let mediaType: String; let posterUrl: String?; let place: String?; let takenOn: String? }
-        struct R: Decodable { let uri: String; let posterUrl: String? }
-        let r: R = try await request("POST", "moments/metadata", body: Body(title: title, description: description, mediaUrl: mediaUrl, mediaType: mediaType, posterUrl: posterUrl, place: place, takenOn: takenOn))
-        return (r.uri, r.posterUrl)
-    }
-
-    public func buildPublishMoment(uri: String, price: Int64, quote: String, maxEditions: Int, windowSecs: Int) async throws -> PlanView {
-        struct Body: Encodable { let action = "publish"; let uri: String; let price: String; let quote: String; let maxEditions: Int; let windowSecs: Int }
-        return try await request("POST", "moments/build", body: Body(uri: uri, price: String(price), quote: quote, maxEditions: maxEditions, windowSecs: windowSecs))
-    }
-
-    public func buildCollect(momentId: Int, quantity: Int) async throws -> PlanView {
-        struct Body: Encodable { let action = "collect"; let momentId: Int; let quantity: Int }
-        return try await request("POST", "moments/build", body: Body(momentId: momentId, quantity: quantity))
     }
 
     /// `amount`: in the sending side's base units (6 decimals on Monad, 7 on Stellar).

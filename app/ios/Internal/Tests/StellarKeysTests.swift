@@ -196,7 +196,7 @@ final class StellarKeysTests: XCTestCase {
         XCTAssertEqual(asked.prompts, 0)
     }
 
-    func testThePasskeyProviderNeverConsultsAppLockAndAsksPerSignature() async throws {
+    func testThePasskeyProviderNeverConsultsAppLockAndAsksOncePerAction() async throws {
         let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
         let stellar = try StellarDerivation.sep5(mnemonic: words).address
         let asked = Asked()
@@ -215,7 +215,7 @@ final class StellarKeysTests: XCTestCase {
             let signer = try await run.signer(reason: step)
             XCTAssertEqual(signer.address, stellar)
         }
-        XCTAssertEqual(asked.ceremonies, 2, "the passkey once per signed step")
+        XCTAssertEqual(asked.ceremonies, 1, "the passkey once for the action: the run holds its key until it ends")
         XCTAssertEqual(asked.appLockReads, 0, "App Lock never applies to a passkey account")
 
         // The sign-in can't be signed silently: it needs the passkey (`LiteSession.signIn()`).
@@ -225,7 +225,7 @@ final class StellarKeysTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? LiteSession.Failure, LiteSession.Failure.needsPasskey)
         }
-        XCTAssertEqual(asked.ceremonies, 2)
+        XCTAssertEqual(asked.ceremonies, 1)
     }
 
     func testEachSignInMethodGetsItsProvider() {
@@ -234,8 +234,11 @@ final class StellarKeysTests: XCTestCase {
             XCTAssertTrue(DyorHQLiteKeys.make(method: method, stellar: address, appLockApplies: { true }, phrase: none) is GatedSeedKeyProvider, "\(method)")
         }
         XCTAssertTrue(DyorHQLiteKeys.make(method: .meraPasskey, stellar: address, appLockApplies: { true }, phrase: none) is PhraseKeyProvider)
-        for method in [Session.Method.apple, .google, .email, .passkey, .watchOnly] {
-            XCTAssertNil(DyorHQLiteKeys.make(method: method, stellar: address, appLockApplies: { true }, phrase: none), "\(method)")
+        for method in [Session.Method.apple, .google, .email, .passkey] {
+            XCTAssertNil(DyorHQLiteKeys.make(method: method, stellar: address, appLockApplies: { true }, phrase: none), "\(method): Privy's wallet")
         }
+        let watched = DyorHQLiteKeys.make(method: .watchOnly, stellar: address, appLockApplies: { true }, phrase: none)
+        XCTAssertTrue(watched is WatchOnlyKeyProvider, "a watched address reads in the public view")
+        XCTAssertEqual(watched?.canSign, false)
     }
 }

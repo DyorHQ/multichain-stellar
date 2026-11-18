@@ -203,26 +203,24 @@ struct StellarHomeView: View {
         StellarAddFundsCard(phase: funding.phase, address: address, isTestnet: session?.isTestnet ?? true,
                             onShowQR: { showReceive = true },
                             onFriendbot: { try await store.faucet() },
-                            onSwap: { sell, buy, starter in router.openStellarSwap(sell: sell, buy: buy, starter: starter) },
+                            onSwap: { sell, buy in router.openStellarSwap(sell: sell, buy: buy) },
                             onClose: { funding.close(address: store.address) })
     }
 
     // MARK: Hero
 
-    /// The balance card: the network chip, then the total on the left with its 24h move, and on the right the account's
-    /// Total Volume across DyorHQ for the selected period, with the period switch right under it; Avail. Balance and In
-    /// Use; the four-part split; on testnet, what its dollar values are. Paused, why, and the way back to Monad.
+    /// The balance card: the total on the left with its 24h move, and on the right the account's Total Volume across
+    /// DyorHQ for the selected period, with the period switch right under it; Avail. Balance and In Use; the four-part
+    /// split; on testnet, what its dollar values are. Paused, why, and Try again.
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            NetworkChipRow(network: .stellar)
             if case .paused(let failure) = session?.home {
                 paused(failure)
             } else {
                 figures
             }
         }
-        // 10 on top with the chip row, whose 44 pt row puts the capsule 16 from the card's edge.
-        .padding(EdgeInsets(top: 10, leading: 16, bottom: 16, trailing: 16))
+        .padding(16)
         .cardBackground()
     }
 
@@ -255,28 +253,22 @@ struct StellarHomeView: View {
 
         Divider()
 
-        // Four across, as Monad's; two rows of two at the accessibility sizes, where four cut every figure ("$2,0…").
+        // Three across; one under another at the accessibility sizes, where a row of them cuts every figure ("$2,0…").
         if Self.splitsInTwoRows(typeSize) {
             VStack(spacing: 12) {
-                HStack(alignment: .top, spacing: 10) {
-                    splitStat(.spot, model.spotValue, .allocationSpot)
-                    splitStat(.earn, model.earnValue, .allocationPerps)
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    splitStat(.launch, model.launchValue, .allocationLaunchpad)
-                    splitStat(.moments, model.momentsValue, .allocationMoments)
-                }
+                splitStat(.spot, model.spotValue, .allocationSpot)
+                splitStat(.earn, model.earnValue, .allocationPerps)
+                splitStat(.launch, model.launchValue, .allocationLaunchpad)
             }
         } else {
             HStack(spacing: 10) {
                 splitStat(.spot, model.spotValue, .allocationSpot)
                 splitStat(.earn, model.earnValue, .allocationPerps)
                 splitStat(.launch, model.launchValue, .allocationLaunchpad)
-                splitStat(.moments, model.momentsValue, .allocationMoments)
             }
         }
 
-        if AppNetwork.stellar.isTestnet {
+        if StellarChain.isTestnet {
             Paragraph(LocalizedStringResource("Dollar values use mainnet market prices. Testnet assets have no value.", table: "StellarHome", comment: "Stellar Home, under the balance card on Stellar's test network: the dollar figures value test XLM and USDC at the real (mainnet) market's prices, though test assets are worth nothing"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -306,12 +298,14 @@ struct StellarHomeView: View {
         }
     }
 
-    /// Paused for maintenance, an update needed or access turned off: why, and the way back to Monad, which always works.
+    /// Paused for maintenance, an update needed or access turned off: why, and Try again where trying again can help.
     private func paused(_ failure: LiteSession.Failure) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             InlineError(message: LiteErrorText.describe(failure))
-            PrimaryButton(title: Text("Switch to \(AppNetwork.monad.name)", tableName: "StellarHome", comment: "Stellar Home's balance card while DyorHQ on Stellar is paused: goes back to the Monad network. %@ is the network's name (Monad), never translated")) {
-                actions.switchToMonad()
+            if failure.canRetry {
+                PrimaryButton(title: Text("Try again", tableName: "StellarShell", comment: "A button while DyorHQ on Stellar is paused or couldn't be reached: looks again")) {
+                    Task { await actions.retry() }
+                }
             }
         }
     }
@@ -394,7 +388,7 @@ struct StellarHomeView: View {
         }
     }
 
-    /// One of the four categories under the balance, named as My Holdings' switch names it. `value` nil: the category
+    /// One of the three categories under the balance, named as My Holdings' switch names it. `value` nil: the category
     /// isn't read for the account yet (a failed read included), so a placeholder (`unreadFigure`).
     private func splitStat(_ category: StellarHoldingCategory, _ value: Double?, _ dot: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -414,14 +408,14 @@ struct StellarHomeView: View {
     /// The smallest a balance card figure is drawn before it is cut, as a part of its size (`figureLine`).
     static let figureMinimumScale: CGFloat = 0.5
 
-    /// Whether the balance card's split is two rows of two, at `typeSize`: at the accessibility sizes.
+    /// Whether the balance card's split is stacked, at `typeSize`: at the accessibility sizes.
     static func splitsInTwoRows(_ typeSize: DynamicTypeSize) -> Bool { typeSize.isAccessibilitySize }
 
     // MARK: Quick actions
 
     /// Monad's actions but the Bridge, which Stellar doesn't have for now: Deposit whenever the account's address is
-    /// known; Withdraw and Transfer once Home is ready, for an account that can sign on this iPhone. Each takes an equal
-    /// share of the row, as Monad's do.
+    /// known; Withdraw and Transfer once Home is ready, for an account that can sign on this iPhone; and Disperse, which
+    /// opens its tab, where this build signs for it. Each takes an equal share of the row, as Monad's do.
     private var quickActions: some View {
         HStack(spacing: 10) {
             StellarHomeAction(title: "Deposit", symbol: "creditcard") { showReceive = true }
@@ -430,6 +424,10 @@ struct StellarHomeView: View {
                 .disabled(!isReady || !canSign)
             StellarHomeAction(title: "Transfer", symbol: "arrow.left.arrow.right") { showTransfer = true }
                 .disabled(!isReady || !canSign)
+            if StellarDisperseView.isAvailable {
+                StellarHomeAction(title: Text(verbatim: StellarDisperseText.title), symbol: "arrow.triangle.branch") { router.openStellar(.disperse) }
+                    .disabled(!isReady)
+            }
         }
     }
 
@@ -444,7 +442,6 @@ struct StellarHomeView: View {
                     .init(label: tr("Spot"), value: split.spot, color: .allocationSpot),
                     .init(label: MenuItem.earnTitle, value: split.earn, color: .allocationPerps),
                     .init(label: tr("Launchpad"), value: split.launch, color: .allocationLaunchpad),
-                    .init(label: tr("Moments"), value: split.moments, color: .allocationMoments),
                 ],
                 total: split.total
             )
@@ -586,25 +583,6 @@ struct StellarHomeView: View {
                     if store?.status(.launch) == .failed { holdingsRetryRow("Some launch coins couldn't be read just now — showing the last ones read.") }
                 }
                 if model.launch.isEmpty { savedUnreadRow(.launch) }
-            case .moments:
-                let rows = model.momentRows(board: store?.moments ?? [], now: Date())
-                if rows.isEmpty {
-                    if model.reads.hasFigures(.moments) {
-                        holdingsEmpty("No Moments yet", "Collect a Moment on the Moments tab and your editions and coins appear here.")
-                    } else {
-                        holdingsUnreadRow(.moments, reading: "Reading your Moments…")
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        // Every Moment opens its own page in DyorHQ, as Monad's do: a v2 Moment by its NFT.
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            Button { router.openStellar(row.destination) } label: { StellarMomentHoldingRow(row: row) }
-                                .buttonStyle(.plain)
-                            if index < rows.count - 1 { Divider().padding(.leading, 44) }
-                        }
-                    }
-                }
-                savedUnreadRow(.moments)
             }
         }
         .padding(16)

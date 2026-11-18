@@ -8,7 +8,7 @@ import StellarKit
 import SwiftUI
 
 /// Recent Activity on Stellar, pushed in Profile as Monad's is: everything the account did on Stellar (`/v1/activity`:
-/// swaps, launches, Moments, Earn, sends, the account's setup) and the payments on the ledger it didn't make through
+/// swaps, launches, Earn, sends, the account's setup) and the payments on the ledger it didn't make through
 /// DyorHQ (a deposit from another wallet), newest first, a page at a time, under the notification center's filter chips
 /// (Monad's) for Stellar's sections (`StellarActivityFilter`). Each row has its network fee and who paid it
 /// (`StellarActivityRow`) and opens its transaction on StellarExpert, so the user can verify it on chain. A transaction
@@ -63,7 +63,7 @@ struct StellarRecentActivityView: View {
                     ContentUnavailableView {
                         Label("No Activity Yet", systemImage: "clock.arrow.circlepath")
                     } description: {
-                        Paragraph(LocalizedStringResource("Your swaps, launches, Moments and Earn deposits on Stellar show up here.", table: "StellarProfile", comment: "Recent Activity on Stellar, in Profile, before the account has done anything on Stellar. Stellar is never translated"))
+                        Paragraph(LocalizedStringResource("Your swaps, launches, sends and Earn deposits on Stellar show up here.", table: "StellarProfile", comment: "Recent Activity on Stellar, in Profile, before the account has done anything on Stellar. Stellar is never translated"))
                     } actions: {
                         Button("Start Trading") { Haptics.tap(); router.openStellarSwap() }
                     }

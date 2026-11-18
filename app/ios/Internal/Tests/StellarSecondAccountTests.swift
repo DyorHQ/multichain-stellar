@@ -1,7 +1,7 @@
-// Another account's view (docs/DESIGN-stellar-parity.md §8.10, §8.11; owner reports 2026-10-17): a coin and a Moment
-// one account makes, with their pictures, are on every other account's Launch board and Moments feed, open on their
-// pages there, and can be bought and collected from there. It creates and publishes, so it runs only on the testnet-qa
-// deployment (§12.6, Q3, RK7): what it makes never reaches the live deployment's board and feed.
+// Another account's view (docs/DESIGN-stellar-parity.md §8.10; owner reports 2026-10-17): a coin one account makes,
+// with its picture, is on every other account's Launch board, opens on its page there, and can be bought from there. It
+// creates, so it runs only on the testnet-qa deployment (§12.6): what it makes never reaches the live
+// deployment's board.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -14,19 +14,17 @@ final class StellarSecondAccountTests: XCTestCase {
     /// Against a Lite server on testnet-qa (TEST_RUNNER_LITE_API, a package's local stack started with `--deployment
     /// testnet-qa`, with its indexer's read jobs run meanwhile), in a build that has testnet-qa's pins (STELLAR_QA_PINS),
     /// every call signed only to those contracts; skipped anywhere else, before anything is written. A first account, set
-    /// up as the app sets one up, launches a coin with a picture and publishes a Moment with a photo, as Create and
-    /// Publish do. A second account then finds the coin on its Launch board and the Moment in its Moments feed, each with
-    /// its picture, which the app's image policy loads from the build's media base and which the server serves as an
-    /// image; it opens the coin's page and the Moment's page, buys the coin as the ticket does and collects one edition as
-    /// Collect does (its USDC bought on Swap's route), and each shows in its holdings and on the Moment's page. It spends
-    /// Friendbot's test XLM on accounts it makes itself, and prints each transaction's hash.
-    func testASecondAccountSeesAndActsOnTheFirstAccountsCoinAndMomentWithTheirPictures() async throws {
+    /// up as the app sets one up, launches a coin with a picture, as Create does. A second account then finds the coin on
+    /// its Launch board with its picture, which the app's image policy loads from the build's media base and which the
+    /// server serves as an image; it opens the coin's page and buys the coin as the ticket does, and the coin shows in its
+    /// holdings. It spends Friendbot's test XLM on accounts it makes itself, and prints each transaction's hash.
+    func testASecondAccountSeesAndBuysTheFirstAccountsCoinWithItsPicture() async throws {
         guard let base = ProcessInfo.processInfo.environment["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
         let pinned = LiteGate.pins(for: "testnet-qa", debug: true)
-        guard pinned != .testnet else { throw XCTSkip("needs testnet-qa's pins: it creates and publishes, never on the live deployment") }
+        guard pinned != .testnet else { throw XCTSkip("needs testnet-qa's pins: it creates a coin, never on the live deployment") }
         let deployment = try await LiteAPI(baseURL: base).config(timeout: 20).deployment?.id
         guard deployment == "testnet-qa" else {
-            throw XCTSkip("\(base) serves \(deployment ?? "no deployment"): it creates and publishes on testnet-qa only")
+            throw XCTSkip("\(base) serves \(deployment ?? "no deployment"): it creates a coin on testnet-qa only")
         }
         // The local stack's stand-in for the media bucket: what a Debug build pins as LITE_MEDIA_BASE for this server.
         let mediaBase = try XCTUnwrap(URL(string: base.absoluteString + "/v1/local-media/lite-media/"))
@@ -45,16 +43,6 @@ final class StellarSecondAccountTests: XCTestCase {
         let token = try XCTUnwrap(StellarCreateLaunchView.launchedToken(created), "the new coin's contract")
         print("WP-56 launched \(symbol) \(token) in \(created.map(\.hash))")
 
-        // The first account's Moment, as Publish makes it: its photo uploaded, 1 USDC an edition, open an hour.
-        let creatorMoments = MomentsV2Store(store: creatorStore)
-        let media = try await creatorMoments.upload(.photo(picture))
-        let title = "WP56 QA second account"
-        let momentForm = StellarMomentFormV2(name: title, symbol: "WQM\(Int.random(in: 1_000...9_999))", place: "Accra",
-                                             takenOn: StellarMomentFormV2.takenAt(Date()), price: 10_000_000, allocationBps: 1_000, windowSecs: 3_600)
-        let published = try await creatorStore.run(try await creatorMoments.publishPlan(momentForm, media: media, title: title), reason: "Publish")
-        let nft = try XCTUnwrap(MomentsV2Store.publishedNFT(published), "the new Moment's NFT")
-        print("WP-56 published \(nft) in \(published.map(\.hash))")
-
         // The second account's Launch board: the coin, newest first, with its picture.
         let coin = try await eventually("\(symbol) on the second account's board") { () -> StellarLaunch? in
             let board = try await collectorStore.launchBoard(section: "explore", sort: StellarLaunchMath.Sort.newest.rawValue)
@@ -63,15 +51,6 @@ final class StellarSecondAccountTests: XCTestCase {
         XCTAssertEqual(coin.creator, creator)
         XCTAssertEqual(coin.symbol, symbol)
         try await assertPicture(coin.image, mediaBase: mediaBase, "the coin's picture on the board")
-
-        // The second account's Moments feed: the Moment, with its photo.
-        let collectorMoments = MomentsV2Store(store: collectorStore)
-        let row = try await eventually("the Moment in the second account's feed") { () -> StellarMomentRowV2? in
-            StellarMomentBoard.visible(try await collectorMoments.feed(filter: "all").moments).first { $0.nft == nft }
-        }
-        XCTAssertEqual(row.creator, creator)
-        XCTAssertEqual(row.title, title)
-        try await assertPicture(row.posterUrl ?? row.mediaUrl, mediaBase: mediaBase, "the Moment's photo in the feed")
 
         // The coin's page, and a buy from it, as the ticket and its review do.
         let page = try await collectorStore.launchDetail(token, candles: nil)
@@ -89,32 +68,12 @@ final class StellarSecondAccountTests: XCTestCase {
         let bought = try XCTUnwrap(after?.you?.balance.flatMap { Int64($0) })
         XCTAssertGreaterThanOrEqual(bought, quote.minOut, "at least the minimum bought, read live")
 
-        // The Moment's page, and a collect from it: USDC first, on Swap's best route, as Swap buys it.
-        let detail = try await collectorMoments.detail(nft)
-        XCTAssertEqual(detail.moment.creator, creator)
-        XCTAssertEqual(detail.you?.editions ?? [], [])
-        let usdcQuote = try await collectorStore.swapQuote(sell: "XLM", buy: "USDC", amount: 150_000_000, slippageBps: 300)
-        let route = try XCTUnwrap(StellarSwapModel.routes(usdcQuote, listed: pinned.allContracts).first)
-        let swapped = try await collectorStore.run(try await collectorStore.swapPlan(usdcQuote, venue: route.venue), reason: "Confirm Swap")
-        XCTAssertEqual(swapped.last?.status, "success")
-        let price = try XCTUnwrap(Int64(row.price))
-        let collect = try await collectorMoments.collectPlan(nft: nft, quantity: 1, price: price, name: title, title: "Collect")
-        let collected = try await collectorStore.run(collect, reason: "Collect")
-        XCTAssertEqual(collected.last?.status, "success")
-        XCTAssertEqual(MomentsV2Store.collectedEditions(collected)?.count, 1)
-        print("WP-56 second account collected \(nft): \(collected.map(\.hash))")
-
-        // What the second account holds now: the coin, and the Moment's edition on its page.
+        // What the second account holds now: the coin.
         let held = try await eventually("the coin in the second account's holdings") { () -> StellarHoldings.LaunchHolding? in
             await collectorStore.refreshHoldings()
             return collectorStore.holdings?.launch.first { $0.token == token }
         }
         XCTAssertEqual(held.symbol, symbol)
-        let mine = try await eventually("the edition on the Moment's page") { () -> [Int]? in
-            let editions = try await collectorMoments.detail(nft).you?.editions ?? []
-            return editions.isEmpty ? nil : editions
-        }
-        XCTAssertEqual(mine.count, 1)
     }
 
     // MARK: - Helpers

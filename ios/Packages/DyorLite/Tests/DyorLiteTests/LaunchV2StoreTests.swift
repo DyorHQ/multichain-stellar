@@ -34,14 +34,12 @@ final class LaunchV2StoreTests: XCTestCase {
         feePolicy: PinnedContracts.testnet.feePolicy, rpcURL: PinnedContracts.testnet.rpcURL,
         durations: PinnedDurations(
             launch: .init(grace: 3600, fallbackDelay: 3600, rescueAdmin: 604_800, rescuePublic: 2_592_000, lockedFallback: 86400,
-                          takeoverDelay: 259_200, takeoverWindow: 259_200, timelock: 172_800, timelockWindow: 604_800, harvestInterval: 3600),
-            moments: .init(vestPeriod: 2_592_000, stuckExpiry: 604_800, pendingBackstop: 2_592_000, timelock: 172_800, timelockWindow: 604_800,
-                           minWindow: 3600, maxWindow: 2_592_000, harvestInterval: 3600)))
+                          takeoverDelay: 259_200, takeoverWindow: 259_200, timelock: 172_800, timelockWindow: 604_800, harvestInterval: 3600)))
 
     /// A deployment pinned before v2: testnet's v1 roles only, with no v2 roles, runtime hashes or durations.
     private static let v1Pins = PinnedContracts(
         network: .testnet, sponsor: PinnedContracts.testnet.sponsor, launchTokenWasmHash: PinnedContracts.testnet.launchTokenWasmHash,
-        roles: PinnedContracts.testnet.roles.filter { !["launchpadV2", "momentsV2", "lpLocker", "execSoroswap", "execAquarius", "momentsGraduator"].contains($0.key) },
+        roles: PinnedContracts.testnet.roles.filter { !["launchpadV2", "lpLocker", "execSoroswap", "execAquarius"].contains($0.key) },
         feePolicy: PinnedContracts.testnet.feePolicy, rpcURL: PinnedContracts.testnet.rpcURL)
 
     override func setUp() async throws {
@@ -125,7 +123,7 @@ final class LaunchV2StoreTests: XCTestCase {
                         "splitPinnedPerLaunch": true, "sides": ["quote", "token"], "holdersPaidIn": ["quote", "token"], "treasuryLaunchTokens": "held"],
             "exclusionFloor": ["minPoolTokens": "10000000000", "minPendingQuote": "1000000", "minPendingTokens": "10000000000"],
             "aquariusFloat": NSNull(),
-        ] as [String: Any], "moments": NSNull()]
+        ] as [String: Any]]
     }
 
     /// A built step: its intent (with terms for a create), no transaction yet (priced from its ceiling).
@@ -171,7 +169,7 @@ final class LaunchV2StoreTests: XCTestCase {
         XCTAssertEqual(launches.economics?.launchFee.amount, "100000000")
         XCTAssertEqual(launches.economics?.venues.map(\.name), ["Soroswap"])
         // A server whose launchpad is still v1's: no v2 launchpad here, read.
-        try serve("GET /v1/economics", ["launchpad": ["contract": Self.launchpad, "launchesEnabled": true], "moments": NSNull()])
+        try serve("GET /v1/economics", ["launchpad": ["contract": Self.launchpad, "launchesEnabled": true]])
         await launches.refreshEconomics()
         XCTAssertNil(launches.economics)
         XCTAssertEqual(launches.economicsStatus, .read)
@@ -321,6 +319,64 @@ final class LaunchV2StoreTests: XCTestCase {
             XCTAssertEqual(code, "launch_terms_unpinned")
         }
         XCTAssertFalse(server.paths.contains("POST /v1/launches/build"))
+    }
+
+    /// A coin the account could hold, which the build doesn't pin.
+    private static let unpinnedCoin = StrKey.contractID([UInt8](repeating: 77, count: 32))
+
+    /// Fails before the change: a create's caps were keyed by the terms' fee asset and quote as the server sent them, so
+    /// terms that mapped the quote to a token the build doesn't pin, or to another pinned one than the form chose, or the
+    /// launch fee to USDC, got a plan spending those. Each must be one the build pins (the fee XLM's, the developer buy's
+    /// the form's quote), keyed and named from that value.
+    func testACreateWhoseQuoteOrFeeAssetIsMappedToAnotherContractGetsNoPlan() async throws {
+        let (_, launches) = try await ready()
+        try serve("POST /v1/launches/metadata", ["uri": "https://media.test/meta/ecat.json"])
+        let form = LaunchV2Form(name: "E2E Cat", symbol: "ECAT", quote: "XLM", creatorFeeBps: 100, recipient: Self.recipient,
+                                developerBuy: 500_000_000, minOut: 1)
+        var feeInUSDC = Self.terms()
+        feeInUSDC["feeAsset"] = Self.usdc
+        // The quote mapped to a token the build doesn't pin; the fee to USDC; the quote to USDC when the form chose XLM.
+        for (terms, spend) in [(Self.terms(quote: Self.unpinnedCoin), [Self.xlm: "100000000", Self.unpinnedCoin: "500000000"]),
+                               (feeInUSDC, [Self.usdc: "100000000", Self.xlm: "500000000"]),
+                               (Self.terms(quote: Self.usdc), [Self.xlm: "100000000", Self.usdc: "500000000"])] {
+            try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: Self.recipient),
+                                                           terms: terms, spend: spend, receive: [Self.token: "1"], to: Self.recipient))
+            server.forget()
+            do {
+                _ = try await launches.createPlan(form, terms: try JSONDecoder().decode(StellarLaunchTermsV2.self, from: JSONSerialization.data(withJSONObject: terms)),
+                                                  image: nil)
+                XCTFail("a create spending \(spend.keys.sorted()) was prepared")
+            } catch let failure as PlanRunner.Failure {
+                guard case .refused = failure else { return XCTFail("\(failure)") }
+            }
+            XCTAssertFalse(server.paths.contains("POST /v1/launches/build"), "refused before anything is built")
+        }
+    }
+
+    /// Fails before the change: a buy's cap and a sale's minimum were keyed by the launch read's quote contract, so a
+    /// quote shown as XLM but mapped to USDC's contract, or to a token the build doesn't pin, got a plan spending it.
+    func testATradeWhoseQuoteIsMappedToAnotherContractGetsNoPlan() async throws {
+        let (_, launches) = try await ready()
+        try serve("POST /v1/launches/\(Self.token)/quote", ["side": "buy", "used": "500000000", "tokensOut": "11952000000000", "fees": "2000000"])
+        let quote = try await launches.quote(token: Self.token, side: .buy, amount: 500_000_000)
+        for contract in [Self.usdc, Self.unpinnedCoin] {
+            let asset = try JSONDecoder().decode(StellarLaunchStateV2.Quote.self, from: Data(#"{"id": "XLM", "code": "XLM", "contract": "\#(contract)"}"#.utf8))
+            try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", display: ["symbol": "ECAT", "amount": "500000000", "quote": "XLM"],
+                                                           spend: [contract: "500000000"], receive: [Self.token: "11832480000000"]))
+            server.forget()
+            do {
+                _ = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: asset)
+                XCTFail("a buy spending \(contract) was prepared as XLM")
+            } catch let failure as PlanRunner.Failure {
+                guard case .refused = failure else { return XCTFail("\(failure)") }
+            }
+            XCTAssertFalse(server.paths.contains("POST /v1/launches/build"), "refused before anything is built")
+        }
+        // XLM as the build pins it: the cap and the review's name come from that value.
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", display: ["symbol": "ECAT", "amount": "500000000", "quote": "XLM"],
+                                                       spend: [Self.xlm: "500000000"], receive: [Self.token: "11832480000000"]))
+        let buy = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: try Self.xlmQuote())
+        XCTAssertEqual(buy.spendNames[Self.xlm], LiteSpendName(code: "XLM", decimals: 7))
     }
 
     // MARK: - Trades and the other actions

@@ -1,5 +1,5 @@
-// Rent upkeep (docs/DESIGN-stellar-parity.md §4.8b): the keeper keeps the app's contracts, live launches and the
-// Moments still collecting from archiving, the entries checked longest ago first (_shared/ttl.ts).
+// Rent upkeep (docs/DESIGN-stellar-parity.md §4.8b): the keeper keeps the app's contracts and live launches from
+// archiving, the entries checked longest ago first (_shared/ttl.ts).
 import { env } from "../../_shared/env.ts";
 import { upkeep, upkeepEntries } from "../../_shared/ttl.ts";
 

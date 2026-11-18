@@ -65,35 +65,6 @@
         }
       }
     },
-    "Closed" : {
-      "comment" : "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window has closed or it sold out, so no more editions can be collected (an adjective)",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cerrado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fermé"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "종료"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已结束"
-          }
-        }
-      }
-    },
     "Dollar values use mainnet market prices. Testnet assets have no value." : {
       "comment" : "Stellar Home, under the balance card on Stellar's test network: the dollar figures value test XLM and USDC at the real (mainnet) market's prices, though test assets are worth nothing",
       "localizations" : {
@@ -123,35 +94,6 @@
         }
       }
     },
-    "DyorHQ pays this first swap's network fee." : {
-      "comment" : "Under the starter swap's button on Stellar Home: DyorHQ pays the network fee of the account's first swap into XLM; every later one the user pays. DyorHQ is never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ paga la comisión de red de este primer intercambio."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ paie les frais de réseau de ce premier échange."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 첫 스왑의 네트워크 수수료는 DyorHQ가 내요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DyorHQ 支付这首次兑换的网络费。"
-          }
-        }
-      }
-    },
     "Earned" : {
       "comment" : "[tight] Stellar Home, My Holdings' Earn tab: under the interest a position has earned so far, in dollars",
       "localizations" : {
@@ -177,35 +119,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已赚取"
-          }
-        }
-      }
-    },
-    "Every Stellar transaction pays a small network fee in XLM. Send about %@ XLM to your account." : {
-      "comment" : "Stellar Home, the add-funds card for an account short of XLM. %@ is an amount of XLM (1). XLM and Stellar are never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cada transacción en Stellar paga una pequeña comisión de red en XLM. Envía unos %@ XLM a tu cuenta."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chaque transaction Stellar paie de petits frais de réseau en XLM. Envoyez environ %@ XLM sur votre compte."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모든 Stellar 트랜잭션에는 XLM으로 내는 소액의 네트워크 수수료가 들어요. 계정에 약 %@ XLM을 보내세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每笔 Stellar 交易都需要支付少量 XLM 作为网络费。向你的账户发送约 %@ XLM。"
           }
         }
       }
@@ -268,35 +181,6 @@
         }
       }
     },
-    "Get XLM for network fees" : {
-      "comment" : "Stellar Home, the add-funds card's title for an account that holds other assets but too little XLM: every Stellar transaction pays a small network fee in XLM. XLM is never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Consigue XLM para las comisiones de red"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Obtenez des XLM pour les frais de réseau"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "네트워크 수수료용 XLM 받기"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "获取用于网络费的 XLM"
-          }
-        }
-      }
-    },
     "Markets couldn't be loaded just now." : {
       "comment" : "Stellar Home, Top Tokens: Stellar's markets couldn't be read. A Retry button follows. Stellar is never translated",
       "localizations" : {
@@ -326,35 +210,6 @@
         }
       }
     },
-    "Moment #%lld" : {
-      "comment" : "Stellar Home, My Holdings' Moments tab: a Moment with no title, named by its number. %lld is the number",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment n.º %lld"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment nº %lld"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment #%lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moment #%lld"
-          }
-        }
-      }
-    },
     "No Earn positions" : {
       "comment" : "Stellar Home, My Holdings' Earn tab when the account lends nothing",
       "localizations" : {
@@ -380,35 +235,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂无理财仓位"
-          }
-        }
-      }
-    },
-    "No market" : {
-      "comment" : "[tight] Stellar Home, My Holdings' Moments tab, where a value would be: a Stellar Moment's editions have no market, so no price",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sin mercado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pas de marché"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "시장 없음"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无市场"
           }
         }
       }
@@ -496,35 +322,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "过去24小时内没有上涨的代币。"
-          }
-        }
-      }
-    },
-    "Open" : {
-      "comment" : "[tight] Stellar Home, My Holdings' Moments tab: the Moment's collecting window is open, so editions can still be collected (an adjective)",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abierto"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvert"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "진행 중"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "进行中"
           }
         }
       }
@@ -645,35 +442,6 @@
         }
       }
     },
-    "Swap %@ USDC for XLM" : {
-      "comment" : "Stellar Home, the add-funds card: opens the account's first swap, DyorHQ paying its network fee. %@ is an amount of USDC (25). USDC and XLM are never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intercambiar %@ USDC por XLM"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Échanger %@ USDC contre des XLM"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ USDC → XLM 스왑"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将 %@ USDC 兑换为 XLM"
-          }
-        }
-      }
-    },
     "Swap %@ for %@ at the best price across Stellar's venues." : {
       "comment" : "Stellar Home, the add-funds card once the account is funded: its first trade. The values are asset codes (XLM, then USDC), never translated; Stellar's venues are the exchanges a swap is routed through",
       "localizations" : {
@@ -705,35 +473,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Stellar 各交易场所中以最优价格将 %1$@ 兑换为 %2$@。"
-          }
-        }
-      }
-    },
-    "Switch to %@" : {
-      "comment" : "Stellar Home's balance card while DyorHQ on Stellar is paused: goes back to the Monad network. %@ is the network's name (Monad), never translated",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cambiar a %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passer à %@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@로 전환"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换到 %@"
           }
         }
       }

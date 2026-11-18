@@ -12,11 +12,7 @@
 //   asset's SAC, by the same rule;
 // - a registry asset DyorHQ doesn't list (Blend's test USDC) says so, as its market row does;
 // - a launch with its phase, its creator and its launchpad (a coin on its curve trades on its Launch page, never in
-//   Swap);
-// - a graduated Moment's coin, by its ticker, its Moment's name or title, its address or its Moment's, with its Moment,
-//   its decimals, its creator, its Moment's picture and whether the account holds it, a look-alike ticker unverified;
-//   never a Moment still collecting (its coin doesn't exist yet), and only the main stack's; found however many launches
-//   match too.
+//   Swap).
 import { Address, Asset, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
@@ -75,16 +71,6 @@ const AAA_SAC = new Asset("AAA", ISSUER).contractId(PASS);
 const LAUNCHER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(25) as any).publicKey();
 /** Blend's test USDC, the registry's asset DyorHQ doesn't list. */
 const BLEND = net.assets.find((a) => a.id === "BUSDC")!;
-/** Moments v2's main stack, a graduated Moment's NFT and coin, a Moment still collecting, and another stack's. */
-const STACK = net.contracts.momentsV2!;
-const NFT = C(41);
-const COIN = C(42);
-/** A graduated Moment's coin whose ticker is the registry's USDC (the contract takes any 2 to 10 letters or digits), and
- *  the owner's SGDD. */
-const FAKE_USDC = C(49);
-const SGDD = C(51);
-/** The account that published the Moments. */
-const ARTIST = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(24) as any).publicKey();
 
 // ------------------------------------------------------------------------------------------------ the seeded world
 
@@ -99,8 +85,6 @@ const world = {
   /** Requests the fake servers were asked that the search should never make. An assertion inside fetch would only throw
    *  into the search's own catch (read as "Horizon is down"), so search() checks this instead. */
   wrongRequests: [] as string[],
-  /** The SQL of the last Moment coin search, and its parameters. */
-  momentQuery: null as [string, unknown[]] | null,
   /** Launches listed beside LAUNCHES, for one test. */
   moreLaunches: [] as Row[],
 };
@@ -110,31 +94,6 @@ const LAUNCHES: Row[] = [
   { token: CAT, symbol: "CAT", name: "Curve Cat", look_alike: false, generation: 2, phase: "curve", completed: false, graduated: false, creator: LAUNCHER },
   { token: GRAD, symbol: "GRAD", name: "Graduate", look_alike: false, generation: 2, phase: "graduated", completed: true, graduated: true, creator: LAUNCHER },
   { token: C(34), symbol: "OLDCAT", name: "Retired Cat", look_alike: false, generation: null, phase: null, completed: true, graduated: true, creator: LAUNCHER },
-];
-
-/** Where the Moments' pictures are kept. */
-const MEDIA = "https://example.supabase.co/storage/v1/object/public/lite-media/moments";
-
-/** lite.moments as the search's query would find them: the main stack's graduated, listed Moment with DyorHQ's metadata
- *  (a photo) first, then one still collecting (no coin yet), one of another stack and one with no metadata; then a
- *  look-alike whose photo has no poster recorded, and a video's with its poster. */
-const MOMENTS: Row[] = [
-  {
-    contract: STACK, state: "graduated", coin: COIN, symbol: "QAHOST", name: "DyorHQ Hosted Moment", title: "Accra at dusk", nft: NFT, listed: true,
-    creator: ARTIST, media_type: "image", media_url: `${MEDIA}/dusk.jpg`, poster_url: `${MEDIA}/dusk.jpg`,
-  },
-  { contract: STACK, state: "collecting", coin: C(58), symbol: "WAIT", name: "Still Collecting", title: "Waiting", nft: C(43), listed: true, creator: ARTIST },
-  { contract: STACK, state: "expired", coin: C(59), symbol: "GONE", name: "Ended Early", title: "Never graduated", nft: C(60), listed: true, creator: ARTIST },
-  { contract: C(44), state: "graduated", coin: C(45), symbol: "OLDSTK", name: "Another Stack", title: "Elsewhere", nft: C(46), listed: true, creator: ARTIST },
-  { contract: STACK, state: "graduated", coin: C(47), symbol: "BARE", name: "No Metadata", title: null, nft: C(48), listed: false, creator: ARTIST },
-  {
-    contract: STACK, state: "graduated", coin: FAKE_USDC, symbol: "USDC", name: "Circle Dollar", title: "Not Circle's", nft: C(50), listed: true,
-    creator: ARTIST, media_type: "image", media_url: `${MEDIA}/usdc.png`, poster_url: null,
-  },
-  {
-    contract: STACK, state: "graduated", coin: SGDD, symbol: "SGDD", name: "Ghana Moment", title: "Accra market", nft: C(52), listed: true,
-    creator: ARTIST, media_type: "video", media_url: `${MEDIA}/market.mp4`, poster_url: `${MEDIA}/market-poster.jpg`,
-  },
 ];
 
 /** What a `%text%` ilike pattern matches, as Postgres reads it (no escapes in these tests). */
@@ -149,21 +108,6 @@ replaceSql(fakeSql((q, ps) => {
     return [...LAUNCHES, ...world.moreLaunches].filter((l) => l.token === token || ilike(l.symbol, symbol) || ilike(l.name, name)).slice(0, 30);
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return ps[0] === ME ? [{ token: CAT }] : [];
-  if (q.startsWith("select m.coin, m.symbol, m.name, m.nft, m.creator, m.poster_url, m.media_url, m.media_type from lite.moments m")) {
-    world.momentQuery = [q, ps];
-    const [contract, coin, nft, symbol, name, title] = ps;
-    // As the query reads: a search that doesn't keep to graduated Moments finds the others too.
-    const graduatedOnly = q.includes("m.state = 'graduated'");
-    return MOMENTS.filter((m) =>
-      m.contract === contract && m.listed && m.title !== null && (!graduatedOnly || m.state === "graduated") && m.coin !== null &&
-      (m.coin === coin || m.nft === nft || ilike(m.symbol, symbol) || ilike(m.name, name) || ilike(m.title, title))
-    ).map((m) => ({ poster_url: null, media_url: null, media_type: null, ...m }));
-  }
-  if (q === "select coin from lite.moment_coin_balances where address = ? and balance > 0") return ps[0] === ME ? [{ coin: COIN }] : [];
-  // The asset lookup (assets.ts resolveAsset) names any of the main stack's Moment coins, a predicted one included.
-  if (q === "select symbol, name from lite.moments where coin = ? and generation = 2 and contract = ? limit 1") {
-    return MOMENTS.filter((m) => m.coin === ps[0] && m.contract === ps[1]).map((m) => ({ symbol: m.symbol, name: m.name }));
-  }
   if (q === "select token, symbol, name from lite.launches where token = ?") return LAUNCHES.filter((l) => l.token === ps[0]);
   throw new Error(`unexpected query: ${q}`);
 }));
@@ -336,8 +280,6 @@ function simulate(params: { transaction: string }) {
   if (contract === WAVE && fn === "name") return answer(nativeToScVal("Wave", { type: "string" }));
   if (contract === WAVE && fn === "decimals") return answer(nativeToScVal(6, { type: "u32" }));
   if (contract === WAVE && fn === "balance") return answer(nativeToScVal(0n, { type: "i128" }));
-  // A Moment found by its NFT's address is its coin: the NFT is never read as a token of its own.
-  if (contract === NFT) world.wrongRequests.push(`simulate ${contract} ${fn}`);
   return { latestLedger: 1, error: "HostError: Error(Contract, #1)" };
 }
 
@@ -595,85 +537,4 @@ Deno.test("CODE:G… or a SAC of a code nobody issued finds nothing, a real issu
   assertEquals(await search(AAA_SAC), [], "its SAC, deployed by anyone, is no more an asset");
   assertEquals((await search(BAR_SAC.toLowerCase())).map((r) => [r.id, r.kind, r.contract, r.verified]), [[BAR, "classic", BAR_SAC, false]],
     "an issued asset's SAC finds the asset");
-});
-
-// ------------------------------------------------------------------------------------------------ Moment coins
-
-Deno.test("a graduated Moment's coin by its ticker, its Moment's name or title, or its address, with its Moment, decimals, creator and picture", async () => {
-  const coin = {
-    id: COIN, kind: "moment", code: "QAHOST", name: "DyorHQ Hosted Moment", contract: COIN, classic: null, image: `${MEDIA}/dusk.jpg`,
-    verified: true, held: true, nft: NFT, decimals: 7, creator: ARTIST,
-  };
-  for (const q of ["qahost", "Hosted", "dusk", COIN, COIN.toLowerCase(), NFT, NFT.toLowerCase()]) assertEquals(await search(q), [coin], q);
-  // The query keeps to the main stack's listed, graduated Moments with DyorHQ's metadata.
-  const [q, ps] = world.momentQuery!;
-  assert(q.includes("m.generation = 2 and m.contract = ? and m.listed and m.title is not null and m.state = 'graduated' and m.coin is not null"), q);
-  assert(q.includes("m.coin = ? or m.nft = ?"), "its Moment's address finds it: search() checks no contract call reads the NFT as a token");
-  assertEquals(ps[0], STACK);
-});
-
-Deno.test("a Moment's coin wears its Moment's picture: a video's poster, never the video, and a photo itself when no poster is recorded", async () => {
-  const image = async (q: string) => (await search(q)).find((r) => r.kind === "moment")?.image;
-  assertEquals(await image("SGDD"), `${MEDIA}/market-poster.jpg`, "a video's poster");
-  assertEquals(await image("Circle Dollar"), `${MEDIA}/usdc.png`, "the photo");
-  const bare = { ...MOMENTS[0], media_type: "video", media_url: `${MEDIA}/dusk.mp4`, poster_url: null };
-  MOMENTS.push({ ...bare, coin: C(53), nft: C(54), symbol: "NOPIC", name: "No Picture" });
-  try {
-    assertEquals(await image("NOPIC"), null, "a video with no poster: none, never the video");
-  } finally {
-    MOMENTS.pop();
-  }
-});
-
-Deno.test("a Moment's coin whose ticker reads as a listed asset's is a look-alike, as a launch's is: never verified", async () => {
-  for (const q of ["USDC", "usdc", "Circle Dollar", FAKE_USDC]) {
-    const coin = (await search(q)).find((r) => r.kind === "moment");
-    assertEquals([coin?.id, coin?.code, coin?.verified, coin?.imitates], [FAKE_USDC, "USDC", false, "USDC"], q);
-  }
-  assertEquals((await search("USDC")).filter((r) => r.kind === "registry").map((r) => [r.id, r.verified]), [["USDC", true], ["BUSDC", true]],
-    "the registry's own stay verified");
-  assertEquals((await search("SGDD")).map((r) => [r.id, r.verified]), [[SGDD, true]], "any other ticker is verified");
-  assert(!("imitates" in (await search("SGDD"))[0]), "and imitates nothing");
-});
-
-Deno.test("a look-alike names the ticker it reads as, not its own: a folded Moment coin's and a launch's alike", async () => {
-  MOMENTS.push({ ...MOMENTS[0], coin: C(55), nft: C(56), symbol: "U5DC", name: "Accra Dollars", title: "Market day" });
-  world.moreLaunches = [{ ...LAUNCHES[1], token: C(57), symbol: "X1M", name: "Stellar Lumens Two", look_alike: true }];
-  try {
-    const coin = (await search("U5DC")).find((r) => r.kind === "moment");
-    assertEquals([coin?.code, coin?.verified, coin?.imitates], ["U5DC", false, "USDC"], "U5DC reads as USDC");
-    const launch = (await search("X1M")).find((r) => r.kind === "launch");
-    assertEquals([launch?.code, launch?.verified, launch?.imitates], ["X1M", false, "XLM"], "the indexer's verdict, naming XLM");
-    assert((await search("CAT")).every((r) => !("imitates" in r)), "a launch that isn't one names nothing");
-  } finally {
-    MOMENTS.pop();
-    world.moreLaunches = [];
-  }
-});
-
-Deno.test("a Moment's coin is found however many launches match too: each kind lists up to the search's most", async () => {
-  world.moreLaunches = Array.from({ length: MAX_RESULTS }, (_, i) => ({
-    token: C(100 + i), symbol: `GH${i}`, name: `SGDD Ghana Coin ${i}`, look_alike: false, generation: 2, phase: "curve", completed: false,
-    graduated: false, creator: LAUNCHER,
-  }));
-  try {
-    for (const q of ["SGDD", "sgdd", "Ghana"]) {
-      const found = await search(q);
-      assertEquals(found.filter((r) => r.kind === "launch").length, MAX_RESULTS, `${q}: every launch the search lists`);
-      assertEquals(found.filter((r) => r.kind === "moment").map((r) => r.id), [SGDD], `${q}: and the Moment's coin`);
-    }
-  } finally {
-    world.moreLaunches = [];
-  }
-});
-
-Deno.test("never a Moment still collecting (its coin's address is only predicted), another stack's, or one without DyorHQ's metadata", async () => {
-  for (const q of ["WAIT", "Still Collecting", "OLDSTK", "BARE"]) assertEquals(await search(q), [], q);
-  assertEquals(await search(C(58)), [], "the predicted address of a coin that doesn't exist yet, pasted");
-});
-
-Deno.test("never the coin of a Moment that expired: it was never made, and its address names no contract", async () => {
-  for (const q of ["GONE", "Ended Early", "Never graduated", C(59), C(60)]) assertEquals(await search(q), [], q);
-  const [q] = world.momentQuery!;
-  assert(q.includes("m.state = 'graduated'"), q);
 });

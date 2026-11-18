@@ -90,17 +90,16 @@ final class StellarActivityTests: XCTestCase {
     private static let everyKind: [(kind: String, section: String, type: String)] = [
         ("swap", "spot", "tx"), ("swap", "launch", "tx"), ("earn_deposit", "earn", "tx"), ("earn_withdraw", "earn", "tx"),
         ("launch_create", "launch", "tx"), ("launch_buy", "launch", "tx"), ("launch_sell", "launch", "tx"), ("launch_claim", "launch", "tx"),
-        ("moment_publish", "moments", "tx"), ("moment_collect", "moments", "tx"), ("moment_claim", "moments", "tx"),
-        ("moment_withdraw", "moments", "tx"), ("payment", "spot", "tx"), ("trust", "account", "tx"), ("faucet", "account", "tx"),
+        ("payment", "spot", "tx"), ("disperse", "spot", "tx"), ("trust", "account", "tx"), ("faucet", "account", "tx"),
         ("deposit", "account", "chain"), ("payment", "spot", "chain"), ("swap", "spot", "chain"),
     ]
 
     // MARK: - Filters
 
     func testTheFiltersAreMonadsChipsForStellarsSectionsAndHomesActionsWithNoBridge() {
-        XCTAssertEqual(StellarActivityFilter.allCases, [.all, .swaps, .earn, .launch, .moments, .transfers, .withdrawals, .deposits])
+        XCTAssertEqual(StellarActivityFilter.allCases, [.all, .swaps, .earn, .launch, .transfers, .withdrawals, .deposits])
         let titles = StellarActivityFilter.allCases.map(\.title)
-        XCTAssertEqual(titles, ["All", "Swaps", "Earn", "Launch", "Moments", "Transfers", "Withdrawals", "Deposits"])
+        XCTAssertEqual(titles, ["All", "Swaps", "Earn", "Launch", "Transfers", "Withdrawals", "Deposits"])
         for title in titles {
             XCTAssertFalse(title.localizedCaseInsensitiveContains("bridge"), title)
             XCTAssertNil(title.range(of: #"\b(Lite|Pro)\b"#, options: .regularExpression), title)
@@ -118,9 +117,8 @@ final class StellarActivityTests: XCTestCase {
         XCTAssertEqual(listed(.swaps), ["tx:swap", "tx:swap", "chain:swap"], "a launch coin's swap and one made outside DyorHQ too")
         XCTAssertEqual(listed(.earn), ["tx:earn_deposit", "tx:earn_withdraw"])
         XCTAssertEqual(listed(.launch), ["tx:swap", "tx:launch_create", "tx:launch_buy", "tx:launch_sell", "tx:launch_claim"])
-        XCTAssertEqual(listed(.moments), ["tx:moment_publish", "tx:moment_collect", "tx:moment_claim", "tx:moment_withdraw"])
         XCTAssertEqual(listed(.transfers), ["tx:earn_deposit", "tx:earn_withdraw"], "Home's Transfer, between Spot and Earn")
-        XCTAssertEqual(listed(.withdrawals), ["tx:payment", "chain:payment"], "Home's Withdraw, and a send from another wallet app")
+        XCTAssertEqual(listed(.withdrawals), ["tx:payment", "tx:disperse", "chain:payment"], "Home's Withdraw, a dispersal, and a send from another wallet app")
         XCTAssertEqual(listed(.deposits), ["tx:faucet", "chain:deposit"], "Friendbot's test XLM and a payment from another wallet")
         // Every kind but enabling an asset has a filter of its own besides All.
         let filtered = Set(StellarActivityFilter.allCases.filter { $0 != .all }.flatMap(listed))
@@ -282,9 +280,9 @@ final class StellarActivityTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.kind), ["faucet", "deposit"], "All's late answer never lands under Deposits")
         XCTAssertEqual(history.asked.last?.kinds, ["deposit", "faucet"])
         XCTAssertNil(history.asked.last?.section)
-        await model.select(.moments, source: history)
-        XCTAssertEqual(history.asked.last?.section, "moments")
-        XCTAssertEqual(model.items.map(\.kind), ["moment_publish", "moment_collect", "moment_claim", "moment_withdraw"])
+        await model.select(.launch, source: history)
+        XCTAssertEqual(history.asked.last?.section, "launch")
+        XCTAssertEqual(model.items.map(\.kind), ["swap", "launch_create", "launch_buy", "launch_sell", "launch_claim"])
         // A filter with none of its kind is empty, never loading.
         history.rows = []
         await model.select(.earn, source: history)
@@ -350,8 +348,7 @@ final class StellarActivityTests: XCTestCase {
         let actions: [(String, LiteSection, AppNotification.Kind)] = [
             ("swap", .spot, .swap), ("earn_deposit", .earn, .transaction), ("earn_withdraw", .earn, .transaction),
             ("launch_create", .launch, .transaction), ("launch_buy", .launch, .transaction), ("launch_sell", .launch, .transaction),
-            ("launch_claim", .launch, .transaction), ("moment_publish", .moments, .moments), ("moment_collect", .moments, .moments),
-            ("moment_claim", .moments, .moments), ("payment", .spot, .transaction),
+            ("launch_claim", .launch, .transaction), ("payment", .spot, .transaction), ("disperse", .spot, .transaction),
         ]
         for (n, (kind, section, _)) in actions.enumerated() {
             let action = LiteSettledAction(planId: "plan-\(n)", kind: kind, title: kind, body: "", section: section, reference: nil, hashes: ["h\(n)"], at: Date())

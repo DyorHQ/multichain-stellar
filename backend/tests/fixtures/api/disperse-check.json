@@ -1,0 +1,47 @@
+{
+  "asset": "USDC",
+  "recipients": [
+    {
+      "address": "GAKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRL26G",
+      "kind": "account",
+      "exists": true,
+      "trusts": true
+    },
+    {
+      "address": "GALBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLBMKWB",
+      "kind": "account",
+      "exists": true,
+      "trusts": false
+    },
+    {
+      "address": "GALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LRPFOD",
+      "kind": "account",
+      "exists": false,
+      "trusts": false
+    },
+    {
+      "address": "CAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBRQDC",
+      "kind": "contract",
+      "exists": true,
+      "trusts": null
+    },
+    {
+      "address": "CAMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRS73A",
+      "kind": "contract",
+      "exists": false,
+      "trusts": null
+    },
+    {
+      "address": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "kind": "account",
+      "exists": true,
+      "trusts": true
+    },
+    {
+      "address": "GAKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRKFIVCUKRL26G",
+      "kind": "account",
+      "exists": true,
+      "trusts": true
+    }
+  ]
+}

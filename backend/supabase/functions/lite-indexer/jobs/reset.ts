@@ -10,15 +10,12 @@ export type ResetReason = "ledger_backwards" | "new_deployment";
 export const INDEXED_TABLES = [
   "lite.launch_trades",
   "lite.launches",
-  "lite.moment_collects",
-  "lite.moments",
   "lite.pool_swaps",
   "lite.creator_claims",
   "lite.token_events",
   "lite.token_balances",
   "lite.watch_contracts",
   "lite.watch_groups",
-  "lite.moment_editions",
   "lite.indexer_cursors",
 ];
 

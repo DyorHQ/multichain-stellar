@@ -1,18 +1,15 @@
 // Swap aggregation (docs/DESIGN-stellar-parity.md §6.8): SDEX (Horizon path finding) and Soroswap (router) quote in
 // parallel, and Aquarius (find-path API) where it is on (SWAP_VENUES); every venue's route that both verifiers would
 // sign is kept with the quote, and /swap/build redeems the one the user picked, the best by default. The swap pays its user (`to` and the minimum out
-// are bound, as WP-11's call rules check). Where activation is sponsored, a swap of a registry asset into XLM by an
-// account with no XLM to spend is the account's one starter swap, which DyorHQ pays for (§4.3).
+// are bound, as the verifiers' call rules check). DyorHQ pays a swap's network fee, as every step's.
 import { Address, Asset, Operation, xdr } from "@stellar/stellar-sdk";
-import type { QuoteRoute, StarterSwapReason, SwapQuote, SwapRoute, SwapVenue } from "./contract.ts";
+import type { QuoteRoute, SwapQuote, SwapRoute, SwapVenue } from "./contract.ts";
 import { resolveAsset, ResolvedAsset } from "./assets.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
-import { baseReserve, positionOf, starterSwapEligibility } from "./fees.ts";
 import { ApiError, bad, notFound } from "./http.ts";
-import { assetById, contractAllowlist } from "./networks.ts";
+import { contractAllowlist } from "./networks.ts";
 import { createPlan, registerBuilder, StepSpec } from "./plans.ts";
-import { starterUsed } from "./sponsor.ts";
 import { classicAsset, classicBalances, fromStroops, horizon, invoke, newTx, requireAccount, sv, view } from "./stellar.ts";
 import { Intent } from "./verify.ts";
 
@@ -177,30 +174,12 @@ function minOut(amountOut: string, slippageBps: number): string {
 }
 
 /** What a swap needs to know of the user's account: whether it can receive `buy` without a new trustline (the
- *  classic asset to enable first, or null), and the XLM it can spend. */
-async function holder(user: string, buy: ResolvedAsset): Promise<{ enable: string | null; spendable: bigint }> {
-  const [acct, reserve] = await Promise.all([classicBalances(user), baseReserve()]);
+ *  classic asset to enable first, or null). */
+async function holder(user: string, buy: ResolvedAsset): Promise<{ enable: string | null }> {
   const line = buy.classic && buy.classic !== "native" ? buy.classic : null;
-  return {
-    enable: line && !acct?.balances.some((b) => b.asset === line) ? line : null,
-    spendable: BigInt(positionOf(acct, reserve)?.spendable ?? "0"),
-  };
-}
-
-/** Whether this would be the account's starter swap (§4.3), from the quote's facts. */
-async function starterSwapFor(user: string, sell: ResolvedAsset, buy: ResolvedAsset, spendable: bigint, out: string): Promise<{ eligible: boolean; reason: StarterSwapReason | null }> {
-  const input = {
-    activation: env.network.activation,
-    buysXlm: buy.id === "XLM",
-    sellsRegistryAsset: Boolean(assetById(env.network, sell.id)) && sell.id !== "XLM",
-    spendable,
-    minOut: BigInt(out),
-    used: false,
-  };
-  const policy = env.network.feePolicy;
-  const first = starterSwapEligibility(input, policy);
-  if (!first.eligible) return first;
-  return starterSwapEligibility({ ...input, used: await starterUsed(user) }, policy);
+  if (!line) return { enable: null };
+  const acct = await classicBalances(user);
+  return { enable: !acct?.balances.some((b) => b.asset === line) ? line : null };
 }
 
 /** POST /v1/swap/quote: every route of `venues` (Swap's, SWAP_VENUES) for `amountIn` of `sellId`, the best first. */
@@ -228,7 +207,6 @@ export async function quote(user: string, sellId: string, buyId: string, amountI
     minOut: minOut(r.amountOut, slippageBps),
     priceImpactBps: await priceImpact(r, sell, buy, amountIn),
   })));
-  const starterSwap = await starterSwapFor(user, sell, buy, account.spendable, priced[0].minOut);
   const request = { sell: sell.id, buy: buy.id, amountIn: amountIn.toString(), slippageBps };
   const [head, ...rest] = priced;
   const rows = await sql()`
@@ -255,7 +233,6 @@ export async function quote(user: string, sellId: string, buyId: string, amountI
     expiresAt: new Date(rows[0].expires_at as Date).toISOString(),
     routes: priced.map(routeView),
     needsEnable: account.enable ? [buy.id] : [],
-    starterSwap,
   };
 }
 
@@ -268,9 +245,8 @@ function swapLabel(venue: Venue): string {
   return `Swap via ${VENUE_NAMES[venue]}`;
 }
 
-/** POST /v1/swap/build: the route of `venue` (the best when absent), after a user-paid trust step when the bought asset
- *  isn't enabled. A starter swap is marked for DyorHQ to pay, with its SDEX route to fall back on (§4.3), which the
- *  plan takes only if that route qualifies too (plans.ts). */
+/** POST /v1/swap/build: the route of `venue` (the best when absent), after a trust step when the bought asset isn't
+ *  enabled. */
 export async function buildSwap(user: string, quoteId: string, venue?: Venue) {
   if (!/^[0-9a-f-]{36}$/.test(quoteId)) throw notFound("Quote");
   const rows = await sql()`select request, best, alternatives, expires_at from lite.swap_quotes where id = ${quoteId} and address = ${user}`;
@@ -291,14 +267,7 @@ export async function buildSwap(user: string, quoteId: string, venue?: Venue) {
   const account = await holder(user, buy);
   const steps: { label: string; spec: StepSpec }[] = [];
   if (account.enable) steps.push({ label: `Enable ${buy.code}`, spec: { kind: "trust", asset: account.enable } });
-  const spec = swapSpec(req, route);
-  const starter = await starterSwapFor(user, sell, buy, account.spendable, route.minOut);
-  if (starter.eligible) {
-    const sdex = route.venue === "sdex" ? null : routes.find((r) => r.venue === "sdex");
-    spec.starter = true;
-    spec.fallback = sdex ? { label: swapLabel("sdex"), spec: swapSpec(req, sdex) } : null;
-  }
-  steps.push({ label: swapLabel(route.venue), spec });
+  steps.push({ label: swapLabel(route.venue), spec: swapSpec(req, route) });
   return await createPlan(user, "swap", steps);
 }
 

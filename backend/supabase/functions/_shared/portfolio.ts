@@ -1,10 +1,10 @@
 // Portfolio (docs/DESIGN-stellar-parity.md §6.7): over a period, the volume, fees paid, P&L, fees received, trades and
-// network fees of each section (Spot, Earn, Launch, Moments, Bridge) and in total, at today's prices, and the period's
+// network fees of each section (Spot, Earn, Launch, Bridge) and in total, at today's prices, and the period's
 // activity. A session route: it is DyorHQ's history. This reads the account's rows and today's prices; stats.ts adds
 // them up.
 // - The period's logged transactions (spot swaps; every section's network fees), each in the section it was logged
-//   with, as Recent Activity lists it (activity.ts), the curve trades and pool swaps, creator claims, collects (the
-//   retired v1 Moments' and v2's), the creator's proceeds from its own Moments and completed bridge transfers.
+//   with, as Recent Activity lists it (activity.ts), the curve trades and pool swaps, creator claims and completed
+//   bridge transfers.
 // - Earn: every recorded deposit and withdrawal (an earlier one decides whether a position's P&L is the period's) and
 //   what the account supplies now (earn.ts, read live); when the pools can't be read, the P&L says it is incomplete.
 // - Prices: the reference prices for registry assets; a launch token at its launch's price (launchpad.ts).
@@ -72,7 +72,7 @@ async function suppliedNow(user: string, net: NetworkConfig, now: number): Promi
 /** GET /v1/portfolio?period= (§6.7). */
 export async function portfolio(user: string, period: Period, now: number = Date.now(), net: NetworkConfig = env.network): Promise<Portfolio> {
   const since = periodStart(period, now);
-  const [refs, txs, earnRows, fills, claims, collects, proceeds, bridges, first, items] = await Promise.all([
+  const [refs, txs, earnRows, fills, claims, bridges, first, items] = await Promise.all([
     referencePrices(now, net),
     sql()`
       select kind, section, status, fee_payer, fee_charged, intent, result from lite.tx_log t
@@ -90,26 +90,6 @@ export async function portfolio(user: string, period: Period, now: number = Date
     sql()`
       select l.quote, c.amount from lite.creator_claims c join lite.launches l on l.token = c.token
        where c.creator = ${user} ${since ? sql()`and c.ts > ${since}` : sql()``}`,
-    // Collects of both generations: a v1 Moment's by its number, a v2 Moment's by its NFT.
-    sql()`
-      select m.quote, c.paid, m.platform_bps from lite.moment_collects c
-        join lite.moments m on m.id = c.moment_id or m.nft = c.nft
-       where c.collector = ${user} ${since ? sql()`and c.ts > ${since}` : sql()``}`,
-    // The creator's proceeds: v1's collect less the platform's share; v2's share of each collect as its event split it,
-    // and of an expired Moment's reserve (moments_v2_feed.ts earnedBy's).
-    sql()`
-      select quote, sum(amount) as amount from (
-        select m.quote, lite.moment_creator_share(c.paid, m.platform_bps) as amount
-          from lite.moment_collects c join lite.moments m on m.id = c.moment_id
-         where m.creator = ${user} and m.platform_bps is not null ${since ? sql()`and c.ts > ${since}` : sql()``}
-        union all
-        select m.quote, (e.data ->> 'creator_in')::numeric from lite.v2_events e
-          join lite.moments m on m.nft = e.subject and m.contract = e.contract
-         where m.generation = 2 and m.creator = ${user} and e.kind = 'collect' ${since ? sql()`and e.ts > ${since}` : sql()``}
-        union all
-        select m.quote, m.expiry_creator_share from lite.moments m
-         where m.generation = 2 and m.creator = ${user} and m.expiry_creator_share > 0 ${since ? sql()`and m.expired_at > ${since}` : sql()``}
-      ) as p group by quote`,
     sql()`
       select direction, amount, message from lite.bridge_transfers b
        where b.address = ${user} and b.status = 'completed' ${since ? sql()`and b.created_at > ${since}` : sql()``}`,
@@ -144,8 +124,6 @@ export async function portfolio(user: string, period: Period, now: number = Date
       fees: big(f.fees),
     })),
     creatorClaims: claims.map((c) => ({ quote: String(c.quote), amount: big(c.amount) })),
-    collects: collects.map((c) => ({ quote: String(c.quote), paid: big(c.paid), platformBps: known(c.platform_bps) ? Number(c.platform_bps) : null })),
-    proceeds: proceeds.map((p) => ({ quote: String(p.quote), amount: big(p.amount) })),
     // USDC: 6 decimals on Monad, the sending side of a transfer from it; 7 on Stellar.
     bridges: bridges.map((b): BridgeRecord => ({
       direction: b.direction as BridgeDirection,

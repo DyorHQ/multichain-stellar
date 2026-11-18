@@ -642,15 +642,17 @@ final class StellarEarnTests: XCTestCase {
               + "fee \(fee) earned \(earned) stroops, earnedUsd \(lifetime.pnl)")
     }
 
-    /// Runs `action` as the review runs it and answers its transaction, settled and paid for by `address` (Horizon's
-    /// fee_account).
+    /// Runs `action` as the review runs it and answers its transaction, settled, its fee paid by DyorHQ's sponsor
+    /// (Horizon's fee_account), never by `address`.
     private func settle(_ action: PreparedAction, store: LiteStore, address: String, horizon: String) async throws -> TxStatus {
         let results = try await store.run(action, reason: "Confirm")
         let settled = try XCTUnwrap(results.last)
-        XCTAssertEqual([settled.status, settled.feePayer], ["success", "user"])
+        XCTAssertEqual([settled.status, settled.feePayer], ["success", "sponsor"])
         let (data, _) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "\(horizon)/transactions/\(settled.hash)")))
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(body["fee_account"] as? String, address, "Horizon's fee_account")
+        // DyorHQ pays every network fee (docs/DESIGN-stellar-native.md §2.4): Horizon names its sponsor, never `address`.
+        XCTAssertNotEqual(body["fee_account"] as? String, address, "Horizon's fee_account")
+        XCTAssertEqual(body["fee_account"] as? String, store.config?.sponsor, "Horizon's fee_account")
         return settled
     }
 
@@ -691,6 +693,28 @@ final class StellarEarnTests: XCTestCase {
         async let fees: Void = store.refreshFees()
         _ = await (account, fees)
         return (session, store, address)
+    }
+
+    /// Earn's and Launch's reviews name what they spend from the value the plan's cap is keyed by, the build's pins
+    /// (`LiteStore.pinnedName`), never the server's code for its contract: the plan is refused when the two differ, and
+    /// the rows say what the pins say.
+    func testEarnAndLaunchReviewsNameTheAssetAsThePinsDo() throws {
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() } // StellarEarnTests.swift → Tests → Internal → ios
+        lite.appendPathComponent("DyorHQ/Lite")
+        func source(_ path: String) throws -> String { try String(contentsOf: lite.appendingPathComponent(path), encoding: .utf8) }
+        let earn = try source("Trade/StellarEarnView.swift")
+        XCTAssertTrue(earn.contains("let name = store.pinnedName(market.asset) ?? LiteSpendName(code: market.code, decimals: market.decimals)"))
+        XCTAssertTrue(earn.contains(#"DetailRow("Amount", verbatim: StellarFormat.amount(review.amount, code: name.code, decimals: name.decimals))"#))
+        let detail = try source("Launch/StellarLaunchDetailView.swift")
+        let trade = try XCTUnwrap(detail.components(separatedBy: "private func tradeConfirmation(").dropFirst().first?.components(separatedBy: "// MARK: Reading").first)
+        XCTAssertTrue(trade.contains("let pinnedCode = store.pinnedName(quoteContract)?.code ?? quoteCode"))
+        XCTAssertFalse(trade.contains("code: quoteCode"), "every row of a trade's review names the quote as the pins do")
+        let create = try source("Launch/StellarCreateLaunchView.swift")
+        let review = try XCTUnwrap(create.components(separatedBy: "@ViewBuilder private var confirmation: some View {").dropFirst().first?
+            .components(separatedBy: "/// What a developer buy of `initialBuy` gets back").first)
+        XCTAssertTrue(review.contains("let pinnedCode = launches.store.pinnedName(terms.quote)?.code ?? quoteCode"))
+        XCTAssertFalse(review.contains("quoteCode)"), "every row of a create's review names the quote as the pins do")
     }
 }
 
@@ -796,7 +820,7 @@ final class EarnServer: @unchecked Sendable {
         {"network":"testnet","passphrase":"Test SDF Network ; September 2015","rpcUrl":"http://127.0.0.1:9/rpc",
          "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(PinnedContracts.testnet.sponsor)",
          "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"\(xlm)","classic":"native","note":null}],
-         "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[{"id":"\(pool)","name":"Blend TestnetV2"}]},"allowlist":{},
+         "contracts":{"launchpad":null,"soroswapRouter":"C","blendPools":[{"id":"\(pool)","name":"Blend TestnetV2"}]},"allowlist":{},
          "bridge":{"routes":[],"monad":null},"flags":{"enabled":true},"minBuild":1,"inviteRequired":false,"faucet":{"amount":"10000"}}
         """
 

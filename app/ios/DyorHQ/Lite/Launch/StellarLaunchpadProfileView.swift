@@ -216,7 +216,7 @@ struct StellarLaunchpadProfileView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Paragraph(LocalizedStringResource("Received: creator fees you claimed. Claimable: creator fees you can claim now, those owed to you from before a fee recipient change included. Holder rewards are claims of their own. Claim All sends one transaction per claim, one after another, each with its own network fee.", table: "StellarLaunchBoard", comment: "Under the fee tiles and claims of My Launchpad on Stellar: what Received and Claimable count (Claimable includes the fees owed from before a fee recipient change), that holder rewards are claimed apart, and how Claim All runs"))
-                if AppNetwork.stellar.isTestnet {
+                if StellarChain.isTestnet {
                     Paragraph(LocalizedStringResource("Dollar values use mainnet market prices. Testnet assets have no value.", table: "StellarLaunchBoard", comment: "Under My Launchpad's dollar figures on Stellar testnet: they come from real mainnet prices, while testnet assets themselves are worth nothing"))
                 }
             }
@@ -1399,7 +1399,7 @@ private struct StellarClaimAllSheet: View {
                         DetailRow("To", verbatim: StellarLaunchClaim.short(account))
                     }
                 } header: {
-                    if AppNetwork.stellar.isTestnet { StellarNetworkLine() }
+                    if StellarChain.isTestnet { StellarNetworkLine() }
                 } footer: {
                     if ready, !model.isDone {
                         Paragraph(LocalizedStringResource("Each claim is its own transaction, sent one after another. Your phone checks each one against this review before it signs, and refuses anything else.", table: "StellarLaunchBoard", comment: "The Claim All review on My Launchpad on Stellar: every claim is a separate transaction, and the phone signs only what the review shows"))
@@ -1498,7 +1498,7 @@ private struct StellarClaimAllSheet: View {
             .interactiveDismissDisabled(model.running)
         }
         .onDisappear { cleanUp() }
-        .holdsMomentLinks()
+        .holdsTappedBanners()
         .presentationDetents([.medium, .large])
         .presentationBackground(Color(.systemGroupedBackground))
         .sensoryFeedback(.success, trigger: model.isDone) { _, done in done }

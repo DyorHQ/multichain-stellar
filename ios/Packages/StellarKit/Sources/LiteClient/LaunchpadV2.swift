@@ -182,24 +182,21 @@ public struct StellarLaunchpadEconomicsV2: Codable, Equatable, Sendable {
     public let aquariusFloat: AquariusFloat?
 }
 
-/// `GET /v1/economics` as v2 reads it: each block when it is v2's (generation 2), nil for v1's block or none, so a v1
-/// server's answer reads as "not deployed".
+/// `GET /v1/economics` as v2 reads it: the launchpad's block when it is v2's (generation 2), nil for v1's block or
+/// none, so a v1 server's answer reads as "not deployed".
 public struct StellarEconomicsV2: Codable, Equatable, Sendable {
     public let launchpad: StellarLaunchpadEconomicsV2?
-    public let moments: StellarMomentsEconomicsV2?
 
-    public init(launchpad: StellarLaunchpadEconomicsV2?, moments: StellarMomentsEconomicsV2?) {
+    public init(launchpad: StellarLaunchpadEconomicsV2?) {
         self.launchpad = launchpad
-        self.moments = moments
     }
 
-    private enum CodingKeys: String, CodingKey { case launchpad, moments }
+    private enum CodingKeys: String, CodingKey { case launchpad }
     private struct Generation: Decodable { let generation: Int? }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         launchpad = try Self.v2(c, .launchpad)
-        moments = try Self.v2(c, .moments)
     }
 
     /// The block under `key` when it says generation 2. A v2 block that doesn't decode is an error, never nil.
@@ -455,8 +452,8 @@ public struct StellarLaunchPlanV2: Decodable, Equatable, Sendable {
 }
 
 /// v2 tickers (owner decision, CT-08 review): 2–10 ASCII letters or digits, because Soroswap's pair reads each token's
-/// symbol as UTF-8 and the contracts refuse any other. A launch's and a Moment's ticker are refused here, exactly as
-/// the API refuses them, before anything is sent.
+/// symbol as UTF-8 and the contracts refuse any other. A launch's ticker is refused here, exactly as the API refuses
+/// it, before anything is sent.
 public enum StellarTickerV2 {
     /// The ticker as the contracts take it: `typed` without surrounding spaces, upper-cased; nil unless it is 2–10
     /// ASCII letters or digits.
@@ -567,7 +564,7 @@ extension LiteAPI {
         }
     }
 
-    /// The launchpad's and the Moments contract's v2 terms, read live. Public, like `economics`.
+    /// The launchpad's v2 terms, read live. Public, like `economics`.
     public func economicsV2() async throws -> StellarEconomicsV2 { try await request("GET", "economics", access: .publicPending) }
 
     /// What a launch with `r`'s create fields would bind now: the terms, the 10 XLM fee, Max for the first buy and any

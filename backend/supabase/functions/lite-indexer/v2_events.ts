@@ -1,38 +1,30 @@
 // Contracts v2 in the indexer (docs/DESIGN-stellar-contracts-v2.md §20.5), and the cursors of both generations.
 // - Generations. Each generation reads its contracts' events with a cursor of its own, kept with the key of the
-//   contracts it describes. v1 (retired) keeps the "events" cursor: a different v1 deployment clears v1's rows only
-//   (its Moments are numbered per contract, and one v1 Moments contract is kept per database). v2 (live) has
-//   "events_v2": its rows are keyed by address (launches by token, Moments by NFT, L15), so another v2 deployment only
+//   contracts it describes. v1 (retired) keeps the "events" cursor: a different v1 deployment clears v1's rows only.
+//   v2 (live) has "events_v2": its rows are keyed by address (launches by token), so another v2 deployment only
 //   starts the cursor at its own deploy ledger and clears nothing. Only a testnet reset (the ledger going backwards)
 //   still clears every generation, since the chain did.
-// - v2's main filter: launchpad-v2, moments-v2 (and on testnet-qa its failing stack, whose Moments carry that
-//   contract and are never listed, F5), the lp-locker, the Soroswap factory and the Aquarius router (its add_pool
-//   only). Factory and router events only find other pools of sharing launches (pool_candidates, L5, F2), whether or
-//   not Aquarius is a graduation venue.
+// - v2's main filter: launchpad-v2, the lp-locker, the Soroswap factory and the Aquarius router (its add_pool only).
+//   Factory and router events only find other pools of sharing launches (pool_candidates), whether or not
+//   Aquarius is a graduation venue.
 // - Decoding is pure (decode*), from the events' topics and data as scValToNative gives them. Recording is once per
 //   event: lite.v2_events takes each event id once, and every effect moves with that insert in one transaction, so a
 //   page read twice changes nothing.
-// - Watched per-launch and per-Moment contracts (watchV2): launch tokens' reward, exclusion and unlock events (their
-//   SEP-41 events and their pools' are read by jobs/watch.ts, which the launch handler registers them with), Moment
-//   NFTs' mint, transfer and closed, graduated Moments' coins, and their Soroswap pools (each reserve change a price of
-//   the coin, migration 20261018000014: a graduated Moment's pool joins from the ledger its coin is watched from).
-//   Groups of up to 25 contracts, one cursor each.
+// - Watched per-launch contracts (watchV2): launch tokens' reward, exclusion and unlock events (their SEP-41 events
+//   and their pools' are read by jobs/watch.ts, which the launch handler registers them with). Groups of up to 25
+//   contracts, one cursor each.
 import type postgres from "postgres";
-import { type rpc, StrKey } from "@stellar/stellar-sdk";
+import type { rpc } from "@stellar/stellar-sdk";
 import { sql, tableExists } from "../_shared/db.ts";
 import { env } from "../_shared/env.ts";
 import { ratio, SOROSWAP_POOL_FEE_BPS } from "../_shared/launchpad.ts";
-import { localMediaEnabled, readLocal } from "../_shared/localmedia.ts";
-import { mediaBase } from "../_shared/media.ts";
-import { type MomentMetadataFields, takenParts, takenText } from "../_shared/moments.ts";
 import type { NetworkConfig } from "../_shared/networks.ts";
 import { native, rpcServer, sv, view, xdr } from "../_shared/stellar.ts";
 import { errorName } from "../_shared/v2_errors.ts";
 import { launchFacts, pairSide, watchContract } from "./handlers/launchpad.ts";
-import { decodeMove, metadataFromJson } from "./handlers/moments.ts";
-import { cursorLedger, deploymentKey, handle as handleV1, streamStart } from "./jobs/main_events.ts";
+import { cursorLedger, deploymentKey, handle as handleV1, sameDeployment, streamStart } from "./jobs/main_events.ts";
 import { clearIndexed, resetAllowed } from "./jobs/reset.ts";
-import { CAUGHT_UP_LEDGERS, decodePairEvent, decodeTokenEvent, GROUP_SIZE, ledgerOf, mergeGroups, type Position, RETENTION_MARGIN } from "./jobs/watch.ts";
+import { CAUGHT_UP_LEDGERS, GROUP_SIZE, ledgerOf, mergeGroups, type Position, RETENTION_MARGIN } from "./jobs/watch.ts";
 import { fireAlert, gradFailAlert, venueKindName } from "./v2_keeper.ts";
 
 type Event = rpc.Api.EventResponse;
@@ -264,134 +256,6 @@ export function decodeRecipient({ topics, data }: Decodable) {
   };
 }
 
-// ------------------------------------------------------------------------------------------------ moments-v2
-
-export interface PublishedV2 {
-  nft: string;
-  creator: string;
-  nonce: bigint;
-  coin: string;
-  name: string;
-  symbol: string;
-  metadataUri: string;
-  price: bigint;
-  threshold: bigint;
-  creatorAllocBps: number;
-  rateNum: bigint;
-  rateDen: bigint;
-  deadline: Date;
-  /** MomentsDurations, in seconds. */
-  durations: Record<string, number>;
-}
-
-/** publish [publish, nft, creator] {nonce, coin, name, symbol, metadata_uri, price, threshold, creator_alloc_bps,
- *  rate_num, rate_den, deadline, durations}. */
-export function decodePublishV2({ topics, data }: Decodable): PublishedV2 {
-  const durations = Object.fromEntries(Object.entries((data.durations ?? {}) as Record<string, unknown>).map(([k, v]) => [k, Number(v)]));
-  return {
-    nft: text(topics[1]),
-    creator: text(topics[2]),
-    nonce: big(data.nonce),
-    coin: text(data.coin),
-    name: text(data.name),
-    symbol: text(data.symbol),
-    metadataUri: text(data.metadata_uri ?? ""),
-    price: big(data.price),
-    threshold: big(data.threshold),
-    creatorAllocBps: Number(data.creator_alloc_bps),
-    rateNum: big(data.rate_num),
-    rateDen: big(data.rate_den),
-    deadline: new Date(Number(data.deadline) * 1000),
-    durations,
-  };
-}
-
-export interface CollectedV2 {
-  nft: string;
-  collector: string;
-  gross: bigint;
-  editions: number;
-  firstRank: number;
-  entitlement: bigint;
-  /** The reserve after this collect. */
-  reserve: bigint;
-}
-
-/** collect [collect, nft, collector] {gross, editions, first_rank, entitlement, reserve_in, creator_in, platform_in,
- *  excess, reserve}. */
-export function decodeCollectV2({ topics, data }: Decodable): CollectedV2 {
-  return {
-    nft: text(topics[1]),
-    collector: text(topics[2]),
-    gross: big(data.gross),
-    editions: Number(data.editions),
-    firstRank: Number(data.first_rank),
-    entitlement: big(data.entitlement),
-    reserve: big(data.reserve),
-  };
-}
-
-/** complete [complete, nft] {reserve, total_gross, completed_at}. */
-export function decodeMomentComplete({ topics, data }: Decodable) {
-  return { nft: text(topics[1]), reserve: big(data.reserve), totalGross: big(data.total_gross), completedAt: timeOf(data.completed_at) };
-}
-
-/** grad_ok [grad_ok, nft] {coin, pool, lp_token, liquidity, pool_coins, coin_used, usdc_used, usdc_returned}. */
-export function decodeMomentGradOk({ topics, data }: Decodable) {
-  return {
-    nft: text(topics[1]),
-    coin: text(data.coin),
-    pool: text(data.pool),
-    lpToken: text(data.lp_token),
-    liquidity: big(data.liquidity),
-    poolCoins: big(data.pool_coins),
-    usdcUsed: big(data.usdc_used),
-  };
-}
-
-export interface MomentGradFailed extends Failure {
-  nft: string;
-  /** The stuck clock the failure started or left running (F15). */
-  stuckSince: Date | null;
-}
-
-/** grad_fail [grad_fail, nft] {origin, code, stuck_since}. */
-export function decodeMomentGradFail({ topics, data }: Decodable): MomentGradFailed {
-  const origin = Number(data.origin);
-  const code = Number(data.code);
-  return { nft: text(topics[1]), origin, code, name: errorName(origin, code), stuckSince: timeOf(data.stuck_since) };
-}
-
-export interface ExpiredV2 {
-  nft: string;
-  reserve: bigint;
-  creatorShare: bigint;
-  treasuryShare: bigint;
-  /** Through pending_backstop, with no recorded failure (V11). */
-  backstop: boolean;
-}
-
-/** expired [expired, nft] {reserve, creator_share, treasury_share, backstop}. */
-export function decodeExpired({ topics, data }: Decodable): ExpiredV2 {
-  return {
-    nft: text(topics[1]),
-    reserve: big(data.reserve),
-    creatorShare: big(data.creator_share),
-    treasuryShare: big(data.treasury_share),
-    backstop: data.backstop === true,
-  };
-}
-
-/** vest_claim [vest_claim, nft, account] {collector_amount, creator_amount}. */
-export function decodeVestClaim({ topics, data }: Decodable) {
-  return { nft: text(topics[1]), account: text(topics[2]), collectorAmount: big(data.collector_amount), creatorAmount: big(data.creator_amount) };
-}
-
-/** withdrawn [withdrawn, nft, role] {to, amount}: role is creator, platform or treasury. */
-export function decodeWithdrawn({ topics, data }: Decodable) {
-  return { nft: text(topics[1]), role: text(topics[2]), to: text(data.to), amount: big(data.amount) };
-}
-
 // ------------------------------------------------------------------------------------------------ lp-locker
 
 export interface LockRegistered {
@@ -403,15 +267,16 @@ export interface LockRegistered {
   lp: bigint;
   base: string;
   quote: string;
-  refKind: "launch" | "moment";
-  /** The launch token or the Moment's NFT address. */
+  /** What the position belongs to, as the locker names it, in lower case: "launch" for a launch's. */
+  refKind: string;
+  /** For a launch, its token. */
   ref: string;
   harvestBps: number;
   principal: bigint;
 }
 
 /** lock_reg [lock_reg, pool, owner] {kind, lp_token, lp, base, quote, reference, harvest_bps, principal}; kind is the
- *  VenueKind's u32, kept by name; reference is PositionRef::Launch(token) or PositionRef::Moment(nft). */
+ *  VenueKind's u32, kept by name; reference is a PositionRef, its variant and the address it names (Launch(token)). */
 export function decodeLockReg({ topics, data }: Decodable): LockRegistered {
   const reference = data.reference as unknown[];
   return {
@@ -422,7 +287,7 @@ export function decodeLockReg({ topics, data }: Decodable): LockRegistered {
     lp: big(data.lp),
     base: text(data.base),
     quote: text(data.quote),
-    refKind: String(reference[0]) === "Moment" ? "moment" : "launch",
+    refKind: String(reference[0]).toLowerCase(),
     ref: text(reference[1]),
     harvestBps: Number(data.harvest_bps),
     principal: big(data.principal),
@@ -528,19 +393,13 @@ export const V2_CURSOR = "events_v2";
 /** The Aquarius router's pool-creation topic: its other events (swaps, deposits, every pool's) aren't read. */
 const ADD_POOL_TOPIC = xdr.ScVal.scvSymbol("add_pool").toXDR("base64");
 
-/** What v2's indexed rows describe: the network, its v2 singletons and testnet-qa's failing Moments stack. Null where
- *  there is no v2 deployment. */
+/** What v2's indexed rows describe: the network and its v2 singletons. Null where there is no v2 deployment. A cursor
+ *  kept under a key that names more contracts than these describes the same deployment (main_events.ts
+ *  sameDeployment). */
 export function v2Key(net: Pick<NetworkConfig, "passphrase" | "contracts" | "deploymentV2">): string | null {
   const d = net.deploymentV2;
   if (!d) return null;
-  return [net.passphrase, d.contracts.launchpadV2, d.contracts.momentsV2, d.contracts.lpLocker, d.qa?.momentsV2QaFail ?? ""].join("|");
-}
-
-/** The Moments contracts of v2: the main stack, and on testnet-qa the failing one. */
-export function momentsContracts(net: Pick<NetworkConfig, "deploymentV2">): string[] {
-  const d = net.deploymentV2;
-  if (!d) return [];
-  return [d.contracts.momentsV2, ...(d.qa ? [d.qa.momentsV2QaFail] : [])];
+  return [net.passphrase, d.contracts.launchpadV2, d.contracts.lpLocker].join("|");
 }
 
 /** v2's main getEvents filters (at most 5 of 5 contracts): its contracts, the factory, and the router's add_pool. */
@@ -548,7 +407,7 @@ export function v2Filters(net: Pick<NetworkConfig, "contracts" | "deploymentV2">
   const d = net.deploymentV2;
   if (!d) return [];
   const filters: rpc.Api.EventFilter[] = [
-    { type: "contract", contractIds: [d.contracts.launchpadV2, ...momentsContracts(net), d.contracts.lpLocker] },
+    { type: "contract", contractIds: [d.contracts.launchpadV2, d.contracts.lpLocker] },
     { type: "contract", contractIds: [net.contracts.soroswapFactory] },
   ];
   if (net.contracts.aquariusRouter) {
@@ -618,7 +477,7 @@ async function moveOwed(tx: Sql, contract: string, account: string, asset: strin
       updated_ledger = greatest(lite.creator_owed.updated_ledger, excluded.updated_ledger), updated_at = now()`;
 }
 
-async function watchV2Contract(tx: Sql, contract: string, role: "launch_token" | "nft" | "coin", ref: string, fromLedger: number) {
+async function watchV2Contract(tx: Sql, contract: string, role: "launch_token", ref: string, fromLedger: number) {
   await tx`insert into lite.watch_v2_contracts (contract, role, ref, from_ledger) values (${contract}, ${role}, ${ref}, ${fromLedger})
            on conflict (contract) do nothing`;
 }
@@ -814,176 +673,7 @@ export async function launchpadV2Event(e: Event, d: Decodable, net: NetworkConfi
   }
 }
 
-/** The metadata of a v2 Moment published with `uri` by `creator`, under v1's rules (handlers/moments.ts): what the API
- *  recorded, written by that creator; else the JSON at `uri`, read only from our own storage, under the creator's own
- *  folder (3 s, at most 64 KB). */
-async function momentMetadata(uri: string, creator: string): Promise<MomentMetadataFields | null> {
-  const rows = await sql()`select * from lite.moment_metadata where uri = ${uri}`;
-  if (rows.length) {
-    const r = rows[0];
-    if (r.address !== creator) return null;
-    return {
-      title: r.title,
-      description: r.description ?? null,
-      place: r.place ?? null,
-      takenOn: takenText(r.taken_at, r.taken_on),
-      mediaType: r.media_type,
-      mediaUrl: r.media_url,
-      posterUrl: r.poster_url,
-    };
-  }
-  const base = mediaBase();
-  if (!base || !uri.startsWith(`${base}moments/${creator}/`)) return null;
-  try {
-    if (localMediaEnabled()) return metadataFromJson(JSON.parse(new TextDecoder().decode((await readLocal(uri.slice(base.length))).bytes)));
-    const res = await fetch(uri, { signal: AbortSignal.timeout(3_000), redirect: "error" });
-    if (!res.ok || Number(res.headers.get("content-length") ?? "0") > 65_536) {
-      await res.body?.cancel();
-      return null;
-    }
-    const body = await res.text();
-    return body.length > 65_536 ? null : metadataFromJson(JSON.parse(body));
-  } catch {
-    return null;
-  }
-}
-
-/** The platform share and royalty a v2 Moment was published under, or null when the contract doesn't answer. */
-async function momentTerms(contract: string, nft: string): Promise<{ platformBps: number; royaltyBps: number } | null> {
-  try {
-    const m = await view(contract, "get_moment", [sv.addr(nft)]);
-    return { platformBps: Number(m.platform_bps), royaltyBps: Number(m.royalty_bps) };
-  } catch {
-    return null;
-  }
-}
-
-/** Listed in the feeds: a title and an image, and on the main Moments stack (never testnet-qa's failing one, F5). */
-export function listedV2(meta: Pick<MomentMetadataFields, "title" | "posterUrl"> | null, contract: string, net: Pick<NetworkConfig, "deploymentV2">): boolean {
-  return Boolean(meta?.title && meta.posterUrl) && contract === net.deploymentV2?.contracts.momentsV2;
-}
-
-/** moments-v2's events, from the main stack or testnet-qa's failing one (`contract`). */
-export async function momentsV2Event(e: Event, d: Decodable, contract: string, net: NetworkConfig = env.network): Promise<void> {
-  const kind = String(d.topics[0]);
-  const ts = new Date(e.ledgerClosedAt);
-  switch (kind) {
-    case "publish": {
-      const p = decodePublishV2(d);
-      const [meta, terms] = await Promise.all([momentMetadata(p.metadataUri, p.creator), momentTerms(contract, p.nft)]);
-      // The creator's day where readers of the day have it; the date and time, as the metadata says it, beside it.
-      const taken = takenParts(meta?.takenOn);
-      const usdc = net.assets.find((a) => a.id === "USDC")!.contract;
-      await once(e, contract, d, p.nft, async (tx) => {
-        await tx`
-          insert into lite.moments (id, nft, generation, contract, nonce, number, creator, uri, title, media_url, price, quote, max_editions,
-                                    deadline, created_ledger, created_at, description, place, taken_on, taken_at, media_type, poster_url,
-                                    platform_bps, royalty_bps, listed, coin, name, symbol, threshold, creator_alloc_bps, rate_num,
-                                    rate_den, durations, state)
-          values (null, ${p.nft}, 2, ${contract}, ${s(p.nonce)},
-                  (select coalesce(max(number), 0) + 1 from lite.moments where contract = ${contract}), ${p.creator}, ${p.metadataUri},
-                  ${meta?.title ?? null}, ${meta?.mediaUrl ?? null}, ${s(p.price)}, ${usdc}, 0, ${p.deadline}, ${e.ledger}, ${ts},
-                  ${meta?.description ?? null}, ${meta?.place ?? null}, ${taken?.day ?? null}, ${taken?.at ?? null}, ${meta?.mediaType ?? null},
-                  ${meta?.posterUrl || null}, ${terms?.platformBps ?? null}, ${terms?.royaltyBps ?? null},
-                  ${listedV2(meta, contract, net)}, ${p.coin}, ${p.name}, ${p.symbol}, ${s(p.threshold)}, ${p.creatorAllocBps},
-                  ${s(p.rateNum)}, ${s(p.rateDen)}, ${tx.json(p.durations)}, 'collecting')
-          on conflict (nft) do nothing`;
-        await watchV2Contract(tx, p.nft, "nft", p.nft, e.ledger);
-      });
-      return;
-    }
-    case "collect": {
-      const c = decodeCollectV2(d);
-      await once(e, contract, d, c.nft, async (tx) => {
-        await tx`
-          insert into lite.moment_collects (event_id, moment_id, nft, collector, quantity, first_token_id, paid, tx_hash, ledger, ts)
-          values (${e.id}, null, ${c.nft}, ${c.collector}, ${c.editions}, ${c.firstRank}, ${s(c.gross)}, ${e.txHash ?? null}, ${e.ledger}, ${ts})
-          on conflict (event_id) do nothing`;
-        await tx`
-          insert into lite.moment_positions (nft, account, editions, gross, entitlement, updated_ledger)
-          values (${c.nft}, ${c.collector}, ${c.editions}, ${s(c.gross)}, ${s(c.entitlement)}, ${e.ledger})
-          on conflict (nft, account) do update set editions = lite.moment_positions.editions + excluded.editions,
-            gross = lite.moment_positions.gross + excluded.gross, entitlement = lite.moment_positions.entitlement + excluded.entitlement,
-            updated_ledger = greatest(lite.moment_positions.updated_ledger, excluded.updated_ledger), updated_at = now()`;
-        await tx`
-          update lite.moments set minted = greatest(minted, ${c.firstRank + c.editions - 1}), collects = collects + 1,
-                 collectors = (select count(distinct collector) from lite.moment_collects where nft = ${c.nft}),
-                 reserve = ${s(c.reserve)}, total_gross = total_gross + ${s(c.gross)}, entitlements = entitlements + ${s(c.entitlement)},
-                 updated_at = now()
-           where nft = ${c.nft}`;
-      });
-      return;
-    }
-    case "complete": {
-      const c = decodeMomentComplete(d);
-      await once(e, contract, d, c.nft, (tx) => tx`
-        update lite.moments set state = 'graduation_pending', completed_at = ${c.completedAt ?? ts}, reserve = ${s(c.reserve)},
-               total_gross = ${s(c.totalGross)}, updated_at = now()
-         where nft = ${c.nft} and state = 'collecting'`);
-      return;
-    }
-    case "grad_ok": {
-      const g = decodeMomentGradOk(d);
-      await once(e, contract, d, g.nft, async (tx) => {
-        await tx`
-          update lite.moments set state = 'graduated', pool = ${g.pool}, lp_token = ${g.lpToken}, liquidity = ${s(g.liquidity)},
-                 pool_coins = ${s(g.poolCoins)}, usdc_used = ${s(g.usdcUsed)}, graduated_at = ${ts}, stuck_since = null, reserve = 0,
-                 updated_at = now()
-           where nft = ${g.nft}`;
-        await watchV2Contract(tx, g.coin, "coin", g.nft, e.ledger);
-      });
-      return;
-    }
-    case "grad_fail": {
-      const f = decodeMomentGradFail(d);
-      const fresh = await once(e, contract, d, f.nft, (tx) => tx`
-        update lite.moments set stuck_since = coalesce(${f.stuckSince}, stuck_since), fail_origin = ${f.origin}, fail_code = ${f.code},
-               fail_name = ${f.name}, failed_at = ${ts}, updated_at = now()
-         where nft = ${f.nft}`);
-      if (fresh) await alertOnFailure(e, "moment", f.nft, f);
-      return;
-    }
-    case "expired": {
-      const x = decodeExpired(d);
-      await once(e, contract, d, x.nft, (tx) => tx`
-        update lite.moments set state = 'expired', expired_at = ${ts}, expired_backstop = ${x.backstop}, reserve = 0,
-               expiry_creator_share = ${s(x.creatorShare)}, expiry_treasury_share = ${s(x.treasuryShare)}, updated_at = now()
-         where nft = ${x.nft}`);
-      return;
-    }
-    case "vest_claim": {
-      const v = decodeVestClaim(d);
-      await once(e, contract, d, v.nft, async (tx) => {
-        await tx`
-          insert into lite.vesting_claims (event_id, nft, account, collector_amount, creator_amount, tx_hash, ledger, ts)
-          values (${e.id}, ${v.nft}, ${v.account}, ${s(v.collectorAmount)}, ${s(v.creatorAmount)}, ${e.txHash ?? null}, ${e.ledger}, ${ts})
-          on conflict (event_id) do nothing`;
-        await tx`
-          insert into lite.moment_positions (nft, account, collector_claimed, creator_claimed, updated_ledger)
-          values (${v.nft}, ${v.account}, ${s(v.collectorAmount)}, ${s(v.creatorAmount)}, ${e.ledger})
-          on conflict (nft, account) do update set
-            collector_claimed = lite.moment_positions.collector_claimed + excluded.collector_claimed,
-            creator_claimed = lite.moment_positions.creator_claimed + excluded.creator_claimed,
-            updated_ledger = greatest(lite.moment_positions.updated_ledger, excluded.updated_ledger), updated_at = now()`;
-      });
-      return;
-    }
-    case "withdrawn": {
-      const w = decodeWithdrawn(d);
-      await once(e, contract, d, w.nft, (tx) => tx`
-        insert into lite.moment_withdrawals (event_id, nft, role, to_address, amount, tx_hash, ledger, ts)
-        values (${e.id}, ${w.nft}, ${w.role}, ${w.to}, ${s(w.amount)}, ${e.txHash ?? null}, ${e.ledger}, ${ts})
-        on conflict (event_id) do nothing`);
-      return;
-    }
-    default:
-      // Policy, governance and pauses (pol_*, gov_*, guard_*, pub_pause, base_set): the log is their record. They concern
-      // no Moment (gov_prop's topic is the governance key).
-      await once(e, contract, d, null, async () => {});
-  }
-}
-
-/** lp-locker's events. */
+/** The lp-locker's events: positions registered, harvests, and fees owed to an account and paid. */
 export async function lockerEvent(e: Event, d: Decodable, net: NetworkConfig = env.network): Promise<void> {
   const locker = net.deploymentV2!.contracts.lpLocker;
   const ts = new Date(e.ledgerClosedAt);
@@ -1049,7 +739,7 @@ export async function discoveryEvent(e: Event, d: Decodable, contract: string): 
 }
 
 /** A recorded failure that the keeper's alert rules flag (V10): fired once per event. */
-async function alertOnFailure(e: Event, kind: "launch" | "moment", target: string, f: Failure): Promise<void> {
+async function alertOnFailure(e: Event, kind: "launch", target: string, f: Failure): Promise<void> {
   const alert = gradFailAlert(kind, target, f, String(e.id));
   if (alert) await fireAlert(alert);
 }
@@ -1059,7 +749,6 @@ export async function handleV2(e: Event, contract: string, net: NetworkConfig = 
   const d: Decodable = { topics: (e.topic as xdr.ScVal[]).map((t) => native(t)), data: native(e.value) };
   const v2 = net.deploymentV2!;
   if (contract === v2.contracts.launchpadV2) return await launchpadV2Event(e, d, net);
-  if (momentsContracts(net).includes(contract)) return await momentsV2Event(e, d, contract, net);
   if (contract === v2.contracts.lpLocker) return await lockerEvent(e, d, net);
   if (contract === net.contracts.soroswapFactory || contract === net.contracts.aquariusRouter) await discoveryEvent(e, d, contract);
 }
@@ -1075,11 +764,6 @@ export const V2_INDEXED_TABLES = [
   "lite.harvests",
   "lite.refunds",
   "lite.creator_owed",
-  "lite.moment_positions",
-  "lite.moment_withdrawals",
-  "lite.vesting_claims",
-  "lite.moment_coin_balances",
-  "lite.moment_pool_prices",
   "lite.pool_candidates",
   "lite.keeper_alerts",
   "lite.watch_v2_contracts",
@@ -1108,7 +792,7 @@ interface CursorRow {
 export function cursorAction(row: CursorRow | null, key: string, latest: number): "continue" | "restart" | "backwards" {
   if (!row) return "restart";
   if (row.ledger > latest + 100) return "backwards";
-  return row.key === key ? "continue" : "restart";
+  return sameDeployment(row.key, key) ? "continue" : "restart";
 }
 
 /** Reads a stream's events from its cursor (or from its start), as jobs/main_events.ts reads v1's: RPC scans a bounded
@@ -1145,20 +829,16 @@ async function readStream(st: Stream, start: string | null, latest: number): Pro
   return count;
 }
 
-/** Clears what the indexer built for v1 when another v1 deployment is selected: its launches and Moments with what
- *  hangs off them (trades, claims, token events and balances, watched tokens and pairs, collects and editions). v2's rows
- *  stay. `oldKey` is the cursor key v1's rows were indexed under. */
-export async function clearV1(oldKey: string): Promise<void> {
+/** Clears what the indexer built for v1 when another v1 deployment is selected: its launches with what hangs off them
+ *  (trades, claims, token events and balances, watched tokens and pairs). v2's rows stay. */
+export async function clearV1(): Promise<void> {
   // Before migration 20261015000012 every row is v1's.
   if (!(await tableExists("lite.v2_events"))) {
     await clearIndexed();
     return;
   }
-  const oldMoments = oldKey.split("|")[2] ?? "";
   await sql().begin(async (tx) => {
     await tx`delete from lite.launches where generation = 1`;
-    await tx`delete from lite.moments where generation = 1`;
-    if (oldMoments) await tx`delete from lite.moment_editions where contract = ${oldMoments}`;
     await tx`delete from lite.watch_groups g where not exists (select 1 from lite.watch_contracts w where w.group_id = g.id)`;
   });
 }
@@ -1188,7 +868,7 @@ export async function indexGenerations(net: NetworkConfig = env.network): Promis
   const rows = await sql()`select name, ledger, cursor, network_id from lite.indexer_cursors where name = any(${[V1_CURSOR, V2_CURSOR]}::text[])`;
   const byName = new Map(rows.map((r) => [String(r.name), { name: String(r.name), ledger: Number(r.ledger), cursor: (r.cursor as string | null) ?? null, key: String(r.network_id) }]));
 
-  const v1Ids = [net.contracts.launchpad, net.contracts.moments].filter((x): x is string => Boolean(x));
+  const v1Ids = [net.contracts.launchpad].filter((x): x is string => Boolean(x));
   const v1: Stream = {
     cursor: V1_CURSOR,
     key: deploymentKey(net),
@@ -1226,13 +906,13 @@ export async function indexGenerations(net: NetworkConfig = env.network): Promis
     return { events: await readStream(st, action === "continue" ? row!.cursor : null, latest), restarted: action === "restart" };
   };
 
-  // v1: another v1 deployment's Moments would number from 1 again, which v1's rows would shadow: v1's rows go (v2's
+  // v1: another v1 deployment's rows would sit beside this one's, which the app no longer pins: v1's rows go (v2's
   // stay), on testnet or with LITE_INDEXER_ALLOW_RESET, as before.
-  const v1Report = await run(v1, async (old) => {
+  const v1Report = await run(v1, async () => {
     if (!resetAllowed("new_deployment", net.name, env.indexerAllowReset)) {
       throw new Error("new v1 contracts: the indexed v1 data describes others. Set LITE_INDEXER_ALLOW_RESET=1 to clear it and index the new ones.");
     }
-    await clearV1(old.key);
+    await clearV1();
     console.warn("other v1 contracts: v1's indexed data cleared, indexing again from their deploy ledger; v2's rows stay.");
   });
   // v2: rows are keyed by address, so another v2 deployment's never collide: only the cursor starts over.
@@ -1281,81 +961,9 @@ async function launchTokenEvent(e: Event, d: Decodable, token: string): Promise<
   return false;
 }
 
-/** A Moment NFT's mint or transfer (who holds the edition now, unless a newer event already moved it) or its closed. */
-async function nftEvent(e: Event, d: Decodable, nft: string): Promise<boolean> {
-  const kind = String(d.topics[0]);
-  if (kind === "closed") {
-    await once(e, nft, d, nft, (tx) => tx`update lite.moments set edition_size = ${Number(d.data)}, updated_at = now() where nft = ${nft}`);
-    return true;
-  }
-  if (kind !== "mint" && kind !== "transfer") return false;
-  const m = decodeMove(d);
-  await once(e, nft, d, nft, (tx) => tx`
-    insert into lite.moment_editions (contract, token_id, moment_id, owner, owner_event, updated_ledger)
-    values (${nft}, ${m.tokenId}, null, ${m.to}, ${String(e.id)}, ${e.ledger})
-    on conflict (contract, token_id) do update set
-      owner = case when excluded.owner_event >= lite.moment_editions.owner_event then excluded.owner else lite.moment_editions.owner end,
-      owner_event = greatest(excluded.owner_event, lite.moment_editions.owner_event),
-      updated_ledger = greatest(excluded.updated_ledger, lite.moment_editions.updated_ledger), updated_at = now()`);
-  return true;
-}
-
-/** A Moment coin's transfer, mint or burn: its holders' balances. */
-async function coinEvent(e: Event, d: Decodable, coin: string, nft: string): Promise<boolean> {
-  const move = decodeTokenEvent(d.topics, d.data);
-  if (!move) return false;
-  const changes: [string, bigint][] = move.kind === "transfer"
-    ? [[move.from, -move.amount], [move.to, move.amount]]
-    : move.kind === "mint"
-    ? [[move.to, move.amount]]
-    : [[move.from, -move.amount]];
-  await once(e, coin, d, nft, async (tx) => {
-    for (const [address, delta] of changes) {
-      await tx`
-        insert into lite.moment_coin_balances (coin, address, balance, updated_ledger) values (${coin}, ${address}, ${s(delta)}, ${e.ledger})
-        on conflict (coin, address) do update set balance = lite.moment_coin_balances.balance + excluded.balance,
-          updated_ledger = greatest(lite.moment_coin_balances.updated_ledger, excluded.updated_ledger), updated_at = now()`;
-    }
-  });
-  return true;
-}
-
-/** Whether the contract `a` is its Soroswap pair's token_0 beside `b`: Soroswap orders a pair's two tokens by address
- *  (sort_tokens), the smaller contract id first. */
-export function sortsFirst(a: string, b: string): boolean {
-  const [x, y] = [StrKey.decodeContract(a), StrKey.decodeContract(b)];
-  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
-  return false;
-}
-
-/** A graduated Moment's pool's sync, deposit or withdraw (jobs/watch.ts decodePairEvent): the coin's price after it,
- *  USDC a coin, recorded once with the reserves (lite.moment_pool_prices), and kept as the Moment's latest unless a later
- *  event already moved it. A swap is priced by the sync of its transaction; the pool's other events aren't recorded. */
-async function poolEvent(e: Event, d: Decodable, pool: string, nft: string): Promise<boolean> {
-  if (String(d.topics[0]) !== "SoroswapPair") return false;
-  const [m] = await sql()`select coin, quote from lite.moments where nft = ${nft} and coin is not null`;
-  if (!m) return false;
-  const ev = decodePairEvent(d.topics, d.data, sortsFirst(String(m.coin), String(m.quote)));
-  if (ev?.kind !== "reserves") return ev !== null;
-  if (ev.price === null) return true;
-  const price = ev.price;
-  await sql().begin(async (tx) => {
-    const inserted = await tx`
-      insert into lite.moment_pool_prices (event_id, nft, pool, price, coin_reserve, usdc_reserve, tx_hash, ledger, ts)
-      values (${e.id}, ${nft}, ${pool}, ${price}, ${s(ev.reserveToken)}, ${s(ev.reserveQuote)}, ${e.txHash ?? null}, ${e.ledger},
-              ${new Date(e.ledgerClosedAt)})
-      on conflict (event_id) do nothing returning event_id`;
-    if (!inserted.length) return;
-    await tx`
-      update lite.moments set pool_price = ${price}, pool_event = ${e.id}, updated_at = now()
-       where nft = ${nft} and (pool_event is null or pool_event < ${e.id})`;
-  });
-  return true;
-}
-
 interface WatchedV2 {
   contract: string;
-  role: "launch_token" | "nft" | "coin" | "pool";
+  role: "launch_token";
   ref: string;
 }
 
@@ -1364,26 +972,7 @@ export async function handleWatchedV2(e: Event, members: Map<string, WatchedV2>)
   const m = members.get(contractIdOf(e));
   if (!m) return false;
   const d: Decodable = { topics: (e.topic as xdr.ScVal[]).map((t) => native(t)), data: native(e.value) };
-  if (m.role === "launch_token") return await launchTokenEvent(e, d, m.contract);
-  if (m.role === "nft") return await nftEvent(e, d, m.contract);
-  if (m.role === "pool") return await poolEvent(e, d, m.contract, m.ref);
-  return await coinEvent(e, d, m.contract, m.ref);
-}
-
-/** The pools of graduated v2 Moments not watched yet join the watch from the ledger their coin is watched from, its
- *  graduation's (those graduated before migration 20261018000014 included); none before that migration. Answers how
- *  many joined. */
-export async function watchMomentPools(): Promise<number> {
-  if (!(await tableExists("lite.moment_pool_prices"))) return 0;
-  const added = await sql()`
-    insert into lite.watch_v2_contracts (contract, role, ref, from_ledger)
-    select m.pool, 'pool', m.nft, w.from_ledger
-      from lite.moments m join lite.watch_v2_contracts w on w.contract = m.coin and w.role = 'coin'
-     where m.generation = 2 and m.state = 'graduated' and m.pool is not null
-       and not exists (select 1 from lite.watch_v2_contracts p where p.contract = m.pool)
-    on conflict (contract) do nothing
-    returning contract`;
-  return added.length;
+  return await launchTokenEvent(e, d, m.contract);
 }
 
 interface GroupV2 {
@@ -1402,7 +991,8 @@ const PAGES = 10;
 const WATCH_RUN_MS = 12_000;
 
 async function groupLoose(): Promise<void> {
-  const loose = await sql()`select contract, from_ledger from lite.watch_v2_contracts where group_id is null order by from_ledger, contract limit 500`;
+  const loose = await sql()`
+    select contract, from_ledger from lite.watch_v2_contracts where group_id is null and role = 'launch_token' order by from_ledger, contract limit 500`;
   for (let i = 0; i < loose.length; i += GROUP_SIZE) {
     const part = loose.slice(i, i + GROUP_SIZE);
     const start = Number(part[0].from_ledger);
@@ -1417,6 +1007,7 @@ async function loadGroups(): Promise<GroupV2[]> {
   const rows = await sql()`
     select g.id, g.start_ledger, g.cursor, g.ledger, w.contract, w.role, w.ref
       from lite.watch_v2_groups g join lite.watch_v2_contracts w on w.group_id = g.id
+     where w.role = 'launch_token'
      order by g.id, w.contract`;
   const out = new Map<number, GroupV2>();
   for (const r of rows) {
@@ -1489,7 +1080,6 @@ export async function watchV2(net: NetworkConfig = env.network): Promise<WatchV2
   if (!net.deploymentV2) return { skipped: "no v2 deployment" };
   if (!(await tableExists("lite.watch_v2_groups"))) return { skipped: "migration 20261015000012 not applied" };
   const deadline = Date.now() + WATCH_RUN_MS;
-  await watchMomentPools();
   await groupLoose();
   const health = await rpcServer().getHealth();
   const all = await loadGroups();

@@ -222,7 +222,7 @@ struct StellarEarnMarketView: View {
     private var canSign: Bool { stellar?.canSign ?? false }
     private var typedAmount: Int64? { StellarEarnModel.amount(amountText, decimals: market.decimals) }
     private var apy: String { NumberStyle.percent(market.supplyApyPercent, signed: false) }
-    private var isTestnet: Bool { AppNetwork.stellar.isTestnet }
+    private var isTestnet: Bool { StellarChain.isTestnet }
     /// The wallet's asset beside the pool's own test version of it (Blend's test USDC on testnet).
     private var twin: (twin: AssetInfo, own: AssetInfo)? {
         StellarEarnModel.walletTwin(of: market, assets: store.config?.assets ?? [])
@@ -713,6 +713,8 @@ struct StellarEarnMarketView: View {
     private func reviewSheet(_ review: Review) -> some View {
         let deposit = review.side == .deposit
         let market = review.market
+        // The asset as the build pins it, which the plan's cap is keyed by: the plan is refused unless it is the market's.
+        let name = store.pinnedName(market.asset) ?? LiteSpendName(code: market.code, decimals: market.decimals)
         return StellarConfirmationSheet(
             title: deposit ? StellarEarnWords.supplyToEarn : LocalizedStringResource("Withdraw to Spot"),
             confirmTitle: deposit ? LocalizedStringResource("Deposit") : LocalizedStringResource("Withdraw"),
@@ -727,7 +729,7 @@ struct StellarEarnMarketView: View {
                 Task { await model.loadActivity(store: store, market: market) }
             }
         ) {
-            DetailRow("Amount", verbatim: StellarFormat.amount(review.amount, code: market.code, decimals: market.decimals))
+            DetailRow("Amount", verbatim: StellarFormat.amount(review.amount, code: name.code, decimals: name.decimals))
             if review.all {
                 Text("Your whole position, with what it earns until the withdrawal goes through.", tableName: "StellarEarn", comment: "Stellar Earn's withdrawal review, under the amount, when the whole position is withdrawn: the amount shown is the least that arrives, and the interest earned in the meantime comes too")
                     .font(.footnote).foregroundStyle(.secondary)

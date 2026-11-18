@@ -8,8 +8,8 @@ import StellarKit
 import SwiftUI
 
 /// A Stellar asset's logo, decided by what the asset is, never by what it is called (`picture`): XLM's mark for native
-/// XLM, Circle's logo for Circle's own USDC (by its issuer), a DyorHQ coin's uploaded art (a launch's image, a Moment
-/// coin's Moment's picture; only from DyorHQ's media, `StellarImages`), filled, and letters for everything else, or while
+/// XLM, Circle's logo for Circle's own USDC (by its issuer), a DyorHQ coin's uploaded art (a launch's image;
+/// only from DyorHQ's media, `StellarImages`), filled, and letters for everything else, or while
 /// nothing can be loaded. A coin named "USDC" never wears Circle's logo. Always circular, on the plate and with the faint
 /// ring that suits the appearance (`StellarLogoDisc`), as `TokenLogo` draws Monad's.
 struct StellarTokenLogo: View {

@@ -25,9 +25,9 @@ export const CONTENT_TYPES: Record<string, string> = {
   json: "application/json",
 };
 
-/** What lite-media holds: the phone's uploads, and the metadata JSON the API writes for launches and Moments. */
+/** What lite-media holds: the phone's uploads, and the metadata JSON the API writes for launches. */
 export const MEDIA_PATH =
-  /^(uploads\/G[A-Z2-7]{55}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif|mp4|mov)|(launches|moments)\/G[A-Z2-7]{55}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json)$/;
+  /^(uploads\/G[A-Z2-7]{55}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif|mp4|mov)|launches\/G[A-Z2-7]{55}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json)$/;
 
 /** Whether the stand-in answers: testnet, with LITE_LOCAL_STORAGE_DIR and LITE_PUBLIC_BASE set. */
 export function localMediaEnabled(): boolean {

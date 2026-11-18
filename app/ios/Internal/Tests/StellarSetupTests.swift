@@ -1,8 +1,7 @@
-// The network sheet's Setup (docs/DESIGN-stellar-parity.md §8.14, §1.1 decisions 6 and 7): the account step's copy and
-// button on each network, Friendbot's amount from the server's config (before a passkey account's sign-in too), the
-// Enable USDC row's reserve and fee before the step signs and its own transaction's fee once built, no unlock row, no
-// invite step where no code is asked for, a seed account's sign-in with no prompt and App Lock only at its Set Up tap and
-// only when it applies, and a passkey account's checklist, invite field and one ceremony, which the background ends.
+// Onboarding's setup (docs/DESIGN-stellar-native.md §2.5): Setting up's checklist reads the session's own state and
+// never a timer, the setup runs through from the sign-in's one tap (a seed account with no prompt and App Lock only when
+// it applies, a passkey account from one ceremony), DyorHQ pays every fee, and the first task claims testnet's XLM once.
+// Against a Lite server of the test's own, and a stand-in session for the checklist's every state.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -11,8 +10,7 @@ import XCTest
 
 @MainActor
 final class StellarSetupTests: XCTestCase {
-    typealias Sheet = NetworkSheetContent
-    typealias Row = NetworkSheetContent.Row
+    typealias Model = StellarOnboardingModel
 
     override func setUp() {
         super.setUp()
@@ -24,197 +22,169 @@ final class StellarSetupTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - The account step's copy and button (§8.14, decision 7)
+    // MARK: - The checklist, from the session's state
 
-    func testOnTestnetTheAccountStepIsFriendbotsOneClaimInTheConfigsAmount() {
-        let step = Sheet.accountStep(testnet: true, friendbotAmount: "25000")
-        XCTAssertEqual(step.button, "Fund with Friendbot")
-        XCTAssertEqual(step.line, "Get 25,000 free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. "
-                       + "Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM.")
-        // The figure is the server's, whatever it says: never one of the app's own.
-        XCTAssertTrue(Sheet.accountStep(testnet: true, friendbotAmount: "10000").line.hasPrefix("Get 10,000 free test XLM"))
-        // Not read yet, or not a number: the same copy with no figure at all.
-        let unknown = Sheet.accountStep(testnet: true, friendbotAmount: nil)
-        XCTAssertEqual(unknown.line, "Get free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. "
-                       + "Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM.")
-        XCTAssertEqual(unknown.button, "Fund with Friendbot")
-        XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: "plenty"), unknown)
+    /// A session in whatever state a test sets: what onboarding reads, and the calls it makes.
+    final class FakeSetup: StellarSetupDriving {
+        var state: LiteSession.State = .idle
+        var setupFee: PlanFees?
+        var accountExists: Bool?
+        var usdcEnabled = false
+        var xlmBalance: Int64?
+        var canClaimTestXLM = false
+        var testXLMAmount: String?
+        var address: String?
+        var calls: [String] = []
+        /// The state each call leaves.
+        var after: [String: LiteSession.State] = [:]
+
+        func run() async { calls.append("run"); state = after["run"] ?? state }
+        func setUp(invite code: String?) async { calls.append("setUp(\(code ?? "nil"))"); state = after["setUp"] ?? state }
+        func retry() async { calls.append("retry"); state = after["retry"] ?? state }
+        func claimTestXLM() async throws { calls.append("claim") }
+        func readAccount() async { calls.append("read") }
     }
 
-    func testTheAccountStepPromisesFriendbotsXLMOnlyWhenItsTapGetsThem() {
-        // An account that exists already: the step enables USDC from the XLM it has, and says so.
-        let existing = Sheet.accountStep(testnet: true, friendbotAmount: "10000", getsFriendbot: false)
-        XCTAssertEqual(existing.line, "Your Stellar account already exists, so no free test XLM comes with this step. Enabling USDC holds 0.5 XLM and "
-                       + "costs a small network fee, paid from your XLM.")
-        XCTAssertEqual(existing.button, "Set up")
-        XCTAssertFalse(existing.line.contains("10,000"))
-        XCTAssertEqual(Sheet.accountStep(testnet: true, friendbotAmount: nil, getsFriendbot: false), existing)
-        // An account the setup creates, as before; mainnet has no faucet.
-        XCTAssertTrue(Sheet.accountStep(testnet: true, friendbotAmount: "10000", getsFriendbot: true).line.hasPrefix("Get 10,000 free test XLM"))
-        XCTAssertEqual(Sheet.accountStep(testnet: false, friendbotAmount: nil, getsFriendbot: false), Sheet.accountStep(testnet: false, friendbotAmount: nil))
+    func testEachRowCompletesFromTheSessionsOwnState() throws {
+        let setup = FakeSetup()
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .pending, usdc: .pending, fees: .pending), "nothing has started")
+
+        setup.state = .running
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .running, usdc: .running, fees: .running))
+        setup.state = .waiting(.setUp)
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .running, usdc: .running, fees: .running), "the setup follows at once")
+
+        // The account is on the ledger: its row is done, whatever else is still running.
+        setup.state = .running
+        setup.accountExists = true
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .done, usdc: .running, fees: .running))
+
+        // An estimate isn't a decoded transaction: the row waits for the built one. A built one that charges the
+        // account (0.001 XLM, decoded) never reads as DyorHQ's: the row stays as it was. (The session tests below see it
+        // done from the server's own fee-0 transaction.)
+        setup.setupFee = try fees([step(built: false, maxFee: "0")])
+        XCTAssertEqual(Model.rows(for: setup).fees, .running)
+        setup.setupFee = try fees([step(built: true, maxFee: "10000")])
+        XCTAssertEqual(Model.rows(for: setup).fees, .running)
+        setup.setupFee = nil
+
+        setup.usdcEnabled = true
+        setup.state = .ready
+        let done = Model.rows(for: setup)
+        XCTAssertEqual(done, Model.Rows(account: .done, usdc: .done, fees: .done), "an account set up already needed nothing paid")
+        XCTAssertTrue(done.allDone)
+        XCTAssertNil(Model.issue(of: setup, method: .imported))
     }
 
-    func testOnMainnetTheAccountStepIsTheSetupDyorHQPays() {
-        let step = Sheet.accountStep(testnet: false, friendbotAmount: nil)
-        XCTAssertEqual(step.button, "Set up")
-        XCTAssertEqual(step.line, "Creates your Stellar account and enables USDC. DyorHQ pays this one-time setup. After it, you pay "
-                       + "Stellar's network fees in XLM.")
-        XCTAssertEqual(Sheet.accountStep(testnet: false, friendbotAmount: "10000"), step, "mainnet has no faucet")
+    func testAFailedSetupMarksTheRowsItStoppedAt() {
+        let setup = FakeSetup()
+        setup.state = .failed(.signIn, .cancelled)
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .failed, usdc: .pending, fees: .failed))
+        XCTAssertEqual(Model.issue(of: setup, method: .imported), .generic)
+        // A passkey account that closed the signature sheet: nothing failed and nothing runs, so the rows wait, and
+        // Setting up says it as a note.
+        XCTAssertEqual(Model.rows(for: setup, method: .meraPasskey), Model.Rows(account: .pending, usdc: .pending, fees: .pending))
+        XCTAssertEqual(Model.issue(of: setup, method: .meraPasskey), .signatureCancelled)
+        setup.state = .failed(.signIn, .offline)
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .failed, usdc: .pending, fees: .failed))
+        XCTAssertEqual(Model.issue(of: setup, method: .meraPasskey), .offline)
+        setup.accountExists = true
+        setup.state = .failed(.setUp, .setUpFailed)
+        XCTAssertEqual(Model.rows(for: setup), Model.Rows(account: .done, usdc: .failed, fees: .failed))
+        XCTAssertFalse(Model.rows(for: setup).allDone)
+        XCTAssertEqual(Model.issue(of: setup, method: .imported), .generic)
     }
 
-    func testNoAccountStepSaysTheUserSpendsNothing() {
-        // Hybrid fees (decision 3): the user pays every network fee after the one-time setup.
-        for step in [Sheet.accountStep(testnet: true, friendbotAmount: "10000"), Sheet.accountStep(testnet: true, friendbotAmount: nil),
-                     Sheet.accountStep(testnet: false, friendbotAmount: nil)] {
-            XCTAssertFalse(step.line.contains("spend nothing"), step.line)
-            XCTAssertFalse(step.line.contains("network fees and the reserve"), step.line)
+    /// The setup runs through from the sign-in's tap, which was the consent to it: the session's run, then its setup at
+    /// once; a failed one is tried again from its failed step; one under way or finished is left alone.
+    func testDriveRunsTheSetupThroughAndTriesAFailedOneAgain() async {
+        let fresh = FakeSetup()
+        fresh.after = ["run": .waiting(.setUp), "setUp": .ready]
+        await Model.drive(fresh)
+        XCTAssertEqual(fresh.calls, ["run", "setUp(nil)"])
+
+        let signedIn = FakeSetup()
+        signedIn.after = ["run": .ready]
+        await Model.drive(signedIn)
+        XCTAssertEqual(signedIn.calls, ["run"], "set up already: nothing more")
+
+        let failed = FakeSetup()
+        failed.state = .failed(.setUp, .setUpFailed)
+        failed.after = ["retry": .ready]
+        await Model.drive(failed)
+        XCTAssertEqual(failed.calls, ["retry"])
+
+        let failsAgain = FakeSetup()
+        failsAgain.after = ["run": .waiting(.setUp), "setUp": .failed(.setUp, .setUpFailed)]
+        await Model.drive(failsAgain)
+        XCTAssertEqual(failsAgain.calls, ["run", "setUp(nil)", "read"], "the account is read again where the setup stopped")
+
+        for state in [LiteSession.State.running, .ready] {
+            let busy = FakeSetup()
+            busy.state = state
+            await Model.drive(busy)
+            XCTAssertEqual(busy.calls, [], "\(state)")
         }
     }
 
-    // MARK: - The Enable USDC row (§8.14)
+    // MARK: - The screens
 
-    func testTheEnableRowShowsItsReserveAndTheMostItsFeeMayBe() throws {
-        let estimate = try fees([step(built: false, maxFee: "10000")])
-        XCTAssertEqual(Sheet.enableLine(fee: estimate, baseReserve: 5_000_000, testnet: true), "Holds 0.5 XLM · network fee up to 0.001 XLM")
-        // The ledger's reserve, as `/v1/fees` gives it, never a constant.
-        XCTAssertEqual(Sheet.enableLine(fee: estimate, baseReserve: 10_000_000, testnet: true), "Holds 1 XLM · network fee up to 0.001 XLM")
-        // Once built, the step's own transaction's fee replaces the estimate.
-        let higher = try fees([step(built: false, maxFee: "500000")])
-        XCTAssertEqual(Sheet.enableLine(fee: higher, baseReserve: 5_000_000, testnet: true), "Holds 0.5 XLM · network fee up to 0.05 XLM")
-        let built = try fees([step(built: true, maxFee: "500000")])
-        XCTAssertEqual(Sheet.enableLine(fee: built, baseReserve: 5_000_000, testnet: true), "Holds 0.5 XLM · network fee up to 0.001 XLM")
-        // Nothing to say until the price and the reserve are read.
-        XCTAssertNil(Sheet.enableLine(fee: nil, baseReserve: 5_000_000, testnet: true))
-        XCTAssertNil(Sheet.enableLine(fee: estimate, baseReserve: nil, testnet: true))
+    func testTheScreensGoSettingUpFirstTaskReadyThenTheApp() throws {
+        let model = Model()
+        let owner = try XCTUnwrap(Address(data: Data(repeating: 3, count: 20)))
+        let other = try XCTUnwrap(Address(data: Data(repeating: 4, count: 20)))
+        XCTAssertEqual(model.phase, .landing)
+        XCTAssertEqual(model.screen(for: owner), .settingUp, "signed in: the setup, at once")
+        model.began(for: owner)
+        XCTAssertEqual(model.holding, owner)
+        model.firstTaskDone()
+        XCTAssertEqual(model.screen(for: owner), .settingUp, "no skipping ahead")
+        model.setUpFinished(canClaim: true)
+        XCTAssertEqual(model.screen(for: owner), .firstTask)
+        XCTAssertEqual(model.screen(for: other), .settingUp, "another account never shows this one's step")
+        model.setUpFinished(canClaim: false)
+        XCTAssertEqual(model.screen(for: owner), .firstTask, "once")
+        model.firstTaskDone()
+        XCTAssertEqual(model.screen(for: owner), .ready)
+        model.finish()
+        XCTAssertNil(model.holding)
+        XCTAssertEqual(model.screen(for: owner), .ready, "the departing screen stays Ready while it fades")
+        XCTAssertEqual(model.screen(for: other), .settingUp, "another account signed in after Enter starts at its setup")
+
+        // Mainnet, or a claim already made: Ready straight after the setup.
+        model.began(for: owner)
+        model.setUpFinished(canClaim: false)
+        XCTAssertEqual(model.screen(for: owner), .ready)
+        model.reset()
+        XCTAssertEqual(model.phase, .landing)
+        XCTAssertEqual(model.screen(for: owner), .settingUp, "signed in again after a sign-out: the setup first")
     }
 
-    func testOnMainnetTheEnableRowPricesOnlyAStepTheUserPays() throws {
-        // DyorHQ pays the one-time setup: an estimate says nothing there.
-        XCTAssertNil(Sheet.enableLine(fee: try fees([step(built: false, maxFee: "10000")]), baseReserve: 5_000_000, testnet: false))
-        // A built step the phone found the user's is still priced.
-        XCTAssertEqual(Sheet.enableLine(fee: try fees([step(built: true, maxFee: "10000")]), baseReserve: 5_000_000, testnet: false),
-                       "Holds 0.5 XLM · network fee up to 0.001 XLM")
-    }
-
-    // MARK: - The checklist (§8.14, decision 6)
-
-    func testTheChecklistIsSignInTheAccountAndEnableUSDC() {
-        let first = [Row(kind: .signIn, status: .running), Row(kind: .setUp, status: .pending)]
-        XCTAssertEqual(Sheet.displayRows(steps: first, state: .running, inviteRequired: false).map(\.kind), [.signIn, .setUp, .enableUSDC])
-        // After Sign out of Stellar: the sign-in only.
-        XCTAssertEqual(Sheet.displayRows(steps: [Row(kind: .signIn, status: .running)], state: .running, inviteRequired: false).map(\.kind), [.signIn])
-        // Enable USDC goes with the account step.
-        let sending = [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .running)]
-        XCTAssertEqual(Sheet.displayRows(steps: sending, state: .running, inviteRequired: false).map(\.status), [.done, .running, .running])
-        let failed = [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .failed(.setUpFailed))]
-        XCTAssertEqual(Sheet.displayRows(steps: failed, state: .failed(.setUp, .setUpFailed), inviteRequired: false).map(\.status),
-                       [.done, .failed(.setUpFailed), .pending])
-        XCTAssertEqual(Sheet.RowKind(.signIn), .signIn)
-        XCTAssertEqual(Sheet.RowKind(.invite), .invite)
-        XCTAssertEqual(Sheet.RowKind(.setUp), .setUp)
-    }
-
-    func testTheAccountStepNeedsTheUserOnlyWhileTheRunWaitsForItsTap() {
-        let waiting = [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertEqual(Sheet.displayRows(steps: waiting, state: .waiting(.setUp), inviteRequired: false).map(\.status), [.done, .needsYou, .pending])
-        // A seed account's code asked for meanwhile: the account step waits.
-        let inviting = [Row(kind: .invite, status: .needsYou), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertEqual(Sheet.displayRows(steps: inviting, state: .waiting(.invite), inviteRequired: true),
-                       [Row(kind: .invite, status: .needsYou), Row(kind: .setUp, status: .pending), Row(kind: .enableUSDC, status: .pending)])
-        XCTAssertFalse(Sheet.runsFromSetUp(steps: inviting, state: .running, passkey: false), "seed accounts sign in before their tap")
-    }
-
-    func testAPasskeyChecklistStartsWithTheAccountStepItsTapRuns() {
-        // Before the tap: Set up first, with its button; Sign in and Enable USDC wait.
-        let waiting = [Row(kind: .signIn, status: .pending), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertEqual(Sheet.displayRows(steps: waiting, state: .waiting(.setUp), inviteRequired: false, passkey: true),
-                       [Row(kind: .setUp, status: .needsYou), Row(kind: .signIn, status: .pending), Row(kind: .enableUSDC, status: .pending)])
-        // The tap's one passkey prompt signs in: the account step shows the run ("Confirm with your passkey").
-        let signingIn = [Row(kind: .signIn, status: .running), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertTrue(Sheet.runsFromSetUp(steps: signingIn, state: .running, passkey: true))
-        XCTAssertEqual(Sheet.displayRows(steps: signingIn, state: .running, inviteRequired: false, passkey: true),
-                       [Row(kind: .setUp, status: .running), Row(kind: .signIn, status: .pending), Row(kind: .enableUSDC, status: .pending)])
-        // Signed in: the account is read, then set up, and Enable USDC goes with it.
-        let signedIn = [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertEqual(Sheet.displayRows(steps: signedIn, state: .running, inviteRequired: false, passkey: true).map(\.status), [.running, .done, .pending])
-        let sending = [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .running)]
-        XCTAssertFalse(Sheet.runsFromSetUp(steps: sending, state: .running, passkey: true))
-        XCTAssertEqual(Sheet.displayRows(steps: sending, state: .running, inviteRequired: false, passkey: true).map(\.status), [.running, .done, .running])
-        // The prompt cancelled: the sign-in says so, and the account step waits for Try again.
-        let cancelled = [Row(kind: .signIn, status: .failed(.cancelled)), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertEqual(Sheet.displayRows(steps: cancelled, state: .failed(.signIn, .cancelled), inviteRequired: false, passkey: true),
-                       [Row(kind: .setUp, status: .pending), Row(kind: .signIn, status: .failed(.cancelled)), Row(kind: .enableUSDC, status: .pending)])
-        // A code the server turned out to need: its step under the account step.
-        let inviting = [Row(kind: .invite, status: .needsYou), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertEqual(Sheet.displayRows(steps: inviting, state: .waiting(.invite), inviteRequired: true, passkey: true).map(\.kind),
-                       [.setUp, .invite, .enableUSDC])
-        // Set up already on this iPhone, signed out since: the sign-in alone, its prompt under it.
-        let signInOnly = [Row(kind: .signIn, status: .running)]
-        XCTAssertFalse(Sheet.runsFromSetUp(steps: signInOnly, state: .running, passkey: true))
-        XCTAssertEqual(Sheet.displayRows(steps: signInOnly, state: .running, inviteRequired: false, passkey: true), signInOnly)
-    }
-
-    func testWithoutInviteCodesThereIsNoInviteStep() {
-        // A session that lists the invite step in sign-in's place.
-        let asked = [Row(kind: .invite, status: .needsYou), Row(kind: .setUp, status: .needsYou)]
-        let none = Sheet.displayRows(steps: asked, state: .waiting(.invite), inviteRequired: false)
-        XCTAssertEqual(none.map(\.kind), [.signIn, .setUp, .enableUSDC], "testnet: never an invite step")
-        XCTAssertFalse(none.contains { $0.kind == .invite })
-        XCTAssertFalse(Sheet.displayRows(steps: asked, state: .waiting(.invite), inviteRequired: false, passkey: true).contains { $0.kind == .invite })
-        // Where codes are asked for (mainnet), the step shows while the server asks.
-        XCTAssertEqual(Sheet.displayRows(steps: asked, state: .waiting(.invite), inviteRequired: true).map(\.kind), [.invite, .setUp, .enableUSDC])
-        let refused = Sheet.displayRows(steps: [Row(kind: .invite, status: .failed(.inviteRejected)), Row(kind: .setUp, status: .pending)],
-                                        state: .failed(.invite, .inviteRejected), inviteRequired: true)
-        XCTAssertEqual(refused.first, Row(kind: .invite, status: .failed(.inviteRejected)))
-        // A passkey account's optional field, likewise, only where codes are asked for.
-        let first = [Row(kind: .signIn, status: .pending), Row(kind: .setUp, status: .needsYou)]
-        XCTAssertTrue(Sheet.asksInviteAtSetUp(steps: first, state: .waiting(.setUp), passkey: true, inviteRequired: true))
-        XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: first, state: .waiting(.setUp), passkey: true, inviteRequired: false))
-        XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: first, state: .waiting(.setUp), passkey: false, inviteRequired: true), "seed accounts: the invite step")
-        // Signed in already on this iPhone, or the tap's run under way: no field.
-        XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .needsYou)],
-                                               state: .waiting(.setUp), passkey: true, inviteRequired: true))
-        XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: first, state: .running, passkey: true, inviteRequired: true))
-    }
-
-    func testARunEndedOrCancelledSaysNotFinished() {
-        XCTAssertEqual(NetworkSetup.Failure.cancelled.message(method: .meraPasskey), "Not finished. Try again.")
-        XCTAssertEqual(NetworkSetup.Failure.cancelled.message(method: .emailPassword), "Not finished. Try again.")
+    /// Onboarding shows while the account isn't set up on this iPhone, and after its setup until the user enters.
+    func testOnboardingShowsUntilTheAccountIsSetUpAndEntered() throws {
+        let stellar = StrKey.accountID([UInt8](repeating: 0x2a, count: 32))
+        let id = StellarOnlyStore.internalID(for: stellar)
+        let key = LiteSession.activatedKey(stellar)
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let account = Session.Account(address: id, method: .imported, label: nil, stellar: stellar)
+        let model = Model()
+        XCTAssertTrue(model.shows(for: account))
+        model.began(for: id)
+        UserDefaults.standard.set(true, forKey: key)
+        XCTAssertTrue(model.shows(for: account), "set up, but not entered yet")
+        model.finish()
+        XCTAssertFalse(model.shows(for: account))
     }
 
     // MARK: - Runs against a Lite server
 
-    /// The account step promises Friendbot's free test XLM exactly when its tap gets it: the activation funds an account
-    /// it creates (§4.3), and an account already on the ledger (an imported wallet) that never claimed gets the address's
-    /// one claim from the tap (`POST /v1/account/faucet`, decision 7); one that claimed, or whose claim the server doesn't
-    /// say, is promised none and its tap only enables USDC.
-    func testTheAccountStepPromisesFriendbotsXLMExactlyWhenItsTapGetsThem() async throws {
-        for (exists, claimed) in [(true, false), (true, true), (true, nil), (false, true), (false, nil)] as [(Bool, Bool?)] {
-            let server = SetupServer(inviteRequired: false, friendbot: "10000", exists: exists, claimed: claimed)
-            let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
-            let address = try StellarSigner(seed: seed).address
-            defer { server.stop(); Self.forget(address) }
-            let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                            seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-            let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
-            await session.run()
-            let name = "exists \(exists), claimed \(String(describing: claimed))"
-            XCTAssertEqual(session.state, .waiting(.setUp), name)
-            XCTAssertEqual(session.setUpGetsFriendbot, !exists || claimed == false, name)
-            let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount, getsFriendbot: session.setUpGetsFriendbot)
-            let promised = step.line.hasPrefix("Get 10,000 free test XLM")
-            XCTAssertEqual(step.button, promised ? "Fund with Friendbot" : "Set up", name)
-            XCTAssertEqual(server.friendbotGrants, 0, name)
-
-            await session.setUp(invite: nil)
-            XCTAssertEqual(session.state, .ready, name)
-            XCTAssertEqual(server.friendbotGrants, promised ? 1 : 0, "\(name): the tap after \"\(step.line)\"")
-        }
-    }
-
-    func testASeedRunSignsInWithNoPromptAndAsksAppLockOnlyAtSetUpWhenItApplies() async throws {
+    /// A seed account (email and password, an imported phrase): the sign-in signs its challenge with no prompt, the
+    /// setup follows at once, App Lock is read once at it and asks only while it applies, and every row completes from
+    /// what the server answered. The setup's transaction is the account's own signature with no fee of its own.
+    func testASeedAccountSetsUpThroughWithNoPromptAndAppLockOnlyWhenItApplies() async throws {
         for appLock in [false, true] {
-            let server = SetupServer(inviteRequired: false, friendbot: "25000")
+            let server = SetupServer(inviteRequired: false, friendbot: "25000", sponsored: true)
             let asked = Asked()
             let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
             let address = try StellarSigner(seed: seed).address
@@ -225,46 +195,69 @@ final class StellarSetupTests: XCTestCase {
                 seed: { seed },
                 ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in asked.prompts += 1; return true }))
             let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+            XCTAssertEqual(Model.rows(for: session), Model.Rows(account: .pending, usdc: .pending, fees: .pending))
 
-            await session.run()
-            XCTAssertEqual(session.state, .waiting(.setUp))
-            XCTAssertEqual(session.steps.map(\.step), [.signIn, .setUp], "no unlock step")
-            let rows = Sheet.displayRows(steps: session.rows, state: session.state, inviteRequired: session.inviteRequired)
-            XCTAssertEqual(rows, [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .needsYou), Row(kind: .enableUSDC, status: .pending)])
-            XCTAssertEqual(asked.prompts, 0, "the sign-in signs only its challenge, with no prompt")
-            XCTAssertEqual(asked.appLockReads, 0)
-            XCTAssertEqual(server.inviteCodes, [nil], "no code is asked for on testnet")
-            XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: session.rows, state: session.state, passkey: false, inviteRequired: session.inviteRequired))
-
-            // Before the tap: Friendbot's amount from the config, and Enable USDC's reserve and fee from `/v1/fees`.
-            XCTAssertEqual(session.friendbotAmount, "25000")
-            let amount = await session.readFriendbotAmount()
-            XCTAssertEqual(amount, "25000")
-            let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount)
-            XCTAssertEqual(step.button, "Fund with Friendbot")
-            XCTAssertTrue(step.line.hasPrefix("Get 25,000 free test XLM"), step.line)
-            XCTAssertEqual(Sheet.enableLine(fee: session.setupFee, baseReserve: session.baseReserve, testnet: session.isTestnet),
-                           "Holds 0.5 XLM · network fee up to 0.001 XLM")
-            XCTAssertTrue(server.submitted.isEmpty, "nothing is signed before the tap")
-
-            await session.setUp(invite: nil)
-            XCTAssertEqual(session.state, .ready)
-            XCTAssertEqual(asked.appLockReads, 1, "App Lock is read once, at the Set Up tap")
+            await Model.drive(session)
+            XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
+            XCTAssertEqual(Model.rows(for: session), Model.Rows(account: .done, usdc: .done, fees: .done))
+            XCTAssertEqual(asked.appLockReads, 1, "App Lock is read once, at the setup")
             XCTAssertEqual(asked.prompts, appLock ? 1 : 0, "Face ID or the passcode once, only while App Lock applies")
-            // That one tap covered Enable USDC's own transaction: signed by the account's key, then sent.
+            XCTAssertEqual(server.inviteCodes, [nil], "no code is asked for on testnet")
             XCTAssertEqual(server.submitted.count, 1)
             XCTAssertTrue(try server.submitted.allSatisfy { try TransactionEnvelope(base64: $0).isSigned(by: address, network: PinnedContracts.testnet.network) })
-            // Its decoded fee replaced the estimate, within the one shown.
             XCTAssertEqual(session.setupFee?.step("trust")?.built, true)
-            XCTAssertEqual(session.setupFee?.maxFee("trust"), 5_000)
-            XCTAssertEqual(Sheet.enableLine(fee: session.setupFee, baseReserve: session.baseReserve, testnet: session.isTestnet),
-                           "Holds 0.5 XLM · network fee up to 0.0005 XLM")
-            XCTAssertEqual(session.plan(), .instant, "set up on this iPhone: the next switch never opens Setup")
+            XCTAssertEqual(session.setupFee?.maxFee("trust"), 0, "DyorHQ's fee bump pays it")
+            XCTAssertEqual(session.setupFee?.paidByDyorHQ, true)
+            XCTAssertEqual(server.friendbotGrants, 0, "a sponsored account is made with no test XLM")
+            XCTAssertEqual(session.plan(), .instant, "set up on this iPhone")
         }
     }
 
-    func testAnEnableUSDCStepBuiltAboveTheFeeShownIsNeverSigned() async throws {
-        let server = SetupServer(inviteRequired: false, friendbot: "10000", trustFee: 20_000)
+    /// Testnet's first task: the account DyorHQ made holds no XLM, its one claim is open, and claiming lands the
+    /// config's amount once; a second claim is refused and the offer is gone.
+    func testTheFirstTaskClaimsTheTestXLMOnce() async throws {
+        let server = SetupServer(inviteRequired: false, friendbot: "10000", sponsored: true)
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let address = try StellarSigner(seed: seed).address
+        defer { server.stop(); Self.forget(address) }
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
+                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        await Model.drive(session)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(session.canClaimTestXLM)
+        XCTAssertEqual(session.testXLMAmount, "10000")
+        XCTAssertEqual(session.xlmBalance, 0)
+
+        try await session.claimTestXLM()
+        XCTAssertEqual(server.friendbotGrants, 1)
+        XCTAssertFalse(session.canClaimTestXLM, "read again after the claim")
+        XCTAssertEqual(session.xlmBalance, 10_000 * 10_000_000)
+        do {
+            try await session.claimTestXLM()
+            XCTFail("a second claim is refused")
+        } catch {}
+        XCTAssertEqual(server.friendbotGrants, 1)
+    }
+
+    /// An imported wallet already on the ledger: its setup only enables USDC, and its one claim stays the user's own.
+    func testAnAccountOnTheLedgerSetsUpWithoutAGrant() async throws {
+        let server = SetupServer(inviteRequired: false, friendbot: "10000", exists: true, claimed: false, sponsored: true)
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let address = try StellarSigner(seed: seed).address
+        defer { server.stop(); Self.forget(address) }
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
+                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        await Model.drive(session)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(server.friendbotGrants, 0)
+        XCTAssertTrue(session.canClaimTestXLM, "the first task still offers it")
+        XCTAssertTrue(Model.rows(for: session).allDone)
+    }
+
+    func testAnEnableUSDCStepBuiltAtACostToTheAccountIsNeverSigned() async throws {
+        let server = SetupServer(inviteRequired: false, friendbot: "10000", trustFee: 20_000, sponsored: true)
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         defer { server.stop(); Self.forget(address) }
@@ -272,22 +265,18 @@ final class StellarSetupTests: XCTestCase {
                                         seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
         let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
 
-        await session.run()
-        let shown = try XCTUnwrap(session.setupFee)
-        XCTAssertEqual(shown.maxFee("trust"), 10_000)
-
-        // The server builds the step at 0.002 XLM, above the 0.001 XLM shown before the tap: it is refused unsigned.
-        await session.setUp(invite: nil)
+        // The server builds the step at 0.002 XLM of the account's own, though the setup was priced as DyorHQ's to pay:
+        // it is refused unsigned, and the checklist says where it stopped.
+        await Model.drive(session)
         XCTAssertEqual(session.state, .failed(.setUp, .setUpFailed))
         XCTAssertTrue(server.submitted.isEmpty, "nothing was signed or sent")
-        XCTAssertEqual(session.setupFee, shown, "the figure shown stays")
-        XCTAssertEqual(Sheet.displayRows(steps: session.rows, state: session.state, inviteRequired: session.inviteRequired),
-                       [Row(kind: .signIn, status: .done), Row(kind: .setUp, status: .failed(.setUpFailed)), Row(kind: .enableUSDC, status: .pending)])
-        XCTAssertEqual(NetworkSetup.Failure.setUpFailed.message(method: .emailPassword), "Couldn't set up your Stellar account. Nothing was spent.")
+        XCTAssertEqual(Model.rows(for: session), Model.Rows(account: .done, usdc: .failed, fees: .failed))
+        XCTAssertEqual(Model.issue(of: session, method: .imported), .generic)
     }
 
-    func testAPasskeyRunShowsTheInviteFieldBeforeItsOneCeremony() async throws {
-        let server = SetupServer(inviteRequired: true, friendbot: "10000")
+    /// A new passkey account: the ceremony that made it is the only one, its key handed to the setup.
+    func testAPasskeyAccountSetsUpFromOneCeremony() async throws {
+        let server = SetupServer(inviteRequired: false, friendbot: "25000", sponsored: true)
         let ceremonies = Count()
         let signer = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) })
         defer { server.stop(); Self.forget(signer.address) }
@@ -296,66 +285,76 @@ final class StellarSetupTests: XCTestCase {
             let keys = PhraseKeyProvider(address: signer.address, methodLabel: "Passkey") { _ in throw LiteSession.Failure.cancelled }
             return LiteSession.UnlockResult(keys: keys, signer: signer)
         })
-
-        // The Set Up tap comes first, with the optional invite field; nothing is asked before it.
-        await session.run()
-        XCTAssertEqual(session.state, .waiting(.setUp))
-        XCTAssertEqual(ceremonies.value, 0)
-        XCTAssertTrue(Sheet.asksInviteAtSetUp(steps: session.rows, state: session.state, passkey: true, inviteRequired: session.inviteRequired))
-        XCTAssertEqual(Sheet.displayRows(steps: session.rows, state: session.state, inviteRequired: session.inviteRequired, passkey: true),
-                       [Row(kind: .setUp, status: .needsYou), Row(kind: .signIn, status: .pending), Row(kind: .enableUSDC, status: .pending)])
-
-        // One passkey prompt signs in, with the code, and sets the account up: Enable USDC's transaction included.
-        await session.setUp(invite: "k7q2 xm9p")
+        await Model.drive(session)
         XCTAssertEqual(session.state, .ready)
-        XCTAssertEqual(ceremonies.value, 1, "exactly one passkey prompt for the sign-in and Enable USDC together")
-        XCTAssertEqual(server.inviteCodes, ["K7Q2XM9P"])
-        XCTAssertEqual(server.submitted.count, 1)
-        XCTAssertTrue(try server.submitted.allSatisfy { try TransactionEnvelope(base64: $0).isSigned(by: signer.address, network: PinnedContracts.testnet.network) })
-        XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: session.rows, state: session.state, passkey: true, inviteRequired: session.inviteRequired))
-    }
-
-    func testAPasskeyRunOnTestnetHasNoInviteFieldAndShowsFriendbotsAmountBeforeItsTap() async throws {
-        let server = SetupServer(inviteRequired: false, friendbot: "25000")
-        let ceremonies = Count()
-        let signer = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) })
-        defer { server.stop(); Self.forget(signer.address) }
-        let session = LiteSession(env: server.env, stellarAddress: nil, monad: nil, keys: nil, setupKey: { _ in
-            ceremonies.add()
-            let keys = PhraseKeyProvider(address: signer.address, methodLabel: "Passkey") { _ in throw LiteSession.Failure.cancelled }
-            return LiteSession.UnlockResult(keys: keys, signer: signer)
-        })
-
-        await session.run()
-        XCTAssertEqual(session.state, .waiting(.setUp))
-        XCTAssertFalse(session.inviteRequired)
-        XCTAssertFalse(Sheet.asksInviteAtSetUp(steps: session.rows, state: session.state, passkey: true, inviteRequired: session.inviteRequired))
-        XCTAssertEqual(Sheet.displayRows(steps: session.rows, state: session.state, inviteRequired: session.inviteRequired, passkey: true),
-                       [Row(kind: .setUp, status: .needsYou), Row(kind: .signIn, status: .pending), Row(kind: .enableUSDC, status: .pending)])
-
-        // Before the tap, with no sign-in yet: Friendbot's amount from the server's config, and Enable USDC's price.
-        let amount = await session.readFriendbotAmount()
-        XCTAssertEqual(amount, "25000")
-        let step = Sheet.accountStep(testnet: session.isTestnet, friendbotAmount: session.friendbotAmount ?? amount)
-        XCTAssertEqual(step.button, "Fund with Friendbot")
-        XCTAssertTrue(step.line.hasPrefix("Get 25,000 free test XLM"), step.line)
-        XCTAssertEqual(Sheet.enableLine(fee: session.setupFee, baseReserve: session.baseReserve, testnet: session.isTestnet),
-                       "Holds 0.5 XLM · network fee up to 0.001 XLM")
-        XCTAssertEqual(ceremonies.value, 0, "reading them asks nothing")
-        XCTAssertEqual(server.inviteCodes, [], "and signs nothing in")
-
-        await session.setUp(invite: nil)
-        XCTAssertEqual(session.state, .ready)
-        XCTAssertEqual(ceremonies.value, 1)
+        XCTAssertEqual(ceremonies.value, 1, "one key for the sign-in and the setup together")
         XCTAssertEqual(server.inviteCodes, [nil])
         XCTAssertEqual(server.submitted.count, 1)
-        XCTAssertEqual(session.setupFee?.maxFee("trust"), 5_000)
-        XCTAssertFalse(Sheet.displayRows(steps: session.rows, state: session.state, inviteRequired: session.inviteRequired, passkey: true)
-            .contains { $0.kind == .invite })
+        XCTAssertTrue(try server.submitted.allSatisfy { try TransactionEnvelope(base64: $0).isSigned(by: signer.address, network: PinnedContracts.testnet.network) })
+        XCTAssertTrue(Model.rows(for: session).allDone)
     }
 
-    func testAPasskeyRunEndedByTheBackgroundSaysNotFinishedAndTheNextTapAsksAgain() async throws {
-        let server = SetupServer(inviteRequired: false, friendbot: "10000")
+    /// The ceremony's key waits for that account's setup only, once, for a limited time, and goes when the app leaves.
+    func testThePasskeysKeyIsHandedToItsAccountsSetupOnce() throws {
+        let entropy = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let prf = Data(entropy)
+        let phrase = try XCTUnwrap(Mnemonic.phrase(entropy: entropy), "BIP-39 of the PRF output, as MeraRecoveryPhrase reads it")
+        let account = try XCTUnwrap(WalletImport.account(fromMnemonic: phrase)?.address)
+        let expected = try StellarDerivation.sep5(mnemonic: phrase).address
+        let other = try XCTUnwrap(Address(data: Data(repeating: 8, count: 20)))
+        defer { UserDefaults.standard.removeObject(forKey: "lite.stellar.\(account)") }
+        let handoff = StellarPasskeyHandoff()
+        var now = Date()
+        handoff.now = { now }
+
+        handoff.opened(prf: prf, account: account)
+        XCTAssertTrue(handoff.waits(for: account))
+        XCTAssertFalse(handoff.waits(for: other))
+        XCTAssertEqual(DyorHQLiteKeys.stellarAddress(for: account), expected, "the account's Stellar address is known at once")
+        XCTAssertNil(handoff.take(for: other), "another account's setup gets nothing")
+        XCTAssertNil(handoff.take(for: account), "and the key went with that ask")
+
+        handoff.opened(prf: prf, account: account)
+        XCTAssertEqual(handoff.take(for: account)?.address, expected)
+        XCTAssertNil(handoff.take(for: account), "once")
+
+        handoff.opened(prf: prf, account: account)
+        now = now.addingTimeInterval(StellarPasskeyHandoff.lifetime + 1)
+        XCTAssertFalse(handoff.waits(for: account))
+        XCTAssertNil(handoff.take(for: account), "too late")
+
+        handoff.opened(prf: prf, account: account)
+        handoff.drop()
+        XCTAssertNil(handoff.take(for: account), "the app left")
+
+        handoff.opened(prf: prf, account: other)
+        XCTAssertFalse(handoff.waits(for: other), "an output that derives another account hands nothing over")
+    }
+
+    /// An account made from a Stellar key or a watched address files under an id made from its address alone.
+    func testAStellarOnlyAccountFilesUnderAnIdOfItsAddress() throws {
+        let a = StrKey.accountID([UInt8](repeating: 1, count: 32))
+        let b = StrKey.accountID([UInt8](repeating: 2, count: 32))
+        XCTAssertEqual(StellarOnlyStore.internalID(for: a), StellarOnlyStore.internalID(for: a))
+        XCTAssertNotEqual(StellarOnlyStore.internalID(for: a), StellarOnlyStore.internalID(for: b))
+        let suite = "StellarSetupTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let watched = StellarOnlyStore.watch(a, defaults: defaults)
+        XCTAssertEqual(watched.method, .watchOnly)
+        XCTAssertEqual(watched.stellar, a)
+        XCTAssertTrue(StellarOnlyStore.isStellarOnly(watched))
+        XCTAssertTrue(StellarSessions.isSetUp(watched, defaults: defaults), "nothing to set up for a watched address")
+        XCTAssertEqual(StellarOnlyStore.load(defaults: defaults), watched)
+        XCTAssertFalse(ProfileView.hasMonadWallet(watched))
+        StellarOnlyStore.clear(defaults: defaults)
+        XCTAssertNil(StellarOnlyStore.load(defaults: defaults))
+        XCTAssertFalse(StellarOnlyStore.isStellarOnly(Session.Account(address: StellarOnlyStore.internalID(for: a), method: .imported, label: nil, stellar: b)))
+    }
+
+    func testAPasskeyRunEndedByTheBackgroundSaysNotFinishedAndTheNextDriveAsksAgain() async throws {
+        let server = SetupServer(inviteRequired: false, friendbot: "10000", sponsored: true)
         let ceremonies = Count()
         let words = try XCTUnwrap(Mnemonic.phrase(entropy: (0..<16).map { _ in UInt8.random(in: 0...255) }))
         let signer = try StellarDerivation.sep5(mnemonic: words)
@@ -368,30 +367,27 @@ final class StellarSetupTests: XCTestCase {
             ceremonies.add()
             return LiteSession.UnlockResult(keys: keys, signer: signer)
         })
-        await session.run()
-        XCTAssertEqual(session.state, .waiting(.setUp))
 
-        // The app goes to the background while Friendbot creates the account: the run ends, and its signer with it.
+        // The app goes to the background while DyorHQ creates the account: the run ends, and its signer with it.
         let activation = server.hold("/v1/account/activate")
-        let tap = Task { await session.setUp(invite: nil) }
+        let drive = Task { await Model.drive(session) }
         try await activation.arrival()
         session.appDidEnterBackground()
         activation.release()
-        await tap.value
+        await drive.value
         XCTAssertEqual(session.state, .failed(.setUp, .cancelled))
         XCTAssertEqual(ceremonies.value, 1)
         XCTAssertTrue(server.submitted.isEmpty, "nothing is signed once the run has ended")
-        XCTAssertEqual(Sheet.displayRows(steps: session.rows, state: session.state, inviteRequired: session.inviteRequired, passkey: true),
-                       [Row(kind: .setUp, status: .failed(.cancelled)), Row(kind: .signIn, status: .done), Row(kind: .enableUSDC, status: .pending)])
-        XCTAssertEqual(NetworkSetup.Failure.cancelled.message(method: .meraPasskey), "Not finished. Try again.")
+        XCTAssertEqual(Model.issue(of: session, method: .meraPasskey), .signatureCancelled)
+        XCTAssertFalse(Model.rows(for: session).allDone)
 
         // Try again asks for the passkey again: the run kept no signer.
         session.appDidBecomeActive()
-        await session.retry()
+        await Model.drive(session)
         XCTAssertEqual(session.state, .ready)
         XCTAssertEqual(ceremonies.value, 2)
         XCTAssertEqual(server.submitted.count, 1)
-        XCTAssertTrue(try server.submitted.allSatisfy { try TransactionEnvelope(base64: $0).isSigned(by: signer.address, network: PinnedContracts.testnet.network) })
+        XCTAssertTrue(Model.rows(for: session).allDone)
     }
 
     // MARK: - Support
@@ -413,7 +409,7 @@ final class StellarSetupTests: XCTestCase {
     }
 
     /// The API's plan fixture's built step: an Enable USDC transaction declaring 0.001 XLM, from GCLJ….
-    private static let trustXDR = "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAJxAAToEGAAAAAQAAAAEAAAAAas9OLAAAAABqz1CEAAAAAAAAAAEAAAAAAAAABgAAAAFVU0RDAAAAAEI+fQXy7K+/7BkrIVo/G+lq7bjY5wJUq+NBPgIH3layf/////////8AAAAAAAAAAA=="
+    static let trustXDR = "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAJxAAToEGAAAAAQAAAAEAAAAAas9OLAAAAABqz1CEAAAAAAAAAAEAAAAAAAAABgAAAAFVU0RDAAAAAEI+fQXy7K+/7BkrIVo/G+lq7bjY5wJUq+NBPgIH3layf/////////8AAAAAAAAAAA=="
 
     /// Enable USDC as a plan's step: built (`trustXDR`, 0.001 XLM), or not yet, priced by its ceiling `maxFee`.
     private func step(built: Bool, maxFee: String) -> [String: Any] {
@@ -455,6 +451,9 @@ final class SetupServer: @unchecked Sendable {
     /// Whether the address has had Friendbot's one claim (`firstFunding.faucet.claimed`); nil: no firstFunding.
     private var claimed: Bool?
     private var grants = 0
+    private let sponsored: Bool
+    /// Whether the account holds XLM: Friendbot's (or an imported wallet's own); false for one DyorHQ made empty.
+    private var funded = true
     private var usdc = false
     private var invited = false
     private var codes: [String?] = []
@@ -463,10 +462,15 @@ final class SetupServer: @unchecked Sendable {
     private var holds: [String: Hold] = [:]
     private var issued = 0
 
-    /// `trustFee`: Enable USDC's fee as the server builds it; `/v1/fees` estimates 10,000 stroops (0.001 XLM). `exists`:
+    /// `trustFee`: Enable USDC's fee as the server builds it: 0, which DyorHQ's fee bump pays (docs/DESIGN-stellar-native.md
+    /// §2.4), unless a test has the server charge the account. `exists`:
     /// the account is on the ledger already (an imported wallet's), without USDC; `claimed`: whether it has had
     /// Friendbot's one claim (nil: an older server's account, with no firstFunding).
-    init(inviteRequired: Bool, friendbot: String, trustFee: UInt32 = 5_000, exists: Bool = false, claimed: Bool? = nil) {
+    /// `sponsored`: the activation makes the account with DyorHQ's sponsored reserves and no XLM (the backend since fees
+    /// are sponsored), leaving the address's one Friendbot claim open; otherwise Friendbot makes and funds it.
+    init(inviteRequired: Bool, friendbot: String, trustFee: UInt32 = 0, exists: Bool = false, claimed: Bool? = nil, sponsored: Bool = false) {
+        self.sponsored = sponsored
+        if sponsored, !exists { self.funded = false }
         self.inviteRequired = inviteRequired
         self.friendbot = friendbot
         self.trustFee = trustFee
@@ -530,12 +534,16 @@ final class SetupServer: @unchecked Sendable {
                                         "refreshExpiresAt": Self.time(30 * 86_400)], tester: true))
             }
         case ("GET", "/v1/account"):
-            return (200, lock.withLock { Self.account(exists: exists, usdc: usdc, claimed: claimed, friendbot: friendbot) })
+            return (200, lock.withLock { Self.account(exists: exists, usdc: usdc, claimed: claimed, friendbot: friendbot, funded: funded) })
         case ("POST", "/v1/account/activate"):
             // Friendbot creates a missing account, and funds no other (account.ts activate); USDC waits for the user's own
             // trust transaction.
             let address = lock.withLock {
-                if !exists { (exists, claimed, grants) = (true, true, grants + 1) }
+                if !exists, sponsored {
+                    (exists, claimed, funded) = (true, claimed ?? false, false)
+                } else if !exists {
+                    (exists, claimed, grants) = (true, true, grants + 1)
+                }
                 return self.address
             }
             guard let address, let plan = try? Self.trustPlan(for: address, fee: trustFee) else {
@@ -546,7 +554,7 @@ final class SetupServer: @unchecked Sendable {
             // Friendbot's one claim for an account that already existed (account.ts testnetFaucet).
             return lock.withLock {
                 guard claimed != true else { return (429, Self.error("faucet_used", "You already claimed your test XLM.")) }
-                (claimed, grants) = (true, grants + 1)
+                (claimed, grants, funded) = (true, grants + 1, true)
                 return (200, Self.json(["hash": Self.hash]))
             }
         case ("POST", "/v1/tx/submit"):
@@ -568,7 +576,7 @@ final class SetupServer: @unchecked Sendable {
          "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(PinnedContracts.testnet.sponsor)",
          "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","note":null},
                    {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}],
-         "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
+         "contracts":{"launchpad":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
          "bridge":{"routes":[],"monad":null},"flags":{"enabled":true},"minBuild":1,"inviteRequired":\(inviteRequired),
          "faucet":{"amount":"\(friendbot)"}}
         """.utf8)
@@ -584,11 +592,11 @@ final class SetupServer: @unchecked Sendable {
 
     /// An account not on the ledger yet, or one Friendbot created (10,000 XLM), with USDC enabled or not, and whether it
     /// has had Friendbot's one claim (`claimed`, in DyorHQ's record; nil: no firstFunding).
-    private static func account(exists: Bool, usdc: Bool, claimed: Bool?, friendbot: String) -> Data {
-        let funding = claimed.map { #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","starterSwap":"unavailable","faucet":{"amount":"\#(friendbot)","claimed":\#($0)}}"# } ?? ""
+    private static func account(exists: Bool, usdc: Bool, claimed: Bool?, friendbot: String, funded: Bool = true) -> Data {
+        let funding = claimed.map { #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","faucet":{"amount":"\#(friendbot)","claimed":\#($0)}}"# } ?? ""
         return Data("""
         {"address":"G","exists":\(exists),"network":"testnet","activation":"friendbot","sponsor":"G","reserves":null,"view":"owner",
-         "balances":[{"asset":"XLM","code":"XLM","name":"Stellar Lumens","contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","decimals":7,"balance":"\(exists ? "100000000000" : "0")","enabled":\(exists)},
+         "balances":[{"asset":"XLM","code":"XLM","name":"Stellar Lumens","contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","decimals":7,"balance":"\(exists && funded ? "\(friendbot)0000000" : "0")","enabled":\(exists)},
                      {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","decimals":7,"balance":"0","enabled":\(usdc)}],
          "xlm":null\(funding)}
         """.utf8)
@@ -596,8 +604,10 @@ final class SetupServer: @unchecked Sendable {
 
     /// The setup plan's one step, built: the account's `changeTrust` for USDC at `fee`, valid for five minutes.
     private static func trustPlan(for address: String, fee: UInt32) throws -> Data {
-        let step: [String: Any] = ["id": "trust", "label": "Enable USDC", "status": "built", "stepKind": "trust", "maxFee": String(fee),
-                                   "feePayer": "user", "reserveDelta": 1, "xdr": try trustXDR(source: address, fee: fee), "intent": trustIntent]
+        var step: [String: Any] = ["id": "trust", "label": "Enable USDC", "status": "built", "stepKind": "trust", "maxFee": String(fee),
+                                   "feePayer": fee == 0 ? "sponsor" : "user", "reserveDelta": fee == 0 ? 0 : 1,
+                                   "xdr": try trustXDR(source: address, fee: fee), "intent": trustIntent]
+        if fee == 0 { step["sponsorReason"] = "network_fee" }
         return try JSONSerialization.data(withJSONObject: ["planId": "setup", "kind": "trust", "expiresAt": time(300), "steps": [step]])
     }
 

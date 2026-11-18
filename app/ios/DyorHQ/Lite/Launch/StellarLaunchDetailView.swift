@@ -323,7 +323,7 @@ struct StellarLaunchDetailView: View {
             }
             .padding(.vertical, 4)
         } footer: {
-            if AppNetwork.stellar.isTestnet {
+            if StellarChain.isTestnet {
                 Paragraph(LocalizedStringResource("Dollar values use mainnet market prices. Testnet assets have no value.", table: "StellarLaunch", comment: "Under a Stellar coin's price on its page: its dollar figures come from real mainnet prices of its quote asset, while testnet coins themselves are worth nothing"))
             }
         }
@@ -1071,11 +1071,14 @@ struct StellarLaunchDetailView: View {
     }
 
     @ViewBuilder private func tradeConfirmation(_ launches: LaunchV2Store, store: LiteStore) -> some View {
+        // The quote as the build pins it, which the plan's cap and minimum are keyed by: the plan is refused unless it is
+        // the one the page shows.
+        let pinnedCode = store.pinnedName(quoteContract)?.code ?? quoteCode
         if let retiredQuote, isRetired {
             StellarConfirmationSheet(title: "Sell \(symbol)", confirmTitle: "Sell",
                                      build: { try await store.launchTradePlan(token: token, buy: false, amount: retiredQuote.amount, minOut: retiredQuote.minOut) },
                                      onDone: { amountText = ""; reloads += 1 }) {
-                DetailRow("You receive", verbatim: StellarFormat.amount(retiredQuote.out, code: quoteCode))
+                DetailRow("You receive", verbatim: StellarFormat.amount(retiredQuote.out, code: pinnedCode))
             }
         } else if let quote, let state {
             switch quote.side {
@@ -1090,15 +1093,15 @@ struct StellarLaunchDetailView: View {
                                          build: { try await launches.tradePlan(quote, token: token, symbol: symbol, asset: state.quote) },
                                          onDone: { amountText = ""; reloads += 1 }) {
                     DetailRow("You sell", verbatim: "\(StellarFormat.units(quote.amount, compact: true)) \(symbol)")
-                    DetailRow("You receive", verbatim: StellarFormat.amount(quote.out, code: quoteCode))
+                    DetailRow("You receive", verbatim: StellarFormat.amount(quote.out, code: pinnedCode))
                 }
             case .refund:
                 StellarConfirmationSheet(title: StellarLaunchWords.refund(symbol), confirmTitle: StellarLaunchWords.refundConfirm,
                                          build: { try await launches.tradePlan(quote, token: token, symbol: symbol, asset: state.quote) },
                                          onDone: { amountText = ""; reloads += 1 }) {
                     DetailRow("You sell", verbatim: "\(StellarFormat.units(quote.amount, compact: true)) \(symbol)")
-                    DetailRow("You receive", verbatim: StellarFormat.amount(quote.out, code: quoteCode))
-                    DetailRow(Text("Fees"), Text(verbatim: StellarFormat.amount(0, code: quoteCode)))
+                    DetailRow("You receive", verbatim: StellarFormat.amount(quote.out, code: pinnedCode))
+                    DetailRow(Text("Fees"), Text(verbatim: StellarFormat.amount(0, code: pinnedCode)))
                 }
             }
         }
