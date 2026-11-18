@@ -11,7 +11,7 @@ import StellarKit
 /// account's Monad address. After a redeploy, what the old contracts showed is never shown again; Monad's folder never
 /// holds a Stellar figure.
 ///
-/// - Screens: `.home` (the Earn total with it), `.portfolio`, `.launchBoard`, `.momentsBoard`, `.myLaunchpad`. Earn
+/// - Screens: `.home` (the Earn total with it), `.portfolio`, `.launchBoard`, `.myLaunchpad`. Earn
 ///   positions themselves are never saved, as on Monad.
 /// - A screen notes `epoch(for:)` when its read begins and saves only once it read everything, with that epoch: a save
 ///   for an account forgotten since (`forget`), or after this device's figures were erased, is dropped.
@@ -19,7 +19,7 @@ import StellarKit
 ///   Stellar (`LiteSession.onSignOut`).
 final class StellarSaved: @unchecked Sendable {
     /// The screens it keeps.
-    static let screens: [SavedScreens.Screen] = [.home, .portfolio, .launchBoard, .momentsBoard, .myLaunchpad]
+    static let screens: [SavedScreens.Screen] = [.home, .portfolio, .launchBoard, .myLaunchpad]
 
     /// The build's: the pinned network and deployment, in Application Support, for this version of the app.
     static let shared = StellarSaved(screens: SavedScreens(directory: folder(pinned: LiteGate.pinned), build: appBuild))
@@ -49,10 +49,9 @@ final class StellarSaved: @unchecked Sendable {
         "saved-screens-stellar-\(pinned.network.name)-\(deployment(pinned))"
     }
 
-    /// The first 8 hex digits of the sha256 of the pinned launchpad and Moments contracts: a new deployment gets a new
-    /// folder.
+    /// The first 8 hex digits of the sha256 of the pinned launchpad contracts: a new deployment gets a new folder.
     static func deployment(_ pinned: PinnedContracts) -> String {
-        let ids = (pinned.contracts("launchpad") + ["|"] + pinned.contracts("moments")).joined(separator: ",")
+        let ids = pinned.contracts("launchpad").joined(separator: ",")
         return CryptoKit.SHA256.hash(data: Data(ids.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 

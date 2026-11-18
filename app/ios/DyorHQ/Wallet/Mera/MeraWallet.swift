@@ -302,7 +302,13 @@ final class MeraSession {
         try await ceremony.exclusive {
             let registration = try await ceremony.register(rpId: rpId, name: Mera.Ceremony.passkeyName(createdAt: Date()), salts: salts)
             do {
-                return try open(try await ceremony.complete(registration, rpId: rpId, salts: salts), expecting: nil).address
+                let result = try await ceremony.complete(registration, rpId: rpId, salts: salts)
+                let address = try open(result, expecting: nil).address
+                #if STELLAR_LITE
+                // The same ceremony gives the account's Stellar key, for the setup that follows it (one Face ID).
+                StellarPasskeyHandoff.shared.opened(prf: result.account, account: address)
+                #endif
+                return address
             } catch {
                 await signal.reportUnknown(relyingParty: rpId, credentialID: registration.credentialID)
                 throw error
@@ -314,7 +320,12 @@ final class MeraSession {
     /// phone, in iCloud Keychain or on another phone (QR in the system sheet) reconstructs its account.
     func signIn() async throws -> Address {
         try await ceremony.exclusive {
-            try open(try await ceremony.assert(rpId: rpId, salts: salts, pinnedTo: nil), expecting: nil).address
+            let result = try await ceremony.assert(rpId: rpId, salts: salts, pinnedTo: nil)
+            let address = try open(result, expecting: nil).address
+            #if STELLAR_LITE
+            StellarPasskeyHandoff.shared.opened(prf: result.account, account: address)
+            #endif
+            return address
         }
     }
 

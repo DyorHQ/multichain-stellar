@@ -160,7 +160,7 @@ Deno.test("reads: only lite-media's paths, never outside the directory", async (
 });
 
 Deno.test("the API's own metadata JSON on the local stack: written once, served as application/json", async () => {
-  const path = `moments/${ME}/${crypto.randomUUID()}.json`;
+  const path = `launches/${ME}/${crypto.randomUUID()}.json`;
   const url = await media.putPublicObject(path, JSON.stringify({ name: "Accra" }), "application/json");
   assertEquals(url, `${PUBLIC_BASE}/v1/local-media/lite-media/${path}`);
   const read = await send(url);

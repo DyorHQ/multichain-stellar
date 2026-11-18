@@ -2,28 +2,28 @@
 // - decoders: every v2 event the indexer reads, from synthetic event XDR encoded as #[contractevent] publishes it
 //   (topics, then the data map, or the single value), decoded the way RPC's answer is: reward events in both assets (the
 //   quote and the launch token itself), grad_fail with its namespaced origin and code named from v2_errors.ts (V10) and
-//   fallback_at, expired with its backstop flag (V11), the locker's harvested with take and compounded, and the pool
-//   discovery of the Soroswap factory and the Aquarius router;
+//   fallback_at, the locker's harvested with take and compounded, and the pool discovery of the Soroswap factory and
+//   the Aquarius router;
 // - generations: a v2 deployment, or another one, never clears v1's rows; a different v1 deployment clears v1's only;
+//   a cursor kept under an earlier indexer's longer key reads on;
 // - the keeper: graduate_fallback only from fallback_at and only when the simulated graduate fails (F14); one
-//   recoverable failure recorded, then only successes; no Moments mark_stuck (F15); exclude_pool only when its
-//   simulation passes (F2); exclude_treasury on every graduated sharing launch after a treasury change (V2); keeper_skip
-//   honoured on testnet-qa by every job, rescue and expire included, and ignored with a warning elsewhere (V5); a call
-//   that needs anyone's authorization is never sent; VenueKind goes as its u32, as contracts/common declares it; rows
-//   the keeper can't move (stuck launches, pending Moments, positions with nothing to harvest, failing fee batches, a
-//   view that throws) never hold up the ones behind them;
-// - alerts with synthetic state: the AQUA float, a launch stuck past fallback_delay, a Moment pending an hour and a day
-//   before its backstop, a graduation out of budget; a grad_fail of exec-soroswap's LiquidityTooLow (3, 10304) doesn't
-//   fire PaymentUnavailable's;
+//   recoverable failure recorded, then only successes; exclude_pool only when its simulation passes;
+//   exclude_treasury on every graduated sharing launch after a treasury change; keeper_skip honoured on testnet-qa
+//   by every job, rescue included, and ignored with a warning elsewhere; a call that needs anyone's authorization
+//   is never sent; VenueKind goes as its u32, as contracts/common declares it; rows the keeper can't move (stuck
+//   launches, positions with nothing to harvest, failing fee batches, a view that throws) never hold up the ones
+//   behind them;
+// - alerts with synthetic state: the AQUA float, a launch stuck past fallback_delay, a graduation out of budget; a
+//   grad_fail of exec-soroswap's LiquidityTooLow (3, 10304) doesn't fire PaymentUnavailable's;
 // - TTL upkeep: the graduation and harvest paths (every v2 singleton and WASM, Soroswap's factory and pair code) checked
 //   every run, archived ones restored in a transaction of their own before anything graduates; v2's quotes, per-launch
-//   and per-Moment entries, unvested positions and owed fees in the rotation; every fee under the cap (each WASM alone,
-//   25 days at most a transaction), a failing transaction stopping neither the others nor the rotation;
+//   entries and owed fees in the rotation; every fee under the cap (each WASM alone, 25 days at most a transaction), a
+//   failing transaction stopping neither the others nor the rotation;
 // - the indexer's jobs: v2 runs inside them, each part whatever the others do.
 import { Account, Address, Keypair, nativeToScVal, Operation, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import type { PathReport } from "../../supabase/functions/_shared/ttl.ts";
-import type { Chain, KeeperJobV2, KeeperV2Report, LaunchStatus, MomentStatus, Sim } from "../../supabase/functions/lite-indexer/v2_keeper.ts";
+import type { Chain, KeeperJobV2, KeeperV2Report, LaunchStatus, Sim } from "../../supabase/functions/lite-indexer/v2_keeper.ts";
 import { fakeSql, type Row, setTestEnv, SPONSOR } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
@@ -34,8 +34,7 @@ const { native, rpcServer } = await import("../../supabase/functions/_shared/ste
 const ev = await import("../../supabase/functions/lite-indexer/v2_events.ts");
 const k = await import("../../supabase/functions/lite-indexer/v2_keeper.ts");
 const ttl = await import("../../supabase/functions/_shared/ttl.ts");
-const { decodeMove } = await import("../../supabase/functions/lite-indexer/handlers/moments.ts");
-const { deploymentKey, streamStart } = await import("../../supabase/functions/lite-indexer/jobs/main_events.ts");
+const { deploymentKey, sameDeployment, streamStart } = await import("../../supabase/functions/lite-indexer/jobs/main_events.ts");
 
 const C = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n) as any);
 const G = (n: number) => StrKey.encodeEd25519PublicKey(new Uint8Array(32).fill(n) as any);
@@ -44,9 +43,7 @@ const H = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
 const XLM = TESTNET.assets.find((a) => a.id === "XLM")!.contract;
 const USDC = TESTNET.assets.find((a) => a.id === "USDC")!.contract;
 const TOKEN = C(40);
-const NFT = C(41);
 const POOL = C(42);
-const COIN = C(43);
 const HOLDER = G(20);
 const CREATOR = G(21);
 
@@ -67,10 +64,8 @@ function deploymentFile(deployment: "testnet" | "testnet-qa", aquarius = false):
       ...(aquarius ? { execAquarius: C(10) } : {}),
       ...(qa ? { qaExecFail: C(6) } : {}),
       lpLocker: C(2),
-      momentsGraduator: C(3),
       launchpadV2: C(4),
-      momentsV2: C(5),
-      ...(qa ? { momentsGraduatorQaFail: C(7), momentsV2QaFail: C(8) } : {}),
+      ...(qa ? { disperse: C(11) } : {}),
     },
     wasmHashes: {
       launchpadV2: H(1),
@@ -79,10 +74,7 @@ function deploymentFile(deployment: "testnet" | "testnet-qa", aquarius = false):
       ...(aquarius ? { execAquarius: H(10) } : {}),
       ...(qa ? { qaExecFail: H(9) } : {}),
       lpLocker: H(4),
-      momentsV2: H(5),
-      momentNft: H(6),
-      momentCoin: H(7),
-      momentsGraduator: H(8),
+      ...(qa ? { disperse: H(13) } : {}),
     },
     venues: [
       { id: 0, kind: "Soroswap", executor: C(1), feeFraction: 0, enabled: true },
@@ -92,7 +84,7 @@ function deploymentFile(deployment: "testnet" | "testnet-qa", aquarius = false):
     quotes: { XLM: { enabled: true }, USDC: { enabled: true }, ...(qa ? { QA: { enabled: true } } : {}) },
     aquarius: { enabled: aquarius, reason: aquarius ? null : "--aquarius off" },
     ...(qa ? { qaAsset: { code: "DYORQA", issuer: G(7), sac: C(9) } } : {}),
-    durations: { set: qa ? "testnet-qa" : "production", launch: set.launch, moments: set.moments },
+    durations: { set: qa ? "testnet-qa" : "production", launch: set.launch },
     ttl: { threshold: 120_960, extend_to: 518_400 },
     deployLedger: 5_300_000,
     deployedAt: "2026-10-15T18:00:00.000Z",
@@ -103,7 +95,6 @@ const NET = withDeploymentV2(TESTNET, parseDeploymentV2("testnet-v2", deployment
 const QA_NET = withDeploymentV2(TESTNET, parseDeploymentV2("testnet-qa-v2", deploymentFile("testnet-qa")));
 const AQUA_NET = withDeploymentV2(TESTNET, parseDeploymentV2("testnet-v2", deploymentFile("testnet", true)));
 const PAD = C(4);
-const MOMENTS = C(5);
 const LOCKER = C(2);
 
 // ------------------------------------------------------------------------------------------------ event XDR
@@ -268,121 +259,9 @@ Deno.test("decoders: a launch's grad_fail carries the venue, the namespaced orig
   assertEquals(ev.decodeLaunchGradFail(decoded([sym("grad_fail"), addr(TOKEN)], map({ venue: u32(0), origin: u32(7), code: u32(1), stuck_since: u64(T0), fallback_at: u64(0) }))).name, null);
 });
 
-// ------------------------------------------------------------------------------------------------ moments-v2 decoders
-
-const DURATIONS = map({
-  vest_period: u64(600),
-  stuck_expiry: u64(300),
-  pending_backstop: u64(1_800),
-  timelock: u64(120),
-  timelock_window: u64(600),
-  min_window: u64(120),
-  max_window: u64(2_592_000),
-  harvest_interval: u64(60),
-});
-
-Deno.test("decoders: publish with nft, nonce, coin, rate, threshold, durations and metadata_uri; collect; complete", () => {
-  const p = ev.decodePublishV2(decoded([sym("publish"), addr(NFT), addr(CREATOR)], map({
-    nonce: u64(7n),
-    coin: addr(COIN),
-    name: str("Accra at dusk"),
-    symbol: str("DUSK"),
-    metadata_uri: str("https://example.supabase.co/storage/v1/object/public/lite-media/moments/m.json"),
-    price: i128(1_000_000n),
-    threshold: i128(100_000_000n),
-    creator_alloc_bps: u32(1_000),
-    rate_num: i128(675_000_000_000_000_000n),
-    rate_den: i128(1_350_000_000n),
-    deadline: u64(T0 + 86_400),
-    durations: DURATIONS,
-  })));
-  assertEquals(p, {
-    nft: NFT,
-    creator: CREATOR,
-    nonce: 7n,
-    coin: COIN,
-    name: "Accra at dusk",
-    symbol: "DUSK",
-    metadataUri: "https://example.supabase.co/storage/v1/object/public/lite-media/moments/m.json",
-    price: 1_000_000n,
-    threshold: 100_000_000n,
-    creatorAllocBps: 1_000,
-    rateNum: 675_000_000_000_000_000n,
-    rateDen: 1_350_000_000n,
-    deadline: new Date((T0 + 86_400) * 1000),
-    durations: { vest_period: 600, stuck_expiry: 300, pending_backstop: 1_800, timelock: 120, timelock_window: 600, min_window: 120, max_window: 2_592_000, harvest_interval: 60 },
-  });
-  assertEquals(ev.decodeCollectV2(decoded([sym("collect"), addr(NFT), addr(HOLDER)], map({
-    gross: i128(3_000_000n),
-    editions: u32(3),
-    first_rank: u32(5),
-    entitlement: i128(1_500_000_000_000n),
-    reserve_in: i128(2_250_000n),
-    creator_in: i128(600_000n),
-    platform_in: i128(150_000n),
-    excess: i128(0n),
-    reserve: i128(9_000_000n),
-  }))), { nft: NFT, collector: HOLDER, gross: 3_000_000n, editions: 3, firstRank: 5, entitlement: 1_500_000_000_000n, reserve: 9_000_000n });
-  assertEquals(ev.decodeMomentComplete(decoded([sym("complete"), addr(NFT)], map({ reserve: i128(100_000_000n), total_gross: i128(133_333_334n), completed_at: u64(T0) }))), {
-    nft: NFT,
-    reserve: 100_000_000n,
-    totalGross: 133_333_334n,
-    completedAt: new Date(T0 * 1000),
-  });
-});
-
-Deno.test("decoders: a Moment's grad_ok and grad_fail (origin, code, name and the stuck clock it started, F15)", () => {
-  assertEquals(ev.decodeMomentGradOk(decoded([sym("grad_ok"), addr(NFT)], map({
-    coin: addr(COIN),
-    pool: addr(POOL),
-    lp_token: addr(POOL),
-    liquidity: i128(1_000n),
-    pool_coins: i128(5n),
-    coin_used: i128(5n),
-    usdc_used: i128(99_990_000n),
-    usdc_returned: i128(10_000n),
-  }))), { nft: NFT, coin: COIN, pool: POOL, lpToken: POOL, liquidity: 1_000n, poolCoins: 5n, usdcUsed: 99_990_000n });
-  assertEquals(ev.decodeMomentGradFail(decoded([sym("grad_fail"), addr(NFT)], map({ origin: u32(10), code: u32(11_003), stuck_since: u64(T0) }))), {
-    nft: NFT,
-    origin: 10,
-    code: 11_003,
-    name: "GraduationInvalid",
-    stuckSince: new Date(T0 * 1000),
-  });
-});
-
-Deno.test("decoders: expired carries whether the backstop applied (V11); vest_claim; withdrawn per role", () => {
-  const expired = (backstop: boolean) =>
-    ev.decodeExpired(decoded([sym("expired"), addr(NFT)], map({
-      reserve: i128(100_000_000n),
-      creator_share: i128(70_000_000n),
-      treasury_share: i128(30_000_000n),
-      backstop: bool(backstop),
-    })));
-  assertEquals(expired(true), { nft: NFT, reserve: 100_000_000n, creatorShare: 70_000_000n, treasuryShare: 30_000_000n, backstop: true });
-  assertEquals(expired(false).backstop, false);
-  assertEquals(ev.decodeVestClaim(decoded([sym("vest_claim"), addr(NFT), addr(HOLDER)], map({ collector_amount: i128(900n), creator_amount: i128(0n) }))), {
-    nft: NFT,
-    account: HOLDER,
-    collectorAmount: 900n,
-    creatorAmount: 0n,
-  });
-  assertEquals(ev.decodeWithdrawn(decoded([sym("withdrawn"), addr(NFT), sym("platform")], map({ to: addr(G(24)), amount: i128(150_000n) }))), {
-    nft: NFT,
-    role: "platform",
-    to: G(24),
-    amount: 150_000n,
-  });
-});
-
-Deno.test("decoders: the Moment NFT's mint and transfer {token_id}, as OpenZeppelin publishes them", () => {
-  assertEquals(decodeMove(decoded([sym("mint"), addr(HOLDER)], map({ token_id: u32(5) }))), { tokenId: 5, from: null, to: HOLDER });
-  assertEquals(decodeMove(decoded([sym("transfer"), addr(HOLDER), addr(G(25))], map({ token_id: u32(5) }))), { tokenId: 5, from: HOLDER, to: G(25) });
-});
-
 // ------------------------------------------------------------------------------------------------ the locker and launch tokens
 
-Deno.test("decoders: lock_reg for a launch and a Moment (VenueKind by its u32), harvested with take and compounded, owed_credit and owed_paid", () => {
+Deno.test("decoders: lock_reg for a launch (VenueKind by its u32), harvested with take and compounded, owed_credit and owed_paid", () => {
   const reg = (reference: xdr.ScVal, kind = 0) =>
     ev.decodeLockReg(decoded([sym("lock_reg"), addr(POOL), addr(PAD)], map({
       kind: u32(kind),
@@ -407,7 +286,8 @@ Deno.test("decoders: lock_reg for a launch and a Moment (VenueKind by its u32), 
     harvestBps: 10_000,
     principal: 9_300n,
   });
-  assertEquals([reg(vec(sym("Moment"), addr(NFT))).refKind, reg(vec(sym("Moment"), addr(NFT))).ref], ["moment", NFT]);
+  // A reference of a kind the indexer doesn't know keeps its name, lowercased (the keeper harvests launches only).
+  assertEquals([reg(vec(sym("Other"), addr(C(41)))).refKind, reg(vec(sym("Other"), addr(C(41)))).ref], ["other", C(41)]);
   assertEquals([1, 2, 3, 9].map((kind) => reg(vec(sym("Launch"), addr(TOKEN)), kind).kind), ["Aquarius", "HoldOnly", "QaFail", "9"]);
   assertEquals(ev.decodeHarvested(decoded([sym("harvested"), addr(POOL)], map({
     lp_burned: i128(12n),
@@ -481,19 +361,27 @@ Deno.test("pool discovery: Soroswap's new_pair and the Aquarius router's add_poo
 
 // ------------------------------------------------------------------------------------------------ keys and generations
 
-Deno.test("generations: v2's key names its singletons and testnet-qa's failing stack; its filter reads the router's add_pool only", () => {
+Deno.test("generations: v2's key names its singletons; its filter reads the router's add_pool only", () => {
   assertEquals(ev.v2Key(TESTNET), null);
-  assertEquals(ev.v2Key(NET), [TESTNET.passphrase, PAD, MOMENTS, LOCKER, ""].join("|"));
-  assertEquals(ev.v2Key(QA_NET), [TESTNET.passphrase, PAD, MOMENTS, LOCKER, C(8)].join("|"));
-  assertEquals(ev.momentsContracts(QA_NET), [MOMENTS, C(8)]);
+  assertEquals(ev.v2Key(NET), [TESTNET.passphrase, PAD, LOCKER].join("|"));
+  assertEquals(ev.v2Key(QA_NET), ev.v2Key(NET));
   const filters = ev.v2Filters(QA_NET);
-  assertEquals(filters[0].contractIds, [PAD, MOMENTS, C(8), LOCKER]);
+  assertEquals(filters[0].contractIds, [PAD, LOCKER]);
   assertEquals(filters[1].contractIds, [TESTNET.contracts.soroswapFactory]);
   assertEquals(filters[2], { type: "contract", contractIds: [TESTNET.contracts.aquariusRouter!], topics: [[sym("add_pool").toXDR("base64"), "*"]] });
-  // The failing stack's Moments are never listed (F5).
-  assert(ev.listedV2({ title: "t", posterUrl: "p" }, MOMENTS, QA_NET));
-  assertFalse(ev.listedV2({ title: "t", posterUrl: "p" }, C(8), QA_NET));
-  assertFalse(ev.listedV2({ title: "t", posterUrl: "" }, MOMENTS, QA_NET));
+});
+
+Deno.test("generations: a cursor kept under an earlier indexer's key, which named more contracts, describes the same deployment", () => {
+  const today = ["pass", PAD, LOCKER].join("|");
+  assert(sameDeployment(today, today));
+  assert(sameDeployment(["pass", PAD, C(5), LOCKER, ""].join("|"), today));
+  assert(sameDeployment(["pass", PAD, C(5), LOCKER, C(8)].join("|"), today));
+  assertFalse(sameDeployment(["pass", C(30), C(5), LOCKER, ""].join("|"), today), "another launchpad");
+  assertFalse(sameDeployment(["pass", LOCKER, PAD].join("|"), today), "the contracts in another order");
+  assertFalse(sameDeployment(["other", PAD, LOCKER].join("|"), today), "another network");
+  // v1's key: the launchpad, with or without the contract an earlier indexer also named.
+  assert(sameDeployment(`${TESTNET.passphrase}|${C(60)}|${C(61)}`, deploymentKey({ passphrase: TESTNET.passphrase, contracts: { launchpad: C(60) } })));
+  assertFalse(sameDeployment(`${TESTNET.passphrase}|${C(60)}|${C(61)}`, deploymentKey({ passphrase: TESTNET.passphrase, contracts: { launchpad: C(62) } })));
 });
 
 Deno.test("generations: a cursor continues under its own key, starts over under another, and waits when the ledger went backwards", () => {
@@ -501,6 +389,7 @@ Deno.test("generations: a cursor continues under its own key, starts over under 
   assertEquals(ev.cursorAction(null, "k", 5_350_010), "restart");
   assertEquals(ev.cursorAction(row, "k", 5_350_010), "continue");
   assertEquals(ev.cursorAction(row, "other", 5_350_010), "restart");
+  assertEquals(ev.cursorAction({ ...row, key: "p|a|m|l|" }, "p|a|l", 5_350_010), "continue", "an earlier indexer's longer key");
   assertEquals(ev.cursorAction(row, "k", 5_000), "backwards");
 });
 
@@ -585,11 +474,8 @@ Deno.test("generations: another v1 deployment clears v1's rows only, never v2's"
   await ev.indexGenerations(NET);
   assertEquals(deletes(writes), [
     "delete from lite.launches where generation = 1",
-    "delete from lite.moments where generation = 1",
-    "delete from lite.moment_editions where contract = ?",
     "delete from lite.watch_groups g where not exists (select 1 from lite.watch_contracts w where w.group_id = g.id)",
   ]);
-  assertEquals(writes.find(([q]) => q.startsWith("delete from lite.moment_editions"))![1], [C(61)]);
 });
 
 // ------------------------------------------------------------------------------------------------ recording
@@ -637,46 +523,8 @@ Deno.test("recording: a grad_fail names its failure on the launch; exec-aquarius
   }
 });
 
-Deno.test("recording: a v2 publish keeps the creator's day and, beside it, the date and time its metadata says", async () => {
-  const uri = "https://example.supabase.co/storage/v1/object/public/lite-media/moments/m.json";
-  for (const [takenAt, day] of [["2026-10-14T15:30:00+02:00", "2026-10-14"], [null, "2026-10-14"]] as const) {
-    const writes: [string, unknown[]][] = [];
-    replaceSql(fakeSql((q, p) => {
-      writes.push([q, p]);
-      if (q === "select * from lite.moment_metadata where uri = ?") {
-        return [{ uri, address: CREATOR, title: "Accra at dusk", description: null, place: "Accra", taken_on: new Date("2026-10-14T00:00:00Z"), taken_at: takenAt, media_type: "image", media_url: "m", poster_url: "p" }];
-      }
-      if (q.startsWith("insert into lite.v2_events")) return [{ event_id: p[0] }];
-      return [];
-    }));
-    await ev.momentsV2Event(rpcEvent("0004-1"), decoded([sym("publish"), addr(NFT), addr(CREATOR)], map({
-      nonce: u64(7n),
-      coin: addr(COIN),
-      name: str("Accra at dusk"),
-      symbol: str("DUSK"),
-      metadata_uri: str(uri),
-      price: i128(1_000_000n),
-      threshold: i128(100_000_000n),
-      creator_alloc_bps: u32(1_000),
-      rate_num: i128(675_000_000_000_000_000n),
-      rate_den: i128(1_350_000_000n),
-      deadline: u64(T0 + 86_400),
-      durations: DURATIONS,
-    })), MOMENTS, NET);
-    const [q, params] = writes.find(([q]) => q.startsWith("insert into lite.moments"))!;
-    assert(q.includes("place, taken_on, taken_at, media_type"), q);
-    const place = params.indexOf("Accra");
-    assertEquals(params.slice(place + 1, place + 3), [day, takenAt]);
-  }
-});
-
-Deno.test("recording: a Moment's expired keeps its backstop flag; a launch token's reward events add up per asset", async () => {
-  let writes = recordingDb();
-  await ev.momentsV2Event(rpcEvent("0002-1"), decoded([sym("expired"), addr(NFT)], map({ reserve: i128(9n), creator_share: i128(6n), treasury_share: i128(3n), backstop: bool(true) })), MOMENTS, NET);
-  const expired = writes.find(([q]) => q.startsWith("update lite.moments set state = 'expired'"))!;
-  assertEquals(expired[1].slice(1, 4), [true, "6", "3"]);
-
-  writes = recordingDb();
+Deno.test("recording: a launch token's reward events add up per asset", async () => {
+  const writes = recordingDb();
   const members = new Map([[TOKEN, { contract: TOKEN, role: "launch_token" as const, ref: TOKEN }]]);
   const tokenEvent = (id: string, topics: xdr.ScVal[], data: xdr.ScVal) => ({ ...rpcEvent(id), contractId: TOKEN, topic: topics, value: data }) as any;
   assert(await ev.handleWatchedV2(tokenEvent("0003-1", [sym("rwd_add"), addr(XLM)], map({ amount: i128(500n), eligible: i128(10n), acc: i128(7n) })), members));
@@ -742,44 +590,6 @@ Deno.test("keeper: one recoverable failure is sent so it is recorded, then only 
   assertEquals(s.asked, ["graduate", "graduate_fallback", "rescue"]);
   // Not completed: nothing at all.
   for (const phase of [0, 2, 3]) assertEquals(await k.decideLaunch(stuck({ phase }), NOW, sims({}).sim, noSkip), null);
-});
-
-const pending = (over: Partial<MomentStatus> = {}): MomentStatus => ({
-  state: 1,
-  completedAt: NOW - 10 * MIN,
-  stuckSince: 0,
-  deadline: NOW - MIN,
-  stuckExpiryMs: 5 * MIN,
-  pendingBackstopMs: 30 * MIN,
-  ...over,
-});
-
-Deno.test("keeper: Moments graduate like launches but never get mark_stuck (F15); expire past the deadline, the backstop included (V11)", async () => {
-  assertEquals(await k.decideMoment(pending(), NOW, sims({ graduate: graduated() }).sim, noSkip), { fn: "graduate" });
-  assertEquals(await k.decideMoment(pending(), NOW, sims({ graduate: failed(10, 11_003) }).sim, noSkip), { fn: "graduate", recordsFailure: true });
-  // A graduate that aborts records nothing: the Moment waits for its backstop, with no mark_stuck to call.
-  const s = sims({ graduate: aborted(), expire: fine, mark_stuck: fine });
-  assertEquals(await k.decideMoment(pending(), NOW, s.sim, noSkip), null);
-  assertEquals(await k.decideMoment(pending(), NOW + 21 * MIN, s.sim, noSkip), { fn: "expire" });
-  assertFalse(s.asked.includes("mark_stuck"));
-  // Every state and simulation: only graduate or expire.
-  const outcomes = [graduated(), failed(), aborted()];
-  for (const state of [0, 1, 2, 3]) {
-    for (const g of outcomes) {
-      for (const stuckSince of [0, NOW - 6 * MIN]) {
-        const d = await k.decideMoment(pending({ state, stuckSince }), NOW + 40 * MIN, sims({ graduate: g, expire: fine, mark_stuck: fine }).sim, noSkip);
-        assert(d === null || d.fn === "graduate" || d.fn === "expire");
-      }
-    }
-  }
-  // expire's rules: never before the deadline; Collecting after it; pending after stuck_expiry or at the backstop.
-  assertFalse(k.expirable(pending({ deadline: NOW + MIN, stuckSince: NOW - 60 * MIN }), NOW));
-  assert(k.expirable(pending({ state: 0 }), NOW));
-  assert(k.expirable(pending({ stuckSince: NOW - 5 * MIN }), NOW));
-  assertFalse(k.expirable(pending({ stuckSince: NOW - 4 * MIN }), NOW));
-  assertFalse(k.expirable(pending(), NOW));
-  assert(k.expirable(pending(), NOW + 20 * MIN));
-  assertFalse(k.expirable(pending({ state: 2 }), NOW + 60 * MIN));
 });
 
 Deno.test("keeper: harvests above the floor once the interval allows; fee sweeps in batches of at most 20 per quote; exclude_pool's verdicts", () => {
@@ -881,7 +691,6 @@ class FakeChain implements Chain {
 interface KeeperState {
   skip?: Row[];
   completed?: string[];
-  moments?: Row[];
   positions?: Row[];
   graduated?: { token: string; checked: string | null }[];
   pools?: Row[];
@@ -894,7 +703,6 @@ function keeperDb(state: KeeperState): [string, unknown[]][] {
     if (q.startsWith("select to_regclass(")) return [{ present: true }];
     if (q === "select kind, target, jobs, until from lite.keeper_skip") return state.skip ?? [];
     if (q.startsWith("select token from lite.launches where generation = 2 and contract = ? and phase = 'completed'")) return (state.completed ?? []).map((token) => ({ token }));
-    if (q.startsWith("select nft, contract, deadline, durations from lite.moments")) return state.moments ?? [];
     if (q.startsWith("select pool, ref_kind, ref from lite.locker_positions")) return state.positions ?? [];
     if (q.startsWith("select token from lite.launches where generation = 2 and contract = ? and phase = 'graduated'")) {
       return (state.graduated ?? []).filter((g) => g.checked !== p[1]).map((g) => ({ token: g.token }));
@@ -918,7 +726,6 @@ function keeperDb(state: KeeperState): [string, unknown[]][] {
 /** The writes that record the keeper's looks at its queues' rows. */
 const LOOKS = [
   "update lite.launches set keeper_checked_at = now() where token = ?",
-  "update lite.moments set keeper_checked_at = now() where nft = ?",
   "update lite.locker_positions set checked_at = now(), next_check_at = ? where pool = ?",
   "update lite.launches set fees_checked_at = now() where token",
 ];
@@ -930,12 +737,9 @@ const L_FALLBACK = C(50);
 const L_RESCUE = C(51);
 const L_MARK = C(52);
 const L_GRAD = C(53);
-const M_GRAD = C(54);
-const M_EXPIRE = C(55);
-const M_POOL = C(56);
+const L_POOL = C(56);
 
-/** One of each job, due: a launch for each of graduate, fallback, mark_stuck and rescue, a Moment to graduate and one to
- *  expire, a position to harvest. */
+/** One of each job, due: a launch for each of graduate, fallback, mark_stuck and rescue, and a position to harvest. */
 function everyJob(): { chain: FakeChain; state: KeeperState } {
   const secs = (ms: number) => BigInt(Math.floor(ms / 1000));
   const status: Record<string, unknown> = {
@@ -944,19 +748,14 @@ function everyJob(): { chain: FakeChain; state: KeeperState } {
     [L_MARK]: { phase: 1, stuck_since: 0n, mark_stuck_at: secs(NOW - MIN), fallback_at: 0n, rescue_public_at: 0n },
     [L_GRAD]: { phase: 1, stuck_since: 0n, mark_stuck_at: secs(NOW + MIN), fallback_at: 0n, rescue_public_at: 0n },
   };
-  const ledgers: Record<string, unknown> = {
-    [M_GRAD]: { state: 1, completed_at: secs(NOW - MIN), stuck_since: 0n },
-    [M_EXPIRE]: { state: 0, completed_at: 0n, stuck_since: 0n },
-  };
   const chain = new FakeChain(
     (_c, fn, target) => {
-      if (fn === "graduate") return target === L_GRAD || target === M_GRAD ? graduated() : target === L_MARK ? aborted() : failed();
+      if (fn === "graduate") return target === L_GRAD ? graduated() : target === L_MARK ? aborted() : failed();
       if (fn === "graduate_fallback") return target === L_FALLBACK ? graduated() : failed();
       return fine;
     },
     (_c, fn, target) => {
       if (fn === "status") return status[target];
-      if (fn === "ledger") return ledgers[target];
       if (fn === "treasury") return G(5);
       if (fn === "harvestable") return [10n, 2n, 0n, 0n, secs(NOW)];
       throw new Error(`no view ${fn}`);
@@ -964,11 +763,7 @@ function everyJob(): { chain: FakeChain; state: KeeperState } {
   );
   const state: KeeperState = {
     completed: [L_FALLBACK, L_RESCUE, L_MARK, L_GRAD],
-    moments: [
-      { nft: M_GRAD, contract: MOMENTS, deadline: new Date(NOW - MIN), durations: { stuck_expiry: 300, pending_backstop: 1_800 } },
-      { nft: M_EXPIRE, contract: C(8), deadline: new Date(NOW - MIN), durations: { stuck_expiry: 300, pending_backstop: 1_800 } },
-    ],
-    positions: [{ pool: M_POOL, ref_kind: "launch", ref: L_GRAD }],
+    positions: [{ pool: L_POOL, ref_kind: "launch", ref: L_GRAD }],
   };
   return { chain, state };
 }
@@ -978,8 +773,6 @@ const SKIP_ALL: Row[] = [
   { kind: "launch", target: L_RESCUE, jobs: ["fallback", "rescue"], until: null },
   { kind: "launch", target: L_MARK, jobs: ["mark_stuck"], until: new Date(NOW + 60 * MIN) },
   { kind: "launch", target: L_GRAD, jobs: ["graduate", "harvest"], until: null },
-  { kind: "moment", target: M_GRAD, jobs: ["graduate", "expire"], until: null },
-  { kind: "moment", target: M_EXPIRE, jobs: ["expire"], until: null },
 ];
 
 async function withDeployment<T>(name: string | undefined, fn: () => Promise<T>): Promise<T> {
@@ -992,7 +785,7 @@ async function withDeployment<T>(name: string | undefined, fn: () => Promise<T>)
   }
 }
 
-Deno.test("keeper run: with nothing held off, each due job is sent once (graduate, fallback, mark_stuck, rescue, expire, harvest)", async () => {
+Deno.test("keeper run: with nothing held off, each due job is sent once (graduate, fallback, mark_stuck, rescue, harvest)", async () => {
   const { chain, state } = everyJob();
   const writes = keeperDb(state);
   await withDeployment("testnet-qa", () => k.keeperV2(QA_NET, chain));
@@ -1002,20 +795,14 @@ Deno.test("keeper run: with nothing held off, each due job is sent once (graduat
     ["rescue", L_RESCUE],
     ["mark_stuck", L_MARK],
     ["graduate", L_GRAD],
-    ["graduate", M_GRAD],
-    ["expire", M_EXPIRE],
     ["harvest", L_GRAD],
   ]);
-  // The failing stack's Moment is expired on its own contract.
-  assertEquals(chain.sent.find((s) => s.target === M_EXPIRE)!.contract, C(8));
-  assertFalse(chain.sent.some((s) => s.fn === "mark_stuck" && (s.target === M_GRAD || s.target === M_EXPIRE)), "Moments have no mark_stuck");
   // Every row looked at is recorded, so the queues turn; the harvested position is looked at again an interval on.
   assertEquals(looks(writes, 0), [[L_FALLBACK], [L_RESCUE], [L_MARK], [L_GRAD]]);
-  assertEquals(looks(writes, 1), [[M_GRAD], [M_EXPIRE]]);
-  assertEquals(looks(writes, 2), [[new Date(NOW + DURATION_SETS_V2["testnet-qa"].launch.harvest_interval * 1000), M_POOL]]);
+  assertEquals(looks(writes, 1), [[new Date(NOW + DURATION_SETS_V2["testnet-qa"].launch.harvest_interval * 1000), L_POOL]]);
 });
 
-Deno.test("keeper run: on testnet-qa, keeper_skip holds off every job, rescue and expire included, by launch token or Moment NFT (V5)", async () => {
+Deno.test("keeper run: on testnet-qa, keeper_skip holds off every job, rescue included, by launch token", async () => {
   const { chain, state } = everyJob();
   keeperDb({ ...state, skip: SKIP_ALL });
   const r = await withDeployment("testnet-qa", () => k.keeperV2(QA_NET, chain));
@@ -1036,9 +823,9 @@ Deno.test("keeper run: anywhere but testnet-qa, keeper_skip is ignored, with a w
     const { chain, state } = everyJob();
     keeperDb({ ...state, skip: SKIP_ALL });
     const r = await withDeployment(undefined, () => k.keeperV2(QA_NET, chain));
-    assertEquals(chain.sent.length, 7);
-    assertEquals((r as KeeperV2Report).skippedRows, 6);
-    assert(warned.some((w) => w.includes("6 lite.keeper_skip row(s) ignored") && w.includes("testnet-qa only")));
+    assertEquals(chain.sent.length, 5);
+    assertEquals((r as KeeperV2Report).skippedRows, 4);
+    assert(warned.some((w) => w.includes("4 lite.keeper_skip row(s) ignored") && w.includes("testnet-qa only")));
   } finally {
     console.warn = warn;
   }
@@ -1096,7 +883,7 @@ Deno.test("keeper run: fees go out in batches of up to 20 launches per quote, an
         selects.push(q);
         return [{ token: C(100) }, { token: C(101) }];
       }
-      if (q.startsWith(LOOKS[3])) {
+      if (q.startsWith(LOOKS[2])) {
         tries.push(p[0]);
         return [];
       }
@@ -1159,7 +946,7 @@ Deno.test("keeper run: positions with nothing to harvest never hold up the other
       selects.push(q);
       return positions.take(Number(p[p.length - 1]));
     }
-    if (q.startsWith(LOOKS[2])) return positions.look(positions.rows.find((r) => r.pool === p[1]), { next: p[0] as Date | null });
+    if (q.startsWith(LOOKS[1])) return positions.look(positions.rows.find((r) => r.pool === p[1]), { next: p[0] as Date | null });
     if (q.startsWith("select")) return [];
     unexpected.push(q);
     throw new Error(`unexpected query: ${q}`);
@@ -1175,24 +962,15 @@ Deno.test("keeper run: positions with nothing to harvest never hold up the other
   assertEquals(unexpected.splice(0), []);
 });
 
-Deno.test("keeper run: launches and Moments the keeper can't move (stuck on their venue, a view that throws) never hold up newer ones", async () => {
+Deno.test("keeper run: launches the keeper can't move (stuck on their venue, a view that throws) never hold up newer ones", async () => {
   const secs = (ms: number) => BigInt(Math.floor(ms / 1000));
   const launch = (i: number) => C(100 + i);
-  const moment = (i: number) => C(150 + i);
   const launches = queue(Array.from({ length: 25 }, (_, i) => ({ token: launch(i), order: i })));
-  const moments = queue(Array.from({ length: 22 }, (_, i) => ({
-    nft: moment(i),
-    contract: MOMENTS,
-    deadline: new Date(NOW + 60 * MIN),
-    durations: { stuck_expiry: 604_800, pending_backstop: 2_592_000 },
-    order: i,
-  })));
-  // The 20 launches completed first are stuck with their failure recorded, their fallback and rescue days away; the 20
-  // Moments pending first abort (nothing to record). One launch's status throws.
+  // The 20 launches completed first are stuck with their failure recorded, their fallback and rescue days away. One
+  // launch's status throws.
   const chain = new FakeChain(
-    (c, fn, target) => {
+    (_c, fn, target) => {
       if (fn !== "graduate") return aborted();
-      if (c === MOMENTS) return target === moment(20) || target === moment(21) ? graduated() : aborted();
       return Number(launches.rows.find((r) => r.token === target)!.order) >= 20 ? graduated() : failed();
     },
     (_c, fn, target) => {
@@ -1200,7 +978,6 @@ Deno.test("keeper run: launches and Moments the keeper can't move (stuck on thei
         if (target === launch(3)) throw new Error("status: rpc down");
         return { phase: 1, stuck_since: secs(NOW - MIN), mark_stuck_at: secs(NOW - 2 * MIN), fallback_at: secs(NOW + 60 * MIN), rescue_public_at: secs(NOW + 24 * 60 * MIN) };
       }
-      if (fn === "ledger") return { state: 1, completed_at: secs(NOW - MIN), stuck_since: 0n };
       if (fn === "treasury") return G(5);
       throw new Error(`no view ${fn}`);
     },
@@ -1215,23 +992,18 @@ Deno.test("keeper run: launches and Moments the keeper can't move (stuck on thei
       assert(q.includes("order by keeper_checked_at nulls first"));
       return launches.take(Number(p[p.length - 1]));
     }
-    if (q.startsWith("select nft, contract, deadline, durations from lite.moments")) {
-      assert(q.includes("order by keeper_checked_at nulls first"));
-      return moments.take(Number(p[p.length - 1]));
-    }
     if (q.startsWith(LOOKS[0])) return launches.look(launches.rows.find((r) => r.token === p[0]));
-    if (q.startsWith(LOOKS[1])) return moments.look(moments.rows.find((r) => r.nft === p[0]));
     if (q.startsWith("select")) return [];
     unexpected.push(q);
     throw new Error(`unexpected query: ${q}`);
   }));
   try {
     await k.keeperV2(NET, chain);
-    assertEquals(chain.sent, [], "nothing to send for the 20 launches and 20 Moments looked at first");
+    assertEquals(chain.sent, [], "nothing to send for the 20 launches looked at first");
     assert(warned.some((w) => w.includes(`keeper: launch ${launch(3)}:`) && w.includes("rpc down")));
     // The next run takes the ones never looked at first, and graduates them.
     await k.keeperV2(NET, chain);
-    assertEquals(chain.sent.map((s) => s.target), [launch(20), launch(21), launch(22), launch(23), launch(24), moment(20), moment(21)]);
+    assertEquals(chain.sent.map((s) => s.target), [launch(20), launch(21), launch(22), launch(23), launch(24)]);
     assertEquals(unexpected.splice(0), []);
   } finally {
     console.warn = warn;
@@ -1240,7 +1012,7 @@ Deno.test("keeper run: launches and Moments the keeper can't move (stuck on thei
 
 // ------------------------------------------------------------------------------------------------ alerts
 
-Deno.test("alerts: the AQUA float under 5 × the pool payment, a launch stuck past fallback_delay, a Moment pending an hour and a day before its backstop", () => {
+Deno.test("alerts: the AQUA float under 5 × the pool payment, a launch stuck past fallback_delay", () => {
   assertEquals(k.floatAlert(C(10), 50_000_000n, 10_000_000n, NOW), null);
   const low = k.floatAlert(C(10), 49_999_999n, 10_000_000n, NOW)!;
   assertEquals([low.kind, low.target], ["aqua_float", C(10)]);
@@ -1248,14 +1020,6 @@ Deno.test("alerts: the AQUA float under 5 × the pool payment, a launch stuck pa
   assertEquals(k.stuckAlert(TOKEN, NOW - 59 * MIN, 60 * MIN, NOW), null);
   assertEquals(k.stuckAlert(TOKEN, 0, 60 * MIN, NOW), null, "not stuck");
   assertEquals(k.stuckAlert(TOKEN, NOW - 60 * MIN, 60 * MIN, NOW)!.kind, "launch_stuck");
-
-  const day = 24 * 60 * MIN;
-  const moment = { state: 1, completedAt: NOW - 59 * MIN, stuckSince: 0, pendingBackstopMs: 30 * day };
-  assertEquals(k.pendingAlerts(NFT, moment, NOW), []);
-  assertEquals(k.pendingAlerts(NFT, { ...moment, completedAt: NOW - 60 * MIN }, NOW).map((a) => a.kind), ["moment_pending"]);
-  assertEquals(k.pendingAlerts(NFT, { ...moment, completedAt: NOW - 29 * day }, NOW).map((a) => a.kind), ["moment_pending", "moment_backstop"]);
-  assertEquals(k.pendingAlerts(NFT, { ...moment, completedAt: NOW - 29 * day, stuckSince: NOW - day }, NOW), [], "a recorded failure has its own clock");
-  assertEquals(k.pendingAlerts(NFT, { ...moment, state: 2, completedAt: NOW - 29 * day }, NOW), []);
 });
 
 Deno.test("alerts: grad_fail alerts on exec-aquarius' payment pair only, never on a bare local code (V10)", () => {
@@ -1265,38 +1029,35 @@ Deno.test("alerts: grad_fail alerts on exec-aquarius' payment pair only, never o
   assertEquals(k.gradFailAlert("launch", TOKEN, { origin: 3, code: 10_304 }, "e3"), null);
   assertEquals(k.gradFailAlert("launch", TOKEN, { origin: 4, code: 4 }, "e4"), null);
   assertEquals(k.gradFailAlert("launch", TOKEN, { origin: 0, code: 10_404 }, "e5"), null);
-  assertEquals(k.gradFailAlert("moment", NFT, { origin: 4, code: 10_407 }, "e6"), null);
+  assertEquals(k.gradFailAlert("launch", TOKEN, { origin: 4, code: 10_407 }, "e6"), null);
 });
 
-Deno.test("keeper run: a stuck launch past fallback_delay and a Moment pending an hour fire their alerts once", async () => {
+Deno.test("keeper run: a stuck launch past fallback_delay fires its alert once", async () => {
   const secs = (ms: number) => BigInt(Math.floor(ms / 1000));
-  // The launch's venue and fallback fail recoverably (its failure is recorded already); the Moment's graduate aborts, so
-  // nothing records a failure for it (its clock is the backstop's).
+  // The launch's venue and fallback fail recoverably (its failure is recorded already).
   const chain = new FakeChain(
-    (c, fn) => (c === MOMENTS ? aborted() : fn === "graduate" || fn === "graduate_fallback" ? failed() : aborted()),
+    (_c, fn) => (fn === "graduate" || fn === "graduate_fallback" ? failed() : aborted()),
     (_c, fn) => {
       if (fn === "status") return { phase: 1, stuck_since: secs(NOW - 61 * MIN), mark_stuck_at: secs(NOW - 70 * MIN), fallback_at: secs(NOW - MIN), rescue_public_at: secs(NOW + 30 * 24 * 60 * MIN) };
-      if (fn === "ledger") return { state: 1, completed_at: secs(NOW - 61 * MIN), stuck_since: 0n };
       if (fn === "treasury") return G(5);
       throw new Error(fn);
     },
   );
-  const writes = keeperDb({
-    completed: [TOKEN],
-    moments: [{ nft: NFT, contract: MOMENTS, deadline: new Date(NOW + 60 * MIN), durations: { stuck_expiry: 604_800, pending_backstop: 2_592_000 } }],
-  });
+  const writes = keeperDb({ completed: [TOKEN] });
   const warn = console.warn;
   console.warn = () => {};
   try {
     const r = await k.keeperV2(NET, chain) as KeeperV2Report;
-    assertEquals(writes.filter(([q]) => q.startsWith("insert into lite.keeper_alerts")).map(([, p]) => [p[0], p[1]]), [["launch_stuck", TOKEN], ["moment_pending", NFT]]);
-    assertEquals(r.alerts.length, 2);
+    assertEquals(writes.filter(([q]) => q.startsWith("insert into lite.keeper_alerts")).map(([, p]) => [p[0], p[1]]), [["launch_stuck", TOKEN]]);
+    assertEquals(r.alerts.length, 1);
     assertEquals(chain.sent, []);
+    // The next run: the alert is recorded already, so it doesn't fire again.
+    replaceSql(fakeSql((q) => (q.startsWith("select to_regclass(") ? [{ present: true }] : q.startsWith("select token from lite.launches where generation = 2 and contract = ? and phase = 'completed'") ? [{ token: TOKEN }] : [])));
+    assertEquals((await k.keeperV2(NET, chain) as KeeperV2Report).alerts, []);
   } finally {
     console.warn = warn;
   }
 });
-
 
 // ------------------------------------------------------------------------------------------------ TTL upkeep
 
@@ -1305,39 +1066,28 @@ const SOROSWAP_CODE = { factory: H(11), pair: H(12) };
 /** v2's graduation and harvest paths on testnet-qa, in v2PathEntries' order. */
 const QA_PATH = [
   "instance launchpad-v2",
-  "instance moments-v2",
   "instance lp-locker",
   "instance exec-soroswap",
-  "instance moments-graduator",
+  "instance disperse",
   "instance qa-exec-fail",
-  "instance moments-v2 (failing stack)",
-  "instance moments-graduator (failing stack)",
   "code launchpadV2",
   "code launchTokenV2",
   "code execSoroswap",
-  "code qaExecFail",
   "code lpLocker",
-  "code momentsV2",
-  "code momentNft",
-  "code momentCoin",
-  "code momentsGraduator",
+  "code disperse",
+  "code qaExecFail",
   "instance soroswap factory",
   "soroswap PairWasmHash",
   "code soroswap factory",
   "code soroswap pair",
 ];
 
-Deno.test("TTL upkeep: the paths (every v2 singleton and WASM, Soroswap's factory, PairWasmHash and pair code) are critical; quotes, launches, Moments, coins, positions, unvested collectors and owed fees join the rotation", async () => {
-  const LP = C(90);
+Deno.test("TTL upkeep: the paths (every v2 singleton and WASM, Disperse, Soroswap's factory, PairWasmHash and pair code) are critical; quotes, launches, positions and owed fees join the rotation", async () => {
   const queries: [string, unknown[]][] = [];
   replaceSql(fakeSql((q, p) => {
     queries.push([q, p]);
     if (q.startsWith("select to_regclass(")) return [{ present: true }];
     if (q.startsWith("select l.token, l.holder_sharing, l.pair, p.lp_token from lite.launches")) return [{ token: TOKEN, holder_sharing: true, pair: POOL, lp_token: POOL }];
-    if (q.startsWith("select m.nft, m.contract, m.coin, m.pool, m.state, p.lp_token from lite.moments")) {
-      return [{ nft: NFT, contract: C(8), coin: COIN, pool: LP, state: "graduated", lp_token: LP }, { nft: C(91), contract: MOMENTS, coin: C(92), pool: null, state: "collecting", lp_token: null }];
-    }
-    if (q.startsWith("select p.nft, p.account, m.contract from lite.moment_positions")) return [{ nft: NFT, account: HOLDER, contract: C(8) }];
     if (q.startsWith("select contract, account, asset from lite.creator_owed")) return [{ contract: PAD, account: G(22), asset: XLM }, { contract: LOCKER, account: G(23), asset: USDC }];
     throw new Error(`unexpected query: ${q}`);
   }));
@@ -1359,34 +1109,19 @@ Deno.test("TTL upkeep: the paths (every v2 singleton and WASM, Soroswap's factor
     `instance pool ${POOL}`,
     `locker position ${POOL}`,
     `locker tracked ${POOL}`,
-    `instance ${NFT}`,
-    `moment ${NFT}`,
-    `ledger ${NFT}`,
-    `instance coin ${COIN}`,
-    `instance pool ${LP}`,
-    `locker position ${LP}`,
-    `locker tracked ${LP}`,
-    `instance ${C(91)}`,
-    `moment ${C(91)}`,
-    `ledger ${C(91)}`,
-    `vesting ${NFT} ${HOLDER}`,
     `CreatorOwed ${G(22)} ${XLM}`,
     `Owed ${G(23)} ${USDC}`,
   ]);
   // Each query names this deployment's contracts and 12 months of activity.
-  assertEquals(queries.filter(([q]) => !q.startsWith("select to_regclass")).map(([, p]) => p), [[PAD, 365], [[MOMENTS, C(8)], 365], [[MOMENTS, C(8)]], [[PAD, LOCKER]]]);
+  assertEquals(queries.filter(([q]) => !q.startsWith("select to_regclass")).map(([, p]) => p), [[PAD, 365], [[PAD, LOCKER]]]);
   // The keys are the contracts' own: a graduated sharing launch's Curve(token) (harvest_payees reads it, CT-05 N2), its
-  // token's unit Sharing entry, a collector's vesting Position(nft, account) in the failing stack's contract, the
-  // factory's PairWasmHash and the pair code it names.
+  // token's unit Sharing entry, the factory's PairWasmHash and the pair code it names.
   const key = (label: string) => entries.find((e) => e.label === label)!.key;
   const curve = key(`curve ${TOKEN}`).contractData();
   assertEquals(Address.fromScAddress(curve.contract()).toString(), PAD);
   assertEquals(curve.key().toXDR("base64"), vec(sym("Curve"), addr(TOKEN)).toXDR("base64"));
   assertEquals(curve.durability().name, "persistent");
   assertEquals(key(`sharing ${TOKEN}`).contractData().key().toXDR("base64"), vec(sym("Sharing")).toXDR("base64"));
-  const position = key(`vesting ${NFT} ${HOLDER}`).contractData();
-  assertEquals(Address.fromScAddress(position.contract()).toString(), C(8));
-  assertEquals(position.key().toXDR("base64"), vec(sym("Position"), addr(NFT), addr(HOLDER)).toXDR("base64"));
   assertEquals(key(`locker tracked ${POOL}`).contractData().key().toXDR("base64"), vec(sym("Tracked"), addr(POOL)).toXDR("base64"));
   assertEquals(key(`Owed ${G(23)} ${USDC}`).contractData().key().toXDR("base64"), vec(sym("Owed"), addr(G(23)), addr(USDC)).toXDR("base64"));
   const pairHash = key("soroswap PairWasmHash").contractData();
@@ -1399,18 +1134,12 @@ Deno.test("TTL upkeep: the paths (every v2 singleton and WASM, Soroswap's factor
   // Soroswap's code unread: its factory instance and PairWasmHash are still on the path.
   assertEquals((await ttl.v2UpkeepEntries(NET, null)).map((e) => e.label), [
     "instance launchpad-v2",
-    "instance moments-v2",
     "instance lp-locker",
     "instance exec-soroswap",
-    "instance moments-graduator",
     "code launchpadV2",
     "code launchTokenV2",
     "code execSoroswap",
     "code lpLocker",
-    "code momentsV2",
-    "code momentNft",
-    "code momentCoin",
-    "code momentsGraduator",
     "instance soroswap factory",
     "soroswap PairWasmHash",
     "quote launchpad-v2 XLM",
@@ -1633,8 +1362,8 @@ Deno.test("TTL upkeep run: a whole path gone low together goes out in fee-sized 
   const id = (e: { key: xdr.LedgerKey }) => e.key.toXDR("base64");
   // Entries extended together run low together: all of them 2 days from archiving.
   const liveUntil = new Map(all.map((e) => [id(e), latest + 2 * DAY_LEDGERS]));
-  const nft = id(path.find((e) => e.label === "code momentNft")!);
-  let failing = (ids: string[]) => ids.includes(nft);
+  const locker = id(path.find((e) => e.label === "code lpLocker")!);
+  let failing = (ids: string[]) => ids.includes(locker);
   const sent = upkeepRpc(liveUntil, latest, (tx) => failing(keyIds(footprint(tx).readOnly())));
   const checks: string[][] = [];
   replaceSql(fakeSql((q, p) => {
@@ -1655,14 +1384,14 @@ Deno.test("TTL upkeep run: a whole path gone low together goes out in fee-sized 
     const report = await ttl.upkeep([...offPath, ...path], policy, Date.now() + 60_000);
     const steps = sent.map((t) => [keyIds(footprint(t).readOnly()), (t.operations[0] as any).extendTo / DAY_LEDGERS]);
     // The path's WASMs but the failing one, each alone: to 27 days (25 more), then 30.
-    const pathCodes = path.filter((e) => e.key.switch().name === "contractCode" && id(e) !== nft).flatMap((e) => [[[id(e)], 27], [[id(e)], 30]]);
+    const pathCodes = path.filter((e) => e.key.switch().name === "contractCode" && id(e) !== locker).flatMap((e) => [[[id(e)], 27], [[id(e)], 30]]);
     assertEquals(steps.slice(0, pathCodes.length), pathCodes);
-    // Then the path's 10 data entries together; then the rotation's WASM alone and its 25 instances, 20 and 5.
-    assertEquals(steps.slice(pathCodes.length).map(([ids, days]) => [(ids as string[]).length, days]), [[10, 30], [1, 27], [1, 30], [20, 30], [5, 30]]);
+    // Then the path's 7 data entries together; then the rotation's WASM alone and its 25 instances, 20 and 5.
+    assertEquals(steps.slice(pathCodes.length).map(([ids, days]) => [(ids as string[]).length, days]), [[7, 30], [1, 27], [1, 30], [20, 30], [5, 30]]);
     assertEquals(report.extended, all.length - 1);
-    assert(warned.some((w) => w.includes("ttl: extension failed") && w.includes("code momentNft")));
+    assert(warned.some((w) => w.includes("ttl: extension failed") && w.includes("code lpLocker")));
     // The failing WASM keeps its old check time, so it comes first next run.
-    assertFalse(checks.flat().includes(nft));
+    assertFalse(checks.flat().includes(locker));
     assertEquals(checks.flat().length, all.length - 1);
 
     // Three failures in a row: the run stops there.
@@ -1679,9 +1408,9 @@ Deno.test("TTL upkeep run: a whole path gone low together goes out in fee-sized 
 
 // ------------------------------------------------------------------------------------------------ the paths in the keeper
 
-Deno.test("keeper run: with an entry of the paths archived, nothing graduates, expires or harvests in that run; the exclusions still run", async () => {
+Deno.test("keeper run: with an entry of the paths archived, nothing graduates or harvests in that run; the exclusions still run", async () => {
   const { chain, state } = everyJob();
-  chain.path = { entries: 20, archived: ["code momentCoin"], restored: true, extended: ["code momentCoin"] };
+  chain.path = { entries: 20, archived: ["code lpLocker"], restored: true, extended: ["code lpLocker"] };
   const writes = keeperDb({ ...state, graduated: [{ token: C(70), checked: G(4) }] });
   const warned: string[] = [];
   const warn = console.warn;
@@ -1691,13 +1420,13 @@ Deno.test("keeper run: with an entry of the paths archived, nothing graduates, e
     assertEquals(chain.pathChecks, 1);
     assertEquals(r.path, chain.path);
     assertEquals([chain.sent, chain.simulated.filter((s) => s.fn !== "exclude_treasury")], [[], []]);
-    assert(warned.some((w) => w.includes("archived entries (code momentCoin), restored; graduations and harvests wait")));
+    assert(warned.some((w) => w.includes("archived entries (code lpLocker), restored; graduations and harvests wait")));
     // The treasury's exclusion, which runs no graduation code, still runs.
     assert(writes.some(([q]) => q.startsWith("update lite.launches set treasury_checked")));
   } finally {
     console.warn = warn;
   }
-  // Nothing to graduate, expire or harvest: the paths aren't checked.
+  // Nothing to graduate or harvest: the paths aren't checked.
   const idle = new FakeChain(() => fine, (_c, fn) => (fn === "treasury" ? G(5) : undefined));
   keeperDb({});
   const r = await k.keeperV2(NET, idle) as KeeperV2Report;
@@ -1714,7 +1443,6 @@ Deno.test("keeper run: archived data on a graduation's or a harvest's footprint 
       (_c, fn) => (fn === "graduate" || fn === "harvest" ? needsRestore : fine),
       (_c, fn) => {
         if (fn === "status") return { phase: 1, stuck_since: 0n, mark_stuck_at: secs(NOW - MIN), fallback_at: 0n, rescue_public_at: 0n };
-        if (fn === "ledger") return { state: 1, completed_at: secs(NOW - MIN), stuck_since: 0n };
         if (fn === "treasury") return G(5);
         if (fn === "harvestable") return [10n, 2n, 0n, 0n, secs(NOW)];
         throw new Error(fn);
@@ -1722,20 +1450,19 @@ Deno.test("keeper run: archived data on a graduation's or a harvest's footprint 
     );
   const state = {
     completed: [TOKEN],
-    moments: [{ nft: NFT, contract: MOMENTS, deadline: new Date(NOW + 60 * MIN), durations: { stuck_expiry: 604_800, pending_backstop: 2_592_000 } }],
     // A graduated launch whose Curve archived: its harvest reads it.
-    positions: [{ pool: M_POOL, ref_kind: "launch", ref: GRADUATED }],
+    positions: [{ pool: L_POOL, ref_kind: "launch", ref: GRADUATED }],
   };
   let chain = make();
   let writes = keeperDb(state);
   let r = await withDeployment("testnet-qa", () => k.keeperV2(QA_NET, chain)) as KeeperV2Report;
-  assertEquals(chain.restored, [TOKEN, NFT, GRADUATED]);
-  assertEquals(r.sent.map((s) => [s.job, s.target]), [["restore", TOKEN], ["restore", NFT], ["restore", GRADUATED]]);
-  assertEquals(chain.sent, [], "the graduations and the harvest wait for the next run (and mark_stuck too)");
+  assertEquals(chain.restored, [TOKEN, GRADUATED]);
+  assertEquals(r.sent.map((s) => [s.job, s.target]), [["restore", TOKEN], ["restore", GRADUATED]]);
+  assertEquals(chain.sent, [], "the graduation and the harvest wait for the next run (and mark_stuck too)");
   assertEquals(writes.filter(([q]) => q.startsWith("insert into lite.keeper_alerts")), []);
 
   chain = make();
-  writes = keeperDb({ ...state, skip: [{ kind: "launch", target: TOKEN, jobs: ["graduate"], until: null }, { kind: "moment", target: NFT, jobs: ["graduate"], until: null }] });
+  writes = keeperDb({ ...state, skip: [{ kind: "launch", target: TOKEN, jobs: ["graduate"], until: null }] });
   r = await withDeployment("testnet-qa", () => k.keeperV2(QA_NET, chain)) as KeeperV2Report;
   assertEquals(chain.restored, [GRADUATED]);
   // mark_stuck isn't held: an aborting graduate records nothing, so the launch's clock starts with it.
@@ -1752,21 +1479,20 @@ Deno.test("keeper run: a graduation whose simulation runs out of budget is alert
     (_c, fn) => (fn === "graduate" || fn === "graduate_fallback" ? budget : fine),
     (_c, fn) => {
       if (fn === "status") return { phase: 1, stuck_since: secs(NOW - 2 * MIN), mark_stuck_at: secs(NOW - 3 * MIN), fallback_at: secs(NOW - MIN), rescue_public_at: secs(NOW + 60 * MIN) };
-      if (fn === "ledger") return { state: 1, completed_at: secs(NOW - 10 * MIN), stuck_since: 0n };
       if (fn === "treasury") return G(5);
       throw new Error(fn);
     },
   );
-  const writes = keeperDb({ completed: [TOKEN], moments: [{ nft: NFT, contract: MOMENTS, deadline: new Date(NOW + 60 * MIN), durations: { stuck_expiry: 604_800, pending_backstop: 2_592_000 } }] });
+  const writes = keeperDb({ completed: [TOKEN] });
   const warned: string[] = [];
   const warn = console.warn;
   console.warn = (...a: unknown[]) => void warned.push(a.join(" "));
   try {
     const r = await k.keeperV2(NET, chain) as KeeperV2Report;
-    assertEquals(r.overBudget, [`${TOKEN} graduate`, `${TOKEN} graduate_fallback`, `${NFT} graduate`]);
+    assertEquals(r.overBudget, [`${TOKEN} graduate`, `${TOKEN} graduate_fallback`]);
     const alerts = writes.filter(([q]) => q.startsWith("insert into lite.keeper_alerts")).map(([, p]) => p.slice(0, 3));
     const hour = Math.floor(NOW / 3_600_000);
-    assertEquals(alerts, [["graduation_budget", TOKEN, `graduate:${hour}`], ["graduation_budget", TOKEN, `graduate_fallback:${hour}`], ["graduation_budget", NFT, `graduate:${hour}`]]);
+    assertEquals(alerts, [["graduation_budget", TOKEN, `graduate:${hour}`], ["graduation_budget", TOKEN, `graduate_fallback:${hour}`]]);
     assert(warned.some((w) => w.includes(`launch ${TOKEN}: graduate runs out of budget`)));
     assertEquals(chain.sent, [], "an attempt that would abort is never sent");
   } finally {

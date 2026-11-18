@@ -114,7 +114,7 @@ public struct LiteEnvironment: Sendable {
 
 /// The Stellar tab bar's tabs, in order. The host keeps the selection (the side menu routes to it).
 public enum LiteTab: String, CaseIterable, Hashable, Sendable {
-    case home, earn, launch, moments
+    case home, earn, launch
 }
 
 /// DyorHQ's tokens, set by the host so the Stellar screens draw in the app's own colours (design spec §7). The default

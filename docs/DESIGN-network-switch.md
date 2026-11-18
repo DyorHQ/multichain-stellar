@@ -469,7 +469,8 @@ Unchanged chrome: the gradient (:16), the ✕ and serif "DyorHQ" header (:36–5
     - Home: "Balance and activity", `house`.
     - Earn: "Lend XLM and USDC on Blend", `leaf`.
     - Launch: "Launch and trade coins on Stellar", `flame`.
-    - Moments: "Collect editions on Stellar", `camera.aperture`.
+    - Moments: Monad's "Collect moments, graduate coins", `camera.aperture` (a Stellar Moment graduates into its coin
+      as a Monad one does).
     - News and Get Help as on Monad.
   - On Stellar the "Now" badge (:162–166) follows `router.stellarTab`.
 - **Footer** (:85–90): "DyorHQ 1.x · Monad mainnet" as today, or "DyorHQ 1.x · Stellar testnet". This is the menu's
@@ -821,7 +822,7 @@ comments; `[tight]` marks narrow places, as in the existing catalog.
 | `On the Stellar testnet.` | Profile Wallet footer | |
 | `DyorHQ %@ · Stellar testnet` | Menu footer | %@ is the app version. |
 | `stellarTab.earn` = "Earn" | Menu row and tab | [tight] The Stellar section for lending to earn interest. |
-| `Balance and activity` · `Lend XLM and USDC on Blend` · `Launch and trade coins on Stellar` · `Collect editions on Stellar` | Menu subtitles (Stellar) | "Blend" is a lending protocol's name. |
+| `Balance and activity` · `Lend XLM and USDC on Blend` · `Launch and trade coins on Stellar` | Menu subtitles (Stellar); Moments keeps Monad's | "Blend" is a lending protocol's name. |
 | `Stellar is off for now. You're back on Monad.` | Notice | |
 
 Reused keys: `Try again`, `Close`, `Back`, `Network`, `Chain`, `Monad mainnet`, `Search tokens…`,

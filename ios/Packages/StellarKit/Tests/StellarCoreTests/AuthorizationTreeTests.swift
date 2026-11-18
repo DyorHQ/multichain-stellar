@@ -81,7 +81,6 @@ final class RuntimeProvenanceTests: XCTestCase {
     struct Vector: Decodable {
         struct Pins: Decodable {
             let launchpadV2: String
-            let momentsV2: String
             let runtimeWasmHashes: [String: String]
             let launchTokenWasmHash: String
         }
@@ -95,17 +94,17 @@ final class RuntimeProvenanceTests: XCTestCase {
     func testAgreesWithTheServer() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "runtime", withExtension: "json", subdirectory: "Vectors"))
         let vectors = try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
-        XCTAssertGreaterThanOrEqual(vectors.count, 10)
+        XCTAssertGreaterThanOrEqual(vectors.count, 5)
         for v in vectors {
             let pinned = PinnedContracts(
                 network: .testnet, sponsor: "GCLISPGBIWUJWHLGA2A55XYURSDSKH26HQNVBAOFPHXMB3ITONIAWZVS", launchTokenWasmHash: v.pins.launchTokenWasmHash,
-                roles: ["launchpadV2": [v.pins.launchpadV2], "momentsV2": [v.pins.momentsV2]], runtimeWasmHashes: v.pins.runtimeWasmHashes
+                roles: ["launchpadV2": [v.pins.launchpadV2]], runtimeWasmHashes: v.pins.runtimeWasmHashes
             )
             let bytes = try XCTUnwrap(Data(base64Encoded: v.entry), v.name)
             XCTAssertEqual(try RuntimeProvenance.wasmHash(ofInstance: [UInt8](bytes), contract: v.contract, pinned: pinned), v.expect, v.name)
         }
         let byName = Dictionary(vectors.map { ($0.name, $0.expect) }, uniquingKeysWith: { a, _ in a })
-        for name in ["launch token created by another launchpad", "moment coin minted by the launchpad", "entry of another contract than the one asked for"] {
+        for name in ["launch token created by another launchpad", "launch token naming the launchpad as its minter", "entry of another contract than the one asked for"] {
             XCTAssertEqual(byName[name] ?? "missing", nil, name)
         }
     }

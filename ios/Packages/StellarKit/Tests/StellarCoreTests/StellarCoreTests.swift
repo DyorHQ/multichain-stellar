@@ -25,19 +25,17 @@ private struct VerifierVector: Decodable {
         let memo: Memo?
         let to: String?
     }
-    struct Fees: Decodable { let maxFee: String; let maxInclusionPerOp: String; let starterInnerFeeMax: String }
+    struct Fees: Decodable { let maxFee: String; let maxInclusionPerOp: String }
     struct Step: Decodable { let feePayer: String?; let sponsorReason: String? }
     /// v2's pins as the vector carries them (gen-vectors.ts VectorV2).
     struct V2: Decodable {
         struct Contracts: Decodable {
             let launchpadV2: String
-            let momentsV2: String
             let lpLocker: String
             let execSoroswap: String
             let execAquarius: String?
-            let momentsGraduator: String
         }
-        struct Durations: Decodable { let launch: [String: UInt64]; let moments: [String: UInt64] }
+        struct Durations: Decodable { let launch: [String: UInt64] }
         let contracts: Contracts
         let runtimeWasmHashes: [String: String]
         let durations: Durations
@@ -54,6 +52,8 @@ private struct VerifierVector: Decodable {
     let monadDomain: UInt32
     let feePolicy: Fees
     let v2: V2?
+    /// The pinned Disperse contract (PinnedContracts' `disperse` role); nil where there is none.
+    let disperse: String?
     let runtime: [String: String]?
     let now: Double
     let step: Step?
@@ -63,31 +63,25 @@ private struct VerifierVector: Decodable {
     /// The pins the vector was judged with: its contracts, and v2's roles, runtime WASM hashes, durations and launch-fee
     /// bound as gen-pinned.ts writes them into PinnedContracts. `withV2: false` leaves v2 unpinned.
     func pinned(withV2: Bool = true) throws -> PinnedContracts {
-        let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!, starterInnerFeeMax: Int64(feePolicy.starterInnerFeeMax)!)
+        let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!)
         var roles = ["all": allowed]
+        if let disperse { roles["disperse"] = [disperse] }
         guard withV2, let v2 else {
             return PinnedContracts(network: .testnet, sponsor: sponsor, launchTokenWasmHash: launchTokenWasmHash, roles: roles, feePolicy: fees, monadDomain: monadDomain)
         }
         let c = v2.contracts
         roles["launchpadV2"] = [c.launchpadV2]
-        roles["momentsV2"] = [c.momentsV2]
         roles["lpLocker"] = [c.lpLocker]
         roles["execSoroswap"] = [c.execSoroswap]
-        roles["momentsGraduator"] = [c.momentsGraduator]
         if let aquarius = c.execAquarius { roles["execAquarius"] = [aquarius] }
         func secs(_ set: [String: UInt64], _ name: String) throws -> UInt64 { try XCTUnwrap(set[name], "\(self.name): durations.\(name)") }
-        let l = v2.durations.launch, m = v2.durations.moments
+        let l = v2.durations.launch
         let durations = PinnedDurations(
             launch: .init(
                 grace: try secs(l, "grace"), fallbackDelay: try secs(l, "fallback_delay"), rescueAdmin: try secs(l, "rescue_admin"),
                 rescuePublic: try secs(l, "rescue_public"), lockedFallback: try secs(l, "locked_fallback"),
                 takeoverDelay: try secs(l, "takeover_delay"), takeoverWindow: try secs(l, "takeover_window"), timelock: try secs(l, "timelock"),
                 timelockWindow: try secs(l, "timelock_window"), harvestInterval: try secs(l, "harvest_interval")
-            ),
-            moments: .init(
-                vestPeriod: try secs(m, "vest_period"), stuckExpiry: try secs(m, "stuck_expiry"), pendingBackstop: try secs(m, "pending_backstop"),
-                timelock: try secs(m, "timelock"), timelockWindow: try secs(m, "timelock_window"), minWindow: try secs(m, "min_window"),
-                maxWindow: try secs(m, "max_window"), harvestInterval: try secs(m, "harvest_interval")
             )
         )
         return PinnedContracts(
@@ -283,6 +277,8 @@ final class VerifierVectorTests: XCTestCase {
                 let verdict = try XCTUnwrap(v.expect.step, v.name)
                 do {
                     let payer = try verifier.feePayer(envelope, intent: v.intent, flaggedPayer: step.feePayer, sponsorReason: step.sponsorReason)
+                    // The server's reason decides nothing: any other word for it reads the same payer.
+                    XCTAssertEqual(try verifier.feePayer(envelope, intent: v.intent, flaggedPayer: step.feePayer, sponsorReason: "anything"), payer, v.name)
                     XCTAssertTrue(verdict.ok, "\(v.name): Swift found a payer, server refused: \(verdict.reason ?? "")")
                     XCTAssertEqual(Self.payerName(payer), verdict.payer, v.name)
                 } catch let f as VerificationFailure {
@@ -301,14 +297,59 @@ final class VerifierVectorTests: XCTestCase {
         let names = Set(vectors.map(\.name))
         for name in [
             "classic fee at the cap ok", "inclusion over the cap", "soroban fee over the cap", "resource fee above fee",
-            "activate ok", "activate funds XLM", "user-paid trust ok", "sponsor outside activation",
+            "activate ok", "activate funds XLM", "user-paid trust ok", "sponsored trust ok", "sponsor outside a setup or a trustline",
+            "sponsor creates an account in a trust", "trust sponsoring another account",
             "payment to another destination", "memo mismatch", "SAC transfer to another to", "soroswap to another account",
             "soroswap min below receive", "curve buy min_tokens_out below receive", "blend submit to another account",
             "cctp burn to another mint recipient", "restore with a footprint outside the allowlist", "restore ok",
-            "starter step with an inner fee above the cap",
+            "sponsored payment with a fee of 0", "sponsored step that declares a fee", "sponsored step that declares one stroop",
+            "sponsored contract call with a fee of 0", "sponsored contract call with a resource fee above the cap",
+            "a fee of 0 the server calls the user's", "setup flag on a user's transaction",
         ] {
             XCTAssertTrue(names.contains(name), name)
         }
+    }
+
+    /// A payment whose asset carries a code Stellar doesn't allow is refused, never a crash: 12 bytes that aren't UTF-8
+    /// read as 36 (a replacement character for each), past the 12 a code holds, and `AssetContract.id` can't write that.
+    func testAPaymentInAnAssetCodeStellarDoesntAllowIsRefused() throws {
+        let vectors: [VerifierVector] = try loadVectors("verifier")
+        let v = try XCTUnwrap(vectors.first { $0.name == "payment ok" })
+        let bytes = try XCTUnwrap(Data(base64Encoded: v.envelope)).map { $0 }
+        // The payment's destination (KEY_TYPE_ED25519, then the key), then its asset: native.
+        let destination = [0, 0, 0, 0] + (try StrKey.decode(.accountID, try XCTUnwrap(v.intent.to)))
+        let at = try XCTUnwrap((0...(bytes.count - destination.count)).first { Array(bytes[$0..<($0 + destination.count)]) == destination })
+        let asset = at + destination.count
+        XCTAssertEqual(Array(bytes[asset..<(asset + 4)]), [0, 0, 0, 0], "a payment of XLM")
+        let issuer = [0, 0, 0, 0] + (try StrKey.decode(.accountID, v.user))
+        func payment(type: UInt8, code: [UInt8]) throws -> TransactionEnvelope {
+            var edited = bytes
+            edited.replaceSubrange(asset..<(asset + 4), with: [0, 0, 0, type] + code + issuer)
+            return try TransactionEnvelope(base64: Data(edited).base64EncodedString())
+        }
+        let verifier = try v.verifier()
+        func reason(_ envelope: TransactionEnvelope) -> String? {
+            do {
+                try verifier.verify(envelope, intent: v.intent)
+                return nil
+            } catch {
+                return (error as? VerificationFailure)?.reason
+            }
+        }
+        let refused = "The transaction names an asset code Stellar doesn't allow."
+        let alphanum12 = try payment(type: 2, code: [UInt8](repeating: 0xC3, count: 12))
+        guard case let .payment(_, decoded, _)? = alphanum12.transaction.operations.first?.body, case let .credit(code, _) = decoded else {
+            return XCTFail("a payment of a credit asset")
+        }
+        XCTAssertEqual(code.utf8.count, 36)
+        XCTAssertEqual(reason(alphanum12), refused)
+        XCTAssertEqual(reason(try payment(type: 1, code: [UInt8](repeating: 0xC3, count: 4))), refused, "4 such bytes read as 12")
+        XCTAssertEqual(reason(try payment(type: 1, code: Array("U$D".utf8) + [0])), refused, "not a letter or a digit")
+        // A code Stellar allows is judged as any payment is: its asset isn't what the intent spends.
+        let allowed = try XCTUnwrap(reason(try payment(type: 2, code: Array("LONGCODE12".utf8) + [0, 0])))
+        XCTAssertNotEqual(allowed, refused)
+        XCTAssertTrue(Asset.isCode("USDC") && Asset.isCode("aqua2") && Asset.isCode("ABCDEFGHIJ12"))
+        XCTAssertFalse(Asset.isCode("") || Asset.isCode("ABCDEFGHIJ123") || Asset.isCode("ÉÉÉÉÉÉÉ") || Asset.isCode("US DC"))
     }
 
     /// So are v2's bindings (DESIGN-stellar-contracts-v2 §20.4; verify.test.ts keeps the same list, with their verdicts).
@@ -318,15 +359,15 @@ final class VerifierVectorTests: XCTestCase {
         for name in [
             "v2 launch fee to the treasury", "v2 launch fee to another address than the launchpad", "v2 launch fee other than the terms",
             "v2 launch fee above the pinned bound", "v2 launch terms with an unpinned executor", "v2 launch terms with durations other than the pins",
-            "v2 launch terms with the qa-exec-fail venue on the testnet pins", "v2 refund for another holder", "v2 moments collect from another account",
+            "v2 launch terms with the qa-exec-fail venue on the testnet pins", "v2 refund for another holder",
             "v2 claim rewards for another account", "v2 claim owed for another account", "v2 claim rewards from an unknown runtime WASM",
             "v2 graduate with your authorization", "v2 launch with a ticker that is not letters or digits",
-            "v2 moments claim with a spend", "v2 moments claim all with a spend", "v2 moments publish with another locker",
-            "v2 moments publish with another coin WASM", "v2 restore of an unknown runtime WASM's code",
+            "v2 claim owed with a spend", "v2 claim rewards with a spend", "v2 launch terms with another locker",
+            "v2 launch terms with another token WASM", "v2 restore of an unknown runtime WASM's code",
         ] {
             XCTAssertEqual(byName[name]?.expect.ok, false, name)
         }
-        for name in ["v2 launch create ok", "v2 launch create with an initial buy ok", "v2 refund ok", "v2 moments collect ok", "v2 claim rewards ok", "v2 moments publish ok"] {
+        for name in ["v2 launch create ok", "v2 launch create with an initial buy ok", "v2 refund ok", "v2 claim rewards ok", "v2 claim owed ok"] {
             XCTAssertEqual(byName[name]?.expect.ok, true, name)
         }
         // Every v2 vector decodes, so the Swift verifier judges each one by its rules, not by a decoding error.
@@ -345,26 +386,22 @@ final class VerifierVectorTests: XCTestCase {
     func testTestnetPinsTheOwnersV2Deployment() throws {
         let v2 = try XCTUnwrap(TxVerifier.V2Pins(.testnet))
         XCTAssertEqual(v2.launchpad, "CAEEBNR6DDXCRCHBDUGPG5AWND5L2PHHEK4A77PDPHR4MTS5XVFRTMPS")
-        XCTAssertEqual(v2.moments, "CDABBNTQD2IOJMAFH75MKP4OKZJSGTFILZUBG4X5VSL4LMOX3HLPDOQL")
         XCTAssertEqual(v2.locker, "CDIZ4NTKKCEETUL6RUPHCI35IRHAB7RKB5EOZFGHN7ZFPBXPCNCCWDMP")
-        XCTAssertEqual(v2.graduator, "CB7MBSRVNSQCTLG35NDX7B2XUOYRZMVFB6Q32ANANZQLNEGJFKLW2VIA")
-        XCTAssertEqual(v2.soroswapExecutor, "CA7RDHGNXATQNQSIPA5P7U36NY33OPMLWICI4FFWXPYXZIWTAEBHV5BF")
         // Soroswap only (O7): no Aquarius executor, and never testnet-qa's failing venue (F4).
         XCTAssertEqual(v2.executors, ["CA7RDHGNXATQNQSIPA5P7U36NY33OPMLWICI4FFWXPYXZIWTAEBHV5BF"])
         XCTAssertEqual(v2.launchTokenWasm, "f09bc5743aaf94626d04f5831759abf7ed9d03fa42f3ac791b7d9d747a256707")
-        XCTAssertEqual(v2.nftWasm, "e14e1676a4071b6e5f3bdf7335250fb6439251e3ffd11d12db5815bd1207a2c9")
-        XCTAssertEqual(v2.coinWasm, "9106f6a8a0513bedec4ec33f6a200acadcf0f2f79b6158609b71c1cdf3dc6e2a")
         XCTAssertEqual(v2.durations.launch.grace, 3_600)
         XCTAssertEqual(v2.durations.launch.fallbackDelay, 3_600)
         XCTAssertEqual(v2.durations.launch.rescuePublic, 2_592_000)
         XCTAssertEqual(v2.durations.launch.harvestInterval, 3_600)
-        XCTAssertEqual(v2.durations.moments.vestPeriod, 2_592_000)
-        XCTAssertEqual(v2.durations.moments.pendingBackstop, 2_592_000)
         XCTAssertEqual(v2.maxLaunchFeeStroops, 100_000_000)
         // Every v2 singleton is on the allowlist; the runtime contracts are allowed by these hashes only.
-        for role in ["launchpadV2", "momentsV2", "lpLocker", "execSoroswap", "momentsGraduator"] {
+        for role in ["launchpadV2", "lpLocker", "execSoroswap"] {
             XCTAssertEqual(PinnedContracts.testnet.contracts(role).count, 1, role)
         }
+        // Contracts this app no longer signs for are no role, and the launch token's WASM is the only runtime hash.
+        XCTAssertEqual(Set(PinnedContracts.testnet.runtimeWasmHashes.keys), ["launchTokenV2"])
+        XCTAssertFalse(PinnedContracts.testnet.roles.values.joined().contains("CDABBNTQD2IOJMAFH75MKP4OKZJSGTFILZUBG4X5VSL4LMOX3HLPDOQL"))
         XCTAssertTrue(PinnedContracts.testnet.contracts("execAquarius").isEmpty)
     }
 
@@ -399,7 +436,7 @@ final class VerifierVectorTests: XCTestCase {
         }
     }
 
-    /// So are the authorization tree, swap routes, minimums and what the user typed into a v2 launch or Moment
+    /// So are the authorization tree, swap routes, minimums and what the user typed into a v2 launch
     /// (verify.test.ts keeps the same list, BINDING_CASES): each with its verdict and reason.
     func testCoversTheBindingCases() throws {
         let vectors: [VerifierVector] = try loadVectors("verifier")
@@ -441,14 +478,8 @@ final class VerifierVectorTests: XCTestCase {
             ("v2 launch creator fees to the user named ok", nil),
             ("v2 launch creator fees to the confirmed recipient ok", nil),
             ("v2 launch with its snipe exemptions shown ok", nil),
-            ("v2 moments publish at another price", "The Moment's price, allocation or window is not the one shown."),
-            ("v2 moments publish with another allocation", "The Moment's price, allocation or window is not the one shown."),
-            ("v2 moments publish with another window", "The Moment's price, allocation or window is not the one shown."),
-            ("v2 moments publish without its settings shown", "The Moment's price, allocation or window is not the one shown."),
-            ("v1 launch create with v2 pinned", "This generation no longer takes new launches or Moments."),
-            ("v1 moments publish with v2 pinned", "This generation no longer takes new launches or Moments."),
+            ("v1 launch create with v2 pinned", "This generation no longer takes new launches."),
             ("launch create ok without v2 pins", nil),
-            ("moments publish ok without v2 pins", nil),
         ]
         for (name, reason) in cases {
             let v = try XCTUnwrap(byName[name], name)

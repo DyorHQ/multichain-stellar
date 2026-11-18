@@ -14,7 +14,8 @@ ios/
 ├─ project.yml            XcodeGen spec (run `xcodegen generate` after editing)
 ├─ Package.resolved       package pins the Xcode Cloud build uses (see Xcode Cloud below)
 ├─ ci_scripts/            Xcode Cloud: generates the project after the clone, gates the archive after the build
-├─ scripts/               pin-packages.sh (refresh Package.resolved), testflight.sh (archive + upload, gated)
+├─ scripts/               pin-packages.sh (refresh Package.resolved), testflight.sh (archive + upload, gated),
+│                         stellar-release-gate.py (the release gate)
 ├─ ExportOptions.plist    App Store export options used by testflight.sh
 ├─ DyorHQ/                the app target (SwiftUI, iOS 18+)
 │  ├─ App/                entry point, environment, root view, cross-tab router, language store, update gate
@@ -108,8 +109,9 @@ the Swift together. `V2WiringTests` accepts only all-zero tables (a `// PENDING`
 live yet", and the retired stacks and Moments cohorts keep serving their coins, claims and links) or fully wired tables
 that match the records.
 
-A build with a pending table must not ship, nor one whose String Catalogs lack a count's English plural forms, so
-before a release:
+These are the Monad side's checks. Since build 34 the app is Stellar's only and no archive runs them (see "Release gate
+and build number" below): run them by hand when the Monad code changes. A Monad build with a pending table must not
+ship, nor one whose String Catalogs lack a count's English plural forms:
 
 ```bash
 (cd DyorKit && DYORHQ_RELEASE_GATE=1 swift test --filter 'AppStringsTests|PerpsWalletStringsTests|MomentsStringsTests|DyorKitStringsTests|TradeStringsTests|ShippedLanguagesTests|V2WiringTests')
@@ -122,9 +124,7 @@ from the app's or DyorKit's catalog, or has no English "one" form there (a count
 strings tests skip that check outside the gate, until `scripts/dev/strings-sync.sh` has filled the catalogs. After
 changing any text, run `scripts/dev/strings-sync.sh` from the repository root (it builds into a scratch folder;
 `--derived-data` reuses a build), give a new count key its English one and other forms, and run
-`scripts/dev/check-strings.py --enforce`.
-`ci_scripts/ci_post_xcodebuild.sh` (Xcode Cloud) and `scripts/testflight.sh` run the first command too, each refusing
-the archive. The last one also proves the retired Moments cohorts final on chain
+`scripts/dev/check-strings.py --enforce`. The last one also proves the retired Moments cohorts final on chain
 (read-only calls to a public Monad RPC): each factory's `momentCount()` equals its pin
 (`MomentLink.Cohort.finalMomentCount`), and its coins are exactly its entries in `MomentsAddresses.retiredMainnetCoins`.
 Cohort 3's publishing is not paused on chain (owner decision 2026-09-28: the old stacks are retired in the app only),
@@ -141,10 +141,24 @@ the public docs' Contracts & Addresses page at the URL Get Help opens ("Verify e
 until the page lists every address in the two tables with their factories as the current ones, and when the page cannot
 be read, so publish the docs update for a new stack before its archive (`DYOR_LIVE_DOCS=1` runs the same check in
 `DocsLinksTests`).
-It runs in every archive: the DyorHQ target's install-only build phase (so Product › Archive in Xcode is gated too),
-`ci_scripts/ci_post_xcodebuild.sh` (Xcode Cloud) and `scripts/testflight.sh`, each refusing the archive.
+Until build 34 it ran in every archive; no release path runs it now.
 `python3 ../scripts/dev/check-launchpad-addresses.py --chain` runs the same chain checks without refusing a pending
 table, so the pins of a future stack can be confirmed before it is wired.
+
+## Release gate and build number
+
+Every archive of the Stellar app passes `scripts/stellar-release-gate.py`, which needs no network:
+
+| Part | Where it runs | What refuses the archive |
+|---|---|---|
+| `tree` | `scripts/testflight.sh` and `Internal/testflight-internal.sh` before archiving; Xcode Cloud's `ci_scripts/ci_post_xcodebuild.sh` | project.yml's Release `LITE_API_URL` not the hosted function, `LitePinned` not empty or `testnet`, `STELLAR_QA_PINS` in a Release setting; a testnet-qa pins file in the tree; `scripts/dev/check-strings.py --enforce`; StellarKit's or DyorLite's `swift test` (the shared verifier vectors included) |
+| `settings` | the DyorHQ target's install-only "Stellar Release Gate (settings)" phase, so Product › Archive in Xcode is gated too | a configuration other than Release, `STELLAR_QA_PINS` in the build's conditions (a command-line `DYOR_EXTRA_CONDITIONS`), a local `LITE_API_URL`, a testnet-qa `LitePinned` |
+| `plist` | the install-only "Stellar Release Gate (Info.plist)" phase, after the plist step | an App Transport Security exception in the Info.plist that ships (`NSAllowsLocalNetworking`, arbitrary loads, exception domains), a local `LITE_API_URL`, an http `LITE_MEDIA_BASE`, a testnet-qa `LitePinned`; a sign-in door that would be missing: no `PrivyAppID` or `PrivyClientID` (Apple, Google, email), `SocialLoginsEnabled` or `PasskeysEnabled` not YES (`PRIVY_APP_ID`, `PRIVY_CLIENT_ID`, `SOCIAL_LOGINS_ENABLED=YES` and `PASSKEYS_ENABLED=YES` in `Secrets.xcconfig`) |
+| `built` | the scripts after archiving, before upload; Xcode Cloud with `CI_DERIVED_DATA_PATH` | `Internal/check-lite-strings.py --enforce` on this build's text, the archived Info.plist as `plist` checks it, and the signed app's entitlements: a signature `codesign --verify` refuses, no Sign in with Apple, no `webcredentials:accounts.dyorhq.fun` |
+
+The archive's secret scan runs after it, as before. The build number lives in project.yml (`CFBundleVersion`):
+`scripts/testflight.sh` archives it as it is (`BUILD=<n>` writes another there first; `--print-build` prints it and stops),
+and Xcode Cloud's `ci_post_xcodebuild.sh` refuses an archive numbered lower than it (Xcode Cloud numbers its own builds).
 
 A Debug build can point at a v2 deployment on a local fork: `MONAD_RPC_URL` plus the `LAUNCHPAD_*` and `MOMENTS_*` keys
 in `Secrets.xcconfig` (see the example file). Release builds never read them.

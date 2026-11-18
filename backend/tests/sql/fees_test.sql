@@ -142,10 +142,10 @@ do $$
 declare payer text;
 begin
   execute 'set local role lite_api';
-  insert into lite.tx_log (hash, inner_hash, address, kind, max_fee, step_kind, section, result)
-  values (repeat('2', 64), repeat('2', 64), 'G' || repeat('P', 55), 'swap', 153400, 'swap_soroswap', 'spot', '{"amountOut": "1903400"}');
+  insert into lite.tx_log (hash, inner_hash, address, kind, max_fee, step_kind, section, result, fee_payer)
+  values (repeat('2', 64), repeat('2', 64), 'G' || repeat('P', 55), 'swap', 153400, 'swap_soroswap', 'spot', '{"amountOut": "1903400"}', 'user');
   select fee_payer into payer from lite.tx_log where hash = repeat('2', 64);
-  if payer <> 'user' then raise exception 'a new row is paid by %, not the user', payer; end if;
+  if payer <> 'user' then raise exception 'the row is paid by %, not the user', payer; end if;
   begin
     update lite.tx_log set fee_payer = 'nobody' where hash = repeat('2', 64);
     raise exception 'fee_payer took nobody';

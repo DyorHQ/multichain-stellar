@@ -2,7 +2,7 @@
   "address": "GCLJGH5ZEKQ4G5FLKD6Z5667CUAWQZCNZRMDZLSZKARC6GMOTN46BNYH",
   "exists": true,
   "network": "testnet",
-  "activation": "friendbot",
+  "activation": "sponsored",
   "balances": [
     {
       "asset": "XLM",
@@ -81,7 +81,6 @@
   "firstFunding": {
     "needsXlm": false,
     "suggestXlm": "10000000",
-    "starterSwap": "unavailable",
     "faucet": {
       "amount": "10000",
       "claimed": false

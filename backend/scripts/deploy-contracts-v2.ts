@@ -4,12 +4,19 @@
 //   deno run -A --config backend/supabase/functions/deno.json backend/scripts/deploy-contracts-v2.ts \
 //     --deployment testnet|testnet-qa [--dry-run [--offline]] [--aquarius off|auto] [--fund-aqua-float] [--generation n]
 //   ... --deployment testnet-qa --smoke [--dry-run [--offline]]
+//   ... --deployment testnet|testnet-qa --disperse [--dry-run [--offline]] [--generation n]
 //
 // --aquarius is off by default (owner decision O7, 2026-10-15: v2 launches on Soroswap only): no exec-aquarius is
 //   uploaded, deployed or required in the reviewed list, and there is no Aquarius venue. --aquarius auto brings the
 //   Aquarius path back (CT-03's gate, the AQUA float); --fund-aqua-float needs it.
 // --smoke (testnet-qa only, O3) runs lib/smoke-v2.ts against deployments/testnet-qa-v2.json with the QA keys: one
 //   launch through graduation, a harvest and both claims, one Moment through graduation and the first vest claims.
+//
+// --disperse deploys Disperse alone (docs/DESIGN-stellar-native.md §3.2) into a deployment that has its v2 file: the
+//   reviewed-hash gate for dyor_disperse.wasm, the upload, the contract at its planned id, the read-back (the planned
+//   WASM, no storage), 75 days of TTL, and contracts.disperse and wasmHashes.disperse in the deployment file. The
+//   contract has no constructor, admin or state, so there is no wiring and no admin call. testnet-qa then pays two new
+//   accounts through it (the smoke is testnet-qa only). A re-run skips what is there.
 //
 // --deployment testnet is the owner's (decision O5): roles from the roles file (lib/owner-files.ts), the deploy key is
 //   DEPLOYER_SECRET from the environment when it is set, else ADMIN_SECRET from the keys file, and it must be
@@ -46,6 +53,7 @@ import {
   routerPayment,
 } from "./lib/aqua-float.ts";
 import { planIds, type PlannedId, reconcile, type Reconciled, saltFor, sacIdFor } from "./lib/contract-ids.ts";
+import { deployDisperse, DISPERSE_WASM, disperseOnChain, type DispersePlan, planDisperse, recordDisperse, smokeDisperse } from "./lib/disperse-deploy.ts";
 import {
   consoleIo,
   createQaKeys,
@@ -128,6 +136,7 @@ import {
 export const USAGE =
   "usage: deploy-contracts-v2.ts --deployment testnet|testnet-qa [--dry-run [--offline]] [--aquarius off|auto] [--fund-aqua-float] [--generation n]\n" +
   "       deploy-contracts-v2.ts --deployment testnet-qa --smoke [--dry-run [--offline]]\n" +
+  "       deploy-contracts-v2.ts --deployment testnet|testnet-qa --disperse [--dry-run [--offline]] [--generation n]\n" +
   "       --aquarius is off by default (owner decision O7: Soroswap only); --fund-aqua-float needs --aquarius auto";
 
 export interface DeployOptions {
@@ -140,10 +149,12 @@ export interface DeployOptions {
   generation: number;
   /** testnet-qa's contract smoke instead of a deploy. */
   smoke: boolean;
+  /** Disperse alone, into a deployment that has its v2 file. */
+  disperse: boolean;
 }
 
 export function parseArgs(args: string[]): DeployOptions {
-  const o: DeployOptions = { deployment: "", dryRun: false, offline: false, aquarius: "off", fundAquaFloat: false, generation: 1, smoke: false };
+  const o: DeployOptions = { deployment: "", dryRun: false, offline: false, aquarius: "off", fundAquaFloat: false, generation: 1, smoke: false, disperse: false };
   let aquariusGiven = false;
   let generationGiven = false;
   for (let i = 0; i < args.length; i++) {
@@ -158,6 +169,7 @@ export function parseArgs(args: string[]): DeployOptions {
     else if (a === "--offline") o.offline = true;
     else if (a === "--fund-aqua-float") o.fundAquaFloat = true;
     else if (a === "--smoke") o.smoke = true;
+    else if (a === "--disperse") o.disperse = true;
     else if (a === "--aquarius") {
       const v = value();
       if (v !== "auto" && v !== "off") throw new Error(`--aquarius is off or auto\n${USAGE}`);
@@ -174,6 +186,9 @@ export function parseArgs(args: string[]): DeployOptions {
   if (o.offline && !o.dryRun) throw new Error("--offline goes with --dry-run only");
   if (o.smoke && (aquariusGiven || o.fundAquaFloat || generationGiven)) {
     throw new Error("--smoke runs against the deployment file: it takes only --dry-run [--offline]");
+  }
+  if (o.disperse && (o.smoke || aquariusGiven || o.fundAquaFloat)) {
+    throw new Error("--disperse deploys Disperse alone: it takes only --dry-run [--offline] and --generation");
   }
   if (o.fundAquaFloat && o.aquarius === "off") {
     throw new Error(aquariusGiven ? "--fund-aqua-float and --aquarius off contradict each other" : "--fund-aqua-float needs --aquarius auto (the default is off, owner decision O7)");
@@ -590,6 +605,7 @@ export async function main(args: string[], ctx: DeployCtx): Promise<number> {
     if (liteDeployment && liteDeployment !== "testnet") throw new Error(`LITE_DEPLOYMENT is ${liteDeployment}: unset it for this script`);
     if (opts.fundAquaFloat && profile.name !== "testnet") throw new Error("--fund-aqua-float is for the owner's testnet; testnet-qa acquires its float with --aquarius auto");
     if (opts.smoke) return await smokeMain(ctx, opts);
+    if (opts.disperse) return await disperseMain(ctx, opts, profile);
     const economics = parseEconomics(JSON.parse(await Deno.readTextFile(`${ctx.root}backend/scripts/economics/${profile.economicsFile}`)), profile);
     const fixtures = await loadAquariusFixtures(ctx.root);
     if (fixtures.router !== network().aquariusRouter) throw new Error("networks.ts and fixtures.json name different Aquarius routers");
@@ -696,6 +712,156 @@ async function smokeMain(ctx: DeployCtx, opts: DeployOptions): Promise<number> {
     }
     throw e;
   }
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ Disperse
+
+/** What the Disperse deployer must hold (whole XLM): the upload and the contract cost under 1 XLM, and 75 days of rent
+ *  for the WASM and the instance a few tens at testnet's 2026-10-15 rates (about 0.08 XLM a day per KB of WASM). */
+export const MIN_DISPERSE_DEPLOYER_XLM = 100n;
+
+const DISPERSE_FILE = DISPERSE_WASM.split("/").pop()!;
+
+/** --disperse (main has run the guards): Disperse alone, into the deployment's v2 file. Nothing is sent before the
+ *  reviewed-hash gate passes, the file can take the entry, and the planned id holds either nothing or this WASM. */
+async function disperseMain(ctx: DeployCtx, opts: DeployOptions, profile: V2Profile): Promise<number> {
+  const io = ctx.io;
+  const say = (l = "") => io.out(l);
+  const run = `deploy-contracts-v2.ts --deployment ${profile.name}`;
+  const file = `${ctx.deploymentsDir}/${profile.deploymentFile}`;
+  let before: string;
+  try {
+    before = await Deno.readTextFile(file);
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) throw new Error(`no ${file}: Disperse joins a v2 deployment (run ${run} first)`);
+    throw e;
+  }
+
+  // The key: the admin's on the owner's testnet (L-b), the QA deployer's on testnet-qa. Neither run makes a key.
+  let deployer: string;
+  let key: Keypair | null;
+  let keyFrom: string;
+  if (profile.name === "testnet") {
+    const k = await ownerKeys(ctx, opts.dryRun);
+    [deployer, key, keyFrom] = [k.deployer, k.deployKey, k.deployKeyFrom];
+  } else {
+    refuseRoleEnv(ctx.env);
+    if (ctx.env("DEPLOYER_SECRET")) throw new Error("testnet-qa deploys with its own throwaway keys: unset DEPLOYER_SECRET");
+    const qa = await loadQaKeys(ctx.secretsDir);
+    if (!qa) throw new Error(`no ${QA_KEYS_FILE} in the secrets directory: run ${run} first`);
+    [deployer, key, keyFrom] = [qa.DEPLOYER_SECRET.publicKey(), qa.DEPLOYER_SECRET, `DEPLOYER_SECRET from ${QA_KEYS_FILE}`];
+  }
+
+  let plan: DispersePlan;
+  try {
+    plan = await planDisperse(ctx.root, profile.name, opts.generation, deployer, TESTNET.passphrase);
+  } catch (e) {
+    if (e instanceof Deno.errors.NotFound) throw new Error(`absent from contracts/dist: ${DISPERSE_FILE} (build with contracts/build.sh); nothing was sent`);
+    throw e;
+  }
+  let reviewedText: string | null = null;
+  try {
+    reviewedText = await Deno.readTextFile(`${ctx.root}${REVIEWED_FILE}`);
+  } catch (e) {
+    if (!(e instanceof Deno.errors.NotFound)) throw e;
+  }
+  const reviewed = checkReviewed(profile.name, reviewedText, [{ file: DISPERSE_FILE, sha256: plan.wasmHash }]);
+  // The file's text with the entry, or why it can't take it (another Disperse is recorded there).
+  let after: string | null = null;
+  let fileProblem: string | null = null;
+  try {
+    after = recordDisperse(before, plan);
+  } catch (e) {
+    fileProblem = (e as Error).message;
+  }
+
+  say(`deploy-contracts-v2 · Disperse · ${profile.name} · generation ${opts.generation}${opts.dryRun ? " · DRY RUN: nothing is sent" : ""}`);
+  say();
+  say(`  deployer    ${deployer}`);
+  say(`  deploy key  ${key ? `${keyFrom} → ${key.publicKey()}${key.publicKey() === deployer ? " ✓" : ""}` : "none found (a real run needs DEPLOYER_SECRET or the keys file)"}`);
+  say(`  disperse    ${plan.id}  salt sha256("${plan.salt}")`);
+  say("  constructor none; admin none; storage none");
+  say();
+  say("Reviewed WASM hashes");
+  for (const l of describeReviewed(reviewed)) say(`  ${l}`);
+  say();
+  say(`Deployment file ${file}`);
+  say(`  ${fileProblem ? `✗ ${fileProblem}` : after === before ? "✓ records this Disperse already" : "✓ records no Disperse yet: this run adds contracts.disperse and wasmHashes.disperse"}`);
+
+  const chain = opts.offline ? null : ctx.chain;
+  if (!opts.offline && !chain) throw new Error("no network: use --dry-run --offline");
+  const minimum = MIN_DISPERSE_DEPLOYER_XLM * STROOPS_PER_XLM;
+
+  if (opts.dryRun) {
+    const blockers: string[] = [];
+    if (!reviewed.ok) blockers.push("the reviewed-hash check");
+    if (fileProblem) blockers.push("the deployment file");
+    if (!key) blockers.push("no deploy key");
+    say();
+    if (!chain) {
+      say("Network checks: skipped (--offline): the deployer's balance and what is at the planned id");
+    } else {
+      const reader = readOnlyChain(chain);
+      say("On chain (read-only)");
+      const state = await disperseOnChain(reader, plan);
+      say(`  ${state === "absent" ? "to deploy" : state === "deployed" ? "deployed, matches: skipped" : "✗ another WASM is there:"}  disperse ${plan.id}`);
+      if (state === "conflict") blockers.push("another WASM at the planned id (use a new --generation)");
+      const account = await reader.account(deployer);
+      const enough = account !== null && account.xlm >= minimum;
+      say(`  ${enough ? "✓" : "✗"} deployer holds at least ${fmtXlm(minimum)}: ${account ? fmtXlm(account.xlm) : "not found on testnet"}`);
+      if (!enough) blockers.push("the deployer's balance");
+    }
+    say();
+    say(blockers.length ? `A real deploy would stop at: ${blockers.join("; ")}.` : "A real deploy would go ahead.");
+    say("Dry run: nothing was sent and no file was written.");
+    return 0;
+  }
+
+  // The real run. Nothing is sent before these pass.
+  if (!reviewed.ok) throw new Error(`reviewed-hash check failed; nothing was sent:\n  ${reviewed.problems.join("\n  ")}`);
+  if (fileProblem) throw new Error(`${fileProblem}; nothing was sent`);
+  const account = await chain!.account(deployer);
+  if (!account || account.xlm < minimum) {
+    throw new Error(`the deployer ${deployer} holds ${account ? fmtXlm(account.xlm) : "nothing (not found on testnet)"}: it needs ${fmtXlm(minimum)}; nothing was sent`);
+  }
+  say();
+  say("Deploy");
+  const sent = await deployDisperse(chain!, key!, plan, (l) => say(`  ${l}`));
+  let fees = sent.fee;
+
+  // 75 days for the instance and the WASM, read back like the v2 deploy's TTL step (L-g).
+  const label = (k: string) => (k === plan.id ? `disperse ${k}` : `${DISPERSE_FILE} code`);
+  const ttlFrom = await chain!.latestLedger();
+  let ttl: { extended: number; fee: string };
+  try {
+    ttl = await ctx.keepAlive([plan.id], [plan.wasmHash], key!, label);
+  } catch (e) {
+    throw new Error(`the TTL step stopped (${(e as Error).message}). Disperse is deployed but not recorded. Run the same command again: it skips what is there and goes on with the TTL step.`);
+  }
+  fees += BigInt(ttl.fee);
+  const target = ttlFrom + TTL_EXTEND_LEDGERS;
+  const short = [...(await chain!.liveUntil([plan.id], [plan.wasmHash])).entries()].filter(([, l]) => l === null || l < target);
+  if (short.length) {
+    throw new Error(
+      `the TTL step didn't reach ${TTL_EXTEND_DAYS} days (live until ledger ${target} or later) for:\n  ${
+        short.map(([k, l]) => `${label(k)}: ${l === null ? "missing" : `live until ${l}`}`).join("\n  ")
+      }\nDisperse is deployed but not recorded. Run the same command again: it retries the TTL step.`,
+    );
+  }
+  say(`  ✓ the instance and the WASM live until ledger ${target} or later (${TTL_EXTEND_DAYS} days; fee ${fmtXlm(BigInt(ttl.fee))})`);
+
+  // testnet-qa pays two new accounts through it; the owner's keys never sign a product call.
+  if (profile.smoke) await smokeDisperse(chain!, key!, plan.id, network().xlmSac, (l) => say(`  ${l}`), ctx.newKey ?? (() => Keypair.random()));
+
+  if (after !== before) await Deno.writeTextFile(file, after!);
+  say();
+  say(`Done: ${fmtXlm(fees)} in fees (at most). ${after === before ? "Already recorded in" : "Wrote"} ${file}`);
+  say("Next steps:");
+  say("  1. Commit that file.");
+  say(`  2. The app's pins: gen-pinned.ts --deployment ${profile.name} adds Disperse to the contracts the app may sign for; the app shows`);
+  say("     \"Disperse isn't on this network yet\" until a build carries them.");
+  say("  3. The hosted functions serve Disperse after their next deploy with that file.");
   return 0;
 }
 

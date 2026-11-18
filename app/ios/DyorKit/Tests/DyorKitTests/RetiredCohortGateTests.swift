@@ -403,17 +403,16 @@ final class RetiredCohortGateTests: XCTestCase {
         XCTAssertTrue(script.contains("urllib.request.Request(DOCS_CONTRACTS_PAGE, "))
     }
 
-    /// Every archive runs the gate in the DyorHQ target's build phase with user script sandboxing on, which denies a file
-    /// under ios/ that the phase does not declare: each DyorKit source the script reads is one of its inputs.
-    func testTheArchivePhaseDeclaresEverySourceTheGateReads() throws {
-        let script = try String(contentsOf: try script(), encoding: .utf8)
+    /// The app is Stellar's only from build 34: no archive path runs this gate any more (it needed public Monad RPCs, and
+    /// nothing Monad ships reachable), and the Stellar release gate runs in each instead. It stays runnable by hand.
+    func testNoArchivePathRunsTheMonadGateAndEachRunsTheStellarOne() throws {
         let repo = try self.script().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let project = try String(contentsOf: repo.appendingPathComponent("ios/project.yml"), encoding: .utf8)
-        let path = try NSRegularExpression(pattern: #""ios/(DyorKit/Sources/[A-Za-z/]+\.swift)""#)
-        let read = Set(path.matches(in: script, range: NSRange(script.startIndex..., in: script)).map { (script as NSString).substring(with: $0.range(at: 1)) })
-        XCTAssertEqual(read.count, 4, "LaunchpadModels, MomentsModels, MomentLink and Monad: \(read.sorted())")
-        for source in read.sorted() {
-            XCTAssertTrue(project.contains("          - $(SRCROOT)/\(source)\n"), "\(source) is not an input of the v2 Release Gate phase")
+        for path in ["ios/project.yml", "ios/scripts/testflight.sh", "ios/ci_scripts/ci_post_xcodebuild.sh", "ios/Internal/testflight-internal.sh"] {
+            let text = try String(contentsOf: repo.appendingPathComponent(path), encoding: .utf8)
+            let runs = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+            XCTAssertFalse(runs.contains { $0.contains("check-launchpad-addresses.py") }, "\(path) runs the Monad gate")
+            XCTAssertFalse(runs.contains { $0.contains("DYORHQ_RELEASE_GATE=1") }, "\(path) runs DyorKit's release tests as a gate")
+            XCTAssertTrue(runs.contains { $0.contains("stellar-release-gate.py") }, "\(path) doesn't run the Stellar release gate")
         }
     }
 

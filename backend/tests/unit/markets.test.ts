@@ -162,6 +162,9 @@ Deno.test("launch rows are exactly MarketRows: other keys dropped, no 24h change
   const fresh = m.launchRow(launch(TOKEN, 1, { isNew: true, change24h: 0.5 }))!;
   assertEquals([fresh.isNew, fresh.change24h], [true, null]);
   assertEquals(m.launchRow({ ...launch(TOKEN, 1), kind: "registry" }), null);
+  // A look-alike's row keeps what it imitates, after the keys every row has.
+  const fake = m.launchRow(launch(TOKEN, 1, { badges: ["launch", "lookAlike"], verified: false, imitates: "USDC" }))!;
+  assertEquals([Object.keys(fake), fake.imitates], [[...Object.keys(apiFixture("markets").rows[2]), "imitates"], "USDC"]);
 });
 
 // ------------------------------------------------------------------------------------------------ routes

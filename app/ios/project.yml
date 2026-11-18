@@ -37,6 +37,12 @@ packages:
   Privy:
     url: https://github.com/privy-io/privy-ios
     from: 2.16.2
+  # DyorHQ on Stellar (docs/DESIGN-stellar-native.md §2.6): the app's Stellar client and its screens' package, next to
+  # this app copy in the multichain-stellar repository (app/ is the app, ios/Packages the Stellar packages).
+  StellarKit:
+    path: ../../ios/Packages/StellarKit
+  DyorLite:
+    path: ../../ios/Packages/DyorLite
 
 targets:
   DyorHQ:
@@ -46,17 +52,24 @@ targets:
       - path: DyorHQ
         excludes:
           - "Config/*.xcconfig"
+      # Resources only the Stellar app ships: its string tables (Lite, Stellar…) and logo-XLM.png, Stellar's mark.
+      - path: Internal/Resources
     dependencies:
       - package: DyorKit
       - package: Privy
         product: Privy
+      - package: DyorLite
+      - package: StellarKit
+        product: StellarKit
     info:
       path: DyorHQ/Info.plist
       properties:
         CFBundleDisplayName: DyorHQ
         CFBundleName: DyorHQ
         CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "24"
+        # The build number. scripts/testflight.sh archives this one as it is (BUILD=<n> writes another here first), and
+        # Xcode Cloud's ci_post_xcodebuild.sh refuses an archive numbered lower than it.
+        CFBundleVersion: "34"
         # Only the languages that ship: a language is added here, and to the catalogs, once its translation is complete
         # (scripts/dev/check-strings.py). The Language screen offers the bundle's languages (AppLanguage.shipped).
         CFBundleLocalizations: [en, es, fr, zh-Hans, ko]
@@ -114,6 +127,17 @@ targets:
         # The Aurora API key is NOT here: it lives server-side in the aurora-proxy Edge Function (Supabase secret
         # AURORA_API_KEY). The fee recipient is a public NEAR account name.
         AuroraFeeRecipient: "$(AURORA_FEE_RECIPIENT)"
+        # DyorHQ's Stellar service: the local stack in Debug (docs/DEVELOPMENT.md), the project's lite function in
+        # Release. A public URL, no key.
+        LITE_API_URL: "$(LITE_API_URL)"
+        # The only origin Stellar images and videos load from (`LiteGate.mediaBase`, `LiteMediaPolicy`), and the
+        # storage's image renderer for it (Release only).
+        LITE_MEDIA_BASE: "$(LITE_MEDIA_BASE)"
+        LITE_RENDER_BASE: "$(LITE_RENDER_BASE)"
+        # Debug only: the contracts this build pins, `testnet` (the default) or `testnet-qa` where its pins exist
+        # (`xcodebuild … LITE_PINNED=testnet-qa DYOR_EXTRA_CONDITIONS=STELLAR_QA_PINS`). Empty in Release, and Release
+        # code ignores it anyway.
+        LitePinned: "$(DYOR_DEBUG_LITE_PINNED)"
     entitlements:
       path: DyorHQ/DyorHQ.entitlements
       # XcodeGen REWRITES DyorHQ.entitlements from these properties on every `xcodegen generate` — edit here, never the
@@ -141,11 +165,23 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         SWIFT_OBJC_BRIDGING_HEADER: ""
+        # STELLAR_LITE is defined for every build: the app is Stellar's only. Its conditionals go with the Monad code in
+        # the next build (docs/DESIGN-stellar-native.md §2.6). DYOR_EXTRA_CONDITIONS adds STELLAR_QA_PINS on the command
+        # line where the testnet-qa pins exist (PinnedContracts+TestnetQA.swift, from backend/scripts/gen-pinned.ts).
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) STELLAR_LITE $(DYOR_EXTRA_CONDITIONS)"
+        DYOR_EXTRA_CONDITIONS: ""
       configs:
         # MONAD_RPC_URL (Secrets.xcconfig) reaches Info.plist in Debug only — a Release/TestFlight/App Store build
         # can never bake a provider URL, keyed or not. The contract overrides likewise: a shipped build can't be pointed at
         # other contracts.
         Debug:
+          LITE_API_URL: "http:/$()/127.0.0.1:8000/lite"
+          LITE_MEDIA_BASE: "http:/$()/127.0.0.1:8000/lite/v1/local-media/lite-media/"
+          LITE_RENDER_BASE: ""
+          DYOR_DEBUG_LITE_PINNED: "$(LITE_PINNED)"
+          # The Debug build's Info.plist gains NSAllowsLocalNetworking (the script below), for the local Stellar service
+          # over plain HTTP on 127.0.0.1; a script that edits the built Info.plist can't run in the script sandbox.
+          ENABLE_USER_SCRIPT_SANDBOXING: NO
           DYOR_DEBUG_RPC_OVERRIDE: "$(MONAD_RPC_URL)"
           DYOR_DEBUG_LAUNCHPAD_FACTORY: "$(LAUNCHPAD_FACTORY)"
           DYOR_DEBUG_LAUNCH_ROUTER: "$(LAUNCH_ROUTER)"
@@ -163,6 +199,10 @@ targets:
           DYOR_DEBUG_MOMENTS_TREASURY: "$(MOMENTS_TREASURY)"
           DYOR_DEBUG_MOMENTS_DEPLOY_BLOCK: "$(MOMENTS_DEPLOY_BLOCK)"
         Release:
+          LITE_API_URL: "https:/$()/fmnjqrguvopusfufmirs.supabase.co/functions/v1/lite"
+          LITE_MEDIA_BASE: "https:/$()/fmnjqrguvopusfufmirs.supabase.co/storage/v1/object/public/lite-media/"
+          LITE_RENDER_BASE: "https:/$()/fmnjqrguvopusfufmirs.supabase.co/storage/v1/render/image/public/lite-media/"
+          DYOR_DEBUG_LITE_PINNED: ""
           DYOR_DEBUG_RPC_OVERRIDE: ""
           DYOR_DEBUG_LAUNCHPAD_FACTORY: ""
           DYOR_DEBUG_LAUNCH_ROUTER: ""
@@ -180,26 +220,74 @@ targets:
           DYOR_DEBUG_MOMENTS_TREASURY: ""
           DYOR_DEBUG_MOMENTS_DEPLOY_BLOCK: ""
     preBuildScripts:
-      # The v2 release gate on EVERY archive, however it is made (Product › Archive in Xcode included, not only Xcode
-      # Cloud's ci_post_xcodebuild.sh and scripts/testflight.sh, which keep their own check as a second layer):
-      # check-launchpad-addresses.py --release refuses while DyorKit's v2 addresses are PENDING or a retired Moments
-      # cohort is not final on chain (read-only calls to a public Monad RPC). Install (archive) builds only, whatever
-      # the configuration. User script sandboxing stays on: the files it reads under ios/ are declared below (the rest
-      # of the repo is outside the sandbox's SRCROOT denial). Never showEnvVars: the build settings hold
-      # Secrets.xcconfig's values.
-      - name: v2 Release Gate
+      # The Stellar release gate on EVERY archive, however it is made (Product › Archive in Xcode included, besides
+      # scripts/testflight.sh and Xcode Cloud's ci_post_xcodebuild.sh, which run scripts/stellar-release-gate.py's tree
+      # and built parts): what only the build knows, before anything compiles. A command-line override such as
+      # DYOR_EXTRA_CONDITIONS=STELLAR_QA_PINS, or a local LITE_API_URL, refuses the archive. Install (archive) builds
+      # only, whatever the configuration; no network. User script sandboxing stays on: it reads only the script,
+      # declared below. Never showEnvVars: the build settings hold the git-ignored secrets config's values. (The Monad
+      # gate, check-launchpad-addresses.py --release, no longer runs here: nothing Monad ships reachable since build 34.)
+      - name: Stellar Release Gate (settings)
         runOnlyWhenInstalling: true
         basedOnDependencyAnalysis: false
         showEnvVars: false
         shell: /bin/sh
         inputFiles:
-          - $(SRCROOT)/DyorKit/Sources/DyorKit/Services/Launchpad/LaunchpadModels.swift
-          - $(SRCROOT)/DyorKit/Sources/DyorKit/Services/Moments/MomentsModels.swift
-          - $(SRCROOT)/DyorKit/Sources/DyorKit/Services/Moments/MomentLink.swift
-          - $(SRCROOT)/DyorKit/Sources/DyorKit/Chain/Monad.swift
-          - $(SRCROOT)/DyorHQ/Config/Secrets.xcconfig
+          - $(SRCROOT)/scripts/stellar-release-gate.py
         script: |
-          exec python3 "$SRCROOT/../scripts/dev/check-launchpad-addresses.py" --release
+          exec python3 -I "$SRCROOT/scripts/stellar-release-gate.py" settings
+    postBuildScripts:
+      # Debug only: the built Info.plist allows plain HTTP to local addresses (NSAllowsLocalNetworking), for the local
+      # Stellar service on 127.0.0.1. Release's Info.plist never has it. Runs before the app is signed.
+      - name: Debug Local Networking
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+        # The processed Info.plist as its input, so it runs after the plist step: without it a parallel build can run it
+        # first, and the plist step then writes the file again without the key.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        shell: /bin/sh
+        script: |
+          [ "$CONFIGURATION" = Debug ] || exit 0
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity:NSAllowsLocalNetworking" "$plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist"
+      # The Stellar release gate's second half on every archive: the Info.plist that ships has no App Transport Security
+      # exception, the hosted LITE_API_URL, no testnet-qa LitePinned, and every sign-in door's setting (Privy's app and
+      # client, SocialLoginsEnabled, PasskeysEnabled), so no door goes missing. After the plist step (its input) and the
+      # Debug script above. Install (archive) builds only; no network; it reads the script and the plist, both declared.
+      - name: Stellar Release Gate (Info.plist)
+        runOnlyWhenInstalling: true
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+          - $(SRCROOT)/scripts/stellar-release-gate.py
+        shell: /bin/sh
+        script: |
+          exec python3 -I "$SRCROOT/scripts/stellar-release-gate.py" plist "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
     # Share the DyorHQ scheme (archive builds Release) for the Xcode Cloud workflow, as Apple's setup guide asks. XcodeGen
-    # writes no scheme unless asked; locally Xcode auto-creates one, which is why `-scheme DyorHQ` works there.
-    scheme: {}
+    # writes no scheme unless asked; locally Xcode auto-creates one, which is why `-scheme DyorHQ` works there. Its Test
+    # action runs the app's hosted tests.
+    scheme:
+      testTargets: [DyorHQInternalTests]
+
+  # The app's Stellar glue, tested inside the app it is part of: one hosted unit-test bundle, compiled with the app's
+  # conditions, run by the DyorHQ scheme's Test action (or injected into the installed app, docs/DEVELOPMENT.md).
+  DyorHQInternalTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Internal/Tests
+    dependencies:
+      - target: DyorHQ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fun.dyorhq.app.internal-tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DyorHQ.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DyorHQ"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) STELLAR_LITE $(DYOR_EXTRA_CONDITIONS)"
+        DYOR_EXTRA_CONDITIONS: ""

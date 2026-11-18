@@ -1,7 +1,8 @@
-// Accounts (docs/DESIGN-stellar-parity.md §1.1 decision 7, §4.3, §4.5, §6.4): setup (Friendbot on testnet, DyorHQ's
-// sponsored account where activation is sponsored), trustlines the user pays for, testnet's one claim of Friendbot's
-// test XLM, sends, recipients, and the account view: every balance, the account's XLM position and the add-funds card,
-// for its owner or, from the ledger and the indexer only, for anyone (the public view).
+// Accounts (docs/DESIGN-stellar-parity.md §1.1, §4.5, §6.4; docs/DESIGN-stellar-native.md §2.3): setup
+// (DyorHQ's sponsored account with 0 XLM: one signature; Friendbot's only where a testnet stack asks for it),
+// trustlines whose reserve DyorHQ sponsors, testnet's one claim of Friendbot's test XLM, sends, recipients, and the
+// account view: every balance, the account's XLM position and the add-funds card, for its owner or, from the ledger
+// and the indexer only, for anyone (the public view).
 import { Memo, Operation } from "@stellar/stellar-sdk";
 import type postgres from "postgres";
 import type { AccountView, ActivationResult, BalanceRow, FirstFunding, Recipient, View } from "./contract.ts";
@@ -12,7 +13,8 @@ import { baseReserve, firstFunding, positionOf } from "./fees.ts";
 import { ApiError, bad } from "./http.ts";
 import { AssetInfo, assetById } from "./networks.ts";
 import { createPlan, registerBuilder } from "./plans.ts";
-import { assertSponsorAvailable, starterUsed } from "./sponsor.ts";
+import { assertSponsorAvailable } from "./sponsor.ts";
+import { imitates } from "./symbols.ts";
 import {
   classicAsset,
   ClassicAccount,
@@ -38,14 +40,23 @@ import {
 import { instanceKey } from "./ttl.ts";
 import { Intent } from "./verify.ts";
 
-/** A trustline the user pays for (§4.1): a plain changeTrust, whose base reserve (0.5 XLM) the user's account holds. */
+const TRUST_OPS = ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"];
+
+/** A trustline DyorHQ sponsors (DESIGN-stellar-native §2.3): the user's changeTrust inside the sponsor's sandwich, so
+ *  its base reserve (0.5 XLM) is the sponsor's and an account with 0 XLM can enable an asset. The user is the source;
+ *  the sponsor signs its own operation only when the step is sent. */
 registerBuilder("trust", async (user, spec) => {
   const asset = String(spec.asset);
   const acct = await requireAccount(user);
-  const tx = newTx(acct).addOperation(Operation.changeTrust({ asset: classicAsset(asset) })).build();
+  const sp = sponsor().publicKey();
+  const tx = newTx(acct)
+    .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sp }))
+    .addOperation(Operation.changeTrust({ asset: classicAsset(asset), source: user }))
+    .addOperation(Operation.endSponsoringFutureReserves({ source: user }))
+    .build();
   const code = asset.split(":")[0];
-  const intent: Intent = { kind: "trust", summary: `Enable ${code}`, spend: {}, ops: ["changeTrust"], trust: [asset], display: { asset: code } };
-  return { tx, intent };
+  const intent: Intent = { kind: "trust", summary: `Enable ${code}`, spend: {}, ops: TRUST_OPS, trust: [asset], display: { asset: code } };
+  return { tx, intent, cosignSponsor: true, sponsoredReserves: 1 };
 });
 
 /** A sponsored account's setup: the sponsor creates it with 0 XLM and pays its reserves and USDC's (§4.3). The
@@ -67,8 +78,11 @@ registerBuilder("activate", async (user, spec) => {
     ops: ["beginSponsoringFutureReserves", "createAccount", "changeTrust", "endSponsoringFutureReserves"],
     trust: [usdc],
   };
-  return { tx, intent, cosignSponsor: true };
+  return { tx, intent, cosignSponsor: true, sponsoredReserves: ACTIVATION_RESERVES };
 });
+
+/** The base reserves a setup has the sponsor hold: the account's two and its USDC trustline's. */
+const ACTIVATION_RESERVES = 3;
 
 const MEMO_TYPES = ["text", "id", "hash"] as const;
 
@@ -251,18 +265,18 @@ export function usdcAsset(): AssetInfo {
   return assetById(env.network, "USDC")!;
 }
 
-/** POST /v1/account/activate (§4.3): a missing account is funded by Friendbot (testnet), which is the address's one
- *  claim of test XLM (decision 7), or gets DyorHQ's sponsored setup plan, offered only while DyorHQ could send it;
- *  then USDC, if not enabled yet, is a trust plan the user pays for (409 not_enough_xlm_for_reserve when the account
- *  can't hold it). A missing account is always created, claimed or not: Stellar can't be used without one, and a
- *  testnet reset removes every account. */
+/** POST /v1/account/activate (DESIGN-stellar-native §2.3): a missing account gets DyorHQ's sponsored setup plan (the
+ *  account with 0 XLM and USDC, one signature), offered only while DyorHQ could send it. An account that exists
+ *  without USDC gets a sponsored trust plan. On a testnet stack that asks for it (LITE_ACTIVATION=friendbot),
+ *  Friendbot funds a missing account instead, which is the address's one claim of test XLM. A missing
+ *  account is always created: Stellar can't be used without one, and a testnet reset removes every account. */
 export async function activate(user: string, ip: string): Promise<ActivationResult> {
   const net = env.network;
   const usdc = usdcAsset();
   let acct = await classicBalances(user);
   if (!acct) {
     if (net.activation === "sponsored") {
-      await assertSponsorAvailable(user, "activate", ip, net.feePolicy.activationMaxFee);
+      await assertSponsorAvailable(user, "activate", ip, net.feePolicy.activationMaxFee, BigInt(ACTIVATION_RESERVES) * (await baseReserve()));
       return await createPlan(user, "activate", [{ label: "Create your account", spec: { kind: "activate", usdc: usdc.classic } }]);
     }
     // Friendbot's grant is the address's one claim: funded and logged under the faucet's per-address lock, so a faucet
@@ -280,7 +294,8 @@ export async function activate(user: string, ip: string): Promise<ActivationResu
   return { status: "active", account: await accountView(user) };
 }
 
-/** POST /v1/account/trust: a classic asset (the registry's, or any CODE:ISSUER) to enable, at the user's cost. */
+/** POST /v1/account/trust: a classic asset (the registry's, or any CODE:ISSUER) to enable; DyorHQ sponsors its
+ *  reserve. */
 export async function trustPlan(user: string, assetId: string) {
   const asset = await resolveAsset(assetId);
   if (!asset.classic || asset.classic === "native") throw bad("bad_asset", "That asset doesn't need enabling.");
@@ -390,16 +405,24 @@ function classicRows(acct: ClassicAccount | null): BalanceRow[] {
   return rows;
 }
 
-/** Launch tokens the account holds: those it traded on a curve (lite.launch_trades). The owner's balances are read
- *  live with balance() (the indexed one when that read fails); the public view's are the indexed ones (net of its
- *  trades), with no RPC call (§6.4). */
+/** Launch tokens the account holds, as its holdings count them (holdings.ts): those indexed as held (lite.token_balances,
+ *  which every move of the coin adds up to: curve trades, pool swaps, coins sent to the account or away) and, for the
+ *  owner, those it traded (an index that trails its last trade still lists them). The owner's balances are read live
+ *  with balance() (the indexed one when that read fails); the public view's are the indexed ones, with no RPC call
+ *  (§6.4). A look-alike (the indexer's verdict: its ticker reads as a reserved one) is not verified and names the ticker
+ *  it reads as, as its market row and its holding do. */
 async function launchRows(address: string, live: boolean): Promise<BalanceRow[]> {
+  const traded = live
+    ? sql()`union select token from lite.launch_trades where trader = ${address}
+            union select token from lite.pool_swaps where trader = ${address}`
+    : sql()``;
   const tokens = await sql()`
-    select l.token, l.symbol, l.name, sum(case when t.side = 'buy' then t.token_amount else -t.token_amount end) as net
-      from lite.launch_trades t join lite.launches l on l.token = t.token
-     where t.trader = ${address}
-     group by l.token, l.symbol, l.name order by l.token limit 50`;
-  const indexed = tokens.map((t) => BigInt(String(t.net ?? "0").split(".")[0]));
+    select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed
+      from lite.launches l
+      left join lite.token_balances tb on tb.token = l.token and tb.address = ${address}
+     where l.token in (select token from lite.token_balances where address = ${address} and balance > 0 ${traded})
+     order by l.token limit 50`;
+  const indexed = tokens.map((t) => BigInt(String(t.indexed ?? "0").split(".")[0]));
   const balances = live
     ? await Promise.all(tokens.map((t, i) => view(String(t.token), "balance", [sv.addr(address)]).then((b) => BigInt(b ?? 0n)).catch(() => indexed[i])))
     : indexed;
@@ -408,8 +431,9 @@ async function launchRows(address: string, live: boolean): Promise<BalanceRow[]>
     const balance = balances[i];
     if (balance <= 0n) return;
     const token = String(t.token);
-    const asset: ResolvedAsset = { id: token, code: String(t.symbol), name: String(t.name), decimals: 7, contract: token, classic: null, kind: "launch", verified: true, logo: null };
-    rows.push(balanceRow(asset, balance.toString(), true));
+    const lookAlike = t.look_alike === true;
+    const asset: ResolvedAsset = { id: token, code: String(t.symbol), name: String(t.name), decimals: 7, contract: token, classic: null, kind: "launch", verified: !lookAlike, logo: null };
+    rows.push({ ...balanceRow(asset, balance.toString(), true), ...imitates(String(t.symbol), lookAlike) });
   });
   return rows;
 }
@@ -420,16 +444,8 @@ function sponsoredByDyorHQ(acct: ClassicAccount): number {
   return (acct.accountSponsor === sp ? 2 : 0) + acct.balances.filter((b) => b.sponsor === sp).length + acct.signerSponsors.filter((s) => s === sp).length;
 }
 
-/** The starter swap's state on the add-funds card (§4.5): only where activation is sponsored; `used` once it is
- *  reserved, sent or done; `available` while the account has too little XLM to spend. */
-async function starterSwapState(address: string, spendable: bigint | null): Promise<FirstFunding["starterSwap"]> {
-  if (env.network.activation !== "sponsored" || spendable === null) return "unavailable";
-  if (await starterUsed(address)) return "used";
-  return spendable < env.network.feePolicy.starterThreshold ? "available" : "unavailable";
-}
-
 /** GET /v1/account (§6.4): the owner's view, or the public view of any account (`scope` "public"): the same shape
- *  from the ledger and the indexer only, with DyorHQ's own records (the starter swap, the faucet's claim) null. */
+ *  from the ledger and the indexer only, with DyorHQ's own record (the faucet's claim) null. */
 export async function accountView(address: string, scope: View = "owner"): Promise<AccountView> {
   const net = env.network;
   const owner = scope === "owner";
@@ -437,7 +453,6 @@ export async function accountView(address: string, scope: View = "owner"): Promi
   const balances = classicRows(acct);
   if (acct) balances.push(...(await launchRows(address, owner)));
   const xlm = positionOf(acct, reserve);
-  const starter = owner ? await starterSwapState(address, xlm ? BigInt(xlm.spendable) : null) : null;
   const faucet = net.faucet ? { amount: net.faucet.amount, claimed: owner ? await faucetClaimed(address) : null } : null;
   return {
     address,
@@ -448,7 +463,7 @@ export async function accountView(address: string, scope: View = "owner"): Promi
     reserves: acct ? { subentries: acct.subentries, sponsoredByDyorHQ: sponsoredByDyorHQ(acct) } : null,
     sponsor: sponsor().publicKey(),
     xlm,
-    firstFunding: firstFunding(xlm, net.feePolicy, starter, faucet),
+    firstFunding: firstFunding(xlm, net.feePolicy, faucet),
     view: scope,
   };
 }

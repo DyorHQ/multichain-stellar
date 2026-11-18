@@ -8,3 +8,6 @@ e14e1676a4071b6e5f3bdf7335250fb6439251e3ffd11d12db5815bd1207a2c9  dist/dyor_mome
 a73d505c4ae14920c203befde41f6001139faf973702c01851dfcb43500c9b1d  dist/dyor_moments_v2.wasm
 bf8cd8cc96838d819359ab7ce2e6890c931f4a7481eee9c62eef794e0f07409c  dist/dyor_qa_exec_fail.wasm
 commit aba398da082973ff2898a0f49c697a4a4f22149c
+# dyor_disperse.wasm: contracts/disperse, rebuilt identical with rustc 1.99.0 (b940084d7 2026-09-28) and wasm-opt version 133.
+1a6d10e05d08ce0da9e9ff71f0383add38c11231f2bf4647cd599201c148a72d  dist/dyor_disperse.wasm
+commit df361e46059a6268f6b2797dcd150f8f3e5df410

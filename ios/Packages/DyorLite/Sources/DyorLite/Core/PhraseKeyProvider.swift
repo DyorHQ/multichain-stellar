@@ -5,8 +5,9 @@ import LocalAuthentication
 #endif
 
 /// A key provider for accounts whose Stellar key comes from a recovery phrase (SEP-5) that only the host's own ceremony
-/// gives out: the Mera passkey for passkey accounts. Nothing about it is silent: the sign-in and every signature ask for
-/// that ceremony, and the words never outlive the signature they make.
+/// gives out: the passkey, for passkey accounts. Nothing about it is silent and nothing is stored: a sign-in asks for
+/// that ceremony, and so does each confirmed action, once, however many steps its plan has (docs/DESIGN-stellar-native.md
+/// §2.1). The key lives in memory for that one action's run and goes when it ends.
 public struct PhraseKeyProvider: LiteKeyProvider {
     public let address: String
     public let methodLabel: String
@@ -25,7 +26,7 @@ public struct PhraseKeyProvider: LiteKeyProvider {
     /// Only the ceremony gives the key: a sign-in with no session needs the passkey (`LiteSession.signIn()`).
     public func signInSignature(for message: String) async throws -> String { throw LiteSession.Failure.needsPasskey }
 
-    /// Asks nothing: each signature of the run is one ceremony.
+    /// Asks nothing yet: the run's first signature is its one ceremony, and the steps after it sign with the same key.
     public func beginSigning(reason: String) async throws -> LiteSigningRun {
         PhraseSigningRun(address: address, phrase: phrase)
     }
@@ -34,11 +35,15 @@ public struct PhraseKeyProvider: LiteKeyProvider {
     public func revealSecret(reason: String) async throws -> String { throw KeyError.badSeed }
 }
 
-/// A phrase account's run: one ceremony per signer, its words dropped once the key is derived.
-final class PhraseSigningRun: LiteSigningRun {
+/// A phrase account's run: one ceremony for the whole plan. The first signer asked for runs it (its words dropped once
+/// the key is derived); every later step of the same run gets that key, with no prompt; `end()` drops it. A ceremony
+/// that was cancelled or gave another account's key keeps nothing, so the next step would ask again.
+final class PhraseSigningRun: LiteSigningRun, @unchecked Sendable {
     private let address: String
     private let phrase: @Sendable (String) async throws -> String
-    private let ended = SigningRunEnd()
+    private let lock = NSLock()
+    private var isEnded = false
+    private var key: StellarSigner?
 
     init(address: String, phrase: @escaping @Sendable (String) async throws -> String) {
         self.address = address
@@ -46,15 +51,31 @@ final class PhraseSigningRun: LiteSigningRun {
     }
 
     func signer(reason: String) async throws -> any StellarHashSigner {
-        try ended.check()
+        if let key = try held() { return key }
         let signer = try StellarDerivation.sep5(mnemonic: try await phrase(reason))
-        // A run that ended during the ceremony signs nothing more.
-        try ended.check()
         guard signer.address == address else { throw KeyError.badMnemonic }
-        return signer
+        // A run that ended during the ceremony signs nothing more, and keeps nothing.
+        return try lock.withLock {
+            guard !isEnded else { throw LiteSession.Failure.cancelled }
+            key = signer
+            return signer
+        }
     }
 
-    func end() { ended.end() }
+    /// The run's key, once its ceremony gave it; throws once the run has ended.
+    private func held() throws -> StellarSigner? {
+        try lock.withLock {
+            guard !isEnded else { throw LiteSession.Failure.cancelled }
+            return key
+        }
+    }
+
+    func end() {
+        lock.withLock {
+            isEnded = true
+            key = nil
+        }
+    }
 }
 
 /// A key provider for accounts whose Stellar seed is kept in this iPhone's Keychain (email & password, an imported phrase

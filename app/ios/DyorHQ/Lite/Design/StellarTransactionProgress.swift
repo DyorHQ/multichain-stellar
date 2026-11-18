@@ -12,6 +12,9 @@ enum StellarStepProgress: Equatable {
     case preparing(String)
     /// A passkey account's step waits on its passkey prompt: "Swap: confirm with Face ID".
     case confirming(String)
+    /// Signed and handed to the server, with no answer yet: the network may hold it already, so its outcome is unknown
+    /// until it is seen (`hash`: the transaction's own, to look it up by). With View.
+    case signed(String, hash: String)
     /// Sent to the network, not seen confirmed yet: "Swap sent", with View.
     case sent(String, hash: String)
     /// Confirmed on the network: "Swap confirmed", with View.
@@ -20,7 +23,7 @@ enum StellarStepProgress: Equatable {
     /// Whether the step reached the network: from then on its fee may be spent.
     var reachedNetwork: Bool {
         switch self {
-        case .sent, .confirmed: true
+        case .signed, .sent, .confirmed: true
         case .preparing, .confirming: false
         }
     }
@@ -30,11 +33,19 @@ enum StellarStepProgress: Equatable {
 struct StellarPlanProgress: Equatable {
     private var order: [String] = []
     private var rows: [String: StellarStepProgress] = [:]
+    /// How many of a confirmed list's recipients each signed step was checked to pay, by step id (`PlanRunner.Event.signed`).
+    private var payouts: [String: Int] = [:]
+
+    /// How many of a confirmed list's recipients the step `id` was checked to pay; nil for a step never signed.
+    func payouts(_ id: String) -> Int? { payouts[id] }
 
     /// The rows, in order.
     var steps: [StellarStepProgress] { order.compactMap { rows[$0] } }
 
     var isEmpty: Bool { order.isEmpty }
+
+    /// Where the step `id` got; nil for one that never started.
+    func row(_ id: String) -> StellarStepProgress? { rows[id] }
 
     /// Whether any step reached the network: the sheet never offers Confirm again then (`TransactionRun.alreadySent`).
     var reachedNetwork: Bool { rows.values.contains(where: \.reachedNetwork) }
@@ -52,6 +63,10 @@ struct StellarPlanProgress: Equatable {
         case .signing(let step, _):
             id = step
             row = passkey ? .confirming(title) : rows[step] ?? .preparing(title)
+        case let .signed(step, hash, count):
+            id = step
+            row = .signed(title, hash: hash)
+            payouts[step] = count
         case .submitted(let step, let hash):
             id = step
             row = .sent(title, hash: hash)
@@ -72,8 +87,9 @@ private extension StellarStepProgress {
         switch self {
         case .preparing: 0
         case .confirming: 1
-        case .sent: 2
-        case .confirmed: 3
+        case .signed: 2
+        case .sent: 3
+        case .confirmed: 4
         }
     }
 }
@@ -102,6 +118,17 @@ struct StellarTransactionProgress: View {
                         Image(systemName: BiometricGate.promptSymbol)
                     }
                     .foregroundStyle(Color.brand)
+                case .signed(let title, let hash):
+                    HStack {
+                        Label {
+                            Text("\(title): sent, outcome unknown", tableName: "StellarReview", comment: "The review's progress row: this step was signed and handed over, and no answer came back, so it may or may not be on the network. The value is the step (Send 5 XLM to 3 recipients)")
+                        } icon: {
+                            Image(systemName: "questionmark.circle")
+                        }
+                        .foregroundStyle(Color.attention)
+                        Spacer()
+                        viewLink(hash)
+                    }
                 case .sent(let title, let hash):
                     HStack {
                         Label("\(title) sent", systemImage: "paperplane").foregroundStyle(.secondary)

@@ -5,15 +5,16 @@
     "auth": false
   },
   "response": {
-    "status": 500,
+    "status": 502,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store"
     },
     "body": {
       "error": {
-        "code": "internal",
-        "message": "Something went wrong on our side. Try again."
+        "code": "rpc_unavailable",
+        "message": "Blend's pool couldn't be read just now. Try again.",
+        "detail": null
       }
     }
   }

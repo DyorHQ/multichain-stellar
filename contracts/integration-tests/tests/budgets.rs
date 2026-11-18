@@ -423,7 +423,7 @@ fn read(file: &str) -> std::vec::Vec<u8> {
     std::fs::read(std::format!("{DIST}/{file}")).unwrap_or_else(|e| panic!("{file}: {e} (run ./build.sh)"))
 }
 
-const V2_WASMS: [&str; 10] = [
+const V2_WASMS: [&str; 11] = [
     "dyor_launchpad_v2.wasm",
     "dyor_launch_token_v2.wasm",
     "dyor_exec_soroswap.wasm",
@@ -434,6 +434,7 @@ const V2_WASMS: [&str; 10] = [
     "dyor_moment_nft.wasm",
     "dyor_moment_coin.wasm",
     "dyor_moments_graduator.wasm",
+    "dyor_disperse.wasm",
 ];
 
 #[test]
@@ -516,7 +517,7 @@ fn each_v2_wasm_declares_a_small_initial_memory() {
 }
 
 #[test]
-fn sha256sums_lists_the_13_wasms_and_v1_matches_the_deployed_hashes() {
+fn sha256sums_lists_the_14_wasms_and_v1_matches_the_deployed_hashes() {
     let sums = std::string::String::from_utf8(read("SHA256SUMS")).unwrap();
     let lines: std::vec::Vec<(&str, &str)> = sums
         .lines()
@@ -525,7 +526,7 @@ fn sha256sums_lists_the_13_wasms_and_v1_matches_the_deployed_hashes() {
             (hash, file.trim_start_matches("dist/"))
         })
         .collect();
-    assert_eq!(lines.len(), 13, "{sums}");
+    assert_eq!(lines.len(), 14, "{sums}");
     let mut files: std::vec::Vec<&str> = lines.iter().map(|(_, f)| *f).collect();
     files.sort();
     let mut expected: std::vec::Vec<&str> =

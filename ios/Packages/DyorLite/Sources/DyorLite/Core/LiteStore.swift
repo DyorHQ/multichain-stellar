@@ -8,7 +8,7 @@ import StellarKit
 ///
 /// Reads never prompt and never need a session: the account, its holdings, Earn and the boards are viewer reads, with
 /// the session's token when one is held and the account's public view otherwise. DyorHQ's own history (Portfolio,
-/// Activity, My Launchpad, My Moments) needs a session: a seed account gets one silently first; a passkey account with
+/// Activity, My Launchpad) needs a session: a seed account gets one silently first; a passkey account with
 /// none reports `.needsSignIn` for that part and asks nothing. An action is built once a session is held (a passkey
 /// account in the public view signs in once, since the user started it), priced and verified on the phone, and run with
 /// one signing run (`run(_:reason:onEvent:)`).
@@ -46,11 +46,9 @@ public final class LiteStore {
     public private(set) var prices: StellarPrices?
     public private(set) var positions: [EarnPosition] = []
     public private(set) var launches: [StellarLaunch] = []
-    public private(set) var moments: [StellarMoment] = []
-    public private(set) var owned: [StellarEdition] = []
 
     /// Today's screens' parts: read at least once, and failed at the last read.
-    enum Part: Hashable { case account, activity, earn, launches, moments }
+    enum Part: Hashable { case account, activity, earn, launches }
     private(set) var loaded: Set<Part> = []
     private(set) var failed: Set<Part> = []
 
@@ -102,8 +100,7 @@ public final class LiteStore {
         async let t: Void = refreshActivity()
         async let p: Void = refreshPortfolios()
         async let l: Void = refreshLaunches(sort: "new")
-        async let m: Void = refreshMoments()
-        _ = await (c, f, a, h, e, t, p, l, m)
+        _ = await (c, f, a, h, e, t, p, l)
         if failed.isEmpty, !parts.values.contains(.failed) { lastError = nil }
     }
 
@@ -132,10 +129,10 @@ public final class LiteStore {
         if let prices = try? await api.prices() { self.prices = prices }
     }
 
-    /// Home's balance card, My Holdings and the allocation (a viewer read): each of its four parts says whether the
+    /// Home's balance card, My Holdings and the allocation (a viewer read): each of its three parts says whether the
     /// server could read it.
     public func refreshHoldings() async {
-        let holdingParts: [LitePart] = [.spot, .earn, .launch, .moments]
+        let holdingParts: [LitePart] = [.spot, .earn, .launch]
         do {
             let holdings = try await api.holdings()
             self.holdings = holdings
@@ -172,6 +169,44 @@ public final class LiteStore {
         }
     }
 
+    /// The account's activity for one screen's own list (Swap History's swaps over a range), read as `refreshActivity`
+    /// reads it but kept out of `activity` and its status, so what another screen lists stays that screen's read.
+    /// `.needsSignIn`: a passkey account with no session, and nothing asks; `.failed`: `lastError` says why.
+    public func readActivity(section: String? = nil, kind: String? = nil, period: VolumePeriodKey? = nil) async
+        -> (items: [StellarActivityItem], status: LiteReadStatus) {
+        do {
+            return (try await history(nil) { try await self.api.activity(section: section, kind: kind, period: period) }, .read)
+        } catch LiteAPIError.notSignedIn where session?.needsSignIn == true {
+            return ([], .needsSignIn)
+        } catch {
+            return ([], .failed)
+        }
+    }
+
+    /// A page of the account's whole history for Recent Activity (DyorHQ's, with its payments on the ledger that DyorHQ
+    /// didn't make: a deposit from another wallet), filtered by section or kinds, from `cursor` (the page before's
+    /// `next`): read as `refreshActivity` reads it but kept out of `activity` and its status, so what another screen lists
+    /// stays that screen's read. `.needsSignIn`: a passkey account with no session, and nothing asks; `.failed`:
+    /// `lastError` says why.
+    public func readActivityPage(section: String?, kinds: [String]?, cursor: String?, limit: Int) async
+        -> (page: StellarActivityPage?, status: LiteReadStatus) {
+        do {
+            return (try await history(nil) {
+                try await self.api.activityPage(section: section, kinds: kinds, onchain: true, cursor: cursor, limit: limit)
+            }, .read)
+        } catch LiteAPIError.notSignedIn where session?.needsSignIn == true {
+            return (nil, .needsSignIn)
+        } catch {
+            return (nil, .failed)
+        }
+    }
+
+    /// One Earn market's deposits and withdrawals (DyorHQ's history), for Earn's History tab: read on their own, so the
+    /// account's activity (`activity`, which every other screen words its rows from) stays as it was.
+    public func earnActivity(pool: String, asset: String) async throws -> [StellarActivityItem] {
+        try await history(nil) { try await self.api.activity(section: "earn", market: "\(pool):\(asset)") }
+    }
+
     /// Portfolio over `period` (DyorHQ's history).
     public func refreshPortfolio(_ period: VolumePeriodKey) async {
         guard let portfolio = try? await history(.portfolio, { try await self.api.portfolio(period: period) }) else { return }
@@ -196,19 +231,6 @@ public final class LiteStore {
         }
     }
 
-    /// Today's Moments board and the account's editions (viewer reads).
-    public func refreshMoments() async {
-        do {
-            moments = try await api.moments()
-            owned = try await api.ownedEditions()
-            loaded.insert(.moments)
-            failed.remove(.moments)
-        } catch {
-            failed.insert(.moments)
-            report(error)
-        }
-    }
-
     /// A page of the launch board (a viewer read): `section` "explore" or "graduated", `sort` "newest", "market_cap"
     /// or "near_graduation".
     public func launchBoard(section: String, sort: String, query: String? = nil, cursor: String? = nil) async throws -> StellarLaunchBoard {
@@ -217,14 +239,14 @@ public final class LiteStore {
         return board
     }
 
-    /// A launch page (a viewer read).
-    public func launchDetail(_ token: String) async throws -> StellarLaunchDetail {
-        let detail = try await api.launch(token)
+    /// A launch page (a viewer read), with its candles of `candles` ("1m", "5m", "1h", "1d"), or none with nil.
+    public func launchDetail(_ token: String, candles: String? = "5m") async throws -> StellarLaunchDetail {
+        let detail = try await api.launch(token, candles: candles)
         learn([detail.launch])
         return detail
     }
 
-    /// The launchpad's and the Moments contract's terms, read live from the contracts (public).
+    /// The launchpad's terms, read live from the contract (public).
     public func economics() async throws -> StellarEconomics { try await api.economics() }
 
     /// My Launchpad (DyorHQ's history).
@@ -234,28 +256,12 @@ public final class LiteStore {
         return mine
     }
 
-    /// The Moments board: `filter` "all", "collecting" or "closed" (a viewer read).
-    public func moments(filter: String) async throws -> [StellarMoment] { try await api.moments(filter: filter) }
-
-    /// A Moment page (a viewer read).
-    public func momentDetail(_ id: Int) async throws -> StellarMomentDetail { try await api.moment(id) }
-
-    /// My Moments (DyorHQ's history).
-    public func myMoments() async throws -> StellarMomentsMine {
-        try await history(.myMoments) { try await self.api.myMoments() }
-    }
-
-    /// My Moments of contracts v2 (DyorHQ's history), the same part as v1's.
-    public func myMomentsV2() async throws -> StellarMyMomentsV2 {
-        try await history(.myMoments) { try await self.api.myMomentsV2() }
-    }
-
     /// An Earn market's supply rate and utilization over `range` (`.week` or `.month`; public).
     public func earnHistory(pool: String, asset: String, range: VolumePeriodKey) async throws -> StellarEarnHistory {
         try await api.earnHistory(pool: pool, asset: asset, range: range)
     }
 
-    /// Search by code or name, or exactly by a C… id or `CODE:G…` (a viewer read).
+    /// Search by code or name, or exactly by a C… id, an issuer's G… or `CODE:G…` (a viewer read).
     public func searchAssets(_ query: String) async throws -> [StellarAssetResult] { try await api.searchAssets(query) }
 
     /// Whether `address` can receive `asset`, before a send is reviewed.
@@ -276,24 +282,28 @@ public final class LiteStore {
     }
 
     /// A read of DyorHQ's history (a session route). With no session a seed account signs in silently first; a passkey
-    /// account that can't renew by itself reports `.needsSignIn` for `part`, and nothing asks.
-    private func history<T>(_ part: LitePart, _ read: () async throws -> T) async throws -> T {
+    /// account that can't renew by itself reports `.needsSignIn` for `part`, and nothing asks. A read for one screen's own
+    /// list names no part: `parts` stays as the shared reads left it.
+    private func history<T>(_ part: LitePart?, _ read: () async throws -> T) async throws -> T {
+        func mark(_ status: LiteReadStatus) {
+            if let part { parts[part] = status }
+        }
         if let session, session.access == .publicView {
             if session.needsSignIn {
-                parts[part] = .needsSignIn
+                mark(.needsSignIn)
                 throw LiteAPIError.notSignedIn
             }
             try? await session.renew()
         }
         do {
             let value = try await read()
-            parts[part] = .read
+            mark(.read)
             return value
         } catch LiteAPIError.notSignedIn where session?.needsSignIn == true {
-            parts[part] = .needsSignIn
+            mark(.needsSignIn)
             throw LiteAPIError.notSignedIn
         } catch {
-            parts[part] = .failed
+            mark(.failed)
             report(error)
             throw error
         }
@@ -333,14 +343,14 @@ public final class LiteStore {
 
     // MARK: - Max
 
-    /// The most of `asset` an action of `stepKind` can spend (base units): for XLM what it can send and still pay the
-    /// step's fee (its estimate, kept with a quarter more) and hold the `newReserves` it adds, from the account's own
-    /// figures (`XLMReserve.maxSend`, §4.5); for any other asset, the whole balance (its fee is checked at review).
-    public func maxAmount(asset: String, stepKind: String, newReserves: Int = 0) -> Int64 {
+    /// The most of `asset` an action can spend (base units): for XLM everything the account can spend, from its own
+    /// figures (`XLMReserve.maxSend`, §4.5); for any other asset, the whole balance. Nothing is kept back for the
+    /// action's fee or for the reserves of the trustlines it adds: DyorHQ pays both (docs/DESIGN-stellar-native.md
+    /// §2.4), so `stepKind` and `newReserves` no longer change the answer; they stay for the screens that pass them.
+    public func maxAmount(asset: String, stepKind _: String = "", newReserves _: Int = 0) -> Int64 {
         guard isXLM(asset) else { return balance(asset) }
         guard let position = account?.xlm ?? holdings?.xlm, let reserve = XLMReserve(position) else { return 0 }
-        let fee = fees?.estimate(stepKind) ?? StellarFeeDefaults.estimate(stepKind) ?? env.pinned.feePolicy.maxFee
-        return reserve.maxSend(feeEstimate: fee, newReserves: newReserves)
+        return reserve.maxSend
     }
 
     /// Whether `id` (a registry id or a contract) is XLM.
@@ -365,33 +375,85 @@ public final class LiteStore {
         return try await api.quoteSwap(sell: sell, buy: buy, amount: amount, slippageBps: slippageBps)
     }
 
-    /// The swap `quote` prices, through `venue` (one of its routes; nil for the best).
-    public func swapPlan(_ quote: SwapQuote, venue: String? = nil) async throws -> PreparedAction {
+    /// The swap `quote` prices, through `venue` (one of its routes; nil for the best). `selling` and `buying`: the two
+    /// sides as the screen shows them, which the cap and the minimum are keyed by (`LiteSpendAsset`); without them, the
+    /// quote's ids by the same rule (`spendAsset(id:)`).
+    public func swapPlan(_ quote: SwapQuote, venue: String? = nil, selling: LiteSpendAsset? = nil, buying: LiteSpendAsset? = nil) async throws -> PreparedAction {
+        let cap = try limit(selling ?? spendAsset(id: quote.sell), quote.amountIn, step: tr("Swap"))
         try await ensureSession()
         let plan = try await api.buildSwap(quoteId: quote.quoteId, venue: venue)
-        let sell = code(quote.sell)
+        let sell = cap.names.values.first?.code ?? code(quote.sell)
         let buy = code(quote.buy)
         let route = venue.flatMap { v in quote.routes?.first { $0.venue == v } }
         let out = route?.amountOut ?? quote.best.amountOut
         let least = try Self.swapMinimum(quoted: out, minOut: route?.minOut ?? quote.best.minOut, slippageBps: quote.slippageBps)
         // The asset the user chose to buy, pinned on the phone: the verifiers let the bought token off the route
         // allowlist because the intent names it, so the run must hold the intent to this one.
-        let bought = contract(quote.buy)
+        let bought = (buying ?? spendAsset(id: quote.buy))?.key(network: env.pinned.network)?.contract ?? PlanBindings.anyAsset
         guard bought != PlanBindings.anyAsset else { throw PlanRunner.Failure.refused(step: tr("Swap"), reason: "the asset you buy can't be checked") }
         let main = LiteTitles.intent(kind: "swap", display: ["amountIn": .string(quote.amountIn), "sell": .string(sell), "buy": .string(buy)])
-        return try prepare(plan, limits: limit(quote.sell, quote.amountIn), bindings: PlanBindings(minimums: [bought: least]), title: tr("Swap"),
+        return try prepare(plan, limits: cap.limits, spendNames: cap.names, bindings: PlanBindings(minimums: [bought: least]), title: tr("Swap"),
                            titles: Self.unbuilt(plan, main: main, before: LiteTitles.intent(kind: "trust", display: ["asset": .string(buy)])),
                            section: isLaunchToken(quote.sell) || isLaunchToken(quote.buy) ? .launch : .spot, reference: "stellar:swap",
                            summary: .swap(amountIn: Int64(quote.amountIn) ?? 0, sell: sell, buy: buy, quotedOut: Int64(out) ?? 0))
     }
 
-    /// A send to `to` (G… or C…), with the memo the recipient gave (`memoType` "text", "id" or "hash").
-    public func sendPlan(asset: String, to: String, amount: Int64, memo: String?, memoType: String? = nil) async throws -> PreparedAction {
+    /// A send to `to` (G… or C…), with the memo the recipient gave (`memoType` "text", "id" or "hash"). `spending`: the
+    /// asset as the review shows it, which the cap is keyed by (`LiteSpendAsset`); without it, `asset` by the same rule.
+    public func sendPlan(asset: String, to: String, amount: Int64, memo: String?, memoType: String? = nil,
+                         spending: LiteSpendAsset? = nil) async throws -> PreparedAction {
+        let cap = try limit(spending ?? spendAsset(id: asset), String(amount), step: tr("Send"))
         try await ensureSession()
         let plan = try await api.send(asset: asset, to: to, amount: amount, memo: memo, memoType: memoType)
+        try Self.spendsOnly(cap.limits, plan: plan)
         let typed = PlanBindings(destination: .confirmed(to: to, memo: Self.boundMemo(memo, type: memoType)))
-        return try prepare(plan, limits: limit(asset, String(amount)), bindings: typed, title: tr("Send"), section: .spot, reference: "stellar:home",
-                           summary: .send(amount: amount, code: code(asset), to: to))
+        return try prepare(plan, limits: cap.limits, spendNames: cap.names, bindings: typed, title: tr("Send"), section: .spot, reference: "stellar:home",
+                           summary: .send(amount: amount, code: cap.names.values.first?.code ?? code(asset), to: to))
+    }
+
+    /// What each of `recipients` (G… or C…) needs to receive `asset`, by address: whether it exists and, for a classic
+    /// asset, has enabled it. Each address is asked once.
+    public func disperseCheck(asset: String, recipients: [String]) async throws -> [String: StellarDisperseCheck.Recipient] {
+        try await ensureSession()
+        var seen = Set<String>()
+        let asked = recipients.filter { seen.insert($0).inserted }
+        guard !asked.isEmpty else { return [:] }
+        let answer = try await api.disperseCheck(asset: asset, recipients: asked)
+        return Dictionary(answer.recipients.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A dispersal of `asset` to `list`'s recipients, in the list's order: one step per batch, each paying the next of
+    /// them through the Disperse contract. The review confirms the whole list once: the phone refuses to sign a step
+    /// that pays anyone else, another amount, or more than the list's total (`PlanBindings.Destination.confirmedList`).
+    /// `spending`: the asset as the review shows it, which the cap is keyed by and whose decimals the list's amounts must
+    /// be in (`LiteSpendAsset`); without it, `asset` by the same rule.
+    public func dispersePlan(asset: String, list: DisperseList, spending: LiteSpendAsset? = nil) async throws -> PreparedAction {
+        guard let total = list.total, total > 0, list.withoutAmount == 0 else {
+            throw PlanRunner.Failure.refused(step: tr("Send"), reason: "the list has a recipient without an amount")
+        }
+        let cap = try limit(spending ?? spendAsset(id: asset), String(total), step: tr("Send"))
+        // The amounts the review shows and the ones signed are read at the same decimals.
+        guard cap.names.values.first?.decimals == list.decimals else {
+            throw PlanRunner.Failure.refused(step: tr("Send"), reason: "the amounts aren't in the asset's decimals")
+        }
+        try await ensureSession()
+        let payouts = list.payouts
+        let plan = try await api.buildDisperse(asset: asset, payouts: payouts)
+        try Self.spendsOnly(cap.limits, plan: plan)
+        let code = cap.names.values.first?.code ?? code(asset)
+        // The batches the server hasn't built yet, titled from the list: each is the next slice of it.
+        let batches = list.batches(of: config?.limits?.disperseBatch ?? DisperseList.batchSize)
+        var titles: [String: String] = [:]
+        if batches.count == plan.steps.count {
+            for (index, step) in plan.steps.enumerated() where step.intent == nil {
+                let sum = batches[index].reduce(Int64(0)) { $0 + $1.amount }
+                titles[step.id] = LiteTitles.disperse(total: StellarAmount.format(sum, decimals: list.decimals, maxFraction: 4), asset: code,
+                                                      count: batches[index].count, batch: index + 1, batches: batches.count)
+            }
+        }
+        return try prepare(plan, limits: cap.limits, spendNames: cap.names, bindings: PlanBindings(destination: .confirmedList(payouts)), title: tr("Send"),
+                           titles: titles, section: .spot, reference: "stellar:disperse",
+                           summary: .disperse(total: total, code: code, count: payouts.count, decimals: list.decimals))
     }
 
     /// Enables `asset` (a trustline): it holds one base reserve of the user's own XLM while enabled.
@@ -402,16 +464,29 @@ public final class LiteStore {
         return try prepare(plan, limits: [:], title: tr("Enable \(code)"), section: .account, reference: "stellar:home", summary: .enable(code: code))
     }
 
-    /// A deposit to an Earn market, or a withdrawal from it.
-    public func earnPlan(deposit: Bool, market: EarnMarket, amount: Int64) async throws -> PreparedAction {
+    /// A deposit to an Earn market, or a withdrawal from it; with `all`, a withdrawal of the whole position, with what it
+    /// earns until it goes through (`amount`, what the screen showed, is then the least it receives).
+    /// `name`: the asset as the screen named it, which its steps' titles (and so the passkey prompts), its notification and
+    /// a shortfall then say too, when the registry holds it unlisted (Blend's test USDC, under Circle's code); words only.
+    /// The market's asset is the server's contract: it must be one the build pins, by the code and decimals the screen
+    /// shows (`pinnedLimit`), which a deposit's cap and a withdrawal's minimum are keyed by.
+    public func earnPlan(deposit: Bool, market: EarnMarket, amount: Int64, all: Bool = false, name: String? = nil) async throws -> PreparedAction {
+        let cap = try pinnedLimit(market.asset, amount, shown: LiteSpendName(code: market.code, decimals: market.decimals),
+                                  step: deposit ? tr("Deposit") : tr("Withdraw"))
+        let capped = cap.limits.keys.first ?? market.asset
         try await ensureSession()
-        let plan = try await api.buildEarn(deposit: deposit, pool: market.pool, asset: market.asset, amount: amount)
-        let main = LiteTitles.intent(kind: deposit ? "earn_deposit" : "earn_withdraw", display: ["amount": .string(String(amount)), "asset": .string(market.code)])
+        let plan = try await api.buildEarn(deposit: deposit, pool: market.pool, asset: market.asset, amount: amount, all: !deposit && all)
+        let names = name.flatMap { name in
+            asset(market.asset)?.listed == false && !name.isEmpty && name != market.code ? [market.code: name] : nil
+        } ?? [:]
+        let code = names[market.code] ?? market.code
+        let main = LiteTitles.intent(kind: deposit ? "earn_deposit" : "earn_withdraw", display: ["amount": .string(String(amount)), "asset": .string(code)])
         // A withdrawal receives what the user asked for, at least.
-        return try prepare(plan, limits: deposit ? [market.asset: amount] : [:],
-                           bindings: deposit ? .none : PlanBindings(minimums: [market.asset: amount]), title: deposit ? tr("Deposit") : tr("Withdraw"),
-                           titles: Self.unbuilt(plan, main: main, before: LiteTitles.intent(kind: "trust", display: ["asset": .string(market.code)])),
-                           section: .earn, reference: "stellar:earn/\(market.id)", summary: .earn(deposit: deposit, amount: amount, code: market.code))
+        if deposit { try Self.spendsOnly(cap.limits, plan: plan) }
+        return try prepare(plan, limits: deposit ? cap.limits : [:], spendNames: cap.names,
+                           bindings: deposit ? .none : PlanBindings(minimums: [capped: amount]), title: deposit ? tr("Deposit") : tr("Withdraw"),
+                           titles: Self.unbuilt(plan, main: main, before: LiteTitles.intent(kind: "trust", display: ["asset": .string(code)])),
+                           section: .earn, reference: "stellar:earn/\(market.id)", summary: .earn(deposit: deposit, amount: amount, code: code), names: names)
     }
 
     /// A curve trade's price: `amount` of the quote asset to buy with, or of coins to sell.
@@ -421,17 +496,27 @@ public final class LiteStore {
     }
 
     /// A curve buy (spending `amount` of the coin's quote asset) or sell (`amount` coins), bringing at least `minOut`.
+    /// The quote is the launch read's contract: it must be one the build pins (`pinnedSpend`), which a buy's cap and a
+    /// sale's minimum are keyed by and named from; the coin is the C… the screen shows.
     public func launchTradePlan(token: String, buy: Bool, amount: Int64, minOut: Int64) async throws -> PreparedAction {
+        let step = buy ? tr("Buy") : tr("Sell")
+        let coin = try limit(.token(contract: token, code: code(token), decimals: StellarFormatDecimals.coin), String(amount), step: step)
         try await ensureSession()
         var request = LiteAPI.LaunchRequest(action: buy ? "buy" : "sell", token: token)
         request.amount = String(amount)
         request.minOut = String(minOut)
-        let quote = try await quoteAsset(of: token)
+        let quoted = try pinnedLimit(try await quoteAsset(of: token), amount, shown: nil, step: step)
+        guard let quote = quoted.limits.keys.first, let quoteName = quoted.names[quote] else {
+            throw PlanRunner.Failure.refused(step: step, reason: "the asset you spend can't be checked")
+        }
+        let cap = buy ? quoted : coin
         let plan = try await api.buildLaunch(request)
-        return try prepare(plan, limits: [buy ? quote : token: amount], bindings: PlanBindings(minimums: [buy ? token : quote: minOut]),
-                           title: buy ? tr("Buy") : tr("Sell"), section: .launch,
+        try Self.spendsOnly(cap.limits, plan: plan)
+        return try prepare(plan, limits: cap.limits, spendNames: quoted.names.merging(coin.names) { $1 },
+                           bindings: PlanBindings(minimums: [buy ? token : quote: minOut]),
+                           title: step, section: .launch,
                            reference: "stellar:launch/\(token)",
-                           summary: .launchTrade(buy: buy, symbol: code(token), amount: amount, quoteCode: code(quote)))
+                           summary: .launchTrade(buy: buy, symbol: code(token), amount: amount, quoteCode: quoteName.code))
     }
 
     /// A new coin: its image uploaded and its metadata written first, then the launch (with the developer buy). The
@@ -441,6 +526,9 @@ public final class LiteStore {
         guard let symbol = Self.launchSymbol(form.symbol) else {
             throw LiteAPIError.server(status: 422, code: "bad_symbol", message: tr("Use 2 to 10 letters or digits for the symbol."), detail: nil)
         }
+        // The developer buy's quote, as the build pins it (`pinnedSpend`): the cap is keyed by it and named from it.
+        let cap: (limits: [String: Int64], names: [String: LiteSpendName]) =
+            form.developerBuy > 0 ? try pinnedLimit(form.quote, form.developerBuy, shown: nil, step: tr("Launch a coin")) : ([:], [:])
         try await ensureSession()
         let imageUrl = try await image.asyncMap { try await upload($0, contentType: "image/jpeg") }
         let uri = try await api.launchMetadata(name: form.name, symbol: symbol, description: form.description, imageUrl: imageUrl,
@@ -450,8 +538,7 @@ public final class LiteStore {
         request.amount = String(form.developerBuy)
         request.minOut = String(form.minOut)
         let plan = try await api.buildLaunch(request)
-        let quote = asset(form.quote)?.contract ?? form.quote
-        return try prepare(plan, limits: form.developerBuy > 0 ? [quote: form.developerBuy] : [:],
+        return try prepare(plan, limits: cap.limits, spendNames: cap.names,
                            bindings: form.developerBuy > 0 ? PlanBindings(minimums: [PlanBindings.anyAsset: form.minOut]) : .none, title: tr("Launch a coin"),
                            section: .launch, reference: nil, summary: .launchCreate(symbol: symbol, name: form.name))
     }
@@ -490,41 +577,14 @@ public final class LiteStore {
         return actions
     }
 
-    /// A new Moment: its media (and a video's cover frame) uploaded and its metadata written first, then the publish.
-    public func publishPlan(_ form: StellarMomentForm, media: StellarMedia) async throws -> PreparedAction {
-        try await ensureSession()
-        let mediaUrl = try await upload(media.data, contentType: media.contentType)
-        var posterUrl: String?
-        if media.isVideo {
-            // The cover frame is the NFT's image (§6.9): a video doesn't go out without one.
-            guard let poster = media.poster else { throw LiteAPIError.server(status: 400, code: "bad_media", message: tr("A video needs its cover frame.")) }
-            posterUrl = try await upload(poster, contentType: "image/jpeg")
-        }
-        let metadata = try await api.momentMetadata(title: form.title, description: form.description, mediaUrl: mediaUrl,
-                                                    mediaType: media.isVideo ? "video" : "image", posterUrl: posterUrl, place: form.place,
-                                                    takenOn: form.takenOn)
-        let plan = try await api.buildPublishMoment(uri: metadata.uri, price: form.price, quote: form.quote, maxEditions: form.maxEditions,
-                                                    windowSecs: form.windowSecs)
-        return try prepare(plan, limits: [:], title: tr("Publish"), section: .moments, reference: nil, summary: .publish(title: form.title))
-    }
-
-    /// `quantity` editions of `moment`, at its price.
-    public func collectPlan(moment: StellarMoment, quantity: Int) async throws -> PreparedAction {
-        try await ensureSession()
-        let plan = try await api.buildCollect(momentId: moment.id, quantity: quantity)
-        let total = (Int64(moment.price) ?? 0) * Int64(quantity)
-        return try prepare(plan, limits: [moment.quote: total], title: tr("Collect"), section: .moments, reference: "stellar:moment/\(moment.id)",
-                           summary: .collect(title: moment.title ?? tr("Moment #\(moment.id)"), quantity: quantity, total: total,
-                                             quoteCode: moment.quoteCode ?? code(moment.quote)))
-    }
-
     /// Stellar → Monad: the transfer the server opens and the plan that burns `amount` USDC (7 decimals) on Stellar.
     public func bridgeOutPlan(amount: Int64, monadAddress: String) async throws -> (PreparedAction, BridgeTransfer) {
         try await ensureSession()
         let start = try await api.bridgeStart(toStellar: false, amount: String(amount), monadAddress: monadAddress)
         guard let plan = start.plan else { throw LiteAPIError.decoding("the bridge plan") }
         let send = LiteTitles.intent(kind: "bridge_out", display: ["amount": .string(String(amount))])
-        let action = try prepare(plan, limits: limit("USDC", String(amount)), bindings: PlanBindings(destination: .confirmed(to: monadAddress, memo: nil)),
+        let cap = try limit(spendAsset(id: "USDC"), String(amount), step: tr("Send to Monad"))
+        let action = try prepare(plan, limits: cap.limits, spendNames: cap.names, bindings: PlanBindings(destination: .confirmed(to: monadAddress, memo: nil)),
                                  title: tr("Send to Monad"), titles: Self.unbuilt(plan, main: send, before: nil),
                                  section: .bridge, reference: "stellar:bridge/\(start.transfer.id)", summary: .bridgeOut(amount: amount))
         return (action, start.transfer)
@@ -605,19 +665,22 @@ public final class LiteStore {
     /// The plan, priced on the phone: a step above the pinned caps throws here, so the review never shows a fee the
     /// run would refuse. `bindings`: what the user's form computed and typed besides the spends (the minimums, the
     /// destination and memo); a step already built that names other ones throws here too, and the run holds every step
-    /// to them (`PlanRunner.run`).
-    func prepare(_ plan: PlanView, limits: [String: Int64], bindings: PlanBindings = .none, title: String, titles: [String: String] = [:],
-                 section: LiteSection, reference: String?, summary: LiteActionSummary) throws -> PreparedAction {
+    /// to them (`PlanRunner.run`). `names`: an asset the screen named (`PreparedAction.names`), by its code.
+    func prepare(_ plan: PlanView, limits: [String: Int64], spendNames: [String: LiteSpendName] = [:], bindings: PlanBindings = .none, title: String,
+                 titles: [String: String] = [:], section: LiteSection, reference: String?, summary: LiteActionSummary,
+                 names: [String: String] = [:]) throws -> PreparedAction {
         try Self.checkBuilt(plan, bindings: bindings, user: address, pinned: env.pinned)
         let fees = try PlanFees(plan: plan, pinned: env.pinned, estimates: fees)
-        let spends = limits.keys.sorted().map { isXLM($0) ? "XLM" : code($0) }
+        let spends = limits.keys.sorted().map { spendNames[$0]?.code ?? (isXLM($0) ? "XLM" : code($0)) }.map { names[$0] ?? $0 }
         return PreparedAction(plan: plan, limits: limits, bindings: bindings, title: title, titles: titles, section: section, reference: reference,
-                              fees: fees, summary: summary, spends: spends)
+                              fees: fees, summary: summary, spends: spends, names: names, spendNames: spendNames)
     }
 
     /// The steps the server built already, against `bindings`, in plan order: the review never shows a minimum, a
     /// destination or a memo the run would refuse. A step not built yet is checked when the run builds it.
     nonisolated static func checkBuilt(_ plan: PlanView, bindings: PlanBindings, user: String, pinned: PinnedContracts) throws {
+        // A plan with nothing to sign is never shown for review: the run would refuse it, and nothing would be sent.
+        guard !plan.steps.isEmpty else { throw PlanRunner.Failure.refused(step: plan.kind, reason: "the plan has no transaction") }
         var check = PlanBindings.Check(bindings, user: user, pinned: pinned)
         for (index, step) in plan.steps.enumerated() {
             guard let intent = step.intent else { continue }
@@ -667,20 +730,16 @@ public final class LiteStore {
     /// asset contract of its classic asset (native, or CODE:ISSUER); a C… as given; a CODE:ISSUER by its asset contract.
     /// `PlanBindings.anyAsset` when none of these applies, which a swap refuses (`swapPlan`).
     func contract(_ asset: String) -> String {
-        if let info = config?.asset(asset) {
-            if env.pinned.contracts("token").contains(info.contract) { return info.contract }
-            if let classic = info.classic { return Self.assetContract(classic, network: env.pinned.network) ?? PlanBindings.anyAsset }
-            return PlanBindings.anyAsset
-        }
-        if StrKey.isValid(.contract, asset) { return asset }
-        return Self.assetContract(asset, network: env.pinned.network) ?? PlanBindings.anyAsset
+        spendAsset(id: asset)?.key(network: env.pinned.network)?.contract ?? PlanBindings.anyAsset
     }
 
-    /// A classic asset's contract ("native", or CODE:ISSUER), as Stellar derives it; nil for anything else.
-    nonisolated static func assetContract(_ classic: String, network: StellarNetwork) -> String? {
+    /// A classic asset's contract ("native", or CODE:ISSUER), as Stellar derives it; nil for anything else. A code is 1 to
+    /// 12 ASCII letters or digits, as Stellar's asset codes are (`Asset.isCode`): anything else typed or pasted (seven
+    /// two-byte letters are 14 bytes, past the 12 an asset code holds) names no asset, and never reaches `AssetContract.id`.
+    public nonisolated static func assetContract(_ classic: String, network: StellarNetwork) -> String? {
         if classic == "native" { return AssetContract.id(.native, network: network) }
         let parts = classic.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2, (1...12).contains(parts[0].count), StrKey.isValid(.accountID, parts[1]) else { return nil }
+        guard parts.count == 2, Asset.isCode(parts[0]), StrKey.isValid(.accountID, parts[1]) else { return nil }
         return AssetContract.id(.credit(code: parts[0], issuer: parts[1]), network: network)
     }
 
@@ -739,22 +798,14 @@ public final class LiteStore {
         _ = await (a, h, e, p)
     }
 
-    /// A new coin's or Moment's reference, from what its transaction returned (the coin's contract, the Moment's id).
+    /// A new coin's reference, from what its transaction returned (the coin's contract).
     nonisolated static func reference(_ summary: LiteActionSummary, results: [TxStatus]) -> String? {
         let value = results.last?.returnValue
         switch (summary, value) {
         case (.launchCreate, .string(let token)?) where StrKey.isValid(.contract, token): return "stellar:launch/\(token)"
         case (.launchCreate, _): return "stellar:launch"
-        case (.publish, .number(let id)?) where id >= 0 && id == id.rounded() && id < 1e15: return "stellar:moment/\(Int64(id))"
-        case (.publish, .string(let id)?) where Int64(id) != nil: return "stellar:moment/\(id)"
-        case (.publish, _): return "stellar:moment"
         default: return nil
         }
-    }
-
-    func limit(_ asset: String, _ amount: String) -> [String: Int64] {
-        let contract = config?.asset(asset)?.contract ?? asset
-        return [contract: Int64(amount) ?? 0]
     }
 
     /// An asset's code (XLM, USDC, a coin's symbol) by its id or contract; never an old server's stand-in.
@@ -764,15 +815,18 @@ public final class LiteStore {
         return known.lazy.compactMap(LiteFormat.name).first ?? LiteFormat.short(id)
     }
 
-    /// Whether `id` is a coin of the launchpad (a contract that isn't one of the registry's assets).
+    /// Whether `id` is a coin of the launchpad, as the server files a swap (plans.ts `sectionOf`: a side its launches
+    /// list): one the store read as a launch's (a launch list or page, the holdings, the balances). Any other token
+    /// contract makes a plain swap, as every swap is on Monad.
     func isLaunchToken(_ id: String) -> Bool {
-        asset(id) == nil && StrKey.isValid(.contract, id)
+        launchSymbols[id] != nil || launches.contains { $0.token == id }
     }
 
-    /// A coin's quote asset (its contract), from the launches read, else its page.
+    /// A coin's quote asset (its contract), from the launches read, else its page, read without its candles (the page's
+    /// slowest read, and none is needed here).
     private func quoteAsset(of token: String) async throws -> String {
         if let quote = launchQuotes[token] { return quote }
-        return try await launchDetail(token).launch.quote
+        return try await launchDetail(token, candles: nil).launch.quote
     }
 
     /// The phone's titles for the steps the server hasn't built yet: they come with an English label only (the server
@@ -788,8 +842,7 @@ public final class LiteStore {
 }
 
 /// The title of the step being signed now: what the passkey prompt names.
-/// A step's display fields as a store compares them with its own form (`LaunchV2Store.formChanges`,
-/// `MomentsV2Store.formChanges`). A list reads the same whether the server sends it as an array or as a comma-separated
+/// A step's display fields as a store compares them with its own form (`LaunchV2Store.formChanges`). A list reads the same whether the server sends it as an array or as a comma-separated
 /// string; a field that is absent or of another kind reads as nil, which never matches a form's value.
 struct BoundDisplay {
     private let display: [String: StellarJSON]

@@ -35,7 +35,7 @@ enum TestAccount {
                               authenticate: { _ in tally.add("appLock") })
     }
 
-    /// A passkey account's provider: one passkey prompt per signature.
+    /// A passkey account's provider: one passkey prompt per confirmed action.
     static func passkeyKeys(tally: Tally) -> PhraseKeyProvider {
         PhraseKeyProvider(address: passkeyAddress, methodLabel: "Passkey") { _ in
             tally.add("passkey")
@@ -78,6 +78,8 @@ final class StubServer: URLProtocol {
         let route: String
         let authorization: String?
         let body: Data?
+        /// How long the caller waits for the answer (`URLRequest.timeoutInterval`).
+        let timeout: TimeInterval
 
         var path: String { String(route.split(separator: "?").first ?? Substring(route)) }
         var json: [String: String] { body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:] }
@@ -110,7 +112,8 @@ final class StubServer: URLProtocol {
         let url = request.url!
         let path = url.path.replacingOccurrences(of: "/lite", with: "")
         let seen = Request(host: url.host ?? "", method: request.httpMethod ?? "GET", route: path + (url.query.map { "?" + $0 } ?? ""),
-                           authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request))
+                           authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request),
+                           timeout: request.timeoutInterval)
         let handler = Self.lock.withLock { () -> Handler? in
             Self.log.append(seen)
             return Self.handlers[seen.host]
@@ -170,6 +173,8 @@ final class FakeLite: @unchecked Sendable {
         var tokenLifetime: TimeInterval = 3600
         /// Paths answered as if offline.
         var offline: Set<String> = []
+        /// Paths answered as if offline once, then as usual.
+        var offlineOnce: Set<String> = []
         /// Paths answered after a pause (seconds).
         var slow: [String: TimeInterval] = [:]
         /// A plan to answer `account/activate` with (else the account's own).
@@ -178,6 +183,8 @@ final class FakeLite: @unchecked Sendable {
         var claimed: Bool?
         /// Whether this server serves Stellar wallets for Privy sign-ins (`LiteConfig.privyWallets`).
         var privyWallets = true
+        /// Whether the registry holds Blend's test USDC, unlisted under Circle's code, as testnet's does.
+        var blendTestUSDC = false
     }
 
     func update(_ change: (inout State) -> Void) { lock.withLock { change(&state) } }
@@ -219,8 +226,13 @@ final class FakeLite: @unchecked Sendable {
         let s = current
         if let pause = s.slow[r.path] { Thread.sleep(forTimeInterval: pause) }
         if s.offline.contains(r.path) { return (0, Data()) }
+        if s.offlineOnce.contains(r.path) {
+            update { $0.offlineOnce.remove(r.path) }
+            return (0, Data())
+        }
         switch (r.method, r.path) {
-        case ("GET", "/v1/config"): return (200, Self.config(enabled: s.enabled, minBuild: s.minBuild, sponsor: s.sponsor, privyWallets: s.privyWallets))
+        case ("GET", "/v1/config"):
+            return (200, Self.config(enabled: s.enabled, minBuild: s.minBuild, sponsor: s.sponsor, privyWallets: s.privyWallets, blendTestUSDC: s.blendTestUSDC))
         case ("GET", "/v1/fees"): return (200, Self.fees)
         case ("POST", "/v1/auth/challenge"):
             let address = r.json["address"] ?? ""
@@ -268,11 +280,9 @@ final class FakeLite: @unchecked Sendable {
             guard owner || r.route.contains("address=") else { return (400, Self.error("address_required", "An address is required.")) }
             return (200, Self.fixture(owner ? "holdings" : "holdings.public"))
         case ("GET", "/v1/earn/positions"): return (200, Self.fixture(owner ? "earn-positions" : "earn-positions.public"))
-        case ("GET", "/v1/moments/owned"): return (200, Self.fixture(owner ? "moments-owned" : "moments-owned.public"))
         case ("GET", "/v1/earn/markets"): return (200, Self.fixture("earn-markets"))
         case ("GET", "/v1/prices"): return (200, Self.fixture("prices"))
         case ("GET", "/v1/launches"): return (200, Self.fixture("launches"))
-        case ("GET", "/v1/moments"): return (200, Self.fixture("moments"))
         case ("GET", "/v1/markets"): return (200, Self.fixture("markets"))
         default: break
         }
@@ -296,6 +306,12 @@ final class FakeLite: @unchecked Sendable {
             return (200, Self.json(["hash": String(repeating: "f0", count: 32)]))
         case ("POST", "/v1/swap/quote"): return (200, Self.fixture("swap-quote"))
         case ("POST", "/v1/swap/build"): return (200, Data(Self.plan(id: "swap1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "swap_soroswap", "Swap", 400_000)]).utf8))
+        case ("POST", "/v1/earn/build"):
+            // A withdrawal enables the asset first, as for an account that no longer holds its trustline.
+            guard String(decoding: r.body ?? Data(), as: UTF8.self).contains(#""action":"withdraw""#) else {
+                return (200, Data(Self.plan(id: "earn1", steps: [("s1", "blend_submit_deposit", "Deposit to Earn", 5_000_000)]).utf8))
+            }
+            return (200, Data(Self.plan(id: "earn1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "blend_submit_withdraw", "Withdraw from Earn", 500_000)]).utf8))
         default: return (404, Self.error("not_found", "No such route."))
         }
     }
@@ -327,13 +343,25 @@ final class FakeLite: @unchecked Sendable {
         try! JSONSerialization.data(withJSONObject: ["error": ["code": code, "message": message]])
     }
 
-    static func config(enabled: Bool = true, minBuild: Int = 1, sponsor: String = PinnedContracts.testnet.sponsor, privyWallets: Bool = true) -> Data {
-        Data("""
+    /// Circle's testnet USDC, whose asset contract is CBIELTK…: the classic form the phone keys a USDC cap by.
+    static let circleUSDC = "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+
+    /// Blend's test USDC: the classic asset of Blend's own issuer, and its asset contract, which the testnet build pins as a
+    /// token (Earn's market spends it).
+    static let blendClassic = "USDC:GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56"
+    static let blendUSDC = "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"
+
+    static func config(enabled: Bool = true, minBuild: Int = 1, sponsor: String = PinnedContracts.testnet.sponsor, privyWallets: Bool = true,
+                       blendTestUSDC: Bool = false) -> Data {
+        let busdc = blendTestUSDC
+            ? #",{"id":"BUSDC","code":"USDC","name":"Blend test USDC","decimals":7,"contract":"\#(blendUSDC)","classic":"\#(blendClassic)","note":null,"listed":false}"#
+            : ""
+        return Data("""
         {"network":"testnet","passphrase":"Test SDF Network ; September 2015","rpcUrl":"http://127.0.0.1:9/rpc",
          "horizonUrl":"http://127.0.0.1:9/horizon","activation":"friendbot","sponsor":"\(sponsor)",
          "assets":[{"id":"XLM","code":"XLM","name":"Stellar Lumens","decimals":7,"contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","note":null},
-                   {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","note":null}],
-         "contracts":{"launchpad":null,"moments":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
+                   {"id":"USDC","code":"USDC","name":"USD Coin","decimals":7,"contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"\(circleUSDC)","note":null}\(busdc)],
+         "contracts":{"launchpad":null,"soroswapRouter":"C","blendPools":[]},"allowlist":{},
          "bridge":{"routes":[],"monad":null},"flags":{"enabled":\(enabled)},"minBuild":\(minBuild),"inviteRequired":false,
          "faucet":{"amount":"10000"},"privyWallets":\(privyWallets)}
         """.utf8)
@@ -353,20 +381,24 @@ final class FakeLite: @unchecked Sendable {
         """ : "null"
         let claim = claimed.map { String($0) } ?? "null"
         let firstFunding = funding
-            ? #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","starterSwap":"unavailable","faucet":{"amount":"10000","claimed":\#(claim)}}"#
+            ? #","firstFunding":{"needsXlm":false,"suggestXlm":"10000000","faucet":{"amount":"10000","claimed":\#(claim)}}"#
             : ""
         return Data("""
-        {"address":"G","exists":\(exists),"network":"testnet","activation":"friendbot","sponsor":"G","reserves":null,"view":"\(view)",
+        {"address":"G","exists":\(exists),"network":"testnet","activation":"sponsored","sponsor":"G","reserves":null,"view":"\(view)",
          "balances":[{"asset":"XLM","code":"XLM","name":"Stellar Lumens","contract":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC","classic":"native","decimals":7,"balance":"100000000000","enabled":true},
-                     {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"USDC:G","decimals":7,"balance":"52300000","enabled":\(usdc)}],
+                     {"asset":"USDC","code":"USDC","name":"USD Coin","contract":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA","classic":"\(FakeLite.circleUSDC)","decimals":7,"balance":"52300000","enabled":\(usdc)}],
          "xlm":\(xlm)\(firstFunding)}
         """.utf8)
     }
 
-    /// A plan whose steps the server hasn't built yet: each priced by its ceiling (`maxFee`).
-    static func plan(id: String, steps: [(id: String, kind: String, label: String, maxFee: Int)]) -> String {
+    /// A plan whose steps the server hasn't built yet, as it answers them now (docs/DESIGN-stellar-native.md §2.4): DyorHQ
+    /// pays each one, so each costs its signer 0 and holds nothing back. `maxFee` is what the sponsor's fee-bump would
+    /// cost, which the phone is never shown. `payer: "user"` answers them as a server did before, each at its ceiling.
+    static func plan(id: String, steps: [(id: String, kind: String, label: String, maxFee: Int)], payer: String = "sponsor") -> String {
         let rows = steps.map { step in
-            #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"\#(step.maxFee)","feePayer":"user","reserveDelta":\#(step.kind == "trust" ? 1 : 0)}"#
+            payer == "sponsor"
+                ? #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"0","feePayer":"sponsor","sponsorReason":"network_fee","reserveDelta":0}"#
+                : #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"\#(step.maxFee)","feePayer":"user","reserveDelta":\#(step.kind == "trust" ? 1 : 0)}"#
         }
         return #"{"planId":"\#(id)","kind":"\#(steps.last?.kind ?? "")","expiresAt":"2030-01-01T00:00:00.000Z","steps":[\#(rows.joined(separator: ","))]}"#
     }

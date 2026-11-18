@@ -1,31 +1,37 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ per edition" : {
-      "comment" : "A row of Stellar activity, under a published Moment: what one edition costs. The value is an amount with its code (1.5 USDC)",
+    "%@ from %@" : {
+      "comment" : "A row of Stellar activity, under a deposit from another wallet: the amount with its code (25 XLM), then the short address it came from (GBQ4…7ZKD)",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ from %2$@"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ por edición"
+            "value" : "%1$@ de %2$@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ par édition"
+            "value" : "%1$@ de %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "에디션당 %@"
+            "value" : "%2$@에게서 %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每版 %@"
+            "value" : "%1$@ 来自 %2$@"
           }
         }
       }
@@ -438,35 +444,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用你的通行密钥登录"
-          }
-        }
-      }
-    },
-    "Sold out" : {
-      "comment" : "[tight] A Stellar Moment's badge: every edition of it was collected",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Agotado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Épuisé"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "매진"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已售罄"
           }
         }
       }

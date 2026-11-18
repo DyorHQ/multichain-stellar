@@ -398,7 +398,7 @@ export async function bridgeQuote(input: { direction: string; amount: bigint }):
 }
 
 // The relay cap (§6.10). A transfer from Monad holds one of its user's RELAYS_PER_DAY relays for a UTC day
-// (relay_day, migration 11) from the moment its Monad steps are handed out, reported or not, so the 11th start of a
+// (relay_day, migration 11) from when its Monad steps are handed out, reported or not, so the 11th start of a
 // day is refused however many of the 10 were reported. One started on an earlier day takes one of today's when its
 // burn is reported. Both run under the user's relay lock, so requests sent together can't pass the cap together.
 

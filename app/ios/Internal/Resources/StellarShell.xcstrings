@@ -30,31 +30,31 @@
         }
       }
     },
-    "Launch, swap, earn and collect" : {
-      "comment" : "The network sheet: what you can do on Stellar in DyorHQ, under its name, in the order of its tabs (Launch, Earn with its Swap, Moments). At most 2 lines",
+    "Pay many addresses at once" : {
+      "comment" : "The side menu: what its Disperse row does (sends one token to many addresses in one confirmation), under the row's name",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lanza, intercambia, gana y colecciona"
+            "value" : "Paga a muchas direcciones a la vez"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lancez, échangez, gagnez et collectez"
+            "value" : "Payez plusieurs adresses à la fois"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "런칭, 스왑, 수익 얻기, 수집"
+            "value" : "여러 주소에 한 번에 보내기"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "发射、兑换、赚取和收藏"
+            "value" : "一次向多个地址付款"
           }
         }
       }
@@ -146,31 +146,31 @@
         }
       }
     },
-    "Switch to %@" : {
-      "comment" : "A button on a Stellar tab while DyorHQ on Stellar is paused: go back to the Monad network. %@ is the network's name (Monad), never translated",
+    "Try again" : {
+      "comment" : "A button while DyorHQ on Stellar is paused or couldn't be reached: looks again",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cambiar a %@"
+            "value" : "Reintentar"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Passer à %@"
+            "value" : "Réessayer"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@로 전환"
+            "value" : "다시 시도"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "切换到 %@"
+            "value" : "重试"
           }
         }
       }

@@ -40,6 +40,11 @@ public struct StellarHoldings: Codable, Equatable, Sendable {
         /// "curve", "completed" or "graduated".
         public let phase: String
         public let progress: Double
+        /// Its ticker reads as a reserved one, as its launch's row says: anyone can send a launch token to any account.
+        /// Nil from a server that doesn't say.
+        public let lookAlike: Bool?
+        /// A look-alike's: the reserved ticker it reads as ("U5DC" reads as "USDC"); nil otherwise.
+        public let imitates: String?
         public let costBasisUsd: Double?
         public let pnlUsd: Double?
         /// The live balance couldn't be read; this is the indexed one.
@@ -47,18 +52,11 @@ public struct StellarHoldings: Codable, Equatable, Sendable {
         public var id: String { token }
     }
 
-    public struct Moments: Codable, Equatable, Sendable {
-        public let count: Int
-        public let editions: [StellarEdition]
-    }
-
-    /// USD per part. A part is nil, and `complete` false, when it couldn't be read. Moments count as 0 (editions
-    /// have no market).
+    /// USD per part. A part is nil, and `complete` false, when it couldn't be read.
     public struct Totals: Codable, Equatable, Sendable {
         public let spot: Double?
         public let earn: Double?
         public let launch: Double?
-        public let moments: Double?
         public let total: Double?
         public let complete: Bool
     }
@@ -78,10 +76,9 @@ public struct StellarHoldings: Codable, Equatable, Sendable {
     public let spot: [SpotHolding]
     public let earn: [EarnPosition]
     public let launch: [LaunchHolding]
-    public let moments: Moments
     public let totals: Totals
     public let change24h: Change
-    /// "ok" or "failed", by part: "spot", "earn", "launch", "moments".
+    /// "ok" or "failed", by part: "spot", "earn", "launch".
     public let parts: [String: String]
     /// "owner" (the session's own account) or "public" (the viewer's account, without a session: on-chain facts only,
     /// DyorHQ's history nil). Nil from older servers.
@@ -108,7 +105,6 @@ public struct StellarPortfolio: Codable, Equatable, Sendable {
         public let spot: StellarStats
         public let earn: StellarStats
         public let launch: StellarStats
-        public let moments: StellarStats
         public let bridge: StellarStats
     }
 

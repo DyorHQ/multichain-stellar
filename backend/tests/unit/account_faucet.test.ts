@@ -9,6 +9,9 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
+// A testnet stack that activates through Friendbot, as testnet did by default before DyorHQ sponsored every account's
+// setup (docs/DESIGN-stellar-native.md §2.3): Friendbot's activation is then the address's one claim.
+Deno.env.set("LITE_ACTIVATION", "friendbot");
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { signJwt } = await import("../../supabase/functions/_shared/auth.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");
@@ -27,6 +30,8 @@ const ledger = new Map<string, bigint>();
 let friendbotAsked: string[] = [];
 /** How Friendbot answers a funding: Horizon's whole transaction record, its hash alone, or text that isn't either. */
 let friendbotAnswers: "record" | "hash" | "text" = "record";
+/** Friendbot down: it answers every funding with a 502 and funds nothing. */
+let friendbotDown = false;
 /** How many more times Horizon answers an account's transactions without them: it lists a ledger's transactions a
  *  few seconds after RPC shows what they did. */
 let horizonLag = 0;
@@ -52,6 +57,7 @@ function reset() {
   ledger.clear();
   friendbotAsked = [];
   friendbotAnswers = "record";
+  friendbotDown = false;
   horizonLag = 0;
   sendAnswer = "PENDING";
   sent.length = 0;
@@ -136,6 +142,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (url.host === "friendbot.stellar.org") {
     const address = url.searchParams.get("addr")!;
     friendbotAsked.push(address);
+    if (friendbotDown) return new Response("Bad Gateway", { status: 502 });
     if (ledger.has(address)) return Response.json({ detail: "createAccountAlreadyExist" }, { status: 400 });
     ledger.set(address, GRANT);
     if (friendbotAnswers === "record") return Response.json(txRecord(FRIENDBOT_HASH));
@@ -188,7 +195,7 @@ const sql = fakeSql((q, ps) => {
     for (const r of txLog) if (r.hash === ps[3]) Object.assign(r, { status: ps[0], ledger: ps[1], fee_charged: ps[2] });
     return [];
   }
-  if (q.includes("from lite.launch_trades t join lite.launches l")) return [];
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed from lite.launches l")) return [];
   if (q.startsWith("select step_kind, percentile_disc(0.9)")) return [];
   if (q.startsWith("insert into lite.plans")) return [{ id: crypto.randomUUID(), expires_at: new Date(Date.now() + 1_800_000) }];
   throw new Error(`unexpected query: ${q}`);
@@ -322,6 +329,51 @@ Deno.test("an account that existed and never claimed: the faucet once (Friendbot
   // Activation finds the account and funds nothing.
   await ask("POST", "/account/activate", token);
   assertEquals([friendbotAsked.length, sent.length, txLog.length], [1, 1, 1]);
+});
+
+Deno.test("an account that existed and never claimed: its activation is USDC's trust plan alone, and its claim stays the faucet's", async () => {
+  reset();
+  const me = Keypair.random().publicKey();
+  ledger.set(me, 1_000_000_000n); // 100 XLM, no USDC
+  const token = await tokenFor(me);
+
+  // §4.3: an account that exists gets the user-paid trust plan if it needs one; Friendbot isn't asked, nothing is
+  // claimed or sent, so neither Friendbot nor a merge can stand in the setup's way.
+  const act = await ask("POST", "/account/activate", token);
+  assertEquals([act.status, act.body.kind], [200, "trust"]);
+  assertEquals([friendbotAsked.length, sent.length, claimRows(me).length], [0, 0, 0]);
+  assertEquals(ledger.get(me), 1_000_000_000n);
+  assertEquals(await faucetOf(me), { amount: "10000", claimed: false });
+
+  // Decision 7: its one claim is POST /v1/account/faucet's.
+  assertEquals((await ask("POST", "/account/faucet", token)).status, 200);
+  assertEquals(await faucetOf(me), { amount: "10000", claimed: true });
+});
+
+Deno.test("an account that existed and holds XLM: a claim Friendbot or the network refused never stands in its activation's way", async () => {
+  reset();
+  const me = Keypair.random().publicKey();
+  ledger.set(me, 1_000_000_000n); // 100 XLM, no USDC
+  const token = await tokenFor(me);
+
+  // Friendbot down: the setup's claim fails, and the activation that follows it is USDC's trust plan all the same.
+  friendbotDown = true;
+  const down = await ask("POST", "/account/faucet", token);
+  assertEquals([down.status, down.body.error.code], [502, "friendbot_failed"]);
+  const afterDown = await ask("POST", "/account/activate", token);
+  assertEquals([afterDown.status, afterDown.body.kind], [200, "trust"]);
+
+  // The merge refused: the claim fails with nothing sent, and the activation is still the trust plan.
+  friendbotDown = false;
+  sendAnswer = "ERROR";
+  const refused = await ask("POST", "/account/faucet", token);
+  assertEquals(refused.status, 422);
+  const afterRefused = await ask("POST", "/account/activate", token);
+  assertEquals([afterRefused.status, afterRefused.body.kind], [200, "trust"]);
+
+  // Neither claim went through, so the address's one claim is still open, and the account kept its own XLM.
+  assertEquals([claimRows(me).length, ledger.get(me)], [0, 1_000_000_000n]);
+  assertEquals(await faucetOf(me), { amount: "10000", claimed: false });
 });
 
 Deno.test("two claims at once claim once: the second finds the first's row under the lock", async () => {

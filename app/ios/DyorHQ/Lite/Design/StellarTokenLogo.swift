@@ -7,28 +7,47 @@ import DyorKit
 import StellarKit
 import SwiftUI
 
-/// A Stellar asset's logo, decided by what the asset is, never by what it is called: XLM's mark for native XLM, Circle's
-/// logo for Circle's own USDC (by its issuer), a DyorHQ launch's uploaded art (only from DyorHQ's media, `StellarImages`),
-/// filled, and letters for everything else, or while nothing can be loaded. A coin named "USDC" never wears Circle's
-/// logo. Always circular, on the plate and with the faint ring that suits the appearance (`StellarLogoDisc`), as
-/// `TokenLogo` draws Monad's.
+/// A Stellar asset's logo, decided by what the asset is, never by what it is called (`picture`): XLM's mark for native
+/// XLM, Circle's logo for Circle's own USDC (by its issuer), a DyorHQ coin's uploaded art (a launch's image;
+/// only from DyorHQ's media, `StellarImages`), filled, and letters for everything else, or while
+/// nothing can be loaded. A coin named "USDC" never wears Circle's logo. Always circular, on the plate and with the faint
+/// ring that suits the appearance (`StellarLogoDisc`), as `TokenLogo` draws Monad's.
 struct StellarTokenLogo: View {
     /// The asset's code or the coin's symbol: its letters.
     private let symbol: String
-    /// A bundled logo's image name, for an asset the build itself recognises.
-    private let bundled: String?
-    /// A launch's uploaded art.
-    private let image: String?
+    /// What it draws.
+    private let picture: Picture
     var size: CGFloat = 36
 
+    /// What a Stellar logo draws: a bundled logo, by its image name; DyorHQ's own upload, best source first; or the
+    /// asset's letters (`StellarLogoMonogram`).
+    enum Picture: Equatable {
+        case bundled(String)
+        case remote([RemoteImageSource])
+        case letters
+    }
+
     /// `symbol`'s logo: the bundled one when `classic` ("native", "USDC:G…") is an asset this build knows by its issuer
-    /// on `network`, else `image` (a launch's art, from DyorHQ's media only), else its letters.
+    /// on `network`, else `image` (a DyorHQ coin's art, from DyorHQ's media only), else its letters.
     init(symbol: String, classic: String? = nil, image: String? = nil, size: CGFloat = 36,
          network: StellarNetwork = LiteGate.pinned.network) {
         self.symbol = symbol
-        bundled = classic.flatMap { Self.bundledLogo(classic: $0, network: network) }
-        self.image = image
+        picture = Self.picture(classic: classic, image: image, pointSize: size, network: network)
         self.size = size
+    }
+
+    /// What the logo of an asset with `classic` and `image`, drawn `pointSize` points across, shows: the bundled logo of a
+    /// classic asset this build knows by its issuer on `network` (one it doesn't ship draws its letters); else `image`
+    /// when it is an upload under the build's media base (`StellarImages`, `LiteMediaPolicy`), Storage's render at the
+    /// view's size first; else the letters. A launch's own media from a local stack (plain http, another base) is
+    /// letters on every other build.
+    static func picture(classic: String?, image: String?, pointSize: CGFloat, network: StellarNetwork = LiteGate.pinned.network,
+                        mediaBase: URL = LiteGate.mediaBase, renderBase: URL? = LiteGate.renderBase) -> Picture {
+        if let bundled = classic.flatMap({ bundledLogo(classic: $0, network: network) }) {
+            return UIImage(named: bundled) == nil ? .letters : .bundled(bundled)
+        }
+        let sources = StellarImages.sources(image, pointSize: pointSize, mediaBase: mediaBase, renderBase: renderBase)
+        return sources.isEmpty ? .letters : .remote(sources)
     }
 
     /// The bundled logo of a classic asset ("native", or "CODE:ISSUER"), by its issuer and never by its code alone: XLM's
@@ -46,16 +65,16 @@ struct StellarTokenLogo: View {
 
     var body: some View {
         StellarLogoDisc(size: size) {
-            let sources = StellarImages.sources(image, pointSize: size)
-            if let bundled, let shipped = UIImage(named: bundled) {
-                Image(uiImage: shipped).resizable().scaledToFit()
-            } else if !sources.isEmpty {
+            switch picture {
+            case .bundled(let name):
+                if let shipped = UIImage(named: name) { Image(uiImage: shipped).resizable().scaledToFit() } else { monogram }
+            case .remote(let sources):
                 // Capped and downsampled (RemoteImage): a neutral disc for a moment while it loads, then the monogram until
                 // it comes; the monogram at once when it failed lately (RemoteImageWait).
                 RemoteImage(sources: sources, pointSize: size, contentMode: .fill, grace: RemoteImageWait.grace) { loading in
                     if loading { Color.clear } else { monogram }
                 }
-            } else {
+            case .letters:
                 monogram
             }
         }
@@ -83,18 +102,28 @@ struct StellarLogoDisc<Content: View>: View {
 }
 
 /// An asset with no image gets a filled monogram in a colour derived from its symbol, so it reads as a real avatar (and
-/// each asset keeps a consistent, distinct colour) rather than a grey placeholder.
+/// each asset keeps a consistent, distinct colour) rather than a grey placeholder. A DyorHQ coin with no picture it can
+/// show wears the same colour as its artwork's placeholder (`StellarArtwork`): one monogram wherever it is drawn.
 struct StellarLogoMonogram: View {
     let symbol: String
     let size: CGFloat
 
-    var body: some View {
+    /// `symbol`'s colour, from its characters.
+    static func tint(_ symbol: String) -> Color {
         let seed = symbol.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-        let hue = Double(seed % 360) / 360
-        let tint = Color(hue: hue, saturation: 0.5, brightness: 0.62)
+        return Color(hue: Double(seed % 360) / 360, saturation: 0.5, brightness: 0.62)
+    }
+
+    /// What `symbol`'s letters stand on: its colour, fading to the bottom trailing corner.
+    static func ground(_ symbol: String) -> LinearGradient {
+        let tint = tint(symbol)
+        return LinearGradient(colors: [tint, tint.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    var body: some View {
         let letters = ChainText.leading(symbol, 2)
         ZStack {
-            LinearGradient(colors: [tint, tint.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Self.ground(symbol)
             // One line, shrunk rather than wrapped, inset from the sides so wide letters fit the circle. "?" for an asset
             // with no symbol that draws.
             Text(verbatim: letters.isEmpty ? "?" : letters.uppercased())

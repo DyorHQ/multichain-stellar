@@ -9,9 +9,8 @@ import "../_shared/account.ts";
 import "../_shared/swap.ts";
 import "../_shared/earn.ts";
 import "../_shared/launchpad.ts";
-import "../_shared/moments.ts";
-import "../_shared/moments_v2.ts";
 import "../_shared/bridge.ts";
+import "../_shared/disperse.ts";
 import { sql } from "../_shared/db.ts";
 import { env } from "../_shared/env.ts";
 import { amountArg, ApiError, bad, clientIp, Handler, json, PUBLIC_CACHE, PUBLIC_VIEW_CACHE, rateLimit, readJson, Router } from "../_shared/http.ts";
@@ -27,7 +26,6 @@ import {
   quoteTradeV2,
   v2Refusal,
 } from "../_shared/launchpad_v2.ts";
-import { buildMomentV2, momentsEconomicsV2, MomentsV2Economics, momentStatusV2, momentVestingV2, PLAN_KINDS as MOMENT_V2_PLAN_KINDS } from "../_shared/moments_v2.ts";
 import { NetworkConfig } from "../_shared/networks.ts";
 import { registerBuilder } from "../_shared/plans.ts";
 import { isContractId, sv, view } from "../_shared/stellar.ts";
@@ -37,26 +35,25 @@ import * as assets from "./routes/assets.ts";
 import * as auth from "./routes/auth.ts";
 import * as bridge from "./routes/bridge.ts";
 import * as config from "./routes/config.ts";
+import * as disperse from "./routes/disperse.ts";
 import * as earn from "./routes/earn.ts";
 import * as fees from "./routes/fees.ts";
 import * as holdings from "./routes/holdings.ts";
 import * as launches from "./routes/launches.ts";
 import * as markets from "./routes/markets.ts";
-import * as moments from "./routes/moments.ts";
+import * as media from "./routes/media.ts";
 import * as plans from "./routes/plans.ts";
 import * as portfolio from "./routes/portfolio.ts";
 import * as swap from "./routes/swap.ts";
 
 /** Routes anyone may call (§6.0): sign-in, the network's configuration, fees, market data, the launchpad's economics,
- *  Earn's markets and rate history, a v2 Moment's status (read live from its contract), and the local stack's stand-in
- *  for public Storage, whose uploads carry their own signature. None reads an account's data. */
-const PUBLIC = /^[A-Z]+ \/v1\/(auth\/|config$|fees$|markets(\/|$)|prices$|economics$|earn\/(markets|history)$|moments\/:nft\/status$|local-media\/)/;
+ *  Earn's markets and rate history, and the local stack's stand-in for public Storage, whose uploads carry their own
+ *  signature. None reads an account's data. */
+const PUBLIC = /^[A-Z]+ \/v1\/(auth\/|config$|fees$|markets(\/|$)|prices$|economics$|earn\/(markets|history)$|local-media\/)/;
 
 /** Reads of on-chain facts, whose session is optional (§6.0, §6.18): with a token, the owner's view; with no
- *  Authorization header, the public view of ?address= (routes/auth.ts viewer()). A v2 launch's state, an account's
- *  vesting in a v2 Moment, and the v2 Moments feed, a v2 Moment's page and an account's v2 editions are such reads; the
- *  v2 Moments a creator published are DyorHQ's history (a session route, as v1's are). */
-const VIEWER = /^GET \/v1\/(account|holdings|earn\/positions|moments\/owned|launches(\/:token(\/state)?)?|moments(\/:id|\/:nft\/vesting)?|moments\/v2(\/owned|\/:nft)?|assets)$/;
+ *  Authorization header, the public view of ?address= (routes/auth.ts viewer()). A v2 launch's state is such a read. */
+const VIEWER = /^GET \/v1\/(account|holdings|earn\/positions|launches(\/:token(\/state)?)?|assets)$/;
 
 export function isPublic(route: string): boolean {
   return PUBLIC.test(route);
@@ -77,13 +74,11 @@ export async function guard(req: Request, route: string): Promise<void> {
 
 // ------------------------------------------------------------------------------------------------ contracts v2
 
-// Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §20; the phone's LiteClient LaunchpadV2.swift and MomentsV2.swift).
-// - v2's own routes: a launch's preview (the terms it would bind, its 10 XLM fee and Max), a launch's live state, a
-//   Moment's status and an account's vesting in a Moment.
-// - The routes both generations share (the economics, a launch's quote and plans, Moments' plans) keep their route
-//   module's handler for v1, wrapped here: v2's requests are answered by the v2 modules, every other request as
-//   before. v1 is retired but not gone: its launches keep trading and claiming and its Moments stay collectible
-//   (deployments/index.ts GENERATIONS).
+// Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §20; the phone's LiteClient LaunchpadV2.swift).
+// - v2's own routes: a launch's preview (the terms it would bind, its 10 XLM fee and Max) and a launch's live state.
+// - The routes both generations share (the economics, a launch's quote and plans) keep their route module's handler
+//   for v1, wrapped here: v2's requests are answered by the v2 module, every other request as before. v1 is retired
+//   but not gone: its launches keep trading and claiming (deployments/index.ts GENERATIONS).
 // - Where the network has no v2 deployment (deploymentV2 null), each shared route is v1's alone and v2's own routes
 //   answer 503 not_deployed.
 
@@ -123,16 +118,8 @@ export async function isLaunchV2Request(
   return typeof b.token === "string" && (await generationOf(b.token)) === 2;
 }
 
-/** Whether a POST /v1/moments/build body is v2's (MomentRequestV2): every v2 action, keyed by the NFT address, but a
- *  collect of a v1 Moment, which names its number (momentId). */
-export function isMomentV2Request(b: Record<string, unknown>): boolean {
-  const action = b.action;
-  if (typeof action !== "string" || !Object.hasOwn(MOMENT_V2_PLAN_KINDS, action)) return false;
-  return !(action === "collect" && b.momentId !== undefined);
-}
-
-/** The last graduation failure the indexer recorded for a stuck v2 launch or a v2 Moment pending graduation (V10),
- *  which the status reads name as recorded. Null when there is none, and when the database can't say: the read then
+/** The last graduation failure the indexer recorded for a stuck v2 launch, which the status read names as
+ *  recorded. Null when there is none, and when the database can't say: the read then
  *  simulates the failure instead. */
 async function recordedFailure(read: () => Promise<Record<string, unknown>[]>): Promise<{ origin: number; code: number } | null> {
   try {
@@ -149,36 +136,15 @@ function launchFailure(net: NetworkConfig, token: string) {
   return recordedFailure(() => sql()`select fail_origin, fail_code from lite.launches where token = ${token} and generation = 2 and stuck_since is not null`);
 }
 
-function momentFailure(net: NetworkConfig, nft: string) {
-  if (!net.deploymentV2 || !isContractId(nft)) return Promise.resolve(null);
-  return recordedFailure(() => sql()`select fail_origin, fail_code from lite.moments where nft = ${nft} and generation = 2 and stuck_since is not null`);
+/** GET /v1/economics' body where v2 is deployed (§20.2): v2's launchpad block, with generation 2. The phone's v2 model
+ *  reads it (StellarEconomicsV2); its v1 model still decodes it, because the block holds every field of v1's. */
+export function economicsBodyV2(launchpad: LaunchpadV2Economics | null) {
+  return { launchpad };
 }
 
-/** v1's names for the Moments terms (StellarEconomics.Moments), from v2's block: the app's v1 model still decodes
- *  GET /v1/economics once the block is v2's. */
-function momentsV1Names(m: MomentsV2Economics, net: NetworkConfig) {
-  const open = !m.publishingPaused && !m.guardianPaused;
-  return {
-    platformBps: m.policy.platformBps,
-    royaltyBps: m.policy.royaltyBps,
-    publishingEnabled: open,
-    treasury: m.policy.treasury,
-    maxEditions: net.limits.momentMaxEditions,
-    quotes: [{ asset: m.quote.asset, minPrice: m.policy.minPrice, enabled: open }],
-  };
-}
-
-/** GET /v1/economics' body where v2 is deployed (§20.2), from v2's blocks, each with generation 2. The phone's v2 model
- *  reads them (StellarEconomicsV2); its v1 model still decodes them, because the launchpad block holds every field of
- *  v1's and the Moments block gains v1's names for the same terms, none of which is a v2 field. */
-export function economicsBodyV2(launchpad: LaunchpadV2Economics | null, moments: MomentsV2Economics, net: NetworkConfig) {
-  return { launchpad, moments: { ...moments, ...momentsV1Names(moments, net) } };
-}
-
-/** v2's blocks, read live and kept 5 minutes. */
+/** v2's block, read live and kept 5 minutes. */
 async function economicsV2(net: NetworkConfig) {
-  const [launchpad, moments] = await Promise.all([launchpadV2Economics(net), momentsEconomicsV2(net)]);
-  return economicsBodyV2(launchpad, moments, net);
+  return economicsBodyV2(await launchpadV2Economics(net));
 }
 
 /** The routes both generations share, each wrapped around its route module's own (v1) handler. */
@@ -208,13 +174,6 @@ export const SHARED_ROUTES: Record<string, (v1: Handler) => Handler> = {
     if (!(await isLaunchV2Request(net, b))) return await v1(ctx);
     return json(await buildLaunchV2(await auth.user(ctx.req), b as Partial<LaunchV2BuildInput>));
   },
-
-  // Publish, collect, claim, claim all, withdraw, graduate and expire, keyed by the Moment's NFT address.
-  "POST /v1/moments/build": (v1) => async (ctx) => {
-    if (!env.network.deploymentV2) return await v1(ctx);
-    const b = await readJson(ctx.req.clone());
-    return isMomentV2Request(b) ? json(await buildMomentV2(await auth.user(ctx.req), b)) : await v1(ctx);
-  },
 };
 
 /** v2's own routes. */
@@ -230,19 +189,6 @@ const contractsV2 = {
       const state = await launchStateV2(params.token, v.address, { failure: await launchFailure(env.network, params.token) });
       return v.scope === "public" ? json(state, 200, PUBLIC_VIEW_CACHE) : json(state);
     });
-
-    // A Moment's state and when it may expire (V11). Public, and kept 15 s like a viewer route's public view.
-    router.on("GET /v1/moments/:nft/status", async ({ params }) => {
-      const status = await momentStatusV2(params.nft, { recorded: await momentFailure(env.network, params.nft) });
-      return json(status, 200, PUBLIC_VIEW_CACHE);
-    });
-
-    // The account's coins in a Moment: the session's, or ?address='s (400 address_required with neither).
-    router.on("GET /v1/moments/:nft/vesting", async ({ req, params }) => {
-      const v = await auth.accountViewer(req);
-      const vesting = await momentVestingV2(params.nft, v.address);
-      return v.scope === "public" ? json(vesting, 200, PUBLIC_VIEW_CACHE) : json(vesting);
-    });
   },
 };
 
@@ -256,7 +202,7 @@ export class LiteRouter extends Router {
 
 // ------------------------------------------------------------------------------------------------ the API
 
-const MODULES = [auth, config, fees, account, plans, swap, markets, assets, launches, earn, moments, contractsV2, bridge, holdings, portfolio, activity];
+const MODULES = [auth, config, fees, account, disperse, plans, swap, markets, assets, launches, earn, media, contractsV2, bridge, holdings, portfolio, activity];
 
 export const router = new LiteRouter().before(guard);
 for (const m of MODULES) m.register(router);

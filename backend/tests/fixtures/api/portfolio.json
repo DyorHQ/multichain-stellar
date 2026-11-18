@@ -9,14 +9,14 @@
     "note": "Testnet assets have no market. XLM and USDC are valued at mainnet market prices."
   },
   "totals": {
-    "volume": 60.4,
-    "fees": 0.209,
+    "volume": 60.02,
+    "fees": 0.19,
     "pnl": -0.0577,
-    "claimedFees": 0.36,
-    "trades": 6,
+    "claimedFees": 0,
+    "trades": 5,
     "pnlComplete": true,
-    "networkFeesXlm": "3683630",
-    "networkFeesUsd": 0.0701
+    "networkFeesXlm": "1673630",
+    "networkFeesUsd": 0.0319
   },
   "sections": {
     "spot": {
@@ -48,16 +48,6 @@
       "pnlComplete": true,
       "networkFeesXlm": "82420",
       "networkFeesUsd": 0.0016
-    },
-    "moments": {
-      "volume": 0.38,
-      "fees": 0.019,
-      "pnl": 0,
-      "claimedFees": 0.36,
-      "trades": 1,
-      "pnlComplete": true,
-      "networkFeesXlm": "2010000",
-      "networkFeesUsd": 0.0382
     },
     "bridge": {
       "volume": 12.5,

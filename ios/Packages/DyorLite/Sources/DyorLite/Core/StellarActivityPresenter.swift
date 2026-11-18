@@ -4,8 +4,8 @@ import StellarKit
 /// How Recent Activity, Portfolio and My Launchpad word a Stellar activity item (docs/DESIGN-stellar-parity.md §8.12.3):
 /// a symbol, a title and a subtitle, past tense, as keys with their arguments for the app's tables (most of them
 /// Monad's own keys) rather than the server's English. An asset whose code isn't known is named by its short contract,
-/// never by an old server's stand-in (`LiteFormat.standIns`); an item that names nothing it needs (no coin, no asset, no
-/// Moment) gets the server's own words, or "Transaction", never a title with an empty name.
+/// never by an old server's stand-in (`LiteFormat.standIns`); an item that names nothing it needs (no coin, no asset)
+/// gets the server's own words, or "Transaction", never a title with an empty name.
 public struct StellarActivityPresentation: Equatable, Sendable {
     /// An SF Symbol.
     public let symbol: String
@@ -13,7 +13,7 @@ public struct StellarActivityPresentation: Equatable, Sendable {
     public let subtitle: Subtitle?
     /// The network fee the user paid, in stroops; nil when DyorHQ paid it or it isn't known.
     public let feeStroops: Int64?
-    /// DyorHQ paid this transaction's fee (a sponsored setup or starter swap): "Fee paid by DyorHQ".
+    /// DyorHQ paid this transaction's fee (a sponsored setup, or any step's fee-bump): "Fee paid by DyorHQ".
     public let paidByDyorHQ: Bool
 
     public enum Title: Equatable, Sendable {
@@ -27,10 +27,6 @@ public struct StellarActivityPresentation: Equatable, Sendable {
         case collectedCreatorFees(symbol: String)
         /// "%@ graduated" (key)
         case graduated(symbol: String)
-        /// "Published %@" (key)
-        case published(title: String)
-        /// "Collected %@" (key)
-        case collected(title: String)
         /// "Swapped"
         case swapped
         /// "Sent %@"
@@ -50,6 +46,14 @@ public struct StellarActivityPresentation: Equatable, Sendable {
         /// "Funded with Friendbot": Friendbot's one grant of test XLM (decision 7), whether it created the account or came
         /// later through the faucet.
         case fundedWithFriendbot
+        /// One of launchpad v2's own kinds (holder rewards or owed fees claimed, a refund, a delay, refunds opened, a fee
+        /// recipient changed or vetoed), worded as the phone titles it when it settles (`LaunchV2Store`): the package's
+        /// LaunchV2 table, already in the current language ("Claimed ECAT holder rewards").
+        case launchV2(String)
+        /// "Collected $%@ pool fees" (key): a graduated coin's pool fees collected, Monad's words for it.
+        case collectedPoolFees(symbol: String)
+        /// "Received %@" (key): a deposit from another wallet, a payment on the ledger that DyorHQ didn't make.
+        case received(code: String)
         /// A kind this build has no words for, or an item that doesn't name what its words need: the server's own
         /// title or summary when none of its words is a stand-in, else "Transaction", in the current language.
         case other(String)
@@ -61,12 +65,10 @@ public struct StellarActivityPresentation: Equatable, Sendable {
         /// "%@ %@ for %@ %@" (key): what a curve trade brought, for what it cost.
         case trade(StellarActivityAmount, for: StellarActivityAmount)
         case amount(StellarActivityAmount)
+        /// Amounts of more than one asset, "0.3 XLM + 1.2K ECAT": a coin's holder rewards, in its quote and in the coin.
+        case amounts([StellarActivityAmount])
         /// The venue a coin graduated to ("Soroswap").
         case venue(String)
-        /// "%@ per edition"
-        case perEdition(StellarActivityAmount)
-        /// "%lld editions · %@" (key)
-        case editions(Int, total: StellarActivityAmount?)
         /// "%@ → %@": what a swap spent and brought.
         case swap(StellarActivityAmount, to: StellarActivityAmount)
         /// A send's recipient (the whole address: the app shortens it) and amount.
@@ -75,6 +77,10 @@ public struct StellarActivityPresentation: Equatable, Sendable {
         case pool(String)
         /// Networks: "Monad → Stellar".
         case route(from: String, to: String)
+        /// A deposit's sender (the whole address: the app shortens it) and amount: "25 XLM from GBQ4…7ZKD".
+        case from(address: String, amount: StellarActivityAmount?)
+        /// Words already in the current language: a dispersal's total and how many it paid.
+        case words(String)
     }
 }
 
@@ -96,8 +102,11 @@ public enum StellarActivityPresenter {
         let words = wording(item)
         let fee = item.feeCharged.flatMap { Int64($0) }
         let sponsored = item.feePayer == "sponsor"
+        // Another account's transaction (Friendbot's grant, a payment another wallet sent): its fee was never this
+        // account's, so the row shows none.
+        let theirs = item.feePayer == "external"
         return StellarActivityPresentation(symbol: words.symbol, title: words.title, subtitle: words.subtitle,
-                                           feeStroops: sponsored ? nil : fee, paidByDyorHQ: sponsored)
+                                           feeStroops: sponsored || theirs ? nil : fee, paidByDyorHQ: sponsored)
     }
 
     private typealias Wording = (symbol: String, title: StellarActivityPresentation.Title, subtitle: StellarActivityPresentation.Subtitle?)
@@ -121,13 +130,14 @@ public enum StellarActivityPresenter {
         case "launch_create", "launch_buy", "launch_sell", "launch_claim", "launch_graduate":
             guard let symbol = coin(item, d) else { return fallback(item) }
             return launch(item, d, symbol: symbol)
-        case "moment_publish", "moment_collect":
-            guard let title = momentTitle(item, d) else { return fallback(item) }
-            if item.kind == "moment_publish" {
-                return ("camera.aperture", .published(title: title), amount(d["price"], code: quote(item, d)).map { .perEdition($0) })
-            }
-            let quantity = count(d["quantity"]) ?? 1
-            return ("camera.aperture", .collected(title: title), .editions(quantity, total: amount(d["total"], code: quote(item, d))))
+        case "launch_claim_owed":
+            // Fees owed in one asset from before a coin's fee recipient changed: about no coin of its own.
+            return ("dollarsign.circle.fill", .launchV2(launchV2Words("Collected creator fees owed to you")),
+                    amount(d["amount"], code: asset(d["asset"], item: item)).map { .amount($0) })
+        case "launch_claim_rewards", "launch_refund", "launch_graduate_fallback", "launch_mark_stuck", "launch_rescue", "launch_harvest",
+             "launch_recipient_transfer", "launch_recipient_execute", "launch_recipient_cancel":
+            guard let symbol = coin(item, d) else { return fallback(item) }
+            return launchV2(item, d, symbol: symbol)
         case "swap":
             let buy = asset(d["buy"], item: item)
             let spent = amount(d["amountIn"], code: asset(d["sell"], item: item))
@@ -138,6 +148,18 @@ public enum StellarActivityPresenter {
             guard let code = asset(d["asset"], item: item, own: true) else { return fallback(item) }
             let sent = written(d["amount"]).map { StellarActivityAmount(units: $0, code: code) }
             return ("arrow.up", .sent(code: code), text(d["to"]).map { .to(address: $0, amount: sent) } ?? sent.map { .amount($0) })
+        case "disperse":
+            // One batch of a dispersal: what it sent in all, and to how many (its recipients are the item's `payouts`).
+            guard let code = asset(d["asset"], item: item, own: true) else { return fallback(item) }
+            let count = item.payouts?.count ?? self.count(d["count"])
+            let total = written(d["total"]).map { StellarAmount.format($0, maxFraction: 4) }
+            let words = total.flatMap { total in count.map { tr("\(total) \(code) to \(LiteTitles.recipients($0))") } }
+            return ("arrow.up", .sent(code: code), words.map { .words($0) } ?? total.map { .words("\($0) \(code)") })
+        case "deposit":
+            // A payment on the ledger from another wallet (activity_chain.ts): what came in, and from whom.
+            guard let code = asset(d["asset"], item: item, own: true) else { return fallback(item) }
+            let got = written(d["amount"]).map { StellarActivityAmount(units: $0, code: code) }
+            return ("arrow.down", .received(code: code), text(d["from"]).map { .from(address: $0, amount: got) } ?? got.map { .amount($0) })
         case "earn_deposit", "earn_withdraw":
             guard let code = asset(d["asset"], item: item, own: true) else { return fallback(item) }
             let pool = text(d["pool"]).map(StellarActivityPresentation.Subtitle.pool)
@@ -176,6 +198,41 @@ public enum StellarActivityPresenter {
         }
     }
 
+    /// One of launchpad v2's own kinds, about the coin `symbol`: the title the phone gives it when it settles
+    /// (`LaunchV2Store`), or Monad's own for a graduation and a pool fee collection, with the symbol Monad's activity gives
+    /// its kind of action (`ActivityRecord.Kind`): a claim's, fees' (a fee recipient's change too), a sale's for a refund,
+    /// which sells coins back, and a coin's lifecycle event's for a delay and refunds opened.
+    private static func launchV2(_ item: StellarActivityItem, _ d: [String: StellarJSON], symbol: String) -> Wording {
+        switch item.kind {
+        case "launch_claim_rewards":
+            // In the coin's quote asset, and after graduation in the coin itself.
+            let rewards = [amount(d["pendingQuote"], code: quote(item, d)), amount(d["pendingToken"], code: symbol)].compactMap { $0 }.filter { $0.units > 0 }
+            return ("arrow.down.circle.fill", .launchV2(launchV2Words("Claimed \(symbol) holder rewards")), rewards.isEmpty ? nil : .amounts(rewards))
+        case "launch_refund":
+            let got = item.result?.amountOut.map(StellarJSON.string) ?? d["quoteOut"]
+            return ("arrow.up", .launchV2(launchV2Words("Refunded \(symbol)")), trade(amount(d["amount"], code: symbol), for: amount(got, code: quote(item, d))))
+        case "launch_graduate_fallback":
+            return ("checkmark.seal.fill", .graduated(symbol: symbol), .venue(clean(text(d["venue"])) ?? "Soroswap"))
+        case "launch_mark_stuck":
+            return ("checkmark.seal.fill", .launchV2(launchV2Words("\(symbol)'s graduation marked delayed")), nil)
+        case "launch_rescue":
+            return ("checkmark.seal.fill", .launchV2(launchV2Words("Refunds opened for \(symbol)")), nil)
+        case "launch_harvest":
+            return ("dollarsign.circle.fill", .collectedPoolFees(symbol: symbol), nil)
+        case "launch_recipient_cancel":
+            return ("dollarsign.circle.fill", .launchV2(launchV2Words("Vetoed the change of \(symbol)'s fee recipient")), nil)
+        default:
+            // A transfer by the coin's fee recipient, or a takeover applied: to the new recipient.
+            return ("dollarsign.circle.fill", .launchV2(launchV2Words("Changed \(symbol)'s fee recipient")),
+                    text(d["newRecipient"]).map { .to(address: $0, amount: nil) })
+        }
+    }
+
+    /// Launchpad v2's words, from the package's own table (Resources/LaunchV2.xcstrings), in the current language.
+    private static func launchV2Words(_ value: String.LocalizationValue) -> String {
+        LiteL10n.string(LocalizedStringResource(value, table: "LaunchV2", bundle: LiteL10n.lite))
+    }
+
     /// An item this build has no words for, or one that doesn't name what its words need: the server's own title or
     /// summary while no word of it is a stand-in, else "Transaction".
     private static func fallback(_ item: StellarActivityItem) -> Wording {
@@ -202,14 +259,9 @@ public enum StellarActivityPresenter {
         return StrKey.isValid(.contract, raw) ? resolved ?? LiteFormat.short(raw) : raw
     }
 
-    /// The quote asset of a trade, a claim or a Moment's price; nil when the item names none.
+    /// The quote asset of a trade or a claim; nil when the item names none.
     private static func quote(_ item: StellarActivityItem, _ d: [String: StellarJSON]) -> String? {
         asset(d["quote"], item: item) ?? asset(d["quoteCode"], item: item)
-    }
-
-    /// A Moment's title, else its number; nil when the item names neither.
-    private static func momentTitle(_ item: StellarActivityItem, _ d: [String: StellarJSON]) -> String? {
-        clean(text(d["title"])) ?? clean(item.name) ?? (count(d["momentId"]) ?? item.ref?.momentId).map { "#\($0)" }
     }
 
     /// A name worth showing (`LiteFormat.name`).

@@ -7,8 +7,9 @@
 // - launch: the DyorHQ launch tokens it holds, counted here only. For the owner, the indexed balance
 //   (lite.token_balances, and every launch it traded) is confirmed by a live balance(), at most 50 at once; when that
 //   read fails, the indexed one stands, marked stale. The public view reads the indexed balances only: no RPC call for
-//   an unauthenticated caller. Each is valued at its launch's price (launchpad.ts).
-// - moments: the editions it holds (moments.ts), worth 0: an edition has no market (as Monad counts "no market yet").
+//   an unauthenticated caller. Each is valued at its launch's price (launchpad.ts), and says whether its ticker reads as
+//   a reserved one (`lookAlike`, with the ticker it reads as: `imitates`), as its launch's row does: a launch token
+//   moves without a trustline, so anyone can send one to any account.
 // Each part is read on its own: one that fails is "failed" in `parts`, its total null, and so is the account's total.
 // Whether the account exists is never a guess: Horizon's answer (the spot part's) or, when Horizon couldn't read it,
 // RPC's; when neither answers, the request fails (502) rather than say it doesn't.
@@ -26,11 +27,11 @@ import { env } from "./env.ts";
 import { baseReserve, positionOf as xlmPositionOf } from "./fees.ts";
 import { ApiError } from "./http.ts";
 import { Fill, launchRowOf, positionOf, PriceContext, scaled, unitsText } from "./launchpad.ts";
-import { owned } from "./moments.ts";
 import { AssetInfo, assetById, NetworkConfig, PriceRef } from "./networks.ts";
-import { pricingOf, referencePrices, RefPrice, REFS } from "./refprices.ts";
+import { pricingOf, referencePrices, RefPrice, REFS, usdOf } from "./refprices.ts";
 import { usd4 } from "./stats.ts";
-import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, xdr } from "./stellar.ts";
+import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, viewAt, xdr } from "./stellar.ts";
+import { imitates, symbolLooksReserved } from "./symbols.ts";
 
 type Row = postgres.Row;
 
@@ -46,6 +47,8 @@ const known = (v: unknown): boolean => v !== null && v !== undefined;
 const usdAmount = (v: number): number => Math.round(v * 100) / 100 || 0;
 /** A change: 4 decimals. */
 const fraction4 = (v: number): number => Math.round(v * 10_000) / 10_000 || 0;
+/** A coin's 24-hour change: 6 decimals, as Markets give one. */
+const fraction6 = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
 
 // ------------------------------------------------------------------------------------------------ spot
 
@@ -209,6 +212,8 @@ async function launchRows(address: string, owner: boolean, refs: Record<PriceRef
       change24h: launch.isNew ? null : launch.change24h,
       phase: launch.phase,
       progress: launch.progress,
+      lookAlike: launch.lookAlike,
+      ...imitates(launch.symbol, launch.lookAlike, net),
       costBasisUsd: position ? inUsd(position.costBasis) : null,
       pnlUsd: position ? inUsd(position.pnl) : null,
       stale,
@@ -251,23 +256,21 @@ function earnChange(p: EarnPosition, refs: Record<PriceRef, RefPrice>, net: Netw
 export async function holdings(address: string, scope: View, now: number = Date.now(), net: NetworkConfig = env.network): Promise<Holdings> {
   const owner = scope === "owner";
   const [refs, reserve] = await Promise.all([referencePrices(now, net), baseReserve()]);
-  const [spot, earn, launch, moments] = await Promise.all([
+  const [spot, earn, launch] = await Promise.all([
     part("spot", async () => {
       const acct = await classicBalances(address);
       return { acct, rows: await spotRows(acct, refs, net) };
     }, { acct: null as ClassicAccount | null, rows: [] as SpotHolding[] }),
     part("earn", () => positions(address, scope, net, now), [] as EarnPosition[]),
     part("launch", () => launchRows(address, owner, refs, net, now), [] as LaunchHolding[]),
-    part("moments", () => owned(address), []),
   ]);
   const exists = spot.ok ? spot.value.acct !== null : await existsOnRpc(address);
-  const complete = spot.ok && earn.ok && launch.ok && moments.ok;
+  const complete = spot.ok && earn.ok && launch.ok;
   const sum = (ok: boolean, values: Usd[]) => (ok ? usd4(values.reduce<number>((a, v) => a + (v ?? 0), 0)) : null);
   const totals = {
     spot: sum(spot.ok, spot.value.rows.map((r) => r.valueUsd)),
     earn: sum(earn.ok, earn.value.map((p) => p.valueUsd ?? null)),
     launch: sum(launch.ok, launch.value.map((l) => l.valueUsd)),
-    moments: moments.ok ? 0 : null,
   };
 
   // What moved in 24 hours: every holding with a balance, its value and its change.
@@ -294,16 +297,15 @@ export async function holdings(address: string, scope: View, now: number = Date.
     spot: spot.value.rows,
     earn: earn.value,
     launch: launch.value,
-    moments: { count: moments.value.length, editions: moments.value },
     totals: {
       ...totals,
-      total: complete ? usd4(totals.spot! + totals.earn! + totals.launch! + totals.moments!) : null,
+      total: complete ? usd4(totals.spot! + totals.earn! + totals.launch!) : null,
       complete,
     },
     change24h: complete
       ? { usd: usdAmount(moved), pct: dayAgo > 0 ? fraction4(moved / dayAgo) : null, complete: held.every((h) => h.value !== null && h.change !== null) }
       : { usd: null, pct: null, complete: false },
-    parts: { spot: spot.ok ? "ok" : "failed", earn: earn.ok ? "ok" : "failed", launch: launch.ok ? "ok" : "failed", moments: moments.ok ? "ok" : "failed" },
+    parts: { spot: spot.ok ? "ok" : "failed", earn: earn.ok ? "ok" : "failed", launch: launch.ok ? "ok" : "failed" },
     view: scope,
   };
 }

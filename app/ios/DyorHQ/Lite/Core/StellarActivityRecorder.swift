@@ -10,7 +10,7 @@ import Foundation
 ///
 /// - **When.** The store fires `LiteSession.onSettled` once per settled plan, from its own task, so the post outlives the
 ///   review sheet. `NetworkRoot.makeSession` installs the recorder on each account's session.
-/// - **Kind.** A swap and the bridge are `.swap`, a Moment `.moments`, everything else `.transaction`. Enabling an asset,
+/// - **Kind.** A swap and the bridge are `.swap`, everything else `.transaction`. Enabling an asset,
 ///   a restore and the faucet post nothing: Activity lists them.
 /// - **Route** `.home` with a `stellar:` reference: a build without Stellar that restores the row opens Monad Home.
 /// - **Body.** The action's own words, then the network: " · Stellar testnet" on testnet, " · Stellar" on mainnet.
@@ -46,7 +46,7 @@ final class StellarActivityRecorder {
     /// - Parameters:
     ///   - owner: the account's Monad address.
     ///   - deliver: hands a notification to the center: `NotificationHub.shared` in the app.
-    init(owner: Address, isTestnet: Bool = AppNetwork.stellar.isTestnet, defaults: UserDefaults = .standard,
+    init(owner: Address, isTestnet: Bool = StellarChain.isTestnet, defaults: UserDefaults = .standard,
          deliver: @escaping @MainActor (Post) -> Void = StellarActivityRecorder.post) {
         self.owner = owner
         self.isTestnet = isTestnet
@@ -94,7 +94,6 @@ final class StellarActivityRecorder {
         }
         switch action.section {
         case .bridge: return .swap
-        case .moments: return .moments
         case .spot, .earn, .launch, .account: return .transaction
         }
     }
@@ -103,7 +102,7 @@ final class StellarActivityRecorder {
     func withNetwork(_ body: String) -> String {
         let network = isTestnet
             ? liteTr(LocalizedStringResource("Stellar testnet", table: "StellarShell", comment: "After a Stellar notification's text (“Swapped 10 XLM → 1.2 USDC · Stellar testnet”): Stellar's test network, where it happened. Stellar is a network's name, never translated"))
-            : AppNetwork.stellar.name
+            : StellarChain.name
         return body.isEmpty ? network : "\(body) · \(network)"
     }
 

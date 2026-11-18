@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Checks the Stellar screens' text: each key in its own table and translated, and the App Store catalog unchanged.
 
-The internal build writes what each source looks up, and in which table, to a .stringsdata file per source
+The build writes what each source looks up, and in which table, to a .stringsdata file per source
 (SWIFT_EMIT_LOC_STRINGS). This script reads what the Lite code looks up: every source under ios/DyorHQ/Lite, and the
-#if STELLAR_LITE blocks of the app's other sources (the lines check-build23.py strips). It fails when:
+#if STELLAR_LITE blocks of the app's other sources. It fails when:
   1. a key of the Lite table or of a Stellar* table (StellarHome, …) is missing from
      ios/Internal/Resources/<table>.xcstrings, or isn't translated into every language the app ships;
   2. a translation changes a name that is never translated (Stellar, Monad, XLM, Freighter, …);
   3. a key of the default table (Text("…") or LocalizedStringResource("…") without a table) isn't one of the base's
      ios/DyorHQ/Resources/Localizable.xcstrings: the App Store catalog never gains a key, so new text names its table.
-     The base is the app copy's upstream snapshot, as for check-build23.py (the latest "Squashed 'app/' …" commit);
+     The base is the app copy's upstream snapshot (the latest "Squashed 'app/' …" commit);
   4. a source uses any other table;
   5. with --enforce, a Lite or Stellar* table holds a key the Lite code doesn't use (listed, without failing,
      otherwise).
 
-From app/ios/, after building DyorHQInternal.xcodeproj into <DerivedData>, with Python's isolated mode:
+From app/ios/, after building DyorHQ.xcodeproj (Debug) into <DerivedData>, with Python's isolated mode:
     python3 -I Internal/check-lite-strings.py --derived <DerivedData>
     python3 -I Internal/check-lite-strings.py --derived <DerivedData> --enforce
     python3 -I Internal/check-lite-strings.py --derived <DerivedData> --base <rev>   # another snapshot of the app
@@ -23,7 +23,6 @@ Prints tables, keys and paths, never anything secret: catalogs hold UI text only
 finding, 2 when it can't run (no build of the current sources, no base).
 """
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -73,20 +72,102 @@ def units(localization):
     return out
 
 
-def check_build23():
-    """check-build23.py as a module: its stripping, its base resolution and the repository's layout."""
-    spec = importlib.util.spec_from_file_location("check_build23", Path(__file__).with_name("check-build23.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# The app copy's layout, its upstream snapshot and its #if STELLAR_LITE blocks.
+
+DIRECTIVE = re.compile(r"\s*#(if|elseif|else|endif)\b(.*)")
 
 
-build23 = check_build23()
+def run_git(*args, cwd=IOS):
+    """git's output, or None when it fails."""
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def repository_root():
+    found = run_git("rev-parse", "--show-toplevel")
+    if found is None:
+        stop(f"{IOS} is not in a git checkout")
+    return Path(found.decode().strip())
+
+
+ROOT = repository_root()
+# Where the app copy sits in this repository: "app" ("" if the app were at the root).
+PREFIX = "" if IOS.parent == ROOT else IOS.parent.relative_to(ROOT).as_posix()
+
+
+def resolve_base(rev=None):
+    """(full hash, short hash) of the base the app copy is compared with: `rev`, or by default the latest commit in
+    HEAD's history whose subject is git subtree's "Squashed '<prefix>/' content from commit …" (add) or "Squashed
+    '<prefix>/' changes from …" (pull). Its tree is the public app at its root. Raises LookupError with the reason."""
+    if rev is None:
+        if not PREFIX:
+            raise LookupError("the app is at this repository's root, so there is no subtree snapshot: pass --base")
+        subject = re.compile(rf"Squashed '{re.escape(PREFIX)}/' (content from commit|changes from) \S+")
+        out = run_git("log", "--format=%H %s", f"--grep=^Squashed '{PREFIX}/' ", "HEAD")
+        found = [line.split(" ", 1)[0] for line in (out or b"").decode(errors="replace").splitlines()
+                 if subject.fullmatch(line.partition(" ")[2])]
+        if not found:
+            raise LookupError(f"no \"Squashed '{PREFIX}/' …\" commit in HEAD's history (a shallow clone has none: "
+                              "fetch the whole history), or pass --base")
+        rev = found[0]
+    full = run_git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    if full is None:
+        raise LookupError(f"no commit {rev} in this repository")
+    full = full.decode().strip()
+    if run_git("cat-file", "-e", f"{full}:ios/DyorHQ") is None:
+        raise LookupError(f"{rev} has no ios/DyorHQ at its root: it isn't a snapshot of the public app")
+    return full, run_git("rev-parse", "--short", full).decode().strip()
+
+
+class Unsupported(Exception):
+    def __init__(self, line, message):
+        super().__init__(message)
+        self.line = line
+
+
+def strip(text):
+    """The lines of `text` the App Store build compiles, with their line numbers in `text`: every #if STELLAR_LITE
+    block's lines dropped and its #else kept, the other #if blocks as written."""
+    kept, numbers = [], []
+    frames = []  # [is STELLAR_LITE, dropped, has had its #else, line of its #if]
+    for number, line in enumerate(text.split("\n"), 1):
+        directive = DIRECTIVE.match(line)
+        if directive:
+            word, condition = directive.group(1), directive.group(2).split("//")[0].strip()
+            names_lite = re.search(r"\bSTELLAR_LITE\b", condition) is not None
+            if word in ("if", "elseif") and names_lite and (word == "elseif" or condition != "STELLAR_LITE"):
+                raise Unsupported(number, f"#{word} {condition}: only `#if STELLAR_LITE` (and its #else) is supported")
+            if word != "if" and not frames:
+                raise Unsupported(number, f"#{word} without an #if")
+            if word == "if":
+                frames.append([condition == "STELLAR_LITE", condition == "STELLAR_LITE", False, number])
+                if frames[-1][0]:
+                    continue
+            elif frames[-1][0]:
+                if word == "elseif":
+                    raise Unsupported(number, "#elseif in a #if STELLAR_LITE block is unsupported")
+                if word == "endif":
+                    frames.pop()
+                elif frames[-1][2]:
+                    raise Unsupported(number, "a second #else in a #if STELLAR_LITE block")
+                else:
+                    frames[-1][1:3] = [False, True]
+                continue
+            elif word == "endif":
+                frames.pop()
+                if any(frame[1] for frame in frames):
+                    continue
+        if not any(frame[1] for frame in frames):
+            kept.append(line)
+            numbers.append(number)
+    if frames:
+        raise Unsupported(frames[-1][3], "#if without an #endif")
+    return kept, numbers
 
 
 def lite_code():
-    """{source: the lines of it only the internal build compiles, or None for all}: every source under ios/DyorHQ/Lite,
-    and the #if STELLAR_LITE blocks of the app's other sources, as check-build23.py strips them."""
+    """{source: the lines of it that are Stellar's, or None for all}: every source under ios/DyorHQ/Lite,
+    and the #if STELLAR_LITE blocks of the app's other sources, as the App Store build of the snapshot's files would drop them."""
     code = {}
     for path in sorted((IOS / "DyorHQ").rglob("*.swift")):
         if LITE in path.parents:
@@ -96,21 +177,33 @@ def lite_code():
         if "STELLAR_LITE" not in text:
             continue
         try:
-            _, kept = build23.strip(text)
-        except build23.Unsupported as error:
-            fail(f"{path.relative_to(build23.ROOT)}:{error.line}", str(error))
+            _, kept = strip(text)
+        except Unsupported as error:
+            fail(f"{path.relative_to(ROOT)}:{error.line}", str(error))
             continue
         code[path] = set(range(1, text.count("\n") + 2)) - set(kept)
     return code
 
 
+def built_since(data, source):
+    """Whether the build that wrote `data` saw `source` as it is: `data` itself, or a file the same compile writes beside
+    it, is newer. Xcode leaves a .stringsdata alone when a rebuild extracts the same strings, and its compilation cache
+    leaves an identical .o alone too; the dependency (.d) and diagnostics (.dia) files are written by every compile."""
+    since = source.stat().st_mtime
+    return any(path.exists() and path.stat().st_mtime >= since
+               for path in (data, data.with_suffix(".o"), data.with_suffix(".d"), data.with_suffix(".dia")))
+
+
 def used_keys(derived):
-    """{table: {key: where the Lite code uses it first}}, from the internal build's .stringsdata."""
+    """{table: {key: where the Lite code uses it first}}, from the build's .stringsdata."""
     code = lite_code()
     sources = {os.path.realpath(path): path for path in code}
     found = {}
-    pattern = "Build/Intermediates.noindex/DyorHQInternal.build/*/DyorHQ.build/Objects-normal/*/*.stringsdata"
-    for data in derived.glob(pattern):
+    patterns = ("Build/Intermediates.noindex/DyorHQ.build/*/DyorHQ.build/Objects-normal/*/*.stringsdata",
+                # An archive's (xcodebuild archive, Xcode Cloud): its intermediates sit under ArchiveIntermediates.
+                "Build/Intermediates.noindex/ArchiveIntermediates/DyorHQ/IntermediateBuildFilesPath/DyorHQ.build/*/"
+                "DyorHQ.build/Objects-normal/*/*.stringsdata")
+    for data in (data for pattern in patterns for data in derived.glob(pattern)):
         try:
             extracted = json.loads(data.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -121,8 +214,8 @@ def used_keys(derived):
 
     used, stale = {}, []
     for source in sorted(sources.values()):
-        where = source.relative_to(build23.ROOT)
-        fresh = [tables for data, tables in found.get(source, []) if data.stat().st_mtime >= source.stat().st_mtime]
+        where = source.relative_to(ROOT)
+        fresh = [tables for data, tables in found.get(source, []) if built_since(data, source)]
         if not fresh:
             stale.append(str(where))
             continue
@@ -133,7 +226,7 @@ def used_keys(derived):
                     if code[source] is None or line in code[source]:
                         used.setdefault(table, {}).setdefault(entry["key"], f"{where}:{line}" if line else str(where))
     if stale:
-        stop(f"no .stringsdata newer than {', '.join(stale)} under {derived}: build DyorHQInternal.xcodeproj into it "
+        stop(f"no .stringsdata newer than {', '.join(stale)} under {derived}: build DyorHQ.xcodeproj into it "
              "first (Debug)")
     return used
 
@@ -169,14 +262,15 @@ def check_lite_key(table, key, entry, where, shipped):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--derived", required=True, type=Path, help="the -derivedDataPath of an internal build")
+    ap.add_argument("--derived", required=True, type=Path, help="the -derivedDataPath of a build (Debug, Release or an "
+                                                                 "archive, as scripts/stellar-release-gate.py runs it)")
     ap.add_argument("--base", help="the snapshot whose Localizable keys the app keeps (default: the latest \"Squashed "
-                                   f"'{build23.PREFIX}/' …\" commit, as for check-build23.py)")
+                                   f"'{PREFIX}/' …\" commit)")
     ap.add_argument("--enforce", action="store_true", help="also fail on keys of the Lite tables no source uses")
     args = ap.parse_args()
 
     try:
-        rev, label = build23.resolve_base(args.base)
+        rev, label = resolve_base(args.base)
     except LookupError as error:
         stop(str(error))
     base = subprocess.run(["git", "show", f"{rev}:ios/DyorHQ/Resources/Localizable.xcstrings"], cwd=IOS,
@@ -188,7 +282,7 @@ def main():
     except ValueError:
         stop(f"the Localizable.xcstrings at {label} is not a readable String Catalog")
     if not args.derived.is_dir():
-        stop(f"no {args.derived}: build DyorHQInternal.xcodeproj with -derivedDataPath {args.derived} first")
+        stop(f"no {args.derived}: build DyorHQ.xcodeproj with -derivedDataPath {args.derived} first")
     shipped = shipped_languages()
     used = used_keys(args.derived.resolve())
 
@@ -200,7 +294,7 @@ def main():
         elif LITE_TABLE.fullmatch(table):
             path = TABLES / f"{table}.xcstrings"
             if not path.is_file():
-                fail(f"{table} ({', '.join(sorted(set(keys.values())))})", f"no {path.relative_to(build23.ROOT)}")
+                fail(f"{table} ({', '.join(sorted(set(keys.values())))})", f"no {path.relative_to(ROOT)}")
                 continue
             catalog = load_catalog(path)
             for key, where in sorted(keys.items()):

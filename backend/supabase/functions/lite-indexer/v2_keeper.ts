@@ -1,14 +1,13 @@
 // The v2 keeper (docs/DESIGN-stellar-contracts-v2.md §20.6): permissionless upkeep that DyorHQ pays for, sent from the
 // keeper's account one transaction at a time. It never signs for anyone else: a call whose simulation asks for any
 // authorization is refused before it is signed.
-// - Graduation (L3, F14, F15). Every completed v2 launch and GraduationPending Moment is simulated each run. A graduation
-//   that would succeed is sent. A recoverable failure (the call returns Failed) is sent once, while no failure is
-//   recorded yet, so the failure is recorded (for a Moment it starts the stuck clock); afterwards only attempts that would
-//   succeed are sent, and one that aborts never is. During fallback_delay that is the per-minute retry on the creator's
-//   venue; from fallback_at, graduate_fallback is sent only when the simulated graduate fails and the fallback's own
-//   simulation succeeds. mark_stuck is for launches only, once the grace has passed with nothing recorded (an aborting
-//   graduate records nothing); Moments have none. rescue from rescue_public_at, so holders never depend on the admin
-//   (O2). Moments past their deadline are expired once the contract allows it, the backstop included (V11).
+// - Graduation. Every completed v2 launch is simulated each run. A graduation that would succeed is
+//   sent. A recoverable failure (the call returns Failed) is sent once, while no failure is recorded yet, so the
+//   failure is recorded; afterwards only attempts that would succeed are sent, and one that aborts never is. During
+//   fallback_delay that is the per-minute retry on the creator's venue; from fallback_at, graduate_fallback is sent
+//   only when the simulated graduate fails and the fallback's own simulation succeeds. mark_stuck once the grace has
+//   passed with nothing recorded (an aborting graduate records nothing). rescue from rescue_public_at, so holders
+//   never depend on the admin.
 // - Fees and rewards. Each locker position is harvested once per harvest_interval when its harvestable growth is above
 //   the floor (0 on testnet, A8e); booked protocol and launch fees are swept with claim_protocol_fees, at most 20 launches
 //   a call and one quote per call; launch tokens' protocol shares with sweep_protocol; after a treasury change, every
@@ -16,12 +15,11 @@
 //   excluded only when exclude_pool's simulation passes the floor, those under it checked again hourly (L5, F2).
 // - Alerts (F11, V10, V11), each fired once (lite.keeper_alerts) and logged: the Aquarius executor's AQUA float below
 //   5 × the pool payment; a grad_fail of exec-aquarius' PaymentUnavailable or PaymentTooHigh, matched on the namespaced
-//   (origin, code) pair; a launch stuck past fallback_delay; a Moment pending an hour with no recorded failure, and
-//   again a day before its backstop.
-// - lite.keeper_skip (F5, V5): on testnet-qa every job above that acts on a launch or a Moment checks it (graduate,
-//   fallback, mark_stuck, rescue, expire, harvest); anywhere else its rows are ignored, with a warning.
+//   (origin, code) pair; a launch stuck past fallback_delay.
+// - lite.keeper_skip: on testnet-qa every job above that acts on a launch checks it (graduate, fallback,
+//   mark_stuck, rescue, harvest); anywhere else its rows are ignored, with a warning.
 // - Queues. Each job takes, within its per-run limit, the rows it looked at longest ago (or never) first, records each
-//   look (launches' and Moments' keeper_checked_at, launches' fees_checked_at, positions' and pools' next_check_at),
+//   look (launches' keeper_checked_at and fees_checked_at, positions' and pools' next_check_at),
 //   and goes on past a row that throws. Rows the keeper can't move (a launch stuck on its venue until rescue, a
 //   position with nothing to harvest, a batch its treasury refuses) never hold up the ones behind them.
 // - The paths first (lead note on CT-15): a graduation stays under the per-transaction memory limit only while every
@@ -114,7 +112,6 @@ export type KeeperJobV2 =
   | "graduate_fallback"
   | "mark_stuck"
   | "rescue"
-  | "expire"
   | "harvest"
   | "claim_protocol_fees"
   | "sweep_protocol"
@@ -217,10 +214,11 @@ async function logSent(hash: string, job: KeeperJobV2, keeperId: string, maxFee:
 
 // ------------------------------------------------------------------------------------------------ keeper_skip
 
-export type SkipJob = "graduate" | "fallback" | "mark_stuck" | "rescue" | "expire" | "harvest";
+export type SkipJob = "graduate" | "fallback" | "mark_stuck" | "rescue" | "harvest";
 
 export interface SkipRow {
-  kind: "launch" | "moment";
+  /** What the row holds off: "launch". A row of any other kind applies to nothing the keeper does. */
+  kind: string;
   target: string;
   jobs: string[];
   until: Date | null;
@@ -309,44 +307,6 @@ export async function decideLaunch(st: LaunchStatus, now: number, sim: (fn: Laun
   return null;
 }
 
-/** A v2 Moment as the keeper weighs it, in milliseconds: its ledger's state (0 Collecting, 1 GraduationPending,
- *  2 Graduated, 3 Expired) and clocks, its deadline and durations. */
-export interface MomentStatus {
-  state: number;
-  completedAt: number;
-  stuckSince: number;
-  deadline: number;
-  stuckExpiryMs: number;
-  pendingBackstopMs: number;
-}
-
-export type MomentCall = "graduate" | "expire";
-
-const STATE_COLLECTING = 0;
-const STATE_PENDING = 1;
-
-/** Whether moments-v2's expire would accept the Moment at `now` (collect.rs expire): past its deadline, Collecting; or
- *  GraduationPending once stuck_expiry has passed since its recorded failure, or at the backstop after completion
- *  without one (V11). */
-export function expirable(m: MomentStatus, now: number): boolean {
-  if (now < m.deadline) return false;
-  if (m.state === STATE_COLLECTING) return true;
-  if (m.state !== STATE_PENDING) return false;
-  return (m.stuckSince > 0 && now >= m.stuckSince + m.stuckExpiryMs) || now >= m.completedAt + m.pendingBackstopMs;
-}
-
-/** What the keeper sends for a Moment this run, at most one call. Moments have no mark_stuck (F15): only a recorded
- *  failed graduate starts their stuck clock, and the keeper sends the first one. */
-export async function decideMoment(m: MomentStatus, now: number, sim: (fn: MomentCall) => Promise<Sim>, skip: (job: SkipJob) => boolean): Promise<{ fn: MomentCall; recordsFailure?: boolean } | null> {
-  if (m.state === STATE_PENDING && !skip("graduate")) {
-    const graduate = outcomeOf(await sim("graduate"));
-    if (graduate.kind === "graduated") return { fn: "graduate" };
-    if (graduate.kind === "failed" && m.stuckSince === 0) return { fn: "graduate", recordsFailure: true };
-  }
-  if (expirable(m, now) && !skip("expire") && (await sim("expire")).ok) return { fn: "expire" };
-  return null;
-}
-
 /** lp-locker's harvestable(pool): (growth, lp_to_burn, est_base, est_quote, next_at). A harvest is due when it would burn
  *  LP, its interval has passed and its growth is above the floor (0 on testnet: any positive amount, A8e). */
 export function harvestDue(h: unknown[], now: number, floor: bigint): boolean {
@@ -393,7 +353,7 @@ export function poolVerdict(s: Sim): "send" | "excluded" | "below_floor" | "reje
 // ------------------------------------------------------------------------------------------------ alerts
 
 export interface Alert {
-  kind: "aqua_float" | "payment_failure" | "launch_stuck" | "moment_pending" | "moment_backstop" | "graduation_budget";
+  kind: "aqua_float" | "payment_failure" | "launch_stuck" | "graduation_budget";
   target: string;
   /** Tells repeats apart: one alert per key. */
   key: string;
@@ -407,7 +367,7 @@ const PAYMENT_CODES = V2_ERRORS.filter((e) => e.origin === AQUARIUS && (e.name =
 
 /** A recorded graduation failure that needs the owner: exec-aquarius couldn't pay for a new pool. Matched on the
  *  namespaced pair, never a bare local code: exec-soroswap's LiquidityTooLow (3, 10304) and the local 4 don't fire. */
-export function gradFailAlert(kind: "launch" | "moment", target: string, f: { origin: number; code: number }, eventId: string): Alert | null {
+export function gradFailAlert(kind: "launch", target: string, f: { origin: number; code: number }, eventId: string): Alert | null {
   if (f.origin !== AQUARIUS || !PAYMENT_CODES.includes(f.code)) return null;
   return {
     kind: "payment_failure",
@@ -443,11 +403,10 @@ export function stuckAlert(token: string, stuckSince: number, fallbackDelayMs: n
 }
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 /** A graduation whose simulation ran out of budget: it would abort and record nothing, so neither the stuck clock nor
  *  the fallback moves. Fired once an hour while it lasts, per call. */
-export function budgetAlert(kind: "launch" | "moment", target: string, fn: string, now: number): Alert {
+export function budgetAlert(kind: "launch", target: string, fn: string, now: number): Alert {
   return {
     kind: "graduation_budget",
     target,
@@ -455,22 +414,6 @@ export function budgetAlert(kind: "launch" | "moment", target: string, fn: strin
     message: `${kind} ${target}: ${fn} runs out of budget in simulation (Error(Budget, ExceededLimit)) and would abort; check the graduation path's code TTL`,
     detail: { fn },
   };
-}
-
-/** A GraduationPending Moment with no recorded failure: an hour after completion (F11), and again a day before its
- *  backstop (V11). */
-export function pendingAlerts(nft: string, m: Pick<MomentStatus, "state" | "completedAt" | "stuckSince" | "pendingBackstopMs">, now: number): Alert[] {
-  if (m.state !== STATE_PENDING || m.stuckSince !== 0 || m.completedAt === 0) return [];
-  const out: Alert[] = [];
-  const key = String(m.completedAt);
-  if (now >= m.completedAt + HOUR_MS) {
-    out.push({ kind: "moment_pending", target: nft, key, message: `Moment ${nft} has waited for graduation over an hour with no recorded failure` });
-  }
-  const backstop = m.completedAt + m.pendingBackstopMs;
-  if (now >= backstop - DAY_MS) {
-    out.push({ kind: "moment_backstop", target: nft, key, message: `Moment ${nft} reaches its backstop at ${new Date(backstop).toISOString()} with no recorded failure` });
-  }
-  return out;
 }
 
 /** Fires `a` once: recorded in lite.keeper_alerts and logged. Answers whether it fired now. */
@@ -502,7 +445,6 @@ export function venueKindArg(kind: "soroswap" | "aquarius"): Xdr.ScVal {
 /** How long a run may keep sending, from its start, so the jobs after it (bridges, ttl) keep their time. */
 const RUN_MS = 15_000;
 const LAUNCHES_PER_RUN = 20;
-const MOMENTS_PER_RUN = 20;
 const HARVESTS_PER_RUN = 10;
 const POOLS_PER_RUN = 10;
 /** A row whose check failed (a view that threw, a simulation or a send that didn't go through) is looked at again
@@ -554,7 +496,7 @@ export async function keeperV2(net: NetworkConfig = env.network, chain: Chain = 
   };
   const timeLeft = () => chain.now() < until;
   /** One target's simulations, each run once; a graduation that runs out of budget is alerted. */
-  const simulator = (kind: "launch" | "moment", contract: string, target: string) => {
+  const simulator = (kind: "launch", contract: string, target: string) => {
     const memo = new Map<string, Promise<Sim>>();
     return (fn: string): Promise<Sim> => {
       if (!memo.has(fn)) {
@@ -569,7 +511,7 @@ export async function keeperV2(net: NetworkConfig = env.network, chain: Chain = 
       return memo.get(fn)!;
     };
   };
-  /** Archived data on graduate's footprint (the launch's or the Moment's own entries, a balance): restored in a
+  /** Archived data on graduate's footprint (the launch's own entries, a balance): restored in a
    *  transaction of its own, and the target waits for the next run. Not while keeper_skip holds its graduation. */
   const restoredFirst = async (sim: (fn: string) => Promise<Sim>, target: string, skip: (job: SkipJob) => boolean) => {
     if (skip("graduate")) return false;
@@ -580,29 +522,23 @@ export async function keeperV2(net: NetworkConfig = env.network, chain: Chain = 
   };
 
   const pad = d.contracts.launchpadV2;
-  const stacks = [d.contracts.momentsV2, ...(d.qa ? [d.qa.momentsV2QaFail] : [])];
   const floor = harvestFloor(net);
   const intervalMs = d.durations.launch.harvest_interval * 1000;
   // Each queue takes the rows the keeper looked at longest ago (or never) first, and records each look (eachRow).
   const launches = await sql()`
     select token from lite.launches where generation = 2 and contract = ${pad} and phase = 'completed'
      order by keeper_checked_at nulls first, completed_at limit ${LAUNCHES_PER_RUN}`;
-  const moments = await sql()`
-    select nft, contract, deadline, durations from lite.moments
-     where generation = 2 and contract = any(${stacks}::text[])
-       and (state = 'graduation_pending' or (state = 'collecting' and deadline <= now()))
-     order by keeper_checked_at nulls first, deadline limit ${MOMENTS_PER_RUN}`;
   // The locker harvests neither HoldOnly nor QaFail positions.
   const positions = floor === null ? [] : await sql()`
     select pool, ref_kind, ref from lite.locker_positions
-     where locker = ${d.contracts.lpLocker} and kind not in ('HoldOnly', 'QaFail')
+     where locker = ${d.contracts.lpLocker} and kind not in ('HoldOnly', 'QaFail') and ref_kind = 'launch'
        and coalesce(last_harvest_at, registered_at) <= now() - make_interval(secs => ${d.durations.launch.harvest_interval})
        and (next_check_at is null or next_check_at <= now())
      order by checked_at nulls first, coalesce(last_harvest_at, registered_at) limit ${HARVESTS_PER_RUN}`;
 
   // The paths before anything runs them: with an entry archived nothing graduates or harvests this run.
   let pathLive = true;
-  if (launches.length || moments.length || positions.length) {
+  if (launches.length || positions.length) {
     report.path = await chain.keepPathAlive(until);
     if (report.path.archived.length) {
       pathLive = false;
@@ -624,30 +560,6 @@ export async function keeperV2(net: NetworkConfig = env.network, chain: Chain = 
     if (decision) await send(decision.fn, pad, decision.fn, [sv.addr(token)], token);
   });
 
-  // Moments waiting for graduation, and those past their deadline (both stacks on testnet-qa).
-  await eachRow(pathLive ? moments : [], timeLeft, (m) => `Moment ${m.nft}`, async (m) => {
-    const nft = String(m.nft);
-    const contract = String(m.contract);
-    await sql()`update lite.moments set keeper_checked_at = now() where nft = ${nft}`;
-    const skip = (job: SkipJob) => skips.skipped("moment", nft, job);
-    const ledger = await chain.view(contract, "ledger", [sv.addr(nft)]);
-    const durations = (m.durations ?? {}) as Record<string, number>;
-    const status: MomentStatus = {
-      state: Number(ledger.state),
-      completedAt: Number(ledger.completed_at ?? 0) * 1000,
-      stuckSince: Number(ledger.stuck_since ?? 0) * 1000,
-      deadline: new Date(m.deadline as Date).getTime(),
-      stuckExpiryMs: Number(durations.stuck_expiry ?? d.durations.moments.stuck_expiry) * 1000,
-      pendingBackstopMs: Number(durations.pending_backstop ?? d.durations.moments.pending_backstop) * 1000,
-    };
-    const now = chain.now();
-    for (const a of pendingAlerts(nft, status, now)) await alert(a);
-    const sim = simulator("moment", contract, nft);
-    if (status.state === STATE_PENDING && (await restoredFirst(sim, nft, skip))) return;
-    const decision = await decideMoment(status, now, sim, skip);
-    if (decision) await send(decision.fn, contract, decision.fn, [sv.addr(nft)], nft);
-  });
-
   // Harvests, once per interval above the floor. Every position looked at gets its next look: at its next_at or an
   // interval on when it isn't due, an interval on once harvested, RETRY_MS on when a check failed, the next run after a
   // restore or while keeper_skip holds it.
@@ -656,7 +568,7 @@ export async function keeperV2(net: NetworkConfig = env.network, chain: Chain = 
     const ref = String(p.ref);
     let next: number | null = chain.now() + RETRY_MS;
     try {
-      if (skips.skipped(p.ref_kind === "moment" ? "moment" : "launch", ref, "harvest")) {
+      if (skips.skipped("launch", ref, "harvest")) {
         next = null;
         return;
       }

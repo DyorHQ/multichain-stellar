@@ -57,8 +57,6 @@ public struct StellarFirstFunding: Codable, Equatable, Sendable {
     public let needsXlm: Bool
     /// How much XLM to send, in stroops.
     public let suggestXlm: String
-    /// "available", "used" or "unavailable"; nil in the public view (DyorHQ's records, not the ledger's).
-    public let starterSwap: String?
     /// Nil off testnet.
     public let faucet: Faucet?
 }
@@ -70,6 +68,35 @@ public struct StellarRecipient: Codable, Equatable, Sendable {
     public let exists: Bool
     /// Whether the account has enabled the asset; nil where that doesn't apply (XLM, a contract).
     public let trusts: Bool?
+}
+
+/// `POST /v1/disperse/check`: each of a list's addresses as `GET /v1/recipient` answers it for the asset, in the order
+/// asked.
+public struct StellarDisperseCheck: Codable, Equatable, Sendable {
+    public struct Recipient: Codable, Equatable, Sendable {
+        public let address: String
+        /// "account" (G…) or "contract" (C…).
+        public let kind: String
+        public let exists: Bool
+        /// Whether the account has enabled the asset; nil where that doesn't apply (XLM, a contract).
+        public let trusts: Bool?
+
+        public init(address: String, kind: String, exists: Bool, trusts: Bool?) {
+            self.address = address
+            self.kind = kind
+            self.exists = exists
+            self.trusts = trusts
+        }
+    }
+
+    /// The asset's id, as the server resolved it.
+    public let asset: String
+    public let recipients: [Recipient]
+
+    public init(asset: String, recipients: [Recipient]) {
+        self.asset = asset
+        self.recipients = recipients
+    }
 }
 
 /// `POST /v1/bridge/quote`: what a bridge transfer delivers, its fee and how long transfers have been taking.

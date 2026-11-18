@@ -4,9 +4,9 @@ import StellarCore
 import XCTest
 
 /// The plan runner against a fake API (DESIGN-stellar-parity §4.3, §4.4, §5.2): a step the user reviewed goes out as
-/// reviewed, a step built after the review never goes out above the fee the user confirmed, a step marked as sponsored
-/// never declares more than the pinned starter cap, the sponsor never signs outside an activation, and the limits still
-/// hold. Nothing refused is ever signed.
+/// reviewed, a step built after the review never goes out above the fee the user confirmed, a step DyorHQ is said to pay
+/// declares no fee of its own (DESIGN-stellar-native §2.4), the sponsor appears only in an activation and a trustline,
+/// and the limits still hold. Nothing refused is ever signed.
 final class PlanRunnerTests: XCTestCase {
     private let user = try! StellarSigner(seed: [UInt8](repeating: 7, count: 32))
     private let friend = try! StellarSigner(seed: [UInt8](repeating: 8, count: 32)).address
@@ -89,59 +89,102 @@ final class PlanRunnerTests: XCTestCase {
         XCTAssertEqual(submitted, [])
     }
 
-    func testRefusesASponsoredStepWhoseInnerFeeIsAboveTheStarterCap() async throws {
-        // Six payments, so the transaction passes the inclusion cap (6 × 0.02 XLM) and only the starter cap can catch it.
-        let starter = send(1_000_000, fee: 1_000_001, payments: 6)
-        let plan = TestPlan.view([TestPlan.step("s1", "Swap", maxFee: "2000000")])
-        let rebuilt = TestPlan.step("s1", "Swap", xdr: starter.xdr, intent: starter.intent, feePayer: "sponsor", sponsorReason: "starter_swap")
-        let backend = FakePlanBackend(plan: plan, builds: ["s1": rebuilt])
-        let signed = SignCount()
-        do {
-            try await runner(backend).run(plan, limits: [xlm: 6_000_000], fees: try PlanFees(plan: plan, pinned: pinned), signer: signer(signed))
-            XCTFail("a sponsored step above the starter cap was sent")
-        } catch let f as PlanRunner.Failure {
-            XCTAssertEqual(f, .refused(step: "Swap", reason: "The sponsored step's network fee is above the limit."))
+    func testRefusesAStepDyorHQIsSaidToPayThatDeclaresAFee() async throws {
+        // Confirmed before it was built, at the 0 a sponsored step is confirmed at; built declaring one stroop.
+        let plan = TestPlan.view([TestPlan.step("s1", "Swap", maxFee: "0", feePayer: "sponsor", sponsorReason: "network_fee")])
+        XCTAssertEqual(try PlanFees(plan: plan, pinned: pinned).maxFee("s1"), 0)
+        for (flag, expected) in [("sponsor", PlanRunner.Failure.refused(step: "Swap", reason: "The sponsored step's network fee is not zero.")), ("user", .feeAboveConfirmed(step: "Swap"))] {
+            let charged = send(1_000_000, fee: 1)
+            let rebuilt = TestPlan.step("s1", "Swap", xdr: charged.xdr, intent: charged.intent, feePayer: flag, sponsorReason: flag == "sponsor" ? "network_fee" : nil)
+            let backend = FakePlanBackend(plan: plan, builds: ["s1": rebuilt])
+            let signed = SignCount()
+            do {
+                try await runner(backend).run(plan, limits: [xlm: 1_000_000], fees: try PlanFees(plan: plan, pinned: pinned), signer: signer(signed))
+                XCTFail("a step DyorHQ was to pay went out charging its signer")
+            } catch let f as PlanRunner.Failure {
+                XCTAssertEqual(f, expected)
+            }
+            XCTAssertEqual(signed.value, 0)
+            let submitted = await backend.submitted
+            XCTAssertEqual(submitted, [])
         }
-        XCTAssertEqual(signed.value, 0)
-        let submitted = await backend.submitted
-        XCTAssertEqual(submitted, [])
 
         // Built from the start, the same step can't even be priced for the review.
-        XCTAssertThrowsError(try PlanFees(plan: TestPlan.view([rebuilt]), pinned: pinned)) { error in
-            XCTAssertEqual(error as? PlanRunner.Failure, .refused(step: "Swap", reason: "The sponsored step's network fee is above the limit."))
+        let charged = send(1_000_000, fee: 1)
+        let built = TestPlan.step("s1", "Swap", xdr: charged.xdr, intent: charged.intent, feePayer: "sponsor", sponsorReason: "network_fee")
+        XCTAssertThrowsError(try PlanFees(plan: TestPlan.view([built]), pinned: pinned)) { error in
+            XCTAssertEqual(error as? PlanRunner.Failure, .refused(step: "Swap", reason: "The sponsored step's network fee is not zero."))
         }
     }
 
-    func testRefusesTheSponsorOutsideAnActivation() async throws {
+    func testSignsAStepBuiltLaterWithNoFeeAsConfirmed() async throws {
+        // A trustline DyorHQ sponsors, built after the review: confirmed at a fee of 0, and built with none.
         let usdcIssuer = try StellarSigner(seed: [UInt8](repeating: 3, count: 32)).address
-        let sandwich = TestTransaction.envelope(source: user.address, fee: 300, ops: [
+        let plan = TestPlan.view([TestPlan.step("s1", "Enable USDC", stepKind: "trust", maxFee: "0", feePayer: "sponsor", sponsorReason: "network_fee")])
+        let sandwich = TestTransaction.envelope(source: user.address, fee: 0, ops: [
             .beginSponsoring(sponsored: user.address, source: sponsor),
             .changeTrust(code: "USDC", issuer: usdcIssuer),
             .endSponsoring(source: user.address),
         ])
         let intent = Intent(kind: "trust", summary: "", spend: [:], ops: ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"], trust: ["USDC:\(usdcIssuer)"])
-        let plan = TestPlan.view([TestPlan.step("s1", "Enable USDC", xdr: sandwich, intent: intent, feePayer: "sponsor", sponsorReason: "setup")])
+        let rebuilt = TestPlan.step("s1", "Enable USDC", xdr: sandwich, intent: intent, feePayer: "sponsor", sponsorReason: "network_fee")
+        let backend = FakePlanBackend(plan: plan, builds: ["s1": rebuilt])
+        let signed = SignCount()
+        try await runner(backend).run(plan, limits: [:], fees: try PlanFees(plan: plan, pinned: pinned), signer: signer(signed))
+        XCTAssertEqual(signed.value, 1)
+    }
+
+    func testRefusesTheSponsorOutsideAnActivationOrATrustline() async throws {
+        let sandwich = TestTransaction.envelope(source: user.address, fee: 0, ops: [
+            .beginSponsoring(sponsored: user.address, source: sponsor),
+            .payment(to: friend, stroops: 1),
+            .endSponsoring(source: user.address),
+        ])
+        let intent = Intent(kind: "payment", summary: "", spend: [xlm: "1"], ops: ["beginSponsoringFutureReserves", "payment", "endSponsoringFutureReserves"], to: friend)
+        let plan = TestPlan.view([TestPlan.step("s1", "Pay", xdr: sandwich, intent: intent, feePayer: "sponsor", sponsorReason: "network_fee")])
         let backend = FakePlanBackend(plan: plan)
         let signed = SignCount()
         do {
-            try await runner(backend).run(plan, limits: [:], signer: signer(signed))
-            XCTFail("the sponsor signed outside an activation")
+            try await runner(backend).run(plan, limits: [xlm: 1], signer: signer(signed))
+            XCTFail("the sponsor appeared in a payment")
         } catch let f as PlanRunner.Failure {
-            XCTAssertEqual(f, .refused(step: "Enable USDC", reason: "The sponsor appears outside account activation."))
+            XCTAssertEqual(f, .refused(step: "Pay", reason: "The sponsor appears outside an account setup or a trustline."))
         }
         XCTAssertEqual(signed.value, 0)
     }
 
+    func testSignsATrustlineDyorHQSponsorsWithNoFeeOfTheUsers() async throws {
+        let usdcIssuer = try StellarSigner(seed: [UInt8](repeating: 3, count: 32)).address
+        let sandwich = TestTransaction.envelope(source: user.address, fee: 0, ops: [
+            .beginSponsoring(sponsored: user.address, source: sponsor),
+            .changeTrust(code: "USDC", issuer: usdcIssuer),
+            .endSponsoring(source: user.address),
+        ])
+        let intent = Intent(kind: "trust", summary: "", spend: [:], ops: ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"], trust: ["USDC:\(usdcIssuer)"])
+        let plan = TestPlan.view([TestPlan.step("s1", "Enable USDC", xdr: sandwich, intent: intent, feePayer: "sponsor", sponsorReason: "network_fee", reserveDelta: 0)])
+        let fees = try PlanFees(plan: plan, pinned: pinned)
+        XCTAssertEqual(fees.step("s1")?.payer, .dyorHQ(.networkFee))
+        XCTAssertTrue(fees.paidByDyorHQ)
+        let backend = FakePlanBackend(plan: plan)
+        let signed = SignCount()
+        try await runner(backend).run(plan, limits: [:], fees: fees, signer: signer(signed))
+        XCTAssertEqual(signed.value, 1)
+        let submitted = await backend.submitted
+        XCTAssertEqual(submitted.count, 1)
+    }
+
     func testRefusesAStepConfirmedAsPaidByDyorHQThatNoLongerIs() async throws {
-        let starter = send(1_000_000, fee: 1_000_000, payments: 6)
-        let sponsored = TestPlan.view([TestPlan.step("s1", "Swap", xdr: starter.xdr, intent: starter.intent, feePayer: "sponsor", sponsorReason: "starter_swap")])
+        let free = send(1_000_000, fee: 0)
+        let sponsored = TestPlan.view([TestPlan.step("s1", "Swap", xdr: free.xdr, intent: free.intent, feePayer: "sponsor", sponsorReason: "network_fee")])
         let fees = try PlanFees(plan: sponsored, pinned: pinned)
-        XCTAssertEqual(fees.step("s1")?.payer, .dyorHQ(.starterSwap))
+        XCTAssertEqual(fees.step("s1")?.payer, .dyorHQ(.networkFee))
         XCTAssertEqual(fees.userMax, 0)
-        let userPaid = TestPlan.view([TestPlan.step("s1", "Swap", xdr: starter.xdr, intent: starter.intent)])
+        // The same send, now declaring a fee of the user's own.
+        let charged = send(1_000_000, fee: 100)
+        let userPaid = TestPlan.view([TestPlan.step("s1", "Swap", xdr: charged.xdr, intent: charged.intent)])
         let backend = FakePlanBackend(plan: userPaid)
         do {
-            try await runner(backend).run(userPaid, limits: [xlm: 6_000_000], fees: fees, signer: signer(SignCount()))
+            try await runner(backend).run(userPaid, limits: [xlm: 1_000_000], fees: fees, signer: signer(SignCount()))
             XCTFail("a step the user confirmed as sponsored went out as theirs")
         } catch let f as PlanRunner.Failure {
             XCTAssertEqual(f, .feeAboveConfirmed(step: "Swap"))
@@ -357,38 +400,39 @@ final class PlanRunnerTests: XCTestCase {
         var unchecked = PlanBindings.Check(PlanBindings(destination: .unchecked), user: me)
         XCTAssertNoThrow(try unchecked.step(intent(to: friend), spends: false, last: true))
         // Settings: by kind or by the function called; a field written as a number or as its digits; missing = refused.
-        let shown: [String: StellarJSON] = ["price": .string("10000000"), "windowSecs": .number(86400)]
-        let settings = PlanBindings(shown: ["moment_publish": shown, "publish": shown])
-        let momentsV2 = StrKey.contractID([UInt8](repeating: 0x42, count: 32))
-        let pins = PinnedContracts(network: .testnet, sponsor: me, launchTokenWasmHash: "", roles: ["momentsV2": [momentsV2]])
+        let shown: [String: StellarJSON] = ["creatorFeeBps": .string("100"), "snipeStepSecs": .number(5)]
+        let settings = PlanBindings(shown: ["launch_create": shown, "launch": shown])
+        let launchpadV2 = StrKey.contractID([UInt8](repeating: 0x42, count: 32))
+        let pins = PinnedContracts(network: .testnet, sponsor: me, launchTokenWasmHash: "", roles: ["launchpadV2": [launchpadV2]])
         func step(kind: String, fn: String? = nil, display: [String: StellarJSON], contract: String? = nil) -> Intent {
-            Intent(kind: kind, summary: "", spend: [:], calls: fn.map { [Intent.Call(contract: contract ?? momentsV2, fn: $0)] }, display: display)
+            Intent(kind: kind, summary: "", spend: [:], calls: fn.map { [Intent.Call(contract: contract ?? launchpadV2, fn: $0)] }, display: display)
         }
         var held = PlanBindings.Check(settings, user: me, pinned: pins)
         XCTAssertNoThrow(try held.step(step(kind: "trust", display: [:]), spends: false, last: false), "a step before it")
-        XCTAssertNoThrow(try held.step(step(kind: "moment_publish", fn: "publish", display: ["price": .number(10_000_000), "windowSecs": .string("86400")]),
+        XCTAssertNoThrow(try held.step(step(kind: "launch_create", fn: "launch", display: ["creatorFeeBps": .number(100), "snipeStepSecs": .string("5")]),
                                        spends: false, last: true))
-        for display: [String: StellarJSON] in [["price": .string("1"), "windowSecs": .number(86400)], ["windowSecs": .number(86400)]] {
-            XCTAssertThrowsError(try held.step(step(kind: "moment_publish", fn: "publish", display: display), spends: false, last: true)) {
+        for display: [String: StellarJSON] in [["creatorFeeBps": .string("1"), "snipeStepSecs": .number(5)], ["snipeStepSecs": .number(5)]] {
+            XCTAssertThrowsError(try held.step(step(kind: "launch_create", fn: "launch", display: display), spends: false, last: true)) {
                 XCTAssertEqual($0 as? PlanBindings.Refusal, .settings(reason: "the settings are not the ones you chose"))
             }
-            XCTAssertThrowsError(try held.step(step(kind: "anything", fn: "publish", display: display), spends: false, last: true), "by its function")
+            XCTAssertThrowsError(try held.step(step(kind: "anything", fn: "launch", display: display), spends: false, last: true), "by its function")
         }
         XCTAssertThrowsError(try held.step(step(kind: "trust", display: [:]), spends: false, last: true)) {
             XCTAssertEqual($0 as? PlanBindings.Refusal, .settings(reason: "the transaction isn't the action you reviewed"))
         }
-        // A publish showing the form's values but calling another contract (v1's Moments, say), or naming no call, or
-        // checked without the pins that name moments-v2, is refused: the settings it shows are bound only on moments-v2.
-        let right: [String: StellarJSON] = ["price": .string("10000000"), "windowSecs": .number(86400)]
-        for intent in [step(kind: "moment_publish", fn: "publish", display: right, contract: token),
-                       step(kind: "moment_claim", fn: "publish", display: right, contract: token),
-                       step(kind: "moment_publish", display: right)] {
+        // A launch showing the form's values but calling another contract (v1's launchpad, say), or naming no call, or
+        // checked without the pins that name launchpad-v2, is refused: the settings it shows are bound only on
+        // launchpad-v2.
+        let right: [String: StellarJSON] = ["creatorFeeBps": .string("100"), "snipeStepSecs": .number(5)]
+        for intent in [step(kind: "launch_create", fn: "launch", display: right, contract: token),
+                       step(kind: "launch_claim", fn: "launch", display: right, contract: token),
+                       step(kind: "launch_create", display: right)] {
             XCTAssertThrowsError(try held.step(intent, spends: false, last: true)) {
                 XCTAssertEqual($0 as? PlanBindings.Refusal, .settings(reason: "the transaction calls another contract than the one you reviewed"))
             }
         }
         var unpinned = PlanBindings.Check(settings, user: me)
-        XCTAssertThrowsError(try unpinned.step(step(kind: "moment_publish", fn: "publish", display: right), spends: false, last: true))
+        XCTAssertThrowsError(try unpinned.step(step(kind: "launch_create", fn: "launch", display: right), spends: false, last: true))
         XCTAssertNoThrow(try unpinned.step(step(kind: "trust", display: [:]), spends: false, last: false), "a step that matches nothing needs no pins")
     }
 
@@ -468,11 +512,18 @@ actor FakePlanBackend: PlanBackend {
     /// The signed envelope submitted for each step.
     private(set) var signed: [String: String] = [:]
 
-    init(plan: PlanView, builds: [String: PlanStep] = [:], rewrites: [String: [PlanStep]] = [:]) {
+    /// Steps whose submission answers with an error, as when the server put the transaction on the network and then
+    /// failed before answering (or the connection dropped).
+    private let lostAnswers: Set<String>
+
+    init(plan: PlanView, builds: [String: PlanStep] = [:], rewrites: [String: [PlanStep]] = [:], lostAnswers: Set<String> = []) {
         self.plan = plan
         replacements = builds
         self.rewrites = rewrites
+        self.lostAnswers = lostAnswers
     }
+
+    struct LostAnswer: Error {}
 
     func buildStep(planId: String, stepId: String) async throws -> PlanView {
         builds.append(stepId)
@@ -485,6 +536,7 @@ actor FakePlanBackend: PlanBackend {
     func submit(planId: String, stepId: String, signedXdr: String) async throws -> TxStatus {
         submitted.append(stepId)
         signed[stepId] = signedXdr
+        if lostAnswers.contains(stepId) { throw LostAnswer() }
         return TestPlan.status("hash-\(stepId)", "pending")
     }
 
@@ -589,7 +641,7 @@ enum TestTransaction {
 enum SharedVectors {
     struct Vector: Decodable {
         struct Expect: Decodable { let ok: Bool; let reason: String? }
-        struct Fees: Decodable { let maxFee: String; let maxInclusionPerOp: String; let starterInnerFeeMax: String }
+        struct Fees: Decodable { let maxFee: String; let maxInclusionPerOp: String }
         let name: String
         let envelope: String
         let intent: Intent
@@ -600,12 +652,16 @@ enum SharedVectors {
         let launchTokenWasmHash: String
         let monadDomain: UInt32
         let feePolicy: Fees
+        /// The pinned Disperse contract; nil where the vector has none.
+        let disperse: String?
         let now: Double
         let expect: Expect
 
         var pinned: PinnedContracts {
-            let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!, starterInnerFeeMax: Int64(feePolicy.starterInnerFeeMax)!)
-            return PinnedContracts(network: .testnet, sponsor: sponsor, launchTokenWasmHash: launchTokenWasmHash, roles: ["all": allowed], feePolicy: fees, monadDomain: monadDomain)
+            let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!)
+            var roles = ["all": allowed]
+            if let disperse { roles["disperse"] = [disperse] }
+            return PinnedContracts(network: .testnet, sponsor: sponsor, launchTokenWasmHash: launchTokenWasmHash, roles: roles, feePolicy: fees, monadDomain: monadDomain)
         }
     }
 

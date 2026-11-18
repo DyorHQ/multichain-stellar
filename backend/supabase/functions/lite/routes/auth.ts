@@ -41,7 +41,7 @@ export async function viewer(req: Request): Promise<Viewer> {
   return { address: named ? assertAccountId(named) : null, scope: "public" };
 }
 
-/** viewer() for a route about an account (account, holdings, earn/positions, moments/owned): 400 address_required
+/** viewer() for a route about an account (account, holdings, earn/positions): 400 address_required
  *  with neither a token nor ?address=. */
 export async function accountViewer(req: Request): Promise<Viewer & { address: string }> {
   const v = await viewer(req);

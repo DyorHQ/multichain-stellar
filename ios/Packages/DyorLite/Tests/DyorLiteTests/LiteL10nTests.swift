@@ -8,7 +8,7 @@ import XCTest
 final class LiteL10nTests: XCTestCase {
     private static let languages = ["es", "fr", "ko", "zh-Hans"]
     /// Names that are never translated.
-    private static let names = ["Monad", "Stellar", "DyorHQ", "Blend", "Soroswap", "Circle", "USDC", "XLM", "Moment", "Freighter", "LOBSTR", "xBull"]
+    private static let names = ["Monad", "Stellar", "DyorHQ", "Blend", "Soroswap", "Circle", "USDC", "XLM", "Freighter", "LOBSTR", "xBull"]
 
     private static func catalog() throws -> [String: [String: Any]] {
         var url = URL(fileURLWithPath: #filePath)
@@ -98,7 +98,8 @@ final class LiteL10nTests: XCTestCase {
 
         LiteL10n.locale = Locale(identifier: "ko_KR")
         XCTAssertEqual(tr("Testnet"), "테스트넷")
-        XCTAssertEqual(tr("\(2) of \(100)"), "100개 중 2개", "values reordered by position")
+        XCTAssertEqual(tr("On testnet, Blend's pool uses its own test \("X"), not the \("Y") in your wallet. Mainnet has one \("Z")."),
+                       "테스트넷에서 Blend 풀은 지갑에 있는 Y가 아닌 자체 테스트 X를 사용해요. 메인넷에는 Z가 하나뿐이에요.", "values reordered by position")
 
         LiteL10n.locale = Locale(identifier: "zh-Hans_CN")
         XCTAssertEqual(tr("Switch to Monad"), "切换到 Monad")

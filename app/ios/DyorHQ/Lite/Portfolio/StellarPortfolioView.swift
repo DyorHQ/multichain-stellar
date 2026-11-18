@@ -10,7 +10,7 @@ import StellarKit
 import SwiftUI
 
 /// The Portfolio for DyorHQ on Stellar, laid out as Monad's but with no Bridge, which Stellar doesn't have for now:
-/// cumulative volume across Spot, Earn, Launch and Moments for the chosen period, then fees paid, P&L, fees received and
+/// cumulative volume across Spot, Earn and Launch for the chosen period, then fees paid, P&L, fees received and
 /// trade counts, in total and per section, with the network fees paid in XLM apart, the account's holdings and the
 /// activity behind the numbers. Opened over the Stellar tabs from the side menu, Earn's menu, a Stellar notification or
 /// Home's Total Volume, which share the period.
@@ -151,7 +151,7 @@ struct StellarPortfolioView: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .contentTransition(.numericText(value: totals.volume))
                     .unreadFigure(unread)
-                Paragraph(LocalizedStringResource("Across Spot, Earn, Launch and Moments", table: "StellarPortfolio", comment: "Stellar Portfolio, under the cumulative volume: the four sections it adds up, as the cards below name them"))
+                Paragraph(LocalizedStringResource("Across Spot, Earn and Launch", table: "StellarPortfolio", comment: "Stellar Portfolio, under the cumulative volume: the three sections it adds up, as the cards below name them"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             // DyorHQ's history with no session (a passkey account whose session is gone): the figures wait for a sign-in
@@ -169,7 +169,7 @@ struct StellarPortfolioView: View {
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 .unreadFigure(unread)
             statusLine
-            if AppNetwork.stellar.isTestnet {
+            if StellarChain.isTestnet {
                 Paragraph(LocalizedStringResource("Dollar values use mainnet market prices. Testnet assets have no value.", table: "StellarPortfolio", comment: "Stellar Portfolio, in the hero card on Stellar's test network: the dollar figures value test XLM and USDC at the real (mainnet) market's prices, though test assets are worth nothing"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -264,7 +264,6 @@ struct StellarPortfolioView: View {
         case .spot: return .allocationSpot
         case .earn: return .allocationPerps
         case .launch: return .allocationLaunchpad
-        case .moments: return .allocationMoments
         }
     }
 
@@ -303,10 +302,26 @@ struct StellarPortfolioView: View {
             if section != .earn {
                 Text("\(stats.trades) trades in the period").font(.caption2).foregroundStyle(.tertiary)
                     .unreadFigure(unread)
+            } else {
+                earnedSoFar
             }
         }
         .padding(16)
         .cardBackground()
+    }
+
+    /// What the account's Earn has earned so far, whatever the period: the all-time Earn P&L (Blend's value now, plus what
+    /// was withdrawn, less what was deposited, for every market with a recorded deposit, open or withdrawn in full, at
+    /// today's prices), as the P&L reads with All chosen. Saved figures until that period's read lands, a placeholder
+    /// before; "—" while DyorHQ's history needs a sign-in (the public view has no record), "*" when a market's earnings
+    /// aren't known.
+    private var earnedSoFar: some View {
+        let lifetime = model.shown(.all, live: store?.portfolio[.all], status: status)?.figures.stats(.earn)
+        let earned = lifetime?.pnl
+        return Text("Earned so far: \(lifetime.map(StellarEarnModel.earnedSoFarText) ?? "—")", tableName: "StellarEarn", comment: "Stellar Portfolio's Earn card, under its figures: what the account's Blend lending has earned so far, whatever the period, in dollars (+$0.42; a trailing * when a market's earnings aren't known)")
+            .font(.caption2).monospacedDigit()
+            .foregroundStyle(earned.map { $0 < 0 ? Color.negative : $0 > 0 ? Color.positive : Color.secondary } ?? Color.secondary)
+            .unreadFigure(lifetime == nil && status != .needsSignIn)
     }
 
     private func small(_ title: LocalizedStringKey, _ value: String, tint: Color = .primary, unread: Bool) -> some View {
@@ -428,10 +443,9 @@ private struct StellarPortfolioActivityRow: View {
     }
 }
 
-/// My Holdings on Stellar's Portfolio, as Monad's: one toggle between Assets (every token the account holds with a
-/// balance, valued: its Spot assets and its launch coins) and NFTs (its Moment editions). A token opens Swap, a coin its
-/// Launch page, and an edition its Moment. A coin or edition of the retired v1 contracts says "Retired". Filled from the
-/// holdings (a viewer read), with or without a session.
+/// My Holdings on Stellar's Portfolio: every token the account holds with a balance, valued, its Spot assets and its
+/// launch coins. A token opens Swap and a launch coin its Launch page, in DyorHQ. A coin of the retired v1 launchpad
+/// says "Retired". Filled from the holdings (a viewer read), with or without a session.
 private struct StellarAssetsCard: View {
     let store: LiteStore?
     /// The coins of the retired v1 launchpad (`StellarPortfolioModel.retiredCoins`).
@@ -443,25 +457,9 @@ private struct StellarAssetsCard: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var showAllTokens = false
-    @State private var kind: Kind = .assets
-
-    private enum Kind: String, CaseIterable, Identifiable {
-        case assets, nfts
-        var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .assets: return tr(LocalizedStringResource("Assets"))
-            case .nfts: return tr(LocalizedStringResource("NFTs"))
-            }
-        }
-    }
-
-    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     private var holdings: StellarHoldings? { store?.holdings }
     private var assets: [StellarPortfolioModel.Asset] { StellarPortfolioModel.assets(holdings) }
-    private var editions: [StellarPortfolioModel.Edition] { StellarPortfolioModel.editions(holdings) }
-    private var v1Moments: [String] { LiteGate.pinned.contracts("moments") }
     /// The holdings' first read is under way, or Portfolio's.
     private var loading: Bool { holdings == nil && (reading || store?.status(.spot) == .unread) }
     private func failed(_ part: LitePart) -> Bool { store?.status(part) == .failed || holdings?.parts[part.rawValue] == "failed" }
@@ -472,24 +470,12 @@ private struct StellarAssetsCard: View {
                 Text("My Holdings").font(.headline)
                 Spacer()
                 if loading { ProgressView().controlSize(.mini) }
-                else if kind == .assets, let value = StellarPortfolioModel.tokensValue(holdings), value > 0 {
+                else if let value = StellarPortfolioModel.tokensValue(holdings), value > 0 {
                     Text(PriceFormat.usdValue(value)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                } else if kind == .nfts, !editions.isEmpty {
-                    // A list that may be missing one counts at least what it shows, never passed off as all of them.
-                    Text(verbatim: failed(.moments) ? "\(editions.count)+" : "\(editions.count)")
-                        .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
 
-            Picker("Holdings", selection: $kind) {
-                ForEach(Kind.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-
-            switch kind {
-            case .assets: tokens
-            case .nfts: nfts
-            }
+            tokens
         }
         .padding(16)
         .cardBackground()
@@ -536,7 +522,7 @@ private struct StellarAssetsCard: View {
                             router.openStellar(.launch(token: coin.token))
                             dismiss()
                         } label: {
-                            tokenRow(code: coin.symbol, classic: nil, image: coin.image, badge: .launch,
+                            tokenRow(code: coin.symbol, classic: nil, image: coin.image, badge: StellarHoldingRow.badge(of: coin),
                                      note: retiredCoins.contains(coin.token) ? retiredText : Text(verbatim: coin.name),
                                      balance: coin.balance, decimals: StellarFormat.decimals, value: coin.valueUsd)
                         }
@@ -562,11 +548,12 @@ private struct StellarAssetsCard: View {
     }
 
     private var retiredText: Text {
-        Text("Retired", tableName: "StellarPortfolio", comment: "[tight] Stellar Portfolio, My Holdings: a coin or Moment edition of DyorHQ's first (v1) Stellar contracts, which are retired: it can be viewed and sold or claimed, never bought or collected")
+        Text("Retired", tableName: "StellarPortfolio", comment: "[tight] Stellar Portfolio, My Holdings: a coin of DyorHQ's first (v1) Stellar launchpad, which is retired: it can be viewed and sold or claimed, never bought")
     }
 
-    private func tokenRow(code: String, classic: String?, image: String?, badge: StellarTokenBadge.Kind?, note: Text,
-                          balance: String, decimals: Int, value: Double?) -> some View {
+    /// A token's row.
+    private func tokenRow(code: String, classic: String?, image: String?, badge: StellarTokenBadge.Kind? = nil,
+                          note: Text, balance: String, decimals: Int, value: Double?) -> some View {
         HStack(spacing: 12) {
             StellarTokenLogo.init(symbol: code, classic: classic, image: image, size: 34)
             VStack(alignment: .leading, spacing: 2) {
@@ -584,94 +571,6 @@ private struct StellarAssetsCard: View {
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())
-    }
-
-    // MARK: NFTs
-
-    @ViewBuilder private var nfts: some View {
-        if !loading, holdings != nil, failed(.moments) {
-            // A read that was a part is said, never "No NFTs".
-            VStack(alignment: .leading, spacing: 8) {
-                Group {
-                    if editions.isEmpty {
-                        Paragraph("No NFTs found, but part of your wallet couldn't be read, so some may be missing.")
-                    } else {
-                        Paragraph("Part of your wallet couldn't be read, so an NFT may be missing from the list.")
-                    }
-                }
-                .font(.footnote).foregroundStyle(.secondary)
-                Button("Retry", systemImage: "arrow.clockwise", action: retry).font(.footnote.weight(.medium))
-            }
-        } else if editions.isEmpty {
-            Group {
-                if holdings == nil, store?.status(.spot) == .failed {
-                    Paragraph("Your balances couldn't be read. Check your connection and try again.")
-                } else if holdings == nil {
-                    Text("Reading the wallet…")
-                } else {
-                    Text("No NFTs in this wallet yet.")
-                }
-            }
-            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
-        }
-        if !editions.isEmpty {
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(editions) { row in
-                    Button { open(row.edition) } label: { editionTile(row.edition) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: tileLabel(row.edition)))
-                }
-            }
-        }
-    }
-
-    private func editionTile(_ edition: StellarEdition) -> some View {
-        let retired = StellarPortfolioModel.isRetired(edition, v1Moments: v1Moments)
-        return VStack(alignment: .leading, spacing: 6) {
-            Color(.tertiarySystemFill)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    StellarMomentArtwork(image: edition.posterUrl ?? (edition.mediaType == "video" ? nil : edition.mediaUrl),
-                                         name: edition.title ?? "#\(edition.momentId)")
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            editionTitle(edition).font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-            HStack(spacing: 4) {
-                if retired {
-                    retiredText
-                    Text(verbatim: "·")
-                }
-                Text(verbatim: "#\(edition.tokenId)")
-            }
-            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .contentShape(Rectangle())
-    }
-
-    private func editionTitle(_ edition: StellarEdition) -> Text {
-        if let title = edition.title { return Text(verbatim: title) }
-        return Text("Moment #\(edition.momentId)", tableName: "StellarPortfolio", comment: "Stellar Portfolio, My Holdings' NFTs: a Moment edition whose Moment has no title, named by the Moment's number. %lld is the number")
-    }
-
-    /// A tile as VoiceOver reads it, as Monad's tiles are read: its name, then its caption ("Retired", the number).
-    private func tileLabel(_ edition: StellarEdition) -> String {
-        let name = edition.title ?? liteTr(LocalizedStringResource("Moment #\(edition.momentId)", table: "StellarPortfolio", comment: "Stellar Portfolio, My Holdings' NFTs: a Moment edition whose Moment has no title, named by the Moment's number. %lld is the number"))
-        let retired = StellarPortfolioModel.isRetired(edition, v1Moments: v1Moments)
-            ? liteTr(LocalizedStringResource("Retired", table: "StellarPortfolio", comment: "[tight] Stellar Portfolio, My Holdings: a coin or Moment edition of DyorHQ's first (v1) Stellar contracts, which are retired: it can be viewed and sold or claimed, never bought or collected"))
-            : nil
-        return ([name, retired, "#\(edition.tokenId)"] as [String?]).compactMap { $0 }.joined(separator: ", ")
-    }
-
-    /// Portfolio closes, then the Moment opens over the Moments tab: a v2 Moment by its NFT, a retired one by its number.
-    private func open(_ edition: StellarEdition) {
-        Haptics.tap()
-        let destination = StellarPortfolioModel.destination(edition, v1Moments: v1Moments)
-        dismiss()
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            router.openStellar(destination)
-        }
     }
 }
 #endif

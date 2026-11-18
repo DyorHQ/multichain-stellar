@@ -28,7 +28,7 @@
 #     --no-loop                    no indexer loop, and LITE_KEEPER=off: a package's stack never races the shared
 #                                  sponsor's or keeper's sequence number (LITE_KEEPER=off alone keeps the loop)
 #     --deployment <name>          testnet (the default) or testnet-qa (needs deployments/testnet-qa.json or testnet-qa-v2.json)
-#     --activation <mode>          friendbot (testnet's default) or sponsored, which rehearses mainnet's setup
+#     --activation <mode>          sponsored (the default: DyorHQ sets an account up with 0 XLM) or friendbot
 #     --short-sessions             access tokens last 120 s and refresh tokens 600 s, so renewal QA runs in minutes
 #     --invite-required            a first sign-in needs an invite, as on mainnet (LITE_INVITE_REQUIRED=1)
 #   local-stack.sh stop              the loop, both functions, then Postgres
@@ -52,7 +52,10 @@ DENO_CONFIG="$ROOT/backend/supabase/functions/deno.json"
 DENO="$(command -v deno || echo /opt/homebrew/bin/deno)"
 MIGRATIONS_TABLE="public.local_stack_migrations"
 # What make-local-env.ts may read from its environment: the stack's settings, none of them a secret.
-SETTING_NAMES="LITE_DB_URL,LITE_DEPLOYMENT,LITE_ACTIVATION,LITE_KEEPER,LITE_JWT_TTL_S,LITE_REFRESH_TTL_S,LITE_INVITE_REQUIRED,LITE_LOCAL_STORAGE_DIR,LITE_PUBLIC_BASE"
+SETTING_NAMES="LITE_DB_URL,LITE_DEPLOYMENT,LITE_ACTIVATION,LITE_KEEPER,LITE_JWT_TTL_S,LITE_REFRESH_TTL_S,LITE_INVITE_REQUIRED,LITE_LOCAL_STORAGE_DIR,LITE_PUBLIC_BASE,LITE_SPONSOR_PER_IP_PER_DAY,LITE_SPONSOR_FEE_PER_IP_PER_DAY"
+# Every request to a local stack comes from 127.0.0.1, so the sponsor's daily caps per IP (5 setups, 500 fees) would
+# refuse the simulator's and the e2e's repeated runs: a local stack sets them out of the way. The hosted defaults stay.
+LOCAL_PER_IP=100000
 
 say() { printf '%s\n' "$*"; }
 die() {
@@ -315,7 +318,7 @@ make_env() {
       "(the maintainers keep it). Don't run new-testnet-secrets.ts for it: its new sponsor isn't the one the app pins"
   fi
   vars=(LITE_DB_URL="$LOCAL_DB_URL" LITE_DEPLOYMENT="$DEPLOYMENT" LITE_KEEPER="$KEEPER" LITE_LOCAL_STORAGE_DIR="$MEDIA"
-    LITE_PUBLIC_BASE="$API_URL")
+    LITE_PUBLIC_BASE="$API_URL" LITE_SPONSOR_PER_IP_PER_DAY="$LOCAL_PER_IP" LITE_SPONSOR_FEE_PER_IP_PER_DAY="$LOCAL_PER_IP")
   if [ -n "$ACTIVATION" ]; then vars+=(LITE_ACTIVATION="$ACTIVATION"); fi
   if [ -n "$SHORT_SESSIONS" ]; then vars+=(LITE_JWT_TTL_S=120 LITE_REFRESH_TTL_S=600); fi
   if [ -n "$INVITE_REQUIRED" ]; then vars+=(LITE_INVITE_REQUIRED=1); fi
@@ -433,7 +436,7 @@ config_lines() {
     console.log(`config    network ${c.network}, deployment ${c.deployment?.id ?? "?"}, ${pinned} pinned contracts, sponsor ${sponsor}, ${invites}`);
     const f = c.fees ?? {};
     const cap = f.maxFee ? `, at most ${Number(f.maxFee) / 1e7} XLM a transaction` : "";
-    console.log(`fees      payer ${f.payer ?? "?"}${cap}; activation ${c.activation}; starter swap ${f.starterSwap ? "offered" : "off"}`);' ||
+    console.log(`fees      payer ${f.payer ?? "?"}${cap}; activation ${c.activation}`);' ||
     say "config    GET $API_URL/v1/config answered something else than the config"
 }
 
@@ -510,8 +513,8 @@ cmd_status() {
     say "stack     PORT_BASE $PORT_BASE (API $API_PORT, indexer $INDEXER_PORT, Postgres $PGPORT), state ${STACK#"$ROOT"/}"
   fi
   if pg_running; then
-    counts="$(psql_as lite_api lite -tAc "select format('%s testers, %s launches, %s moments, indexed to ledger %s',
-      (select count(*) from lite.testers), (select count(*) from lite.launches), (select count(*) from lite.moments),
+    counts="$(psql_as lite_api lite -tAc "select format('%s testers, %s launches, indexed to ledger %s',
+      (select count(*) from lite.testers), (select count(*) from lite.launches),
       coalesce((select ledger::text from lite.indexer_cursors where name = 'events'), 'none'))" 2>/dev/null || echo "schema not ready")"
     migrations="$(psql_as postgres lite -tAc "select count(*) from $MIGRATIONS_TABLE" 2>/dev/null || echo "?")"
     say "postgres  running  127.0.0.1:$PGPORT, db lite: $counts; $migrations migrations applied"

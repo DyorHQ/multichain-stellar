@@ -1,0 +1,19 @@
+[package]
+name = "dyor-disperse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+# No dependency on dyor-common: this contract shares nothing with the launch contracts, and their WASMs must keep
+# reproducing byte for byte.
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

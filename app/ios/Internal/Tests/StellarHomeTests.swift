@@ -3,6 +3,7 @@
 // sign-out, Top Tokens rank as Monad's and never list a test asset, a look-alike or a retired launch, their change
 // capsule is compact, My Holdings' rows, the add-funds card's phases (Friendbot once, no cash), and the source rules Home
 // keeps.
+import BigInt
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -18,7 +19,7 @@ final class StellarHomeTests: XCTestCase {
     private let usdcContract = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
     private let coin = "CBGQQP6JNUGWZAJVCWUAEEKIY7IR3PUBSKCYIZLE3DHVLLKRPYI33X2V"
 
-    private static let allRead: [LitePart: LiteReadStatus] = [.spot: .read, .earn: .read, .launch: .read, .moments: .read]
+    private static let allRead: [LitePart: LiteReadStatus] = [.spot: .read, .earn: .read, .launch: .read]
 
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -32,8 +33,8 @@ final class StellarHomeTests: XCTestCase {
 
     private func number(_ value: Double?) -> String { value.map { "\($0)" } ?? "null" }
 
-    /// `/v1/holdings` for the account: 64.7 XLM ($12.30), a Blend position ($19.01), a launch coin ($0.37) and two editions
-    /// of one Moment ($0); a part the server couldn't read is empty, with no total.
+    /// `/v1/holdings` for the account: 64.7 XLM ($12.30), a Blend position ($19.01) and a launch coin ($0.37); a part the
+    /// server couldn't read is empty, with no total.
     private func holdings(failed: Set<String> = [], asOf: String = "2026-10-15T09:41:00.000Z") throws -> StellarHoldings {
         let ok = { (part: String) in !failed.contains(part) }
         let complete = failed.isEmpty
@@ -53,17 +54,13 @@ final class StellarHomeTests: XCTestCase {
             {"token": "\(coin)", "symbol": "ECAT", "name": "E2E Cat", "image": null, "balance": "12000000000000", "priceUsd": 0.00000003,
              "valueUsd": 0.37, "change24h": 0.12, "phase": "curve", "progress": 0.42, "costBasisUsd": 0.4, "pnlUsd": -0.03, "stale": false}
             """ : ""
-        let editions = ok("moments") ? """
-            {"tokenId": 7, "momentId": 3, "title": "Sunset", "posterUrl": null, "mediaUrl": null, "mediaType": "image", "contract": "\(pool)"},
-            {"tokenId": 8, "momentId": 3, "title": "Sunset", "posterUrl": null, "mediaUrl": null, "mediaType": "image", "contract": "\(pool)"}
-            """ : ""
-        let parts = ["spot", "earn", "launch", "moments"].map { "\"\($0)\": \"\(ok($0) ? "ok" : "failed")\"" }.joined(separator: ", ")
+        let parts = ["spot", "earn", "launch"].map { "\"\($0)\": \"\(ok($0) ? "ok" : "failed")\"" }.joined(separator: ", ")
         return try decode(StellarHoldings.self, """
             {"address": "\(stellar)", "exists": true, "asOf": "\(asOf)",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null}, "xlm": null,
-             "spot": [\(spot)], "earn": [\(earn)], "launch": [\(launch)], "moments": {"count": \(ok("moments") ? 2 : 0), "editions": [\(editions)]},
+             "spot": [\(spot)], "earn": [\(earn)], "launch": [\(launch)],
              "totals": {"spot": \(number(ok("spot") ? 12.3 : nil)), "earn": \(number(ok("earn") ? 19.01 : nil)),
-                        "launch": \(number(ok("launch") ? 0.37 : nil)), "moments": \(number(ok("moments") ? 0 : nil)),
+                        "launch": \(number(ok("launch") ? 0.37 : nil)),
                         "total": \(number(complete ? 31.68 : nil)), "complete": \(complete)},
              "change24h": {"usd": -0.42, "pct": -0.013, "complete": \(complete)},
              "parts": {\(parts)}, "view": "public"}
@@ -78,7 +75,7 @@ final class StellarHomeTests: XCTestCase {
         return try decode(StellarPortfolio.self, """
             {"period": "\(period)", "since": null, "asOf": "\(asOf)",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null},
-             "totals": \(stats), "sections": {"spot": \(stats), "earn": \(zero), "launch": \(zero), "moments": \(zero), "bridge": \(zero)},
+             "totals": \(stats), "sections": {"spot": \(stats), "earn": \(zero), "launch": \(zero), "bridge": \(zero)},
              "activity": [], "coverage": {"from": null, "note": null}}
             """)
     }
@@ -90,10 +87,11 @@ final class StellarHomeTests: XCTestCase {
         return model
     }
 
-    /// Waits until the account's Home is saved with every part (saves are written off the main thread, in order).
+    /// Waits until the account's Home is saved with every part (saves are written off the main thread, in order): up to
+    /// 15 s, as a write on a busy Mac has taken more than 3.
     private func waitForSave(_ saved: StellarSaved, volume: Bool = false) async throws {
-        for _ in 0..<300 {
-            if let file = saved.load(StellarHomeModel.Saved.self, .home, owner: owner)?.value, file.readAt.count == 4, !volume || !file.volumes.isEmpty { return }
+        for _ in 0..<1500 {
+            if let file = saved.load(StellarHomeModel.Saved.self, .home, owner: owner)?.value, file.readAt.count == 3, !volume || !file.volumes.isEmpty { return }
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("Home was never saved")
@@ -105,9 +103,9 @@ final class StellarHomeTests: XCTestCase {
         let model = model(temporarySaved())
         XCTAssertNil(model.total, "nothing read: a placeholder, never $0.00")
         let read = try holdings()
-        model.take(read, statuses: [.spot: .read, .earn: .read, .launch: .read, .moments: .unread])
-        XCTAssertNil(model.total, "Moments unread: the total waits")
-        XCTAssertNil(model.spotValue, "Spot waits for Launch and Moments too (HomeReadState)")
+        model.take(read, statuses: [.spot: .read, .earn: .read, .launch: .unread])
+        XCTAssertNil(model.total, "Launch unread: the total waits")
+        XCTAssertNil(model.spotValue, "Spot waits for Launch too (HomeReadState)")
         XCTAssertEqual(model.earnValue, 19.01)
         XCTAssertNil(model.change24hPercent)
 
@@ -116,10 +114,9 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(model.availableBalance, 12.3, "Avail. Balance is the Spot total (R23)")
         XCTAssertEqual(model.availableBalance, model.split?.spot, "and equals the Spot split")
         XCTAssertEqual(model.inUse, 19.01, "In Use is the Earn total (R23)")
-        XCTAssertEqual(model.momentsValue, 0, "editions have no market")
         XCTAssertEqual(model.change24hPercent, -1.3, "the server's fraction as a percent (R24)")
         XCTAssertEqual(model.changeAmount, -0.42)
-        XCTAssertEqual(model.holdings.map(\.id), ["XLM"], "a zero balance isn't a holding")
+        XCTAssertEqual(model.holdings.map(\.id), ["spot-XLM", "coin-\(coin)"], "a zero balance isn't a holding; the launch coin is listed in Spot too")
         XCTAssertNotNil(model.updatedAt)
         XCTAssertNil(model.error(statuses: Self.allRead, marketsFailure: nil))
     }
@@ -137,9 +134,9 @@ final class StellarHomeTests: XCTestCase {
 
         // Never read: the tab says so, with Retry, and the total waits.
         let fresh = self.model(temporarySaved())
-        let failed: [LitePart: LiteReadStatus] = [.spot: .failed, .earn: .failed, .launch: .failed, .moments: .failed]
+        let failed: [LitePart: LiteReadStatus] = [.spot: .failed, .earn: .failed, .launch: .failed]
         fresh.take(nil, statuses: failed)
-        XCTAssertEqual(fresh.reads.failed, [.spot, .perps, .launch, .moments])
+        XCTAssertEqual(fresh.reads.failed, [.spot, .perps, .launch, .moments], "Monad's fourth part, which Stellar has nothing in, follows Launch")
         XCTAssertNil(fresh.total)
         XCTAssertEqual(fresh.error(statuses: failed, marketsFailure: nil), tr(StellarHomeModel.unreadMessage(.spot)))
         XCTAssertEqual(fresh.error(statuses: [:], marketsFailure: "Markets down"), "Markets down", "then the markets' failure")
@@ -147,7 +144,7 @@ final class StellarHomeTests: XCTestCase {
 
     func testANeedsSignInPartIsNeitherReadNorFailed() throws {
         let model = model(temporarySaved())
-        model.take(try holdings(), statuses: [.spot: .read, .earn: .needsSignIn, .launch: .read, .moments: .read])
+        model.take(try holdings(), statuses: [.spot: .read, .earn: .needsSignIn, .launch: .read])
         XCTAssertEqual(model.reads.status(.perps), .reading)
         XCTAssertNil(model.total)
     }
@@ -189,7 +186,7 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertTrue(afterSignOut.savedVolumes.isEmpty)
     }
 
-    /// Stellar has no Bridge for now: Total Volume is Portfolio's cumulative volume, its four sections added up, never the
+    /// Stellar has no Bridge for now: Total Volume is Portfolio's cumulative volume, its three sections added up, never the
     /// server's total, which counts a past bridge too.
     func testTotalVolumeLeavesOutAPastBridgeAsPortfolioDoes() async throws {
         func stats(_ volume: Double) -> String {
@@ -199,7 +196,7 @@ final class StellarHomeTests: XCTestCase {
         let read = try decode(StellarPortfolio.self, """
             {"period": "all", "since": null, "asOf": "\(asOf)",
              "pricing": {"kind": "reference", "source": "Kraken", "network": "mainnet", "note": null},
-             "totals": \(stats(54.5)), "sections": {"spot": \(stats(30)), "earn": \(stats(10)), "launch": \(stats(2)), "moments": \(stats(0)), "bridge": \(stats(12.5))},
+             "totals": \(stats(54.5)), "sections": {"spot": \(stats(30)), "earn": \(stats(10)), "launch": \(stats(2)), "bridge": \(stats(12.5))},
              "activity": [], "coverage": {"from": null, "note": null}}
             """)
         let saved = temporarySaved()
@@ -207,7 +204,7 @@ final class StellarHomeTests: XCTestCase {
         first.take(try holdings(asOf: asOf), statuses: Self.allRead)
         first.takeVolumes([.all: read])
         try await waitForSave(saved, volume: true)
-        XCTAssertEqual(model(saved).savedVolumes[.all]?.usd, 42, "Spot, Earn, Launch and Moments: the past bridge's 12.5 isn't counted")
+        XCTAssertEqual(model(saved).savedVolumes[.all]?.usd, 42, "Spot, Earn and Launch: the past bridge's 12.5 isn't counted")
         XCTAssertEqual(StellarPortfolioModel.totals(read).volume, 42, "the figure Portfolio's Cumulative Volume shows")
     }
 
@@ -281,6 +278,25 @@ final class StellarHomeTests: XCTestCase {
         """
     }
 
+    /// Home back on screen after its interval (another tab, a page over it, the background) reads at once, as Monad's Home
+    /// does, rather than a whole interval later: on 2026-10-19 Home back from the Earn tab said "Updated 1 min, 39 s ago"
+    /// and showed those figures for 30 s more. A quick look away reads nothing more, and Home's first appearance leaves
+    /// the account's first read to the Stellar tabs' root.
+    func testHomeBackOnScreenReadsAtOnceOnceItsIntervalHasPassed() throws {
+        let interval = StellarHomeModel.pollInterval
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: .seconds(99)), .zero, "away 99 s: read at once")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: interval), .zero)
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: .seconds(10)), interval - .seconds(10), "what is left")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: false, sinceLastLoad: nil), interval, "the root reads first")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: true, sinceLastLoad: nil), .zero, "nothing read: at once")
+        XCTAssertEqual(StellarHomeModel.firstWait(nothingRead: true, sinceLastLoad: .seconds(1)), .zero)
+        // The poll waits that out, then reads every interval; each read of Home's own is dated, for the account it read.
+        let source = try XCTUnwrap(try homeSources().first { $0.name == "StellarHomeModel.swift" }).text
+        XCTAssertTrue(source.contains("let wait = Self.firstWait(nothingRead: nothingRead, sinceLastLoad: since)"))
+        XCTAssertTrue(source.contains("lastLoad = (session.address, ContinuousClock.now)"))
+        XCTAssertTrue(source.contains("$0.account == session.address ? ContinuousClock.now - $0.at : nil"), "another account's read counts for nothing")
+    }
+
     /// The change capsule never needs a second line: whole percents from 100%, thousands from 10,000%.
     func testTheChangeBadgeIsCompact() {
         XCTAssertEqual(StellarChangeBadge.text(2.0123), NumberStyle.percent(2.0123))
@@ -294,14 +310,14 @@ final class StellarHomeTests: XCTestCase {
     // MARK: - My Holdings
 
     func testEarnIsReadInPerpsPlace() {
-        XCTAssertEqual(StellarHoldingCategory.allCases, [.spot, .earn, .launch, .moments])
-        XCTAssertEqual(StellarHoldingCategory.allCases.map(\.part), [.spot, .perps, .launch, .moments])
+        XCTAssertEqual(StellarHoldingCategory.allCases, [.spot, .earn, .launch])
+        XCTAssertEqual(StellarHoldingCategory.allCases.map(\.part), [.spot, .perps, .launch])
         XCTAssertEqual(StellarHoldingCategory.spot.label, HoldingCategory.spot.label)
         XCTAssertEqual(StellarHoldingCategory.launch.label, HoldingCategory.launchpad.label)
         XCTAssertFalse(StellarHoldingCategory.earn.label.isEmpty)
     }
 
-    func testRowsShowProgressEarningsAndOneRowPerMoment() throws {
+    func testRowsShowProgressAndEarnings() throws {
         let read = try holdings()
         let coin = try XCTUnwrap(read.launch.first)
         XCTAssertEqual(StellarLaunchHoldingRow.percent(coin), 42)
@@ -312,29 +328,54 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(StellarLaunchHoldingRow.percent(full), 99, "floored: never 100% before the curve is full")
 
         let position = try XCTUnwrap(read.earn.first)
-        XCTAssertEqual(try XCTUnwrap(StellarEarnPositionRow.earnedUsd(position)), 0.1901, accuracy: 1e-12, "1 XLM earned of 100 supplied worth $19.01")
+        let market = try decode(EarnMarket.self, #"{"pool": "\#(pool)", "poolName": "Blend TestnetV2", "asset": "\#(xlmContract)", "code": "XLM", "decimals": 7, "supplyApy": 0.031, "borrowApy": 0.05, "utilization": 0.6, "totalSupplied": 1000, "note": null, "totalSuppliedUsd": 190.1, "freeLiquidityUsd": 76, "priceUsd": 0.1901, "poolStatus": "active"}"#)
+        XCTAssertEqual(try XCTUnwrap(StellarEarnPositionRow.earnedUsd(position, markets: [market])), 0.1901, accuracy: 1e-12, "1 XLM earned, at its market's $0.1901")
+        XCTAssertNil(StellarEarnPositionRow.earnedUsd(position, markets: []), "no market read: no price, never $0")
         let publicView = try decode(EarnPosition.self, #"{"pool": "\#(pool)", "asset": "\#(xlmContract)", "code": "XLM", "supplied": "1000000000", "earned": null, "valueUsd": 19.01}"#)
-        XCTAssertNil(StellarEarnPositionRow.earnedUsd(publicView), "unknown in the public view, never $0")
+        XCTAssertNil(StellarEarnPositionRow.earnedUsd(publicView, markets: [market]), "unknown in the public view, never $0")
+    }
 
-        let board = try decode([StellarMoment].self, """
-            [{"id": 3, "creator": "\(stellar)", "uri": "ipfs://x", "title": "Sunset", "mediaUrl": null, "price": "10000000", "quote": "\(usdcContract)",
-              "maxEditions": 100, "minted": 2, "deadline": "2099-01-01T00:00:00.000Z", "open": true, "createdAt": "2026-10-14T00:00:00.000Z"},
-             {"id": 5, "creator": "\(stellar)", "uri": "ipfs://y", "title": null, "mediaUrl": null, "price": "10000000", "quote": "\(usdcContract)",
-              "maxEditions": 0, "minted": 1, "deadline": "2026-10-01T00:00:00.000Z", "open": false, "createdAt": "2026-09-14T00:00:00.000Z"}]
-            """)
-        let editions = read.moments.editions + [try decode(StellarEdition.self, #"{"tokenId": 9, "momentId": 5, "title": null, "contract": "\#(pool)"}"#)]
-        let rows = StellarHomeModel.momentHoldings(editions, board: board, now: Date(timeIntervalSince1970: 1_800_000_000))
-        XCTAssertEqual(rows.map(\.momentId), [3, 5])
-        XCTAssertEqual(rows.map(\.editions), [2, 1])
-        XCTAssertEqual(rows.map(\.title), ["Sunset", nil])
-        XCTAssertEqual(rows.map(\.state), [.collecting, .windowClosed])
-        XCTAssertNil(StellarHomeModel.momentHoldings(editions, board: [], now: Date()).first?.state, "no board row, no state said")
+    /// Monad's Spot lists every token in the wallet, a DyorHQ coin with its badge, and counts that coin once, under Launch
+    /// (`HomeTotals`): Stellar's Spot lists the launch coins in the account beside the assets, each opening its own page,
+    /// while Spot's figure stays the server's, which leaves them out.
+    /// A launch coin someone sent the account whose ticker reads as a listed asset's keeps the server's warning in Spot,
+    /// naming what it reads as, as the search, Swap and Send show it; any other launch coin is "DyorHQ Launch".
+    func testSpotWarnsOfALookAlikeLaunchCoin() throws {
+        func coin(_ symbol: String, lookAlike: Bool?, imitates: String?) throws -> StellarHoldings.LaunchHolding {
+            let flags = [lookAlike.map { #""lookAlike": \#($0)"# }, imitates.map { #""imitates": "\#($0)""# }].compactMap { $0 }
+            return try JSONDecoder().decode(StellarHoldings.LaunchHolding.self, from: Data("""
+                {"token": "CDMJG3ZA5Q3OHKHS6RK7XOPKAMMMQ7GU7NOPDKDM67K6YSDOGEXGVFFK", "symbol": "\(symbol)", "name": "\(symbol) coin",
+                 "image": null, "balance": "9000000000", "priceUsd": null, "valueUsd": null, "change24h": null, "phase": "curve",
+                 "progress": 0.1, "costBasisUsd": null, "pnlUsd": null, "stale": false\(flags.isEmpty ? "" : ", " + flags.joined(separator: ", "))}
+                """.utf8))
+        }
+        XCTAssertEqual(StellarHoldingRow.badge(of: try coin("U5DC", lookAlike: true, imitates: "USDC")), .imitation("USDC"))
+        XCTAssertEqual(StellarHoldingRow.badge(of: try coin("USDC", lookAlike: true, imitates: nil)), .imitation("USDC"))
+        XCTAssertEqual(StellarHoldingRow.badge(of: try coin("ECAT", lookAlike: false, imitates: nil)), .launch)
+        XCTAssertEqual(StellarHoldingRow.badge(of: try coin("ECAT", lookAlike: nil, imitates: nil)), .launch, "a server that doesn't say")
+    }
+
+    func testSpotListsTheDyorHQCoinsInTheAccountAndCountsThemOnce() throws {
+        let model = model(temporarySaved())
+        let read = try holdings()
+        model.take(read, statuses: [.spot: .unread, .earn: .read, .launch: .read])
+        XCTAssertTrue(model.holdings.isEmpty, "Spot unread: the tab says it is reading, never a list of coins alone")
+
+        model.take(read, statuses: Self.allRead)
+        XCTAssertEqual(model.holdings.map(\.id), ["spot-XLM", "coin-\(coin)"], "the most valuable first: XLM ($12.30), then ECAT ($0.37)")
+        // Each pushes its token page on Home, as Monad's Spot rows do: a launch coin's warns of a look-alike and leads to
+        // its Launch page, where Portfolio opens it.
+        XCTAssertEqual(model.holdings.map(StellarHomeModel.page), [StellarAssetPage(asset: "XLM"), StellarAssetPage(asset: coin)])
+        XCTAssertEqual(model.holdings.map(\.destination), [nil, .launch(token: coin)])
+        XCTAssertEqual(model.holdings.map(\.change24hPercent), [-1.23, 12], "each row's 24h change, in percent")
+        XCTAssertEqual(model.spotValue, 12.3, "the launch coin counts under Launch only")
+        XCTAssertEqual(model.launchValue, 0.37)
+        XCTAssertEqual(try XCTUnwrap(model.total), 31.68, accuracy: 1e-9, "counted once")
     }
 
     // MARK: - The add-funds card
 
-    private func account(xlm: String = "0", usdc: String = "0", needsXlm: Bool = true, starterSwap: String? = "unavailable",
-                         claimed: Bool? = false) throws -> AccountView {
+    private func account(xlm: String = "0", usdc: String = "0", needsXlm: Bool = true, claimed: Bool? = false) throws -> AccountView {
         try decode(AccountView.self, """
             {"address": "\(stellar)", "exists": true, "network": "testnet", "activation": "friendbot", "sponsor": "\(stellar)",
              "balances": [
@@ -342,7 +383,7 @@ final class StellarHomeTests: XCTestCase {
                 "balance": "\(xlm)", "enabled": true, "note": null, "kind": "native", "verified": true, "logo": "XLM"},
                {"asset": "USDC", "code": "USDC", "name": "USD Coin", "contract": "\(usdcContract)", "classic": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
                 "decimals": 7, "balance": "\(usdc)", "enabled": true, "note": null, "kind": "classic", "verified": true, "logo": "USDC"}],
-             "firstFunding": {"needsXlm": \(needsXlm), "suggestXlm": "10000000", "starterSwap": \(starterSwap.map { "\"\($0)\"" } ?? "null"),
+             "firstFunding": {"needsXlm": \(needsXlm), "suggestXlm": "10000000",
                               "faucet": {"amount": "10000", "claimed": \(claimed.map { "\($0)" } ?? "null")}}}
             """)
     }
@@ -361,7 +402,6 @@ final class StellarHomeTests: XCTestCase {
         }
         XCTAssertEqual(offer.friendbot, "10000", "testnet, never claimed: Fund with Friendbot")
         XCTAssertEqual(offer.suggestXlm, 10_000_000)
-        XCTAssertNil(offer.starterUSDC)
         XCTAssertNil(StellarFunding.offer(try reading(try account(claimed: true))).friendbot, "claimed: never again")
         XCTAssertNil(StellarFunding.offer(try reading(try account(claimed: nil))).friendbot, "unknown (the public view): not offered")
         XCTAssertNil(StellarFunding.offer(try reading(try account(), testnet: false)).friendbot, "mainnet has no faucet")
@@ -369,15 +409,11 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(StellarFunding.grant("x"), "x", "an amount it can't read is shown as sent")
     }
 
-    func testOtherFundsWithoutXLMAskForXLMAndOfferTheStarterSwapOnlyWhenAvailable() throws {
-        let short = try reading(try account(usdc: "52300000"))
-        guard case .needsXLM(let offer) = StellarFunding.next(after: .checking, reading: short, previous: nil, now: Date()) else {
-            return XCTFail("$5.23 of USDC and no XLM: Get XLM for network fees")
-        }
-        XCTAssertNil(offer.starterUSDC, "unavailable: no starter swap")
-        let available = StellarFunding.offer(try reading(try account(usdc: "52300000", starterSwap: "available")))
-        XCTAssertEqual(available.starterUSDC, 52_300_000)
-        // Dust of USDC is no funds: Add funds.
+    /// DyorHQ covers every network fee, so an account with funds in another asset needs no XLM to use them: no card. Dust
+    /// is no funds.
+    func testOtherFundsWithoutXLMNeedNoXLMAndDustIsNoFunds() throws {
+        let funded = try reading(try account(usdc: "52300000"))
+        XCTAssertEqual(StellarFunding.next(after: .checking, reading: funded, previous: nil, now: Date()), .done, "$5.23 of USDC and no XLM: it has funds")
         guard case .addFunds = StellarFunding.next(after: .checking, reading: try reading(try account(usdc: "5000")), previous: nil, now: Date()) else {
             return XCTFail("$0.0005 of USDC: Add funds")
         }

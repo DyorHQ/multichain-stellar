@@ -30,13 +30,13 @@
             "spender": "Circle CCTP"
           }
         },
-        "xdr": "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAJxAAToEGAAAAAQAAAAEAAAAAas9OLAAAAABqz1CEAAAAAAAAAAEAAAAAAAAABgAAAAFVU0RDAAAAAEI+fQXy7K+/7BkrIVo/G+lq7bjY5wJUq+NBPgIH3layf/////////8AAAAAAAAAAA==",
-        "hash": "6d42d713ddbed1c51d1fb0b50d0e122602f712527ce8ee9d16ae981298525519",
+        "xdr": "AAAAAgAAAACWkx+5IqHDdKtQ/Z773xUBaGRNzFg8rllQIi8Zjpt54AAAAAAAToEGAAAAAQAAAAEAAAAAas9OLAAAAABqz1CEAAAAAAAAAAEAAAAAAAAABgAAAAFVU0RDAAAAAEI+fQXy7K+/7BkrIVo/G+lq7bjY5wJUq+NBPgIH3layf/////////8AAAAAAAAAAA==",
+        "hash": "1aa5bf2795302898f955f268d7edeb72a3fd3a38e37b2fca5dbdc57f6ca2b1c4",
         "builtAt": "2026-10-14T09:41:00.000Z",
         "stepKind": "token_approve",
-        "maxFee": "300000",
-        "feePayer": "user",
-        "sponsorReason": null,
+        "maxFee": "0",
+        "feePayer": "sponsor",
+        "sponsorReason": "network_fee",
         "reserveDelta": 0
       },
       {
@@ -44,15 +44,15 @@
         "label": "Send USDC to Monad",
         "status": "pending",
         "stepKind": "cctp_burn",
-        "maxFee": "500000",
-        "feePayer": "user",
-        "sponsorReason": null,
+        "maxFee": "0",
+        "feePayer": "sponsor",
+        "sponsorReason": "network_fee",
         "reserveDelta": 0
       }
     ],
     "fees": {
-      "userMax": "800000",
-      "sponsored": false,
+      "userMax": "0",
+      "sponsored": true,
       "newReserves": 0
     }
   }

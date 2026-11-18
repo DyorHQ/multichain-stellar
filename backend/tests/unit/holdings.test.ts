@@ -1,14 +1,15 @@
 // Holdings (_shared/holdings.ts; docs/DESIGN-stellar-parity.md §6.5, §12.5), against figures worked out by hand for an
 // account with 100 XLM ($0.20, +5% on the day), USDC enabled and empty, 3 of Blend's test USDC ($1), some EURC from an
-// issuer outside the registry (no price), 50 XLM in Blend, 1,000 of a launch token at 0.025 XLM (+25%) and an edition:
+// issuer outside the registry (no price), 50 XLM in Blend, and 1,000 of a launch token at 0.025 XLM (+25%):
 // - spot: XLM, then the registry's enabled assets, then other trustlines, unverified and named by their issuer; a
 //   launch token only under launch;
-// - totals: each part's value, the total only when every part was read; Moments worth 0; a part that fails is
+// - totals: each part's value, the total only when every part was read; a part that fails is
 //   "failed", its total null, the total null and complete false;
 // - change24h: Σ value × c / (1 + c), over the value a day ago, complete only with every holding priced;
 // - launch: the owner's balances read live, at most 50 at once, the indexed one (stale) when a read fails, a token
 //   whose live balance is 0 left out; the public view reads the indexed ones only, with no balance() call, and is kept
 //   15 s. Its one read over RPC is Earn's: what the account supplies to each Blend pool, an on-chain fact §6.5 keeps;
+//   a look-alike (anyone can send a launch token to any account) says so, with the ticker it reads as;
 // - exists: Horizon's answer, or RPC's when Horizon can't read the account, and a 502 when neither can tell.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
@@ -20,6 +21,7 @@ const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts")
 const { replacePools } = await import("../../supabase/functions/_shared/earn.ts");
 const { forgetReferencePrices } = await import("../../supabase/functions/_shared/refprices.ts");
 const { forgetPublicHoldings, holdings, LIVE_READS, publicHoldings } = await import("../../supabase/functions/_shared/holdings.ts");
+const { env } = await import("../../supabase/functions/_shared/env.ts");
 
 const PASS = TESTNET.passphrase;
 const XLM = TESTNET.assets.find((a) => a.id === "XLM")!;
@@ -33,8 +35,13 @@ const NOW = Date.UTC(2026, 9, 14, 9, 41);
 const DAY = 86_400_000;
 /** The nth launch token's contract id. */
 function token(n: number): string {
+  return contract(200, n);
+}
+
+/** A contract id of its own for each (kind, n). */
+function contract(kind: number, n: number): string {
   const id = new Uint8Array(32);
-  id[0] = 200;
+  id[0] = kind;
   id[1] = n;
   return StrKey.encodeContract(id as any);
 }
@@ -48,9 +55,10 @@ const world = {
   missing: false,
   poolsDown: false,
   launchesDown: false,
-  momentsDown: false,
   /** Launch tokens held: their count, and the live reads that fail (every tenth) or answer 0 (the second). */
   launches: 1,
+  /** The first launch token held is a look-alike: its ticker, U5DC, reads as USDC. */
+  lookAlike: false,
   manyReads: false,
   /** RPC requests: the launch tokens' balance() reads and, when Horizon is down, the account's. */
   rpcCalls: 0,
@@ -62,7 +70,7 @@ const world = {
 };
 
 function reset(): void {
-  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, momentsDown: false, launches: 1, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0 });
+  Object.assign(world, { horizonDown: false, rpcDown: false, missing: false, poolsDown: false, launchesDown: false, launches: 1, lookAlike: false, manyReads: false, rpcCalls: 0, inFlight: 0, mostInFlight: 0, poolReads: 0, queries: 0 });
   forgetReferencePrices();
   forgetPublicHoldings();
 }
@@ -72,8 +80,8 @@ const trustline = (asset: string, balance: string) => {
   return { balance, limit: "1000.0000000", buying_liabilities: "0.0000000", selling_liabilities: "0.0000000", asset_type: "credit_alphanum4", asset_code: code, asset_issuer: issuer };
 };
 
-const answer = (v: xdr.ScVal) => ({
-  latestLedger: 1,
+const answer = (v: xdr.ScVal, latestLedger = 1) => ({
+  latestLedger,
   minResourceFee: "1000",
   transactionData: new SorobanDataBuilder().setResources(1_000_000, 1_000, 1_000).setResourceFee(1_000).build().toXDR("base64"),
   results: [{ auth: [], xdr: v.toXDR("base64") }],
@@ -83,7 +91,8 @@ const answer = (v: xdr.ScVal) => ({
 /** A launch token's live balance: 1,000 (or, among many, every tenth read failing and the second token at 0). */
 function balanceRead(params: { transaction: string }) {
   const tx = TransactionBuilder.fromXDR(params.transaction, PASS) as Transaction;
-  const contract = Address.fromScAddress((tx.operations[0] as any).func.invokeContract().contractAddress()).toString();
+  const call = (tx.operations[0] as any).func.invokeContract();
+  const contract = Address.fromScAddress(call.contractAddress()).toString();
   const n = Array.from({ length: world.launches }, (_, i) => i).find((i) => token(i) === contract);
   if (n === undefined || (world.manyReads && n % 10 === 9)) return { latestLedger: 1, error: "HostError: Error(Storage, MissingValue)" };
   return answer(nativeToScVal(world.manyReads && n === 1 ? 0n : 10_000_000_000n, { type: "i128" }));
@@ -166,12 +175,13 @@ replacePools({
 
 /** A launch on its curve at 0.025 XLM, 0.02 a day ago, made two days ago; the account holds 1,000 of it, indexed. */
 function launchRow(n: number): Row {
+  const lookAlike = world.lookAlike && n === 0;
   return {
     token: token(n),
     creator: OTHER.publicKey(),
     quote: XLM.contract,
     name: `Coin ${n}`,
-    symbol: `CN${n}`,
+    symbol: lookAlike ? "U5DC" : `CN${n}`,
     uri: "",
     supply: "10000000000000000",
     burned: "0",
@@ -186,7 +196,7 @@ function launchRow(n: number): Row {
     volume_quote: "0",
     trades: 1,
     image_url: null,
-    look_alike: false,
+    look_alike: lookAlike,
     created_at: new Date(NOW - 2 * DAY),
     indexed_balance: "10000000000",
     price_24h: "0.02",
@@ -203,7 +213,7 @@ replaceSql(fakeSql((q) => {
   }
   if (q.startsWith("select ref, lite.ref_usd_at(ref, ?) as usd from unnest(")) return [{ ref: "XLM", usd: "0.2" }, { ref: "USDC", usd: "1" }];
   if (q.startsWith("select asset, home_domain, name, image from lite.asset_directory")) return [{ asset: EURC, home_domain: "euro.example.org", name: "Euro Coin", image: null }];
-  if (q.startsWith("select kind, intent from lite.tx_log")) {
+  if (q.startsWith("select kind, intent, result from lite.tx_log")) {
     return [{ kind: "earn_deposit", intent: { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "490000000" }, calls: [{ contract: POOL.id, fn: "submit" }] } }];
   }
   if (q.startsWith("select l.*, coalesce(tb.balance, 0) as indexed_balance")) {
@@ -211,10 +221,6 @@ replaceSql(fakeSql((q) => {
     return Array.from({ length: world.launches }, (_, i) => launchRow(i));
   }
   if (q.startsWith("select token, side, quote_amount, token_amount from (")) return [];
-  if (q.includes("from lite.moment_editions e join lite.moments m")) {
-    if (world.momentsDown) throw new Error("the editions read failed");
-    return [{ token_id: 4, moment_id: 2, contract: "CCWP4LEV74P26RQ44EG4BBC2BD66YMDTFTR4UNCEINOSXEMG2GQA2YIR", title: "Dusk", media_url: null, poster_url: null, media_type: "image" }];
-  }
   throw new Error(`unexpected query: ${q}`);
 }));
 
@@ -242,32 +248,32 @@ Deno.test("spot: XLM, the registry's enabled assets (one empty, the test USDC ba
   ]);
   // A launch token is counted under launch only.
   assertEquals([h.launch.map((l) => l.symbol), h.spot.some((r) => r.contract === h.launch[0].token)], [["CN0"], false]);
-  assertEquals([h.exists, h.xlm?.minBalance, h.moments.count], [true, "25000000", 1]);
+  assertEquals([h.exists, h.xlm?.minBalance], [true, "25000000"]);
 });
 
 Deno.test("totals and the 24-hour change, worked out by hand", async () => {
   reset();
   const h = await holdings(ME, "owner", NOW);
-  // Spot $20 + $0 + $3 (EURC unpriced), Earn 50 XLM $10, the launch 1,000 × 0.025 XLM × $0.20 = $5, Moments 0.
-  assertEquals(h.totals, { spot: 23, earn: 10, launch: 5, moments: 0, total: 38, complete: true });
+  // Spot $20 + $0 + $3 (EURC unpriced), Earn 50 XLM $10, the launch 1,000 × 0.025 XLM × $0.20 = $5.
+  assertEquals(h.totals, { spot: 23, earn: 10, launch: 5, total: 38, complete: true });
   // Moved: 20 × 0.05/1.05 + 3 × 0 + 10 × 0.05/1.05 + 5 × 0.25/1.25 = 2.428571; a day ago 38 − 2.428571. EURC has no
   // price, so the change isn't complete.
   const moved = (20 * 0.05) / 1.05 + (10 * 0.05) / 1.05 + (5 * 0.25) / 1.25;
   assertEquals(h.change24h, { usd: 2.43, pct: Math.round((moved / (38 - moved)) * 1e4) / 1e4, complete: false });
   assertEquals(h.change24h.pct, 0.0683);
-  assertEquals(h.parts, { spot: "ok", earn: "ok", launch: "ok", moments: "ok" });
+  assertEquals(h.parts, { spot: "ok", earn: "ok", launch: "ok" });
 });
 
 Deno.test("totals.total is null and complete false when any part fails; the others still answer", async () => {
-  for (const [part, fail] of [["spot", "horizonDown"], ["earn", "poolsDown"], ["launch", "launchesDown"], ["moments", "momentsDown"]] as const) {
+  for (const [part, fail] of [["spot", "horizonDown"], ["earn", "poolsDown"], ["launch", "launchesDown"]] as const) {
     reset();
     world[fail] = true;
     const h = await quietly(() => holdings(ME, "owner", NOW));
     assertEquals([h.parts[part], h.totals[part], h.totals.total, h.totals.complete], ["failed", null, null, false], part);
     assertEquals(h.change24h, { usd: null, pct: null, complete: false }, part);
-    const read = { spot: h.spot.length > 0, earn: h.earn.length > 0, launch: h.launch.length > 0, moments: h.moments.count > 0 };
-    assertEquals(read, { spot: part !== "spot", earn: part !== "earn", launch: part !== "launch", moments: part !== "moments" }, part);
-    for (const other of ["spot", "earn", "launch", "moments"] as const) if (other !== part) assertEquals(h.parts[other], "ok", `${part}: ${other}`);
+    const read = { spot: h.spot.length > 0, earn: h.earn.length > 0, launch: h.launch.length > 0 };
+    assertEquals(read, { spot: part !== "spot", earn: part !== "earn", launch: part !== "launch" }, part);
+    for (const other of ["spot", "earn", "launch"] as const) if (other !== part) assertEquals(h.parts[other], "ok", `${part}: ${other}`);
   }
 });
 
@@ -311,6 +317,17 @@ Deno.test("launch: the owner's balances are read live, at most 50 at once; a fai
   assertEquals(h.launch.length, 59);
   assertEquals(h.launch.filter((l) => l.stale).map((l) => l.symbol), Array.from({ length: 6 }, (_, i) => `CN${i * 10 + 9}`));
   assert(h.launch.every((l) => l.balance === "10000000000"));
+});
+
+Deno.test("launch: a look-alike someone sent the account says so, with the ticker it reads as, in both views; any other coin says it isn't one", async () => {
+  reset();
+  world.launches = 2;
+  world.lookAlike = true;
+  const views = [await holdings(ME, "owner", NOW), await publicHoldings(ME, NOW)];
+  for (const h of views) {
+    assertEquals(h.launch.map((l) => [l.symbol, l.lookAlike, l.imitates]), [["U5DC", true, "USDC"], ["CN1", false, undefined]], h.view);
+    assert(!("imitates" in h.launch[1]), `${h.view}: only a look-alike names what it imitates`);
+  }
 });
 
 Deno.test("the public view reads indexed balances only, with no balance() call, leaves DyorHQ's history out, and is kept 15 s", async () => {

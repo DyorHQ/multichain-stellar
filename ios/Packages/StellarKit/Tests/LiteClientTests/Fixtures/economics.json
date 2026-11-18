@@ -28,26 +28,5 @@
         "enabled": true
       }
     ]
-  },
-  "moments": {
-    "contract": "CDOYEDV4D3XQ7IP6R2SQXR5IIQYQRYLIVV53XSPTFKSNHUE22QKQ2JFT",
-    "platformBps": 500,
-    "royaltyBps": 500,
-    "publishingEnabled": true,
-    "treasury": "GBRDSEV2HF6WFNUVFLASEBHDMZ2BBQCMQ44ZBN622QYJ4CAXBJRKQ3DE",
-    "maxPerCollect": 20,
-    "maxEditions": 100000,
-    "quotes": [
-      {
-        "asset": "XLM",
-        "minPrice": "1000000",
-        "enabled": true
-      },
-      {
-        "asset": "USDC",
-        "minPrice": "100000",
-        "enabled": true
-      }
-    ]
   }
 }

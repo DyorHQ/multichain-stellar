@@ -128,18 +128,19 @@ export async function checkLaunchUri(user: string, uri: string, name: string, sy
 
 /** What a launch shows from its URI, under create's rule (checkLaunchUri) whoever made it: the metadata recorded for it
  *  when the launch's creator wrote it for the launch's name and ticker; for an image the creator uploaded, that image
- *  alone; nothing for any other URI (someone else's metadata or image included). */
+ *  alone; nothing for any other URI (someone else's metadata or image included). `own` says which: true for the
+ *  creator's own metadata or image, the only launches the board lists (lite-indexer handlers/launchpad.ts). */
 export async function metadataFor(
   uri: string,
   launch: { creator: string; name: string; symbol: string },
-): Promise<{ image: string | null; description: string | null; links: Links | null }> {
-  const none = { image: null, description: null, links: null };
+): Promise<{ own: boolean; image: string | null; description: string | null; links: Links | null }> {
+  const none = { own: false, image: null, description: null, links: null };
   if (uri === "") return none;
   const rows = await sql()`select address, name, symbol, image, description, links from lite.launch_metadata where uri = ${uri}`;
   if (rows.length) {
     const m = rows[0];
     if (m.address !== launch.creator || m.name !== launch.name || m.symbol !== launch.symbol) return none;
-    return { image: m.image as string | null, description: m.description as string | null, links: linksOf(m.links) };
+    return { own: true, image: m.image as string | null, description: m.description as string | null, links: linksOf(m.links) };
   }
-  return isOwnImage(uri, launch.creator) ? { ...none, image: uri } : none;
+  return isOwnImage(uri, launch.creator) ? { ...none, own: true, image: uri } : none;
 }

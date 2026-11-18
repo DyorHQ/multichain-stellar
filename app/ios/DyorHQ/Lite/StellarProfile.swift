@@ -1,53 +1,63 @@
-// Profile's Stellar pieces (docs/DESIGN-network-switch.md §3.5). Internal builds only (STELLAR_LITE).
+// Profile's Stellar pieces (docs/DESIGN-stellar-parity.md §8.12.2). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import DyorKit
 import DyorLite
 import SwiftUI
 
-/// Profile › Network › Stellar account: the account's short Stellar address, pushing DyorLite's account screen inside
-/// Profile's stack (the address to copy, Secured by, Network, Reserves paid by DyorHQ, the secret key, Sign out of
-/// Stellar). Nothing while the account's Stellar address isn't known on this iPhone.
+/// Profile › Network › Stellar account: the account's short Stellar address, pushing the Stellar account page inside
+/// Profile's stack (`StellarAccountView`: the address to copy, Secured by, Network, the minimum balance, the secret key,
+/// Sign out of Stellar). Nothing while the account's Stellar address isn't known on this iPhone
+/// (`StellarAccountID.wallet(of:session:)`).
 struct StellarAccountRow: View {
     /// The account's Monad address, which its Stellar one is filed under.
     let owner: Address
     @Environment(\.stellarSession) private var stellar
 
+    /// "Stellar account": this row's title, and the title of the page it opens.
+    static var title: String {
+        liteTr(LocalizedStringResource("Stellar account", table: "Lite", comment: "Profile › Network, when Stellar is the network: the row of the account's Stellar address, which opens its Stellar account details"))
+    }
+
+    /// The host of the RPC this iPhone sends Stellar transactions to: the build's pinned one (§5.5), never one the server
+    /// names. Profile › Network's RPC row while Stellar is the network.
+    static var rpcHost: String { StellarManageWalletsView.Network.pinned.rpcHost }
+
     var body: some View {
-        if let address = DyorHQLiteKeys.stellarAddress(for: owner) {
-            if let stellar {
+        if let wallet = StellarAccountID.wallet(of: owner, session: stellar) {
+            if stellar != nil {
                 NavigationLink {
-                    LiteAccountView(session: stellar).environment(\.liteStyle, .dyorHQ)
+                    StellarAccountView()
                 } label: {
-                    row(address)
+                    row(wallet)
                 }
             } else {
-                row(address)
+                row(wallet)
             }
         }
     }
 
-    private func row(_ address: String) -> some View {
+    private func row(_ wallet: StellarAccountID) -> some View {
         LabeledContent {
-            Text(verbatim: address.stellarShort)
+            Text(verbatim: wallet.short)
                 .font(.body.monospaced())
                 .foregroundStyle(.secondary)
                 .speechSpellsOutCharacters()
         } label: {
-            SettingsRow(liteTr(LocalizedStringResource("Stellar account", table: "Lite", comment: "Profile › Network, when Stellar is the network: the row of the account's Stellar address, which opens its Stellar account details")),
-                        symbol: "person.text.rectangle", tint: .accent)
+            SettingsRow(Self.title, symbol: "person.text.rectangle", tint: .accent)
         }
     }
 }
 
-/// Profile › Wallet's Receive and Send while Stellar is the network: DyorLite's deposit and withdraw sheets, each with its
-/// own close button.
+/// Profile › Wallet's Receive and Send while Stellar is the network: Stellar's Receive and Send sheets, the ones Home
+/// opens, each with its own Done or Cancel.
 enum StellarWalletSheet: String, Identifiable {
     case deposit, withdraw
     var id: String { rawValue }
 }
 
 extension View {
-    /// Presents Stellar's deposit or withdraw sheet while `sheet` is set, for the account's Stellar session.
+    /// Presents Stellar's Receive or Send sheet while `sheet` is set; each reads the account's Stellar session from the
+    /// environment, as on Home.
     func stellarWalletSheet(_ sheet: Binding<StellarWalletSheet?>) -> some View {
         modifier(StellarWalletSheetPresenter(sheet: sheet))
     }
@@ -55,18 +65,12 @@ extension View {
 
 private struct StellarWalletSheetPresenter: ViewModifier {
     @Binding var sheet: StellarWalletSheet?
-    @Environment(\.stellarSession) private var stellar
 
     func body(content: Content) -> some View {
         content.sheet(item: $sheet) { sheet in
-            if let stellar {
-                Group {
-                    switch sheet {
-                    case .deposit: LiteDepositSheet(session: stellar)
-                    case .withdraw: LiteWithdrawSheet(session: stellar)
-                    }
-                }
-                .environment(\.liteStyle, .dyorHQ)
+            switch sheet {
+            case .deposit: StellarReceiveSheet()
+            case .withdraw: StellarSendSheet()
             }
         }
     }

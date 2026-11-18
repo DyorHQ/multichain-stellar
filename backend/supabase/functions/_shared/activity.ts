@@ -1,19 +1,24 @@
 // Recent Activity (docs/DESIGN-stellar-parity.md §6.10, §8.12.3) and Portfolio's activity (§6.7): the account's
-// logged transactions, bridge transfers and anchor transfers, newest first. Each item carries its section, its network
-// fee and who paid it, what it delivered, what it is about (a launch, a Moment or an Earn market), the asset's real
-// symbol and name (never a stand-in, §9), and the server's English title and subtitle with its USD value at today's
-// price, to the cent (the phone words the kinds it knows itself). Filters: section, kind, period and market (an Earn
-// market, `<pool>:<asset>` or the two ids run together as the phone keys it, or an asset's id or contract).
+// logged transactions, bridge transfers and anchor transfers, newest first, and for Recent Activity (`onchain`) the
+// account's payments on the ledger that DyorHQ didn't make (activity_chain.ts: a deposit from another wallet), each
+// transaction once. Each item carries its section, its network fee and who paid it, what it delivered, what it is
+// about (a launch or an Earn market), the asset's real symbol and name (never a stand-in, §9), and the
+// server's English title and subtitle with its USD value at today's price, to the cent (the phone words the kinds it
+// knows itself). Filters: section, kind (one, or several), period and market (an Earn market, `<pool>:<asset>` or the
+// two ids run together as the phone keys it, or an asset's id or contract). Pages: `next`, a cursor, until the last.
 // - A transaction counts in the section it was logged with (migration 10 gives every row one, by its kind): the
 //   section filter and the items read that one, and a row of a kind no section counts is the account's.
 // - An API before WP-10 logged a token it couldn't name by a stand-in (STAND_IN), in a swap's or a payment's summary
 //   and display: such a row is shown with the token's code, or its short contract id, in its place.
+// - An anchor transfer (cash, before decision 7) names no Stellar transaction: while the ledger's payments are listed,
+//   its payment to or from the anchor is the ledger's item, with its transaction, and the transfer's own row is left out.
 import type postgres from "postgres";
-import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Period, Section, Usd } from "./contract.ts";
+import { CHAIN_KINDS, CHAIN_PAGE, chainItem, horizonPayments } from "./activity_chain.ts";
+import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Payout, Period, Section, Usd } from "./contract.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { bad } from "./http.ts";
-import { amountText, priceOf, TOKEN_DECIMALS } from "./launchpad.ts";
+import { amountText, launchV2Words, priceOf, TOKEN_DECIMALS } from "./launchpad.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
 import { isContractId } from "./stellar.ts";
@@ -39,7 +44,7 @@ export function periodArg(v: string | null, fallback: Period): Period {
   throw bad("bad_arg", "period is day, week, month or all.");
 }
 
-const SECTIONS: Section[] = ["spot", "earn", "launch", "moments", "bridge", "cash", "account"];
+const SECTIONS: Section[] = ["spot", "earn", "launch", "bridge", "cash", "account"];
 
 export function sectionArg(v: string | null): Section | null {
   if (v === null || v === "") return null;
@@ -47,10 +52,52 @@ export function sectionArg(v: string | null): Section | null {
   throw bad("bad_arg", `section is one of ${SECTIONS.join(", ")}.`);
 }
 
-export function kindArg(v: string | null): string | null {
+/** The most kinds one ?kind= names. */
+const KINDS_MAX = 16;
+
+/** ?kind=: one activity kind, or several separated by commas (Recent Activity's Deposits: `deposit,faucet`). */
+export function kindArg(v: string | null): string[] | null {
   if (v === null || v === "") return null;
-  if (/^[a-z_]{1,40}$/.test(v)) return v;
-  throw bad("bad_arg", "kind is an activity kind, such as swap or launch_buy.");
+  const kinds = v.split(",");
+  if (kinds.length <= KINDS_MAX && kinds.every((k) => /^[a-z_]{1,40}$/.test(k))) return [...new Set(kinds)];
+  throw bad("bad_arg", "kind is an activity kind, such as swap or launch_buy, or several separated by commas.");
+}
+
+/** Where a page of activity starts (`next` of the page before it): after the last of DyorHQ's items it listed (its time,
+ *  to the millisecond, and id) and after the last of Horizon's payment records it went through (`paging_token`; null
+ *  for none yet, false once Horizon failed, so the rest of the listing is DyorHQ's alone). */
+export interface ActivityCursor {
+  logged: [at: string, id: string] | null;
+  chain: string | null | false;
+  /** The listing has listed the ledger's payments (a read of Horizon answered): an anchor transfer that paid on Stellar
+   *  was then the ledger's item, and stays out of DyorHQ's even once Horizon stops answering. */
+  ledger?: boolean;
+}
+
+export function encodeCursor(c: ActivityCursor): string {
+  const fields = { v: 1, d: c.logged, h: c.chain, ...(c.ledger ? { l: true } : {}) };
+  return btoa(JSON.stringify(fields)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** ?cursor=: a page's `next`, as this server wrote it. */
+export function cursorArg(v: string | null): ActivityCursor | null {
+  if (v === null || v === "") return null;
+  const refuse = () => bad("bad_arg", "cursor is the next of a page of activity.");
+  if (v.length > 400 || !/^[A-Za-z0-9_-]+$/.test(v)) throw refuse();
+  let c: { v?: unknown; d?: unknown; h?: unknown; l?: unknown };
+  try {
+    c = JSON.parse(atob(v.replace(/-/g, "+").replace(/_/g, "/")));
+  } catch {
+    throw refuse();
+  }
+  const d = c?.d;
+  const logged = d === null ? null
+    : Array.isArray(d) && d.length === 2 && typeof d[0] === "string" && !Number.isNaN(Date.parse(d[0])) && typeof d[1] === "string" && /^[0-9a-z-]{1,64}$/.test(d[1])
+    ? [new Date(d[0]).toISOString(), d[1]] as [string, string]
+    : undefined;
+  const chain = c?.h === null || c?.h === false ? c.h : typeof c?.h === "string" && /^[0-9]{1,20}$/.test(c.h) ? c.h : undefined;
+  if (c?.v !== 1 || logged === undefined || chain === undefined || (c.l !== undefined && c.l !== true)) throw refuse();
+  return { logged, chain, ...(c.l === true ? { ledger: true } : {}) };
 }
 
 /** What ?market= names: an Earn market (a pool and its asset) or an asset (its contract). */
@@ -71,12 +118,17 @@ export function marketArg(v: string | null, net: NetworkConfig = env.network): M
 
 export interface ActivityQuery {
   section: Section | null;
-  kind: string | null;
+  /** The kinds asked for (any of them), or null for every kind. */
+  kind: string[] | null;
   period: Period;
   market: MarketFilter | null;
   limit: number;
   /** Portfolio's: transactions that succeeded and transfers that completed, never anchor transfers. */
   settled?: boolean;
+  /** Where the page starts: the first page when absent. */
+  cursor?: ActivityCursor | null;
+  /** Recent Activity's: the account's payments on the ledger too (activity_chain.ts), DyorHQ's own left out. */
+  onchain?: boolean;
 }
 
 const iso = (v: unknown): string => new Date(v as string).toISOString();
@@ -112,13 +164,12 @@ interface Named {
   launch: Row | null;
 }
 
-/** What naming the items needs: today's prices, the launches and Moments they mention. */
+/** What naming the items needs: today's prices and the launches they mention. */
 class Names {
   constructor(
     readonly net: NetworkConfig,
     readonly refs: Record<PriceRef, RefPrice>,
     readonly launches: Map<string, Row>,
-    readonly moments: Map<number, Row>,
   ) {}
 
   registry(a: AssetInfo | undefined): Named | null {
@@ -143,8 +194,9 @@ class Names {
 
 type Words = Pick<ActivityItem, "ref" | "symbol" | "name" | "title" | "subtitle" | "usd">;
 
-/** The launch kinds, worded as My Launchpad words them (launchpad.ts). */
-function launchWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, out: bigint | null, n: Names): Words {
+/** The launch kinds, worded as My Launchpad words them (launchpad.ts): one this server has no words for is its intent's
+ *  `summary`. */
+function launchWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, out: bigint | null, n: Names, summary: string): Words {
   const symbol = launch ? String(launch.symbol) : text(d.symbol) ?? "a coin";
   const quote = n.of(launch ? String(launch.quote) : text(d.quote));
   const code = quote?.code ?? text(d.quote) ?? "";
@@ -172,8 +224,13 @@ function launchWords(kind: string, d: Record<string, DisplayValue>, launch: Row 
       };
     case "launch_graduate":
       return { ...base, title: `Graduated ${symbol}`, subtitle: "Moved to Soroswap", usd: null };
-    default:
+    case "launch_claim":
       return { ...base, title: "Claimed creator fees", subtitle: out !== null ? `${amountText(out)} ${code} from ${symbol}` : symbol, usd: n.value(quote, out) };
+    default: {
+      const v2 = launchV2Words(kind, d, symbol, code, out);
+      if (v2) return { ...base, title: v2.title, subtitle: v2.subtitle, usd: v2.worth ? n.value(n.of(v2.worth.asset), v2.worth.units) : null };
+      return { ...base, title: summary || kind, subtitle: null, usd: null };
+    }
   }
 }
 
@@ -195,7 +252,7 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
   const none = { ref: null, symbol: null, name: null, subtitle: null, usd: null };
   if (kind.startsWith("launch_")) {
     const token = text(d.token);
-    return launchWords(kind, d, token ? n.launches.get(token) ?? null : createdBy(r, d, n), out, n);
+    return launchWords(kind, d, token ? n.launches.get(token) ?? null : createdBy(r, d, n), out, n, String(intent.summary ?? ""));
   }
   switch (kind) {
     case "swap": {
@@ -228,10 +285,27 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
         usd: n.value(asset, spend?.amount ?? null),
       };
     }
+    case "disperse": {
+      // One batch: what it sent in all, and to how many (the item lists them: txItem's `payouts`).
+      const asset = n.of(spend?.asset ?? null);
+      const symbol = asset?.code ?? text(d.asset);
+      const code = symbol ?? shortOf(spend) ?? "";
+      const count = intent.payouts?.length ?? (typeof d.count === "number" ? d.count : null);
+      const to = count === null ? "" : ` to ${count} ${count === 1 ? "recipient" : "recipients"}`;
+      return {
+        ref: asset?.launch ? { token: asset.contract } : null,
+        symbol,
+        name: asset?.name ?? null,
+        title: `Sent ${code}`.trim(),
+        subtitle: spend?.amount != null ? `${amountText(spend.amount, asset?.decimals)} ${code}${to}` : null,
+        usd: n.value(asset, spend?.amount ?? null),
+      };
+    }
     case "earn_deposit":
     case "earn_withdraw": {
       const deposit = kind === "earn_deposit";
-      const side = deposit ? spend : receive;
+      // A withdrawal is what Blend paid once it settled (a withdrawal of everything: its interest until it landed too).
+      const side = deposit ? spend : receive && out !== null ? { ...receive, amount: out } : receive;
       const asset = n.of(side?.asset ?? null);
       const code = asset?.code ?? text(d.asset) ?? "";
       const pool = intent.calls?.find((c) => c.fn === "submit")?.contract;
@@ -242,32 +316,6 @@ function txWords(r: Row, intent: Partial<Intent>, out: bigint | null, n: Names):
         title: `${deposit ? "Supplied" : "Withdrew"} ${code}`.trim(),
         subtitle: side?.amount != null ? `${amountText(side.amount, asset?.decimals)} ${code}${text(d.pool) ? ` · ${d.pool}` : ""}` : text(d.pool),
         usd: n.value(asset, side?.amount ?? null),
-      };
-    }
-    case "moment_publish": {
-      // A publish answers the new Moment's id, kept as what it delivered.
-      const m = out !== null ? n.moments.get(Number(out)) ?? null : null;
-      const price = units(d.price);
-      return {
-        ...none,
-        ref: out !== null ? { momentId: Number(out) } : null,
-        title: m?.title ? `Published ${m.title}` : "Published a Moment",
-        subtitle: price !== null && text(d.quote) ? `${amountText(price)} ${d.quote} per edition` : null,
-      };
-    }
-    case "moment_collect": {
-      const id = typeof d.momentId === "number" ? d.momentId : null;
-      const m = id !== null ? n.moments.get(id) ?? null : null;
-      const quantity = typeof d.quantity === "number" ? d.quantity : null;
-      const total = units(d.total) ?? spend?.amount ?? null;
-      const quote = n.of(spend?.asset ?? null) ?? n.of(text(d.quote));
-      const editions = quantity === null ? null : `${quantity} ${quantity === 1 ? "edition" : "editions"}`;
-      return {
-        ...none,
-        ref: id !== null ? { momentId: id } : null,
-        title: m?.title ? `Collected ${m.title}` : id !== null ? `Collected Moment #${id}` : "Collected a Moment",
-        subtitle: [editions, total !== null ? `${amountText(total)} ${quote?.code ?? text(d.quote) ?? ""}`.trim() : null].filter(Boolean).join(" · ") || null,
-        usd: n.value(quote, total),
       };
     }
     case "approve":
@@ -379,6 +427,15 @@ function asLogged(kind: string, intent: Partial<Intent>, n: Names): { summary: s
   };
 }
 
+/** A dispersal's recipients as its intent lists them: each address and its amount in base units; null when the
+ *  logged intent has none to read. */
+function payoutsOf(intent: Partial<Intent>): Payout[] | null {
+  const list = intent.payouts;
+  if (!Array.isArray(list)) return null;
+  const read = list.filter((p) => p !== null && typeof p === "object" && typeof p.to === "string" && units(p.amount) !== null);
+  return read.length === list.length ? read.map((p) => ({ to: p.to, amount: p.amount })) : null;
+}
+
 function txItem(r: Row, n: Names): ActivityItem {
   const intent = (r.intent ?? {}) as Partial<Intent>;
   const result = (r.result ?? null) as { amountOut?: unknown } | null;
@@ -392,17 +449,19 @@ function txItem(r: Row, n: Names): ActivityItem {
     status: String(r.status),
     at: iso(r.created_at),
     display,
-    section: (r.section ?? "account") as Section,
+    // A row logged in a section no longer served counts as the account's, as a row without one does.
+    section: SECTIONS.includes(r.section as Section) ? r.section as Section : "account",
     hash: String(r.hash),
     feeCharged: known(r.fee_charged) ? String(r.fee_charged) : null,
     feePayer: known(r.fee_payer) ? r.fee_payer as FeePayer : null,
     result: result ? { amountOut: out } : null,
+    ...(r.kind === "disperse" ? { payouts: payoutsOf(intent) } : {}),
     ...txWords(r, intent, units(out), n),
   };
 }
 
 /** The filters of a tx_log read. */
-function txFilters(user: string, q: ActivityQuery, since: Date | null): postgres.PendingQuery<Row[]> {
+function txFilters(user: string, q: ActivityQuery, since: Date | null, after: ActivityCursor["logged"]): postgres.PendingQuery<Row[]> {
   const m = q.market;
   const market = m === null
     ? sql()``
@@ -413,15 +472,39 @@ function txFilters(user: string, q: ActivityQuery, since: Date | null): postgres
   return sql()`
     where t.address = ${user}
       ${q.section ? sql()`and coalesce(t.section, 'account') = ${q.section}` : sql()``}
-      ${q.kind ? sql()`and t.kind = ${q.kind}` : sql()``}
+      ${q.kind ? sql()`and t.kind = any(${q.kind}::text[])` : sql()``}
       ${since ? sql()`and t.created_at > ${since}` : sql()``}
       ${q.settled ? sql()`and t.status = 'success'` : sql()``}
+      ${after ? sql()`and (date_trunc('milliseconds', t.created_at), t.hash collate "C") < (${after[0]}::timestamptz, ${after[1]} collate "C")` : sql()``}
       ${market}`;
 }
 
-/** The account's items for `q`, newest first: at most `q.limit`. */
-export async function activity(user: string, q: ActivityQuery, now: number = Date.now(), net: NetworkConfig = env.network): Promise<ActivityItem[]> {
-  const since = periodStart(q.period, now);
+/** The listing's order: newest first, by time to the millisecond, then by id, as the reads order their rows. */
+function newestFirst(a: ActivityItem, b: ActivityItem): number {
+  return Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+/** The SEP-24 statuses of an anchor transfer that moved nothing on Stellar: a deposit the anchor never paid out (any
+ *  status but these), and a withdrawal the account never paid in (these). The ledger has no payment of such a transfer,
+ *  so it stays DyorHQ's own row while the ledger's payments are listed. */
+const DEPOSIT_PAID_ON_STELLAR = ["completed", "pending_stellar"];
+const WITHDRAW_UNPAID = ["incomplete", "pending_user_transfer_start", "expired", "no_market", "too_small", "too_large"];
+
+/** DyorHQ's own items for `q` after `after`, in the listing's order: at most `limit`, and whether more may follow
+ *  (`full`: a read stopped at its limit, or the reads together passed it). With `ledger` (the listing lists, or has
+ *  listed, the ledger's payments beside them), an anchor transfer only while it moved nothing on Stellar: one that did is
+ *  the ledger's payment to or from the anchor, with its transaction, and the transfer's row has none to tell them apart
+ *  by. */
+async function logged(
+  user: string,
+  q: ActivityQuery,
+  since: Date | null,
+  after: ActivityCursor["logged"],
+  limit: number,
+  prices: Promise<Record<PriceRef, RefPrice>>,
+  net: NetworkConfig,
+  ledger: boolean,
+): Promise<{ items: ActivityItem[]; full: boolean }> {
   const usdc = assetById(net, "USDC")?.contract;
   const xlm = assetById(net, "XLM")?.contract;
   // Transfers move USDC (bridges) or an anchor's asset: a market filter keeps them only when it names that asset.
@@ -430,28 +513,30 @@ export async function activity(user: string, q: ActivityQuery, now: number = Dat
   const [txs, transfers, deposits, refs] = await Promise.all([
     sql()`
       select hash, address, kind, intent, status, ledger, created_at, section, fee_charged, fee_payer, result from lite.tx_log t
-       ${txFilters(user, q, since)}
-       order by t.created_at desc limit ${q.limit}`,
+       ${txFilters(user, q, since, after)}
+       order by date_trunc('milliseconds', t.created_at) desc, t.hash collate "C" desc limit ${limit}`,
     bridges ? sql()`
       select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b
        where b.address = ${user}
-         ${q.kind ? sql()`and b.direction = ${q.kind}` : sql()``}
+         ${q.kind ? sql()`and b.direction = any(${q.kind}::text[])` : sql()``}
          ${since ? sql()`and b.created_at > ${since}` : sql()``}
          ${q.settled ? sql()`and b.status = 'completed'` : sql()``}
-       order by b.created_at desc limit ${q.limit}` : [],
+         ${after ? sql()`and (date_trunc('milliseconds', b.created_at), b.id::text collate "C") < (${after[0]}::timestamptz, ${after[1]} collate "C")` : sql()``}
+       order by date_trunc('milliseconds', b.created_at) desc, b.id::text collate "C" desc limit ${limit}` : [],
     cash ? sql()`
       select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c
        where c.address = ${user}
-         ${q.kind ? sql()`and c.kind = ${q.kind}` : sql()``}
+         ${q.kind ? sql()`and c.kind = any(${q.kind}::text[])` : sql()``}
+         ${ledger ? sql()`and ((c.kind = 'deposit' and c.status <> all(${DEPOSIT_PAID_ON_STELLAR}::text[])) or (c.kind = 'withdraw' and c.status = any(${WITHDRAW_UNPAID}::text[])))` : sql()``}
          ${since ? sql()`and c.created_at > ${since}` : sql()``}
-       order by c.created_at desc limit ${q.limit}` : [],
-    referencePrices(now, net),
+         ${after ? sql()`and (date_trunc('milliseconds', c.created_at), c.id::text collate "C") < (${after[0]}::timestamptz, ${after[1]} collate "C")` : sql()``}
+       order by date_trunc('milliseconds', c.created_at) desc, c.id::text collate "C" desc limit ${limit}` : [],
+    prices,
   ]);
 
-  // The launches and Moments the transactions mention, by token, by a create's ticker, by Moment id.
+  // The launches the transactions mention, by token or by a create's ticker.
   const tokens = new Set<string>();
   const symbols = new Set<string>();
-  const momentIds = new Set<number>();
   for (const r of txs) {
     const intent = (r.intent ?? {}) as Partial<Intent>;
     const d = (intent.display ?? {}) as Record<string, DisplayValue>;
@@ -459,22 +544,163 @@ export async function activity(user: string, q: ActivityQuery, now: number = Dat
       if (c && isContractId(c) && !assetById(net, c)) tokens.add(c);
     }
     if (r.kind === "launch_create" && text(d.symbol)) symbols.add(String(d.symbol));
-    if (r.kind === "moment_collect" && typeof d.momentId === "number") momentIds.add(d.momentId);
-    const out = units((r.result as { amountOut?: unknown } | null)?.amountOut);
-    if (r.kind === "moment_publish" && out !== null) momentIds.add(Number(out));
   }
-  const [launches, moments] = await Promise.all([
-    tokens.size || symbols.size
-      ? sql()`select * from lite.launches where token = any(${[...tokens]}::text[]) or (creator = ${user} and symbol = any(${[...symbols]}::text[]))`
-      : [],
-    momentIds.size ? sql()`select id, title from lite.moments where id = any(${[...momentIds]}::int[])` : [],
-  ]);
-  const n = new Names(net, refs, new Map(launches.map((l) => [String(l.token), l])), new Map(moments.map((m) => [Number(m.id), m])));
+  const launches = tokens.size || symbols.size
+    ? await sql()`select * from lite.launches where token = any(${[...tokens]}::text[]) or (creator = ${user} and symbol = any(${[...symbols]}::text[]))`
+    : [];
+  const n = new Names(net, refs, new Map(launches.map((l) => [String(l.token), l])));
 
   const items = [
     ...txs.map((r) => txItem(r, n)),
     ...transfers.map((b) => bridgeItem(b, n)),
     ...deposits.map((c) => cashItem(c, n)).filter((c) => q.market === null || (q.market.pool === null && q.market.asset === (c.display?.asset === "native" ? xlm : assetById(net, String(c.display?.asset))?.contract))),
-  ];
-  return items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, q.limit);
+  ].sort(newestFirst);
+  // The newest `limit` of the three reads together; those past it, as those past a read's own limit, follow.
+  return { items: items.slice(0, limit), full: items.length > limit || [txs, transfers, deposits].some((rows) => rows.length >= limit) };
+}
+
+// ------------------------------------------------------------------------------------------------ the ledger's own
+
+/** Horizon's payment records a page went through: the items they make for `q`, each with its record's place, and
+ *  whether Horizon may list more (`full`) after the last record read (`last`, made at `lastAt`: none it lists after
+ *  that one is newer). */
+interface ChainRead {
+  entries: { item: ActivityItem; token: string }[];
+  full: boolean;
+  last: string | null;
+  lastAt: number | null;
+}
+
+/** "0": the place after the account's oldest payment, where nothing is left to read. */
+const CHAIN_END = "0";
+const NOTHING_READ: ChainRead = { entries: [], full: false, last: null, lastAt: null };
+
+/** Whether any of the ledger's kinds (activity_chain.ts) passes `q`'s section and kind filters. */
+function chainAdmits(q: ActivityQuery): boolean {
+  return (Object.entries(CHAIN_KINDS) as [string, Section][]).some(([kind, section]) =>
+    (q.section === null || q.section === section) && (q.kind === null || q.kind.includes(kind))
+  );
+}
+
+/** The account's payments on Horizon after `cursor`, as items for `q`: within the period, none newer than `newest`
+ *  (the listing's place among DyorHQ's items while none of Horizon's has been listed: a payment newer than that came
+ *  after the listing started), and none of a transaction DyorHQ logged for the account or of its bridge transfers. */
+async function chainRead(
+  user: string,
+  q: ActivityQuery,
+  cursor: string | null,
+  since: Date | null,
+  newest: number | null,
+  refs: Record<PriceRef, RefPrice>,
+  net: NetworkConfig,
+): Promise<ChainRead> {
+  if (cursor === CHAIN_END) return NOTHING_READ;
+  const records = await horizonPayments(user, cursor, CHAIN_PAGE, net);
+  let full = records.length === CHAIN_PAGE;
+  const entries: ChainRead["entries"] = [];
+  for (const r of records) {
+    const at = Date.parse(r.created_at);
+    if (since && at <= since.getTime()) {
+      full = false;
+      break;
+    }
+    if (newest !== null && at > newest) continue;
+    const item = chainItem(r, user, net, refs);
+    if (item && (q.section === null || item.section === q.section) && (q.kind === null || q.kind.includes(item.kind))) {
+      entries.push({ item, token: r.paging_token });
+    }
+  }
+  const last = records.at(-1)?.paging_token ?? null;
+  const lastAt = records.length ? Date.parse(records[records.length - 1].created_at) : null;
+  const hashes = [...new Set(entries.map((e) => e.item.hash!))];
+  if (hashes.length === 0) return { entries, full, last, lastAt };
+  // DyorHQ's own: its logged transactions (a fee-bumped one by its inner hash too) and the bridge's Stellar side.
+  const own = await sql()`
+    select t.hash as h, t.inner_hash as i from lite.tx_log t where t.address = ${user} and (t.hash = any(${hashes}::text[]) or t.inner_hash = any(${hashes}::text[]))
+    union all
+    select regexp_replace(b.source_tx, '^0x', '') as h, regexp_replace(b.dest_tx, '^0x', '') as i from lite.bridge_transfers b
+     where b.address = ${user} and (regexp_replace(b.source_tx, '^0x', '') = any(${hashes}::text[]) or regexp_replace(b.dest_tx, '^0x', '') = any(${hashes}::text[]))`;
+  const theirs = new Set(own.flatMap((r) => [r.h, r.i]).filter((h): h is string => typeof h === "string"));
+  return { entries: entries.filter((e) => !theirs.has(e.item.hash!)), full, last, lastAt };
+}
+
+// ------------------------------------------------------------------------------------------------ pages
+
+/** How many reads one page may take to fill (Horizon's records may be DyorHQ's own, or filtered out). */
+const ROUNDS = 3;
+
+export interface ActivityPage {
+  items: ActivityItem[];
+  /** The next page's cursor, or null after the last page. */
+  next: string | null;
+  /** With `q.onchain`: whether the ledger's payments were read through this page ("failed": not all of them). */
+  onchain: "read" | "failed" | null;
+}
+
+/** A page of the account's items for `q`, newest first: at most `q.limit`, from `q.cursor`. DyorHQ's items and, with
+ *  `q.onchain`, the ledger's payments DyorHQ didn't make are merged in time order, each read from where the page before
+ *  stopped; a page stops early where Horizon may list more before the next of DyorHQ's items, so nothing is skipped and
+ *  nothing listed twice. A page can so hold fewer items than asked, or none, and still have a next one: the records it
+ *  read were DyorHQ's own or none of `q`'s. When Horizon doesn't answer, the rest of the listing is DyorHQ's alone
+ *  (`onchain: "failed"`). */
+export async function activityPage(user: string, q: ActivityQuery, now: number = Date.now(), net: NetworkConfig = env.network): Promise<ActivityPage> {
+  const since = periodStart(q.period, now);
+  const prices = referencePrices(now, net);
+  const cursor: ActivityCursor = { ...(q.cursor ?? { logged: null, chain: null }) };
+  const reads = q.onchain === true && !q.settled && q.market === null && chainAdmits(q);
+  let onchain: ActivityPage["onchain"] = q.onchain ? (cursor.chain === false ? "failed" : "read") : null;
+  const items: ActivityItem[] = [];
+  for (let round = 0; round < ROUNDS && items.length < q.limit; round++) {
+    const want = q.limit - items.length;
+    const chainOn = reads && cursor.chain !== false;
+    const newest = cursor.chain === null && cursor.logged ? Date.parse(cursor.logged[0]) : null;
+    const [read, b] = await Promise.all([
+      logged(user, q, since, cursor.logged, want, prices, net, chainOn || cursor.ledger === true),
+      chainOn
+        ? prices.then((refs) => chainRead(user, q, cursor.chain as string | null, since, newest, refs, net)).catch((err) => {
+          console.warn("activity: the account's payments on Horizon unavailable", String((err as Error)?.message ?? err).slice(0, 200));
+          return null;
+        })
+        : NOTHING_READ,
+    ]);
+    if (b === null) {
+      cursor.chain = false;
+      onchain = "failed";
+    } else if (chainOn) {
+      cursor.ledger = true;
+    }
+    // The ledger unread: from here the listing is DyorHQ's alone, its anchor transfers too, but for those that paid on
+    // Stellar once the listing has listed the ledger's payments (an earlier page may have listed theirs).
+    const a = chainOn && b === null ? await logged(user, q, since, cursor.logged, want, prices, net, cursor.ledger === true) : read;
+    const chain = b ?? NOTHING_READ;
+    let ai = 0;
+    let bi = 0;
+    while (items.length < q.limit) {
+      const moreA = ai < a.items.length;
+      const moreB = bi < chain.entries.length;
+      // Past what was read of one source while it may hold more, the next of its items could come first; but Horizon
+      // lists nothing newer than the last record it gave, so DyorHQ's items newer than that still come first.
+      const aheadOfLedger = moreA && chain.lastAt !== null && Date.parse(a.items[ai].at) > chain.lastAt;
+      if ((!moreA && a.full) || (!moreB && chain.full && !aheadOfLedger)) break;
+      if (!moreA && !moreB) break;
+      if (moreA && (!moreB || newestFirst(a.items[ai], chain.entries[bi].item) <= 0)) items.push(a.items[ai++]);
+      else items.push(chain.entries[bi++].item);
+    }
+    const lastA = a.items[ai - 1];
+    if (lastA) cursor.logged = [lastA.at, lastA.id];
+    if (chainOn && b !== null) {
+      // Every record read was listed or left out: on from the last; else from the last one listed.
+      if (bi === chain.entries.length) cursor.chain = chain.full ? chain.last ?? cursor.chain : CHAIN_END;
+      else if (bi > 0) cursor.chain = chain.entries[bi - 1].token;
+    }
+    const loggedEnded = ai === a.items.length && !a.full;
+    const chainEnded = !chainOn || b === null || (bi === chain.entries.length && !chain.full);
+    if (loggedEnded && chainEnded) return { items, next: null, onchain };
+  }
+  return { items, next: encodeCursor(cursor), onchain };
+}
+
+/** The account's items for `q`, newest first: at most `q.limit`, DyorHQ's alone (Portfolio's). */
+export async function activity(user: string, q: ActivityQuery, now: number = Date.now(), net: NetworkConfig = env.network): Promise<ActivityItem[]> {
+  return (await activityPage(user, { ...q, cursor: null, onchain: false }, now, net)).items;
 }

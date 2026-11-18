@@ -1,10 +1,9 @@
-// The launchpad's and Moments' events from Stellar RPC (7-day retention): keeps the cursor, starts over when the
+// The launchpad's events from Stellar RPC (7-day retention): keeps the cursor, starts over when the
 // cursor no longer describes the chain (reset.ts), and hands each event to its contract's handler.
 import { sql } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
 import { native, rpcServer } from "../../_shared/stellar.ts";
 import { launchpadEvent } from "../handlers/launchpad.ts";
-import { momentsEvent } from "../handlers/moments.ts";
 import { clearIndexed, resetAllowed } from "./reset.ts";
 
 const CURSOR = "events";
@@ -18,9 +17,24 @@ export interface ContractEvent {
   ts: Date;
 }
 
-/** What the indexed tables describe: the network and its launchpad and Moments contracts, kept with the cursor. */
-export function deploymentKey(net: { passphrase: string; contracts: { launchpad?: string | null; moments?: string | null } }): string {
-  return [net.passphrase, net.contracts.launchpad ?? "", net.contracts.moments ?? ""].join("|");
+/** What the indexed tables describe: the network and its launchpad, kept with the cursor. */
+export function deploymentKey(net: { passphrase: string; contracts: { launchpad?: string | null } }): string {
+  return [net.passphrase, net.contracts.launchpad ?? ""].join("|");
+}
+
+/** Whether a cursor kept under `stored` describes the deployment `key` names. A key written by an earlier indexer
+ *  names more contracts than today's (ones no longer indexed): it describes the same deployment when today's
+ *  contracts are all there, in order, so the cursor reads on and its next save writes today's key. */
+export function sameDeployment(stored: string, key: string): boolean {
+  if (stored === key) return true;
+  const had = stored.split("|");
+  let at = 0;
+  for (const part of key.split("|")) {
+    at = had.indexOf(part, at);
+    if (at < 0) return false;
+    at += 1;
+  }
+  return true;
 }
 
 function contractIdOf(e: any): string {
@@ -31,7 +45,7 @@ function contractIdOf(e: any): string {
 
 export async function indexEvents(): Promise<{ events: number; latest: number; reset: boolean }> {
   const net = env.network;
-  const ids = [net.contracts.launchpad, net.contracts.moments].filter((x): x is string => Boolean(x));
+  const ids = [net.contracts.launchpad].filter((x): x is string => Boolean(x));
   const key = deploymentKey(net);
   const latest = (await rpcServer().getLatestLedger()).sequence;
   const cur = await sql()`select ledger, cursor, network_id from lite.indexer_cursors where name = ${CURSOR}`;
@@ -49,10 +63,9 @@ export async function indexEvents(): Promise<{ events: number; latest: number; r
     return { events: 0, latest, reset };
   }
   let cursor: string | null = cur.length ? (cur[0].cursor as string | null) : null;
-  if (cur.length && cur[0].network_id !== key) {
+  if (cur.length && !sameDeployment(String(cur[0].network_id), key)) {
     // Other contracts than the indexed ones (deploy-contracts.ts ran again, no network reset): the rows describe
-    // contracts the app no longer pins, and the new Moments contract numbers its Moments from 1 again, which the old
-    // rows would shadow (`on conflict do nothing`). Start over from the new deployment's ledger.
+    // contracts the app no longer pins. Start over from the new deployment's ledger.
     if (!resetAllowed("new_deployment", net.name, env.indexerAllowReset)) {
       throw new Error("new contracts: the indexed data describes others. Set LITE_INDEXER_ALLOW_RESET=1 to clear it and index the new ones.");
     }
@@ -134,5 +147,4 @@ export async function handle(e: any, contract: string): Promise<void> {
   const event: ContractEvent = { raw: e, kind: String(topics[0]), topics, data: native(e.value), ts: new Date(e.ledgerClosedAt) };
   const net = env.network;
   if (contract === net.contracts.launchpad) return await launchpadEvent(event);
-  if (contract === net.contracts.moments) return await momentsEvent(event);
 }

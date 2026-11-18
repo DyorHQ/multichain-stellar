@@ -12,42 +12,37 @@
 // - testnet-qa only. It refuses any LITE_DEPLOYMENT but testnet-qa, an API or a database (LITE_DB_URL, where it writes
 //   invites and keeper_skip rows) that isn't a local stack's on this machine, and a stack that serves another deployment
 //   than deployments/testnet-qa-v2.json.
-// - No contract id or venue id is written here (finding F8): the v2 contracts, the failing stack, the QA asset and the
+// - No contract id or venue id is written here: the v2 contracts, the failing venue, the QA asset and the
 //   roles come from deployments/testnet-qa-v2.json; the quote assets, the venue table and the treasury from
 //   /v1/economics, checked against the file; Soroswap's router, a registry contract, from /v1/config.
-// - Hybrid fees: every phone step is the user's to pay (feePayer user, the user the source), its activation's Enable USDC
-//   included; Friendbot funds a new account server-side (testnet activates no other way), and a direct call is paid by
-//   the key that signs it (the QA deployer pays the keeper's).
+// - Sponsored fees (docs/DESIGN-stellar-native.md §2.3, §2.4): every phone step is DyorHQ's to pay (feePayer sponsor: a
+//   fee of 0 inside the sponsor's fee-bump, the user the source), a new account is DyorHQ's sponsored setup, and each
+//   phone then claims Friendbot's test XLM once to trade with; a direct call is paid by the key that signs it (the QA
+//   deployer pays the keeper's).
 // - The keeper is itself "anyone" (finding V5). Before each step the stack's keeper could race, the run inserts a
 //   lite.keeper_skip row (honoured on testnet-qa only), and it deletes its rows when it ends: jobs fallback and rescue
-//   for both rescue launches, graduate and expire for the Moment that must not be expirable, expire for every Moment
-//   the run expires itself, and the job of any other step the run takes itself (fallback, mark_stuck). Where the run
+//   for both rescue launches, and the job of any other step the run takes itself (fallback, mark_stuck). Where the run
 //   waits for the keeper (a graduation, a grad_fail, a harvest, a protocol sweep) and the stack's keeper doesn't come,
 //   the run plays it.
 // - Funding (finding F10): one fresh Friendbot account per actor; the stuck, fallback, rescue and refund journeys are
-//   quoted in XLM, the venue-locked ones in the QA asset its issuer mints. USDC (Circle's, the asset Moments and the
-//   USDC quote use) comes once from the app's own route, /v1/swap/quote and /v1/swap/build XLM → USDC, for what the
-//   included journeys need, times 1.13 (finding V6: 130 USDC for the full list), after a depth check. When the check
-//   fails, the USDC journeys stop with "testnet XLM→USDC liquidity too thin" and the XLM ones run.
+//   quoted in XLM, the venue-locked ones in the QA asset its issuer mints. USDC (Circle's, the asset the USDC quote
+//   uses) comes once from the app's own route, /v1/swap/quote and /v1/swap/build XLM → USDC, for what the included
+//   journeys need, times 1.13 (52 USDC for the full list), after a depth check. When the check fails, the
+//   USDC journey stops with "testnet XLM→USDC liquidity too thin" and the XLM ones run.
 // - The Aquarius journey runs only when the deployment file says aquarius.enabled (finding V8; off under O7).
 // - For each state only testnet-qa reaches, the API's answer is held to the shape the phone decodes (finding F4;
-//   StellarKit's LaunchpadV2.swift and MomentsV2.swift). The failing Moments stack never reaches the API (finding F5):
-//   those journeys are direct calls, the chain's views and the indexer's rows, and their states (a recorded or simulated
-//   failure, its stuck expiry, the backstop) are held to that shape as the API's own status read makes them, pointed at
-//   the failing stack (moments_v2.ts momentStatusV2, the code behind GET /v1/moments/:nft/status).
+//   StellarKit's LaunchpadV2.swift).
 // - Journeys run side by side, each with its own accounts; a key that several journeys sign with sends one transaction
-//   at a time. With the QA durations the full run takes about an hour (the Moment's vesting: 5 periods of 10 minutes).
+//   at a time. The QA durations (its delays and timelocks) set how long the run takes.
 import { Address, Asset, hash, Keypair, Operation, scValToNative, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "node:buffer";
 import postgres from "postgres";
 import { type Chain, invoke, send, testnetChain, type TxOutcome } from "../../scripts/lib/preflight-v2.ts";
 import { loadQaKeys, type QaKeyName, redact, secretsDir } from "../../scripts/lib/owner-files.ts";
-import { PublishParamsT } from "../../scripts/lib/smoke-v2.ts";
 import { ModeT, VenueKindT, VenueParamsT } from "../../scripts/lib/v2-constructors.ts";
 import { T, toScVal } from "../../scripts/lib/wasm-spec.ts";
 import { hex, SEP53_PREFIX, sha256 } from "../../supabase/functions/_shared/auth.ts";
 import { type DeploymentV2, deploymentV2ByName } from "../../supabase/functions/_shared/deployments/index.ts";
-import { momentStatusV2 } from "../../supabase/functions/_shared/moments_v2.ts";
 import { TESTNET, withDeploymentV2 } from "../../supabase/functions/_shared/networks.ts";
 import { type NamedError, V2_ERRORS } from "../../supabase/functions/_shared/v2_errors.ts";
 import { type V2Pins, v2Pins, verifyTransaction } from "../../supabase/functions/_shared/verify.ts";
@@ -70,24 +65,15 @@ export const JOURNEYS = [
   "lockedDelay",
   "aquarius",
   "governance",
-  "moment",
-  "momentExpiry",
-  "failingMode0",
-  "failingMode2",
-  "notExpirable",
-  "backstop",
 ] as const;
 export type Journey = typeof JOURNEYS[number];
 
-const FAILING_MOMENTS = ["failingMode0", "failingMode2", "notExpirable", "backstop"] as const;
-/** The journeys that need USDC: the USDC-quote launch, and every Moment (v2 Moments are priced in USDC only). */
-export const USDC_JOURNEYS: readonly Journey[] = ["launch", "moment", "momentExpiry", ...FAILING_MOMENTS];
+/** The journeys that need USDC: the USDC-quote launch. */
+export const USDC_JOURNEYS: readonly Journey[] = ["launch"];
 
-/** What each USDC pool's harvest swaps cost: a buy of this much and a sell of what it bought, whose 0.3% fee each way
- *  and slippage are lost (§18.4: about 3 USDC for the two USDC pools). */
+/** What the USDC pool's harvest swaps cost: a buy of this much and a sell of what it bought, whose 0.3% fee each way
+ *  and slippage are lost (§18.4). */
 export const HARVEST_SWAP_USDC = 15_000_000n;
-/** Every Moment's edition price in this run, so the Collecting-expiry Moment's one partial collect: 1 USDC. */
-export const EDITION_PRICE = ONE;
 /** The creator fee every launch of the run sets: 1%. */
 export const CREATOR_FEE_BPS = 100;
 /** The margin on the USDC the run acquires, for price moves and retries (§18.4: about 13%), in percent. */
@@ -100,11 +86,6 @@ export interface UsdcTerms {
   launchFeeBps: number;
   /** The creator fee the run's launch sets. */
   creatorFeeBps: number;
-  /** The gross that completes a Moment from empty: on the main stack and on the failing stack. */
-  momentGross: bigint;
-  failingMomentGross: bigint;
-  /** The Collecting-expiry Moment's one partial collect. */
-  partialCollect: bigint;
 }
 
 /** The gross that buys `net` through a curve that takes `totalBps` in fees: ceil(net · BPS / (BPS − totalBps)). */
@@ -113,21 +94,11 @@ export function grossForNet(net: bigint, totalBps: number): bigint {
   return (net * BPS + d - 1n) / d;
 }
 
-/** The gross that completes a Moment of threshold `t` whose collects keep `reserveBps` (moments-v2 completion). */
-export function completionGross(t: bigint, reserveBps: number): bigint {
-  const r = BigInt(reserveBps);
-  return (t * BPS + r - 1n) / r;
-}
-
 /** Each included journey's USDC (§18.4's table, finding V6): the USDC-quote launch to completion with both fees, plus
- *  its pool's harvest swaps; the main-stack Moment to graduation, plus its pool's swaps; the Collecting-expiry
- *  Moment's partial collect; each failing-stack Moment to completion. */
+ *  its pool's harvest swaps. */
 export function usdcNeeds(journeys: readonly Journey[], t: UsdcTerms): Partial<Record<Journey, bigint>> {
   const needs: Partial<Record<Journey, bigint>> = {};
   if (journeys.includes("launch")) needs.launch = grossForNet(t.launchThreshold, t.launchFeeBps + t.creatorFeeBps) + HARVEST_SWAP_USDC;
-  if (journeys.includes("moment")) needs.moment = t.momentGross + HARVEST_SWAP_USDC;
-  if (journeys.includes("momentExpiry")) needs.momentExpiry = t.partialCollect;
-  for (const j of FAILING_MOMENTS) if (journeys.includes(j)) needs[j] = t.failingMomentGross;
   return needs;
 }
 
@@ -265,11 +236,8 @@ function units(n: bigint): string {
 interface Ids {
   launchpad: string;
   locker: string;
-  moments: string;
   execSoroswap: string;
   qaExecFail: string;
-  momentsFail: string;
-  graduatorFail: string;
   xlm: string;
   usdc: string;
   qaSac: string;
@@ -282,7 +250,6 @@ interface Roles {
   admin: string;
   governance: string;
   launchpadGuardian: string;
-  momentsGuardian: string;
   treasury: string;
   qaAdmin: string;
   qaIssuer: string;
@@ -336,8 +303,6 @@ const SIGN_IN_SPACING_MS = 6_500;
 const CURVE_BUDGET = 5_000n * ONE;
 /** The creator's own first buy on an XLM or QA curve (creators pay no snipe tax). */
 const CREATOR_BUY = 100n * ONE;
-/** A 1×1 PNG, a Moment's media. */
-const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 
 const say = (line: string) => console.log(redact(line));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -438,9 +403,9 @@ function refusedNamed(a: Answer, source: string, name: string, what: string): vo
 
 const signIns = { last: 0 };
 
-/** A new account as the phone makes one: signed in (an invite written first where the stack needs one), then
- *  activated: Friendbot funds it server-side, and enabling USDC is a plan the user pays, held to hybrid fees like every
- *  other. */
+/** A new account as the phone makes one: signed in (an invite written first where the stack needs one), then set up
+ *  by DyorHQ (0 XLM and USDC, one signature; a stack that activates through Friendbot leaves USDC's trust plan), and
+ *  holding Friendbot's test XLM, claimed once. */
 async function phone(r: Run, label: string): Promise<Phone> {
   const kp = Keypair.random();
   await serial("sign-in", async () => {
@@ -459,9 +424,11 @@ async function phone(r: Run, label: string): Promise<Phone> {
   const p: Phone = { label, kp, address: kp.publicKey(), token: v.token };
   const act = await api(r, p.token, "POST", "/account/activate");
   if (act.planId) {
-    if (act.kind !== "trust") throw new Error(`${label}: activation answered a ${act.kind} plan; testnet-qa activates with Friendbot, leaving the user's Enable USDC`);
+    if (act.kind !== "activate" && act.kind !== "trust") throw new Error(`${label}: activation answered a ${act.kind} plan, neither a setup nor USDC's trustline`);
     await runPlan(r, p, act);
   }
+  const account = await api(r, p.token, "GET", "/account");
+  if (account.firstFunding?.faucet?.claimed === false) await api(r, p.token, "POST", "/account/faucet");
   say(`  ${label}: ${p.address}`);
   return p;
 }
@@ -486,7 +453,7 @@ function contractsIn(tx: Transaction): Set<string> {
   return out;
 }
 
-/** The phone's loop as `p`: for each step, build it if needed; hold it to hybrid fees; verify it against the pinned
+/** The phone's loop as `p`: for each step, build it if needed; hold it to sponsored fees; verify it against the pinned
  *  allowlist and v2's pins, a contract made at runtime counting only by its WASM hash (PlanRunner); sign, submit, and
  *  wait for it to settle. `extra` adds contracts the deployment owns that the app never pins (testnet-qa's QA asset). */
 async function runPlan(r: Run, p: Actor & { token: string }, plan: any, extra: string[] = []): Promise<{ status: any; step: any }[]> {
@@ -495,9 +462,11 @@ async function runPlan(r: Run, p: Actor & { token: string }, plan: any, extra: s
     for (let i = 0; i < plan.steps.length; i++) {
       let step = plan.steps[i];
       if (!step.xdr) step = (await api(r, p.token, "POST", `/plans/${plan.planId}/steps/${step.id}/build`)).steps[i];
-      if (step.feePayer !== "user") throw new Error(`${step.label}: paid by ${step.feePayer}, not the user (hybrid fees)`);
+      if (step.feePayer !== "sponsor") throw new Error(`${step.label}: paid by ${step.feePayer}, not DyorHQ (sponsored fees)`);
       const tx = TransactionBuilder.fromXDR(step.xdr, r.config.passphrase) as Transaction;
-      if (tx.source !== p.address) throw new Error(`${step.label}: the transaction's source is ${tx.source}, not the user`);
+      const setup = step.intent?.kind === "activate";
+      if (tx.source !== (setup ? r.config.sponsor : p.address)) throw new Error(`${step.label}: the transaction's source is ${tx.source}`);
+      if (!setup && tx.fee !== "0") throw new Error(`${step.label}: the user's transaction declares a fee of ${tx.fee}`);
       const allowed = new Set<string>([...Object.values(r.config.allowlist as Record<string, string[]>).flat(), ...extra]);
       const runtime: Record<string, string> = {};
       for (const c of contractsIn(tx)) {
@@ -521,7 +490,7 @@ async function runPlan(r: Run, p: Actor & { token: string }, plan: any, extra: s
         status = await api(r, p.token, "GET", `/tx/${sent.hash}`);
       }
       if (status.status !== "success") throw new Error(`step ${step.id} (${step.label}) ${status.status} ${status.error ?? ""}`);
-      if (status.feePayer !== "user") throw new Error(`${step.label}: settled as paid by ${status.feePayer}`);
+      if (status.feePayer !== "sponsor") throw new Error(`${step.label}: settled as paid by ${status.feePayer}`);
       r.fees.phone += BigInt(status.feeCharged ?? "0");
       say(`    ✓ ${p.label}: ${step.label} ${sent.hash}`);
       outs.push({ status, step });
@@ -609,7 +578,7 @@ async function keeperOr<R>(what: string, done: () => Promise<R | null>, act: () 
 }
 
 /** A lite.keeper_skip row (F5, V5), inserted before the step the keeper could race; the run deletes it at the end. */
-async function keeperSkip(r: Run, kind: "launch" | "moment", target: string, jobs: string[], why: string): Promise<void> {
+async function keeperSkip(r: Run, kind: "launch", target: string, jobs: string[], why: string): Promise<void> {
   // The jobs as a text[] literal (fixed names): postgres.js serializes sql.array() as plain text while its array types
   // are still loading, which is when the run's first query goes (2026-10-16).
   const [row] = await r.db`
@@ -619,8 +588,7 @@ async function keeperSkip(r: Run, kind: "launch" | "moment", target: string, job
   say(`    · keeper_skip ${kind} ${short(target)}: ${jobs.join(", ")} (${why})`);
 }
 
-/** A key funded by Friendbot for direct calls only (the failing stack's actors, a guardian handoff's new key), with a
- *  USDC trustline when asked. */
+/** A key funded by Friendbot for direct calls only (a guardian handoff's new key), with a USDC trustline when asked. */
 async function keyAccount(r: Run, label: string, o: { usdc?: boolean } = {}): Promise<Actor> {
   const kp = Keypair.random();
   await r.chain.friendbot(kp.publicKey());
@@ -660,7 +628,7 @@ async function qaTo(r: Run, to: Actor, amount: bigint): Promise<void> {
   await directOp(r, `QA issuer pays ${to.label} ${units(amount)} ${asset.code}`, r.qa.QA_ISSUER_SECRET, Operation.payment({ destination: to.address, asset, amount: units(amount) }));
 }
 
-/** qa-exec-fail's mode for a launch token or a Moment's coin (the QA admin's), read back. */
+/** qa-exec-fail's mode for a launch token (the QA admin's), read back. */
 async function setMode(r: Run, target: string, mode: "Fail" | "ExhaustBudget" | "BogusSuccess"): Promise<void> {
   await direct(r, `QA admin: qa-exec-fail mode ${mode} for ${short(target)}`, r.qa.QA_ADMIN_SECRET, r.ids.qaExecFail, "set_mode", [sc.addr(target), toScVal(ModeT, mode)]);
   const got = await view(r, r.ids.qaExecFail, "mode", [sc.addr(target)]);
@@ -745,7 +713,7 @@ const SHAPES = {
   actions: { buy: "boolean", sell: "boolean", graduate: "boolean", graduateFallback: "boolean", markStuck: "boolean", rescue: "boolean", refund: "boolean" },
   failure: { origin: "number", code: "number", name: "string?", contract: "string?", source: "string" },
   refund: { quote: "string", supply: "string", refunded: "string", rate: "string" },
-  launchState: { status: "object", quote: "object", recipient: "string", pendingTakeover: "object?", creatorFees: "string", rewards: "object", you: "object?" },
+  launchState: { name: "string", symbol: "string", status: "object", quote: "object", recipient: "string", pendingTakeover: "object?", creatorFees: "string", rewards: "object", you: "object?" },
   quote: { id: "string", code: "string", contract: "string" },
   takeover: { new: "string", effectiveAt: "string", expiresAt: "string", state: "string" },
   rewards: {
@@ -757,61 +725,8 @@ const SHAPES = {
     pendingQuote: "string?",
     pendingToken: "string?",
   },
-  you: { isRecipient: "boolean", creatorOwed: "string" },
+  you: { isRecipient: "boolean", creatorOwed: "string", balance: "string" },
   tradeQuote: { side: "string", fees: "string" },
-  momentStatus: {
-    generation: "number",
-    nft: "string",
-    creator: "string",
-    coin: "string",
-    pool: "string?",
-    state: "string",
-    price: "string",
-    threshold: "string",
-    reserve: "string",
-    totalGross: "string",
-    progress: "number",
-    collects: "number",
-    editions: "number",
-    entitlements: "string",
-    creatorAllocBps: "number",
-    creatorBps: "number",
-    platformBps: "number",
-    reserveBps: "number",
-    expiryCreatorBps: "number",
-    royaltyBps: "number",
-    rate: "object",
-    publishedAt: "string",
-    deadline: "string",
-    completedAt: "string?",
-    stuckSince: "string?",
-    graduatedAt: "string?",
-    endedAt: "string?",
-    expiresAt: "string?",
-    expiresBy: "string?",
-    backstopAt: "string?",
-    failureExpiresAt: "string?",
-    expirable: "boolean",
-    graduatable: "boolean",
-    failure: "object?",
-    proceeds: "object",
-  },
-  proceeds: { creator: "string", platform: "string", treasury: "string" },
-  vesting: {
-    generation: "number",
-    nft: "string",
-    account: "string",
-    coin: "string",
-    state: "string",
-    vests: "boolean",
-    vestPeriodSecs: "number",
-    startsAt: "string?",
-    periodsElapsed: "number?",
-    claimable: "object",
-    collector: "object?",
-    creator: "object?",
-  },
-  vestingSide: { total: "string", claimed: "string", claimable: "string", vested: "string", tranches: "array", nextAt: "string?", fullAt: "string?" },
   economicsLaunchpad: {
     contract: "string",
     generation: "number",
@@ -846,32 +761,6 @@ const SHAPES = {
     defaultVenue: "number?",
     terms: "object?",
   },
-  economicsMoments: {
-    generation: "number",
-    contract: "string",
-    quote: "object",
-    supply: "string",
-    maxPerCollect: "number",
-    maxClaimIds: "number",
-    policy: "object",
-    pendingPolicy: "object?",
-    terms: "object",
-    publishingPaused: "boolean",
-    guardianPaused: "boolean",
-    completionGross: "string",
-    maxPrice: "string",
-    fdvAtOpen: "string",
-    fdvAtOpenUsd: "number?",
-    fdvByAllocation: "array",
-    // v1's names for the same terms (StellarEconomics.Moments), which the app's v1 model still decodes.
-    platformBps: "number",
-    royaltyBps: "number",
-    publishingEnabled: "boolean",
-    treasury: "string",
-    maxEditions: "number",
-    quotes: "array",
-  },
-  economicsMomentsQuoteV1: { asset: "string", minPrice: "string", enabled: "boolean" },
 } satisfies Record<string, Shape>;
 
 /** Throws unless every field of `shape` is in `v` with its JSON type (F4: what the phone's model decodes). */
@@ -903,18 +792,6 @@ function launchStateShaped(what: string, s: any): void {
   if (s.pendingTakeover) shaped(`${what}.pendingTakeover`, s.pendingTakeover, SHAPES.takeover);
   shaped(`${what}.rewards`, s.rewards, SHAPES.rewards);
   if (s.you) shaped(`${what}.you`, s.you, SHAPES.you);
-}
-
-function momentStatusShaped(what: string, s: any): void {
-  shaped(what, s, SHAPES.momentStatus);
-  shaped(`${what}.proceeds`, s.proceeds, SHAPES.proceeds);
-  if (s.failure) shaped(`${what}.failure`, s.failure, { origin: "number", code: "number", name: "string?", source: "string?", seen: "string" });
-}
-
-function vestingShaped(what: string, v: any): void {
-  shaped(what, v, SHAPES.vesting);
-  if (v.collector) shaped(`${what}.collector`, v.collector, SHAPES.vestingSide);
-  if (v.creator) shaped(`${what}.creator`, v.creator, SHAPES.vestingSide);
 }
 
 // ------------------------------------------------------------------------------------------------ launches
@@ -1409,8 +1286,8 @@ async function journeyAquarius(r: Run): Promise<string> {
 /** Timelocks and the guardian: launchpad-v2's treasury (a proposal refused before its eta and cancelled by the
  *  guardian, then the treasury it has applied after it), a venue (refused before its eta, cancelled by the guardian:
  *  an applied venue would stay in the table for good), the admin's replacement of the guardian (the guardian it has,
- *  applied after its eta), the guardian's handoff to a new key and back; moments-v2's policy timelock (a proposal the
- *  guardian cancels, then the policy it has applied after its eta). Every applied change leaves the role as it was. */
+ *  applied after its eta), and the guardian's handoff to a new key and back. Every applied change leaves the role as
+ *  it was. */
 async function journeyGovernance(r: Run): Promise<string> {
   const pad = r.ids.launchpad;
   const admin = r.qa.ADMIN_SECRET;
@@ -1459,393 +1336,8 @@ async function journeyGovernance(r: Run): Promise<string> {
   await direct(r, "guardian: accept_guardian", guardian, pad, "accept_guardian", []);
   if ((await view(r, pad, "guardian")) !== guardian.publicKey()) throw new Error("the guardian didn't come back");
 
-  // moments-v2's policy timelock.
-  const m = r.ids.moments;
-  const policy = await r.chain.view(m, "policy", []);
-  await direct(r, "governance: propose_policy", r.qa.GOVERNANCE_SECRET, m, "propose_policy", [policy]);
-  await refusedBy("apply_policy before its eta", "moments-v2", "PolicyNotReady", () => r.chain.view(m, "apply_policy", []));
-  await direct(r, "Moments guardian: cancel_policy", r.qa.MOMENTS_GUARDIAN_SECRET, m, "cancel_policy", [sc.addr(r.qa.MOMENTS_GUARDIAN_SECRET.publicKey())]);
-  if ((await view(r, m, "pending_policy")) !== null) throw new Error("the guardian's cancel left the policy proposal");
-  await direct(r, "governance: propose_policy (the policy it has)", r.qa.GOVERNANCE_SECRET, m, "propose_policy", [policy]);
-  await sleepUntil(Number((await view(r, m, "pending_policy")).eta), "the policy timelock");
-  await direct(r, "anyone: apply_policy", anyone, m, "apply_policy", []);
-  if ((await r.chain.view(m, "policy", [])).toXDR("base64") !== policy.toXDR("base64")) throw new Error("apply_policy changed the policy");
   return "treasury: cancelled by the guardian, applied after its timelock; venue: refused early, cancelled by the guardian; " +
-    "guardian: replaced by the admin after its timelock, handed off and back; Moments policy: cancelled by the guardian, applied after its timelock";
-}
-
-// ------------------------------------------------------------------------------------------------ Moments, main stack
-
-/** Uploads `bytes` through the API's media ticket; answers its public URL. */
-async function uploaded(r: Run, p: Phone, type: string, bytes: Uint8Array): Promise<string> {
-  const ticket = await api(r, p.token, "POST", "/media/upload-url", { contentType: type, bytes: bytes.length });
-  const put = await fetch(ticket.uploadUrl, { method: "PUT", headers: { "content-type": type }, body: Buffer.from(bytes) });
-  await put.body?.cancel();
-  if (!put.ok) throw new Error(`the upload of ${type} → ${put.status}`);
-  return ticket.publicUrl;
-}
-
-/** A Moment published as the phone (media, metadata, publish): its NFT address, the Moment's id. */
-async function publishedMoment(r: Run, creator: Phone, journey: Journey, windowSecs: number, allocationBps: number): Promise<string> {
-  const media = await uploaded(r, creator, "image/png", PNG);
-  const meta = await api(r, creator.token, "POST", "/moments/metadata", {
-    title: `E2E v2 ${journey}`,
-    mediaUrl: media,
-    mediaType: "image",
-    place: "testnet-qa",
-    takenOn: new Date().toISOString().slice(0, 10),
-  });
-  const body = { action: "publish", uri: meta.uri, symbol: ticker("EM"), price: EDITION_PRICE.toString(), allocationBps, windowSecs };
-  const outs = await runPlan(r, creator, await api(r, creator.token, "POST", "/moments/build", body));
-  const last = outs[outs.length - 1];
-  const nft = String(last.status.returnValue ?? last.step.intent.display.nft);
-  if (nft !== last.step.intent.display.nft) throw new Error(`publish returned ${nft}, the plan named ${last.step.intent.display.nft}`);
-  say(`    ✓ ${journey}: published ${body.symbol} ${nft}`);
-  return nft;
-}
-
-async function momentStatus(r: Run, nft: string, what = "a Moment's status"): Promise<any> {
-  const s = await api(r, null, "GET", `/moments/${nft}/status`);
-  momentStatusShaped(what, s);
-  return s;
-}
-
-async function vesting(r: Run, p: Phone, nft: string, what = "a Moment's vesting"): Promise<any> {
-  const v = await api(r, p.token, "GET", `/moments/${nft}/vesting`);
-  vestingShaped(what, v);
-  return v;
-}
-
-async function collected(r: Run, p: Phone, nft: string, quantity: number): Promise<void> {
-  await runPlan(r, p, await api(r, p.token, "POST", "/moments/build", { action: "collect", nft, quantity }));
-}
-
-async function momentAction(r: Run, p: Phone, body: Record<string, unknown>): Promise<unknown> {
-  const outs = await runPlan(r, p, await api(r, p.token, "POST", "/moments/build", body));
-  return outs[outs.length - 1].status.returnValue;
-}
-
-/** The main stack's Moment: publish, a partial and a terminal collect, the keeper's graduation, the vesting schedule
- *  from period 0 to the creator's last (5 periods of the QA vest_period, F12), swaps and a harvest on its pool, the
- *  creator's proceeds, and claim_all. */
-async function journeyMoment(r: Run): Promise<string> {
-  const creator = await phone(r, "Moment creator");
-  const a = await phone(r, "collector A");
-  const b = await phone(r, "collector B");
-  await usdcTo(r, a, EDITION_PRICE);
-  await usdcTo(r, b, r.usdc.needs.moment! - EDITION_PRICE);
-  const policy = r.econ.moments.policy;
-  const nft = await publishedMoment(r, creator, "moment", 3_600, policy.maxCreatorAllocBps);
-  const fresh = await momentStatus(r, nft, "a Collecting Moment");
-  if (fresh.state !== "collecting" || fresh.expiresBy !== "deadline") throw new Error(`published: ${JSON.stringify(fresh)}`);
-  await collected(r, a, nft, 1);
-  const part = await momentStatus(r, nft);
-  const gross = BigInt(r.econ.moments.completionGross) - BigInt(part.totalGross);
-  const qty = Number((gross + EDITION_PRICE - 1n) / EDITION_PRICE);
-  await collected(r, b, nft, qty);
-  const pending = await momentStatus(r, nft, "a Moment pending graduation");
-  if (pending.state !== "graduation_pending" && pending.state !== "graduated") throw new Error(`after the terminal collect: ${pending.state}`);
-  if (pending.state === "graduation_pending" && (!pending.backstopAt || !pending.graduatable)) throw new Error(`pending: ${JSON.stringify(pending)}`);
-
-  const { value: grad, by } = await keeperOr("the Moment's graduation", async () => {
-    const s = await momentStatus(r, nft, "a graduated Moment");
-    return s.state === "graduated" ? s : null;
-  }, () => serial(PAIRS, () => momentAction(r, b, { action: "graduate", nft })));
-  const coin = grad.coin;
-  const pool = grad.pool;
-  const startsAt = Date.parse(grad.graduatedAt) / 1000;
-  const period = r.d.durations.moments.vest_period;
-
-  // Period 0: collectors 60%, the creator 20% of its allocation.
-  for (const p of [a, b]) {
-    const v = await vesting(r, p, nft, "a collector's vesting at period 0");
-    if (!v.collector || v.collector.tranches.length !== 3 || BigInt(v.claimable.collector) <= 0n) throw new Error(`${p.label}'s vesting: ${JSON.stringify(v)}`);
-    await momentAction(r, p, { action: "claim", nft });
-  }
-  const cv = await vesting(r, creator, nft, "the creator's vesting at period 0");
-  if (!cv.creator || cv.creator.tranches.length !== 6) throw new Error(`the creator's vesting: ${JSON.stringify(cv)}`);
-  await momentAction(r, creator, { action: "claim", nft });
-
-  // Swaps on the Moment's pool, then a harvest: 40% of its USDC side to the creator, the coin side burned.
-  const usdc0 = await balance(r, r.ids.usdc, creator.address);
-  const since = await lastHarvest(r, pool);
-  const left = await balance(r, r.ids.usdc, b.address);
-  await roundTrip(r, b, r.ids.usdc, coin, left < HARVEST_SWAP_USDC ? left : HARVEST_SWAP_USDC);
-  const harvest = await harvested(r, pool, since);
-  if ((await balance(r, r.ids.usdc, creator.address)) <= usdc0) throw new Error("the harvest paid the creator no USDC");
-
-  // The creator's proceeds: its share of every collect.
-  const owed = BigInt((await momentStatus(r, nft)).proceeds.creator);
-  const withdrawn = BigInt(String(await momentAction(r, creator, { action: "withdraw", nft })));
-  if (withdrawn !== owed || owed <= 0n) throw new Error(`the creator's withdraw paid ${units(withdrawn)} USDC, its proceeds are ${units(owed)}`);
-
-  // The schedule: a claim each period, collectors full after 2, the creator after 5; A claims through claim_all.
-  for (let k = 1; k <= 5; k++) {
-    await sleepUntil(startsAt + k * period, `vesting period ${k}`);
-    if (k <= 2) {
-      await momentAction(r, a, { action: "claim_all", nfts: [nft] });
-      await momentAction(r, b, { action: "claim", nft });
-    }
-    await momentAction(r, creator, { action: "claim", nft });
-  }
-  for (const [p, side] of [[a, "collector"], [b, "collector"], [creator, "creator"]] as const) {
-    const v = await vesting(r, p, nft, `a fully vested ${side}`);
-    const s = v[side];
-    if (!s || s.vested !== s.total || s.claimed !== s.total || s.nextAt !== null) throw new Error(`${p.label} isn't fully vested: ${JSON.stringify(s)}`);
-  }
-  return `${nft}: completed by ${qty + 1} editions, graduated by the ${by}; harvest by the ${harvest}; ${units(owed)} USDC of proceeds; ` +
-    `fully vested over ${period * 5} s (collectors at 2 periods, claim_all included)`;
-}
-
-/** A second main-stack Moment left Collecting past its deadline: refused before it, then expired by the run (the
- *  keeper's expiry held off); the creator withdraws its share. */
-async function journeyMomentExpiry(r: Run): Promise<string> {
-  const creator = await phone(r, "expiring Moment creator");
-  const collector = await phone(r, "expiring Moment collector");
-  await usdcTo(r, collector, r.usdc.needs.momentExpiry!);
-  const nft = await publishedMoment(r, creator, "momentExpiry", r.d.durations.moments.min_window, 0);
-  await keeperSkip(r, "moment", nft, ["expire"], "momentExpiry: the run expires it itself");
-  await collected(r, collector, nft, 1);
-  const st = await momentStatus(r, nft, "a Collecting Moment with one collect");
-  if (st.state !== "collecting" || st.collects !== 1) throw new Error(`after the collect: ${JSON.stringify(st)}`);
-  if (nowSecs() + 5 < Date.parse(st.deadline) / 1000) {
-    refusedNamed(await call(r, collector.token, "POST", "/moments/build", { action: "expire", nft }), "moments-v2", "NotExpirable", "expire before the deadline");
-  }
-  await sleepUntil(st.deadline, "the Moment's deadline");
-  await momentAction(r, collector, { action: "expire", nft });
-  const ended = await momentStatus(r, nft, "an expired Moment");
-  if (ended.state !== "expired" || ended.expirable || !ended.endedAt) throw new Error(`after expire: ${JSON.stringify(ended)}`);
-  const owed = BigInt(ended.proceeds.creator);
-  const withdrawn = BigInt(String(await momentAction(r, creator, { action: "withdraw", nft })));
-  if (withdrawn !== owed || owed <= 0n) throw new Error(`the expired Moment's withdraw paid ${units(withdrawn)} USDC of the creator's ${units(owed)}`);
-  return `${nft}: expired past its deadline (${st.deadline}); the creator withdrew ${units(owed)} USDC`;
-}
-
-// ------------------------------------------------------------------------------------------------ Moments, failing stack
-
-interface FailingMoment {
-  nft: string;
-  creator: Actor;
-  collector: Actor;
-  completedAt: number;
-  deadline: number;
-}
-
-/** A Moment on testnet-qa's failing stack (direct calls, F5): published with the shortest window, its coin's mode set,
- *  the keeper_skip row inserted, and completed by one collect. */
-async function failingMoment(r: Run, journey: Journey, mode: "Fail" | "ExhaustBudget" | "BogusSuccess", skip: string[]): Promise<FailingMoment> {
-  const m = r.ids.momentsFail;
-  const creator = await keyAccount(r, `${journey} creator`, { usdc: true });
-  const collector = await keyAccount(r, `${journey} collector`, { usdc: true });
-  await usdcTo(r, collector, r.usdc.needs[journey]!);
-  const nonce = crypto.getRandomValues(new BigUint64Array(1))[0];
-  const nft = String(await view(r, m, "nft_address", [sc.addr(creator.address), sc.u64(nonce)]));
-  const coin = String(await view(r, r.ids.graduatorFail, "coin_address", [sc.addr(nft)]));
-  const params = toScVal(PublishParamsT, {
-    name: `E2E v2 ${journey}`,
-    symbol: ticker("EF"),
-    metadata_uri: "https://dyorhq.fun/testnet-qa/e2e-v2.json",
-    media_hash: Uint8Array.from(hash(Buffer.from(`${NOTE} ${journey} ${nonce}`))),
-    place: "testnet-qa",
-    date: new Date().toISOString().slice(0, 10),
-    price: EDITION_PRICE,
-    creator_alloc_bps: 0,
-    window_secs: BigInt(r.d.durations.moments.min_window),
-    nonce,
-  });
-  const published = await direct(r, `${journey}: publish (failing stack)`, creator.kp, m, "publish", [sc.addr(creator.address), params, await r.chain.view(m, "terms", [])]);
-  if (published.value !== nft) throw new Error(`publish returned ${published.value}, nft_address said ${nft}`);
-  await setMode(r, coin, mode);
-  await keeperSkip(r, "moment", nft, skip, `${journey}: before the terminal collect`);
-  const policy = await view(r, m, "policy");
-  const gross = completionGross(BigInt(policy.threshold), Number(policy.reserve_bps));
-  const qty = Number((gross + EDITION_PRICE - 1n) / EDITION_PRICE);
-  const q = await view(r, m, "quote", [sc.addr(nft), sc.u32(qty)]);
-  if (!q.terminal) throw new Error(`${journey}: a collect of ${qty} doesn't complete the Moment`);
-  await direct(r, `${journey}: terminal collect`, collector.kp, m, "collect", [sc.addr(collector.address), sc.addr(nft), sc.u32(qty), sc.i128(BigInt(q.gross))]);
-  const l = await view(r, m, "ledger", [sc.addr(nft)]);
-  if (Number(l.state) !== 1) throw new Error(`${journey}: after the terminal collect the Moment is in state ${l.state}, not GraduationPending`);
-  const deadline = Number((await view(r, m, "get_moment", [sc.addr(nft)])).deadline);
-  return { nft, creator, collector, completedAt: Number(l.completed_at), deadline };
-}
-
-async function ledgerOf(r: Run, fm: FailingMoment): Promise<any> {
-  return await view(r, r.ids.momentsFail, "ledger", [sc.addr(fm.nft)]);
-}
-
-/** A recorded graduation failure as the indexer's row has it, which the status route passes on (V10). */
-interface Recorded {
-  origin: number;
-  code: number;
-}
-
-/** A failing-stack Moment's status as the API's own read makes it (moments_v2.ts momentStatusV2, the code behind
- *  GET /v1/moments/:nft/status), pointed at the failing stack the API never serves (F5), through JSON and held to the
- *  shape the phone decodes (F4). `recorded` is the indexer's grad_fail, as the route passes it; without one, a Moment
- *  stuck after a failure gets the failure a graduation attempt records now (`simulated`). */
-async function failingStatus(r: Run, fm: FailingMoment, what: string, recorded: Recorded | null = null): Promise<any> {
-  const net = withDeploymentV2(TESTNET, { ...r.d, contracts: { ...r.d.contracts, momentsV2: r.ids.momentsFail } });
-  const s = JSON.parse(JSON.stringify(await momentStatusV2(fm.nft, { net, recorded })));
-  momentStatusShaped(what, s);
-  return s;
-}
-
-/** Throws unless the ISO time `iso` is the unix second `secs` (null with null). */
-function sameTime(what: string, iso: string | null, secs: number | null): void {
-  const ok = iso === null || secs === null ? iso === secs : Date.parse(iso) === secs * 1000;
-  if (!ok) throw new Error(`${what}: ${iso}, expected ${secs === null ? null : new Date(secs * 1000).toISOString()}`);
-}
-
-/** Holds a pending failing-stack Moment's status to the expiry moments-v2's expire applies (V11), restated from the
- *  chain: the later of its deadline and the first of the failure's clock (stuck_since + stuck_expiry, only after a
- *  recorded failure) and the backstop (completed_at + pending_backstop), the failure's on a tie. */
-function heldToExpiry(r: Run, fm: FailingMoment, s: any, stuckSince: number, what: string): void {
-  const d = r.d.durations.moments;
-  const backstopAt = fm.completedAt + d.pending_backstop;
-  const failureAt = stuckSince !== 0 ? stuckSince + d.stuck_expiry : null;
-  const clock = failureAt !== null && failureAt <= backstopAt ? { at: failureAt, by: "failure" } : { at: backstopAt, by: "backstop" };
-  const e = fm.deadline > clock.at ? { at: fm.deadline, by: "deadline" } : clock;
-  if (s.state !== "graduation_pending" || !s.graduatable) throw new Error(`${what}: ${s.state}, graduatable ${s.graduatable}`);
-  if (s.expiresBy !== e.by) throw new Error(`${what}: expires by ${s.expiresBy}, expected ${e.by}`);
-  sameTime(`${what}.expiresAt`, s.expiresAt, e.at);
-  sameTime(`${what}.backstopAt`, s.backstopAt, backstopAt);
-  sameTime(`${what}.failureExpiresAt`, s.failureExpiresAt, failureAt);
-  sameTime(`${what}.stuckSince`, s.stuckSince, stuckSince === 0 ? null : stuckSince);
-  sameTime(`${what}.completedAt`, s.completedAt, fm.completedAt);
-  // The read answered a moment ago: at the expiry itself either answer stands.
-  const now = nowSecs();
-  if (Math.abs(now - e.at) > 5 && s.expirable !== now >= e.at) throw new Error(`${what}: expirable ${s.expirable} at ${new Date(now * 1000).toISOString()}`);
-  say(`    ✓ ${what}: expires by ${e.by} at ${s.expiresAt}`);
-}
-
-/** Holds a failing-stack Moment's status failure to the named error, seen as `seen`. */
-function failureIs(s: any, source: string, name: string, seen: "recorded" | "simulated", what: string): void {
-  const e = named(source, name);
-  const f = s.failure;
-  if (f?.origin !== e.origin || f?.code !== e.code || f?.name !== name || f?.seen !== seen || !String(f?.source ?? "").split(" or ").includes(source)) {
-    throw new Error(`${what}: failure ${JSON.stringify(f)}, expected ${source} ${name} (origin ${e.origin}, code ${e.code}), ${seen}`);
-  }
-}
-
-/** Holds an expired failing-stack Moment's status: ended, with no expiry left. */
-async function expiredStatus(r: Run, fm: FailingMoment, what: string): Promise<void> {
-  const s = await failingStatus(r, fm, what);
-  if (s.state !== "expired" || s.expirable || s.graduatable || s.expiresBy !== null || s.expiresAt !== null || !s.endedAt || s.failure !== null) {
-    throw new Error(`${what}: ${JSON.stringify(s)}`);
-  }
-}
-
-/** A failing-stack Moment's recorded graduation failure (V10): the indexer's grad_fail on its row, and what a graduation
- *  attempt records now, held to the namespaced origin and code. */
-async function recordedMomentFailure(r: Run, fm: FailingMoment, source: string, name: string): Promise<Recorded> {
-  const e = named(source, name);
-  expectFailed(await view(r, r.ids.momentsFail, "graduate", [sc.addr(fm.nft)]), source, name, "a graduation attempt now");
-  const row = await until("the indexer's grad_fail", WAIT.indexer, async () => {
-    const [row] = await r.db`select fail_origin, fail_code, fail_name from lite.moments where nft = ${fm.nft}`;
-    return row?.fail_origin !== null && row?.fail_origin !== undefined ? row : null;
-  });
-  if (Number(row.fail_origin) !== e.origin || Number(row.fail_code) !== e.code || row.fail_name !== name) {
-    throw new Error(`the recorded failure: ${JSON.stringify(row)}, expected ${source} ${name} (origin ${e.origin}, code ${e.code})`);
-  }
-  say(`    ✓ grad_fail recorded as origin ${e.origin} code ${e.code} (${source} ${name})`);
-  return { origin: e.origin, code: e.code };
-}
-
-/** Expires a failing-stack Moment the run holds the expiry of: refused before `opens`, done after it. */
-async function expiredAt(r: Run, fm: FailingMoment, opens: number, what: string): Promise<void> {
-  if (nowSecs() + 5 < opens) await refusedBy(`expire before ${what}`, "moments-v2", "NotExpirable", () => r.chain.view(r.ids.momentsFail, "expire", [sc.addr(fm.nft)]));
-  await sleepUntil(opens, what);
-  await direct(r, "expire (anyone)", fm.collector.kp, r.ids.momentsFail, "expire", [sc.addr(fm.nft)]);
-  if (Number((await ledgerOf(r, fm)).state) !== 3) throw new Error("expire didn't end the Moment");
-  const paid = await direct(r, "withdraw_creator (anyone)", fm.collector.kp, r.ids.momentsFail, "withdraw_creator", [sc.addr(fm.nft)]);
-  if (BigInt(paid.value) <= 0n) throw new Error("the expired Moment paid its creator nothing");
-}
-
-/** The keeper's grad_fail on the failing stack, or the run's as the keeper. */
-async function keeperGradFail(r: Run, fm: FailingMoment): Promise<{ stuckSince: number; by: string }> {
-  const { value, by } = await keeperOr("the keeper's grad_fail", async () => {
-    const s = Number((await ledgerOf(r, fm)).stuck_since);
-    return s > 0 ? s : null;
-  }, () => direct(r, "keeper: graduate (failing stack)", r.qa.DEPLOYER_SECRET, r.ids.momentsFail, "graduate", [sc.addr(fm.nft)]));
-  return { stuckSince: value, by };
-}
-
-/** Mode 0: the keeper records ForcedFailure, the Moment expires after stuck_expiry. */
-async function journeyFailingMode0(r: Run): Promise<string> {
-  const fm = await failingMoment(r, "failingMode0", "Fail", ["expire"]);
-  const { stuckSince, by } = await keeperGradFail(r, fm);
-  const recorded = await recordedMomentFailure(r, fm, "qa-exec-fail", "ForcedFailure");
-  const stuck = await failingStatus(r, fm, "a stuck Moment with a recorded failure", recorded);
-  failureIs(stuck, "qa-exec-fail", "ForcedFailure", "recorded", "a stuck Moment with a recorded failure");
-  heldToExpiry(r, fm, stuck, stuckSince, "a stuck Moment with a recorded failure");
-  await expiredAt(r, fm, Math.max(fm.deadline, stuckSince + r.d.durations.moments.stuck_expiry), "stuck_expiry");
-  await expiredStatus(r, fm, "a Moment expired after stuck_expiry");
-  return `${fm.nft}: ForcedFailure recorded by the ${by}; expired after stuck_expiry`;
-}
-
-/** Mode 2: the graduator's own GraduationInvalid (origin 10) is recorded as a failure; the Moment expires after it. */
-async function journeyFailingMode2(r: Run): Promise<string> {
-  const fm = await failingMoment(r, "failingMode2", "BogusSuccess", ["expire"]);
-  const { stuckSince, by } = await keeperGradFail(r, fm);
-  const recorded = await recordedMomentFailure(r, fm, "moments-graduator", "GraduationInvalid");
-  const stuck = await failingStatus(r, fm, "a Moment stuck on GraduationInvalid", recorded);
-  failureIs(stuck, "moments-graduator", "GraduationInvalid", "recorded", "a Moment stuck on GraduationInvalid");
-  heldToExpiry(r, fm, stuck, stuckSince, "a Moment stuck on GraduationInvalid");
-  await expiredAt(r, fm, Math.max(fm.deadline, stuckSince + r.d.durations.moments.stuck_expiry), "stuck_expiry");
-  await expiredStatus(r, fm, "a Moment expired after GraduationInvalid");
-  return `${fm.nft}: the graduator's GraduationInvalid recorded by the ${by}; expired after stuck_expiry`;
-}
-
-/** A completed Moment with no recorded failure isn't expirable (V5): the keeper held off it (graduate, expire), expire
- *  is refused after its deadline and past stuck_expiry; the run's graduate records the failure, and it expires
- *  stuck_expiry later. */
-async function journeyNotExpirable(r: Run): Promise<string> {
-  const fm = await failingMoment(r, "notExpirable", "Fail", ["graduate", "expire"]);
-  const d = r.d.durations.moments;
-  await sleepUntil(Math.max(fm.deadline, fm.completedAt + d.stuck_expiry), "the deadline and stuck_expiry");
-  if (Number((await ledgerOf(r, fm)).stuck_since) !== 0) throw new Error("a failure was recorded: the keeper didn't hold off");
-  const waiting = await failingStatus(r, fm, "a completed Moment with no recorded failure");
-  if (waiting.failure !== null) throw new Error(`with no recorded failure: ${JSON.stringify(waiting.failure)}`);
-  heldToExpiry(r, fm, waiting, 0, "a completed Moment with no recorded failure");
-  await refusedBy("expire with no recorded failure", "moments-v2", "NotExpirable", () => r.chain.view(r.ids.momentsFail, "expire", [sc.addr(fm.nft)]));
-  const g = await direct(r, "graduate (the run)", fm.collector.kp, r.ids.momentsFail, "graduate", [sc.addr(fm.nft)]);
-  expectFailed(g.value, "qa-exec-fail", "ForcedFailure", "the run's graduate");
-  const stuckSince = Number((await ledgerOf(r, fm)).stuck_since);
-  if (stuckSince === 0) throw new Error("the run's graduate recorded no failure");
-  // Before the indexer passes the grad_fail on, the status names the failure a graduation attempt records now.
-  const stuck = await failingStatus(r, fm, "a Moment stuck after the run's graduate");
-  failureIs(stuck, "qa-exec-fail", "ForcedFailure", "simulated", "a Moment stuck after the run's graduate");
-  heldToExpiry(r, fm, stuck, stuckSince, "a Moment stuck after the run's graduate");
-  await expiredAt(r, fm, stuckSince + d.stuck_expiry, "stuck_expiry after the recorded failure");
-  await expiredStatus(r, fm, "a Moment expired after the run's recorded failure");
-  return `${fm.nft}: NotExpirable with no recorded failure; ForcedFailure recorded by the run; expired after stuck_expiry`;
-}
-
-/** The backstop (V11): mode 1 aborts every graduation, so nothing is recorded; expire is refused until
- *  completed_at + pending_backstop, then takes it, as a backstop expiry. */
-async function journeyBackstop(r: Run): Promise<string> {
-  const fm = await failingMoment(r, "backstop", "ExhaustBudget", ["expire"]);
-  const d = r.d.durations.moments;
-  let aborted = false;
-  try {
-    await r.chain.view(r.ids.momentsFail, "graduate", [sc.addr(fm.nft)]);
-  } catch {
-    aborted = true;
-  }
-  if (!aborted) throw new Error("mode 1's graduation didn't abort in simulation");
-  await sleepUntil(fm.deadline + 5, "the deadline");
-  if (Number((await ledgerOf(r, fm)).stuck_since) !== 0) throw new Error("mode 1 recorded a failure: an abort records none");
-  const pending = await failingStatus(r, fm, "a Moment only the backstop ends");
-  if (pending.failure !== null) throw new Error(`mode 1's Moment shows a failure: ${JSON.stringify(pending.failure)}`);
-  heldToExpiry(r, fm, pending, 0, "a Moment only the backstop ends");
-  await expiredAt(r, fm, fm.completedAt + d.pending_backstop, "completed_at + pending_backstop");
-  await expiredStatus(r, fm, "a Moment expired by the backstop");
-  const row = await until("the indexer's expiry", WAIT.indexer, async () => {
-    const [row] = await r.db`select expired_backstop from lite.moments where nft = ${fm.nft}`;
-    return row?.expired_backstop === null || row?.expired_backstop === undefined ? null : row;
-  });
-  if (row.expired_backstop !== true) throw new Error("the expiry wasn't recorded as the backstop's");
-  return `${fm.nft}: no failure recorded; expire refused until ${d.pending_backstop} s after completion, then expired by the backstop`;
+    "guardian: replaced by the admin after its timelock, handed off and back";
 }
 
 // ------------------------------------------------------------------------------------------------ the run
@@ -1860,20 +1352,13 @@ const RUNNERS: Record<Journey, (r: Run) => Promise<string>> = {
   lockedDelay: journeyLockedDelay,
   aquarius: journeyAquarius,
   governance: journeyGovernance,
-  moment: journeyMoment,
-  momentExpiry: journeyMomentExpiry,
-  failingMode0: journeyFailingMode0,
-  failingMode2: journeyFailingMode2,
-  notExpirable: journeyNotExpirable,
-  backstop: journeyBackstop,
 };
 
 /** The contracts and venue ids of the run, from the deployment file and /v1/economics, each held to the other. */
 function idsOf(d: DeploymentV2, econ: any, config: any): Ids {
   const lp = econ.launchpad;
-  const m = econ.moments;
-  if (!d.qa || !d.qaAsset) throw new Error("the deployment file has no failing stack or QA asset: it isn't testnet-qa's");
-  if (lp?.contract !== d.contracts.launchpadV2 || lp?.locker !== d.contracts.lpLocker || m?.contract !== d.contracts.momentsV2) {
+  if (!d.qa || !d.qaAsset) throw new Error("the deployment file has no failing venue or QA asset: it isn't testnet-qa's");
+  if (lp?.contract !== d.contracts.launchpadV2 || lp?.locker !== d.contracts.lpLocker) {
     throw new Error("/v1/economics names other contracts than deployments/testnet-qa-v2.json");
   }
   const quote = (asset: string) => (lp.quotes as any[]).find((q) => q.asset === asset)?.contract as string | undefined;
@@ -1882,7 +1367,7 @@ function idsOf(d: DeploymentV2, econ: any, config: any): Ids {
   const qaSac = quote("QA");
   const registryUsdc = (config.assets as any[]).find((a) => a.id === "USDC")?.contract;
   if (!xlm || xlm !== lp.launchFee.contract) throw new Error("/v1/economics: the XLM quote isn't the launch fee's asset");
-  if (!usdc || usdc !== registryUsdc || m.quote.contract !== usdc) throw new Error("/v1/economics: USDC isn't the registry's (Circle's) USDC");
+  if (!usdc || usdc !== registryUsdc) throw new Error("/v1/economics: USDC isn't the registry's (Circle's) USDC");
   if (qaSac !== d.qaAsset.sac) throw new Error("/v1/economics: the QA quote isn't the deployment file's QA asset");
   for (const v of lp.venues as any[]) {
     const f = d.venues.find((x) => x.id === v.id);
@@ -1895,11 +1380,8 @@ function idsOf(d: DeploymentV2, econ: any, config: any): Ids {
   return {
     launchpad: d.contracts.launchpadV2,
     locker: d.contracts.lpLocker,
-    moments: d.contracts.momentsV2,
     execSoroswap: d.contracts.execSoroswap,
     qaExecFail: d.qa.qaExecFail,
-    momentsFail: d.qa.momentsV2QaFail,
-    graduatorFail: d.qa.momentsGraduatorQaFail,
     xlm,
     usdc,
     qaSac,
@@ -1909,22 +1391,18 @@ function idsOf(d: DeploymentV2, econ: any, config: any): Ids {
 }
 
 /** The live terms the USDC needs are computed from. */
-async function usdcTermsOf(r: Run): Promise<UsdcTerms> {
-  const p = await view(r, r.ids.momentsFail, "policy");
+function usdcTermsOf(r: Run): UsdcTerms {
   return {
     launchThreshold: BigInt(quoteOf(r, "USDC").threshold),
     launchFeeBps: r.econ.launchpad.feeBps,
     creatorFeeBps: CREATOR_FEE_BPS,
-    momentGross: BigInt(r.econ.moments.completionGross),
-    failingMomentGross: completionGross(BigInt(p.threshold), Number(p.reserve_bps)),
-    partialCollect: EDITION_PRICE,
   };
 }
 
 /** The run's USDC: the depth check, then one swap through the app's route (and a top-up for its slippage). Answers the
  *  journeys left to run. */
 async function acquireUsdc(r: Run, journeys: Journey[], results: Result[]): Promise<Journey[]> {
-  const terms = await usdcTermsOf(r);
+  const terms = usdcTermsOf(r);
   const total = usdcToAcquire(journeys, terms);
   if (total === 0n) return journeys;
   say(`USDC: ${units(total)} for ${USDC_JOURNEYS.filter((j) => journeys.includes(j)).join(", ")} (their needs times 1.13)`);
@@ -1987,7 +1465,7 @@ async function main(): Promise<number> {
   const apiBase = Deno.env.get("LITE_API")!;
   const d = deploymentV2ByName(QA);
   if (!d || !d.qa || !d.qaAsset || d.durations.set !== QA) {
-    console.error("deployments/testnet-qa-v2.json is missing here, or isn't a testnet-qa deployment with its failing stack");
+    console.error("deployments/testnet-qa-v2.json is missing here, or isn't a testnet-qa deployment with its failing venue");
     return 2;
   }
   const file = JSON.parse(await Deno.readTextFile(new URL("../../supabase/functions/_shared/deployments/testnet-qa-v2.json", import.meta.url)));
@@ -2002,7 +1480,6 @@ async function main(): Promise<number> {
     ["ADMIN_SECRET", roles.admin],
     ["LAUNCHPAD_GUARDIAN_SECRET", roles.launchpadGuardian],
     ["GOVERNANCE_SECRET", roles.governance],
-    ["MOMENTS_GUARDIAN_SECRET", roles.momentsGuardian],
     ["QA_ADMIN_SECRET", roles.qaAdmin],
     ["QA_ISSUER_SECRET", roles.qaIssuer],
   ];
@@ -2014,22 +1491,17 @@ async function main(): Promise<number> {
 
   const bare = { api: apiBase } as Run;
   const config = await api(bare, null, "GET", "/config");
-  if (config.deployment?.id !== QA || config.contracts?.launchpadV2 !== d.contracts.launchpadV2 || config.contracts?.momentsV2 !== d.contracts.momentsV2) {
+  if (config.deployment?.id !== QA || config.contracts?.launchpadV2 !== d.contracts.launchpadV2) {
     console.error(`the stack at ${apiBase} serves ${config.deployment?.id ?? "another deployment"}, not deployments/testnet-qa-v2.json`);
     return 2;
   }
-  // The API's own reads this process makes (failingStatus) go through the stack's RPC, as the run's chain does, so that
-  // neither trails the other by a ledger.
-  Deno.env.set("STELLAR_RPC_URL", config.rpcUrl);
   const econ = await api(bare, null, "GET", "/economics");
-  if (econ.launchpad?.generation !== 2 || econ.moments?.generation !== 2) {
+  if (econ.launchpad?.generation !== 2) {
     console.error(`the stack at ${apiBase} doesn't serve v2's economics (generation 2): it isn't wired for contracts v2`);
     return 2;
   }
   shaped("/v1/economics' launchpad block", econ.launchpad, SHAPES.economicsLaunchpad);
-  shaped("/v1/economics' Moments block", econ.moments, SHAPES.economicsMoments);
   for (const q of econ.launchpad.quotes) shaped(`/v1/economics' ${q.asset} quote`, q, SHAPES.economicsQuote);
-  for (const q of econ.moments.quotes) shaped("/v1/economics' Moments quote (v1's name)", q, SHAPES.economicsMomentsQuoteV1);
   for (const v of econ.launchpad.venues) shaped("/v1/economics' venue", v, SHAPES.venue);
 
   const r: Run = {
@@ -2054,7 +1526,7 @@ async function main(): Promise<number> {
     results.push({ journey: "aquarius", outcome: "SKIP", detail: why });
     journeys = journeys.filter((j) => j !== "aquarius");
   }
-  say(`lite_e2e_v2 · testnet-qa · launchpad-v2 ${r.ids.launchpad} · moments-v2 ${r.ids.moments} · failing stack ${r.ids.momentsFail}`);
+  say(`lite_e2e_v2 · testnet-qa · launchpad-v2 ${r.ids.launchpad} · failing venue ${r.ids.qaExecFail}`);
   say(`  venues: Soroswap ${r.ids.venues.soroswap}, QaFail ${r.ids.venues.qaFail}${r.ids.venues.aquarius === null ? "" : `, Aquarius ${r.ids.venues.aquarius}`}`);
   try {
     journeys = await acquireUsdc(r, journeys, results);
@@ -2091,33 +1563,25 @@ if (import.meta.main) Deno.exit(await main());
 
 // ------------------------------------------------------------------------------------------------ unit tests
 
-/** §18.4's terms on testnet-qa: the USDC quote's threshold 43.2455532, a 1% curve fee and the run's 1% creator fee;
- *  Moments at T = 10 USDC with a 75% reserve, on both stacks; the partial collect at 1 USDC. */
+/** §18.4's terms on testnet-qa: the USDC quote's threshold 43.2455532, a 1% curve fee and the run's 1% creator fee. */
 const SPEC_TERMS: UsdcTerms = {
   launchThreshold: 432_455_532n,
   launchFeeBps: 100,
   creatorFeeBps: CREATOR_FEE_BPS,
-  momentGross: completionGross(100_000_000n, 7_500),
-  failingMomentGross: completionGross(100_000_000n, 7_500),
-  partialCollect: EDITION_PRICE,
 };
 
 function assertTest(ok: boolean, what: string): void {
   if (!ok) throw new Error(what);
 }
 
-Deno.test("USDC: the full journey list needs 130 USDC (§18.4's ≈ 114.9 times 1.13), and less as journeys are skipped (V6)", () => {
+Deno.test("USDC: the full journey list needs 52 USDC (the USDC launch's ≈ 45.6 times 1.13), and none without it", () => {
   const needs = usdcNeeds(JOURNEYS, SPEC_TERMS);
   const sum = Object.values(needs).reduce((a, b) => a + (b ?? 0n), 0n);
-  assertTest(sum > 1_145_000_000n && sum < 1_152_000_000n, `the needs sum to ${units(sum)}, §18.4 says ≈ 114.9`);
+  // 43.2455532 / 0.98 to complete the curve with both fees, and the pool's harvest swaps.
+  assertTest(sum === 441_281_156n + HARVEST_SWAP_USDC, `the needs sum to ${units(sum)}`);
   const full = usdcToAcquire(JOURNEYS, SPEC_TERMS);
-  assertTest(full >= 129n * ONE && full <= 131n * ONE, `the full list acquires ${units(full)} USDC, not 130 ± 1`);
-  assertTest(full === 130n * ONE, `the full list acquires ${units(full)} USDC`);
-  const noFailing = usdcToAcquire(JOURNEYS.filter((j) => !(FAILING_MOMENTS as readonly string[]).includes(j)), SPEC_TERMS);
-  const noLaunch = usdcToAcquire(JOURNEYS.filter((j) => j !== "launch"), SPEC_TERMS);
-  const momentOnly = usdcToAcquire(["moment"], SPEC_TERMS);
-  assertTest(noFailing < full && noLaunch < full && momentOnly < noFailing, `skipping shrinks it: ${units(noFailing)}, ${units(noLaunch)}, ${units(momentOnly)}`);
-  assertTest(momentOnly === 17n * ONE, `the main Moment alone: (13.3333334 + 1.5) × 1.13 → ${units(momentOnly)}`);
+  assertTest(full === 52n * ONE, `the full list acquires ${units(full)} USDC`);
+  assertTest(usdcToAcquire(JOURNEYS.filter((j) => j !== "launch"), SPEC_TERMS) === 0n, "without the USDC launch, none");
   assertTest(usdcToAcquire(["fallback", "governance", "rescueAdmin"], SPEC_TERMS) === 0n, "XLM journeys need no USDC");
 });
 

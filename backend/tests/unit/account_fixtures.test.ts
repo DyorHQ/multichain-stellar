@@ -96,7 +96,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ _embedded: { records: [{ base_reserve_in_stroops: 5_000_000, base_fee_in_stroops: 100 }] }, _links: {} });
   }
   if (url.host === "horizon-testnet.stellar.org" && url.pathname === "/paths/strict-send") {
-    return Response.json({ _embedded: { records: [{ destination_amount: "1.8911200", path: [] }] }, _links: {} });
+    // 10 XLM, and the thousandth of it the price impact is read against.
+    const amount = Number(url.searchParams.get("source_amount"));
+    const out = amount === 10 ? "1.8911200" : amount === 0.01 ? "0.0018915" : null;
+    return Response.json({ _embedded: { records: out ? [{ destination_amount: out, path: [] }] : [] }, _links: {} });
   }
   if (url.host === "soroban-testnet.stellar.org") {
     const body = await req.json();
@@ -121,7 +124,9 @@ const STORED_QUOTE = {
 
 replaceSql(fakeSql((q, ps) => {
   if (q === "select 1 from lite.testers where address = ? and revoked_at is null") return [{ "?column?": 1 }];
-  if (q.includes("from lite.launch_trades t join lite.launches l")) return [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", net: "12000000000000" }];
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, coalesce(tb.balance, 0) as indexed from lite.launches l")) {
+    return [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", indexed: "12000000000000" }];
+  }
   if (q.startsWith("select 1 from lite.tx_log where address = ? and kind = 'faucet'")) return [];
   if (q.startsWith("select step_kind, percentile_disc(0.9)")) {
     const at = (t: string) => new Date(`2026-10-14T${t}.000Z`);
@@ -136,6 +141,8 @@ replaceSql(fakeSql((q, ps) => {
     return ps[0] === QUOTE_ID ? [{ ...STORED_QUOTE, expires_at: new Date(Date.now() + 60_000) }] : [];
   }
   if (q.startsWith("insert into lite.plans")) return [{ id: crypto.randomUUID(), expires_at: new Date(Date.now() + 1_800_000) }];
+  // The account's allowance of sponsored fees, asked when a step is built: nothing used.
+  if (q.startsWith("select lite.sponsorship_refusal(")) return [{ refusal: null }];
   throw new Error(`unexpected query: ${q}`);
 }));
 
@@ -210,7 +217,7 @@ Deno.test("GET /v1/fees is fees.json: public, cached 30 s, estimates from the hi
   assertEquals(Object.keys(a.body.estimateBasis).sort(), Object.keys(expected.estimates).sort());
 });
 
-Deno.test("POST /v1/swap/quote is swap-quote.json: every venue's route, what needs enabling, the starter swap", async () => {
+Deno.test("POST /v1/swap/quote is swap-quote.json: every venue's route and what needs enabling", async () => {
   account(ME, [usdcLine("5.2300000")]);
   const a = await ask("POST", "/swap/quote", { token, body: { sell: "XLM", buy: "USDC", amount: "100000000", slippageBps: 50 } });
   assertEquals([a.status, a.body], [200, await fixture("swap-quote")]);
@@ -231,7 +238,7 @@ function steady(plan: any) {
   return { kind: plan.kind, steps, sponsored: plan.fees.sponsored, newReserves: plan.fees.newReserves };
 }
 
-Deno.test("POST /v1/send is plan-send.json: the destination and memo bound, paid by the user", async () => {
+Deno.test("POST /v1/send is plan-send.json: the destination and memo bound, the fee DyorHQ's", async () => {
   account(ME, [usdcLine("5.2300000")]);
   account(FRIEND, [usdcLine("0.0000000")]);
   const a = await ask("POST", "/send", { token, body: { asset: "USDC", to: FRIEND, amount: "125000000", memo: "invoice 42" } });
@@ -242,7 +249,7 @@ Deno.test("POST /v1/send is plan-send.json: the destination and memo bound, paid
   assertEquals(a.body.fees.userMax, a.body.steps[0].maxFee);
 });
 
-Deno.test("POST /v1/swap/build is plan.json: USDC enabled first at the user's cost, the swap priced at its ceiling", async () => {
+Deno.test("POST /v1/swap/build is plan.json: USDC enabled first with its reserve sponsored, nothing for the user to pay", async () => {
   account(ME, []);
   const a = await ask("POST", "/swap/build", { token, body: { quoteId: QUOTE_ID } });
   assertEquals(a.status, 200, a.text);

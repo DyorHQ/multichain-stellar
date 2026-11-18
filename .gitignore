@@ -13,5 +13,6 @@ ios/**/xcuserdata/
 ios/**/.build/
 ios/**/DerivedData/
 ios/Packages/*/.build/
-ios/Packages/*/Package.resolved
+# ios/Packages/*/Package.resolved is tracked: the release gate tests the packages with
+# `swift test --disable-automatic-resolution`, which needs it, so the tested versions are the committed ones.
 ios/Config/Lite.local.xcconfig

@@ -20,7 +20,7 @@ public struct StellarPricing: Codable, Equatable, Sendable {
     public let note: String?
 }
 
-/// A Top Tokens row: a registry asset, or a listed DyorHQ launch.
+/// A Top Tokens row: a registry asset or a listed DyorHQ launch.
 public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
     /// Where `priceUsd` comes from.
     public struct PriceSource: Codable, Equatable, Sendable {
@@ -42,7 +42,7 @@ public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
         public let pair: String?
     }
 
-    /// The registry id ("XLM", "USDC") or the launch token's contract.
+    /// The registry id ("XLM", "USDC"), or the launch token's contract.
     public let id: String
     /// "registry" or "launch".
     public let kind: String
@@ -58,6 +58,9 @@ public struct StellarMarketRow: Codable, Equatable, Sendable, Identifiable {
     public let verified: Bool
     /// "launch", …
     public let badges: [String]
+    /// A look-alike's (`badges` has "lookAlike"): the reserved ticker its code reads as ("U5DC" reads as "USDC"), which
+    /// its warning names; nil on every other row, and from a server that doesn't say.
+    public let imitates: String?
     public let note: String?
     public let priceUsd: Double?
     public let change24h: Double?
@@ -117,9 +120,29 @@ public struct StellarAssetResult: Codable, Equatable, Sendable, Identifiable {
     public let name: String?
     public let contract: String
     public let classic: String?
+    /// The picture a launch wears for a logo, on DyorHQ's media storage: its image, as its board row carries it. nil
+    /// without one, for every other kind, and from a server that doesn't say. Shown only through the media policy (`LiteMediaPolicy`).
+    public let image: String?
     public let verified: Bool
+    /// A look-alike launch's (`verified` false): the reserved ticker its code reads as, as a market
+    /// row's `imitates`; nil for anything else, and from a server that doesn't say.
+    public let imitates: String?
     /// The user holds it.
     public let held: Bool
+    /// A launch's phase ("curve", "completed", "graduated", "rescued"); nil for anything else, and from a server that
+    /// doesn't say.
+    public let phase: String?
+    /// A token found by its contract ("contract"): its own decimals, read live; nil for anything else, and from a
+    /// server that doesn't say.
+    public let decimals: Int?
+    /// A launch's creator, a G…; nil for anything else, and from a server that doesn't say.
+    public let creator: String?
+    /// A launch's launchpad: 1 (the retired v1 launchpad) or 2 (launchpad-v2); nil for anything else, and from a server
+    /// that doesn't say.
+    public let generation: Int?
+    /// A registry asset DyorHQ doesn't list (Blend's test USDC): ["testAsset"], as its market row says it; nil for
+    /// anything else.
+    public let badges: [String]?
 }
 
 /// One venue's answer to a swap quote.

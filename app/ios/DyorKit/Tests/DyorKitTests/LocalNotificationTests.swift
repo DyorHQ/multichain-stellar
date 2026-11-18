@@ -411,10 +411,20 @@ final class LocalNotificationTests: XCTestCase {
         XCTAssertTrue(squeeze(open).contains("case .perps: if let market = PerpAlertText.market(reference: reference) { pendingPerpMarket = market } tradeMode = .perps; tab = .trade"))
         XCTAssertTrue(hub.contains("func item(_ id: UUID) -> AppNotification? { items.first { $0.id == id } }"))
         XCTAssertTrue(squeeze(try appSource("Perps/PerpTradeView.swift")).contains("market: \"\\(market.asset)-PERP\", perpId: market.id)"), "the acknowledgement names its market too")
-        for (path, text) in try appSources() where path != "App/Router.swift" && path != "App/RootView.swift" {
+        // Only a root delivers or drops a tap: RootView (the Monad root, still compiled, no longer shown) and
+        // StellarAppRoot, the app's root since it became Stellar's only, through the same gate.
+        let roots: Set<String> = ["App/Router.swift", "App/RootView.swift", "Lite/Shell/StellarAppRoot.swift"]
+        for (path, text) in try appSources() where !roots.contains(path) {
             XCTAssertFalse(text.contains("deliverPendingNotificationRoute()"), path)
             XCTAssertFalse(text.contains("pendingNotificationRoute ="), path)
         }
+        let stellarRoot = squeeze(try appSource("Lite/Shell/StellarAppRoot.swift"))
+        XCTAssertTrue(stellarRoot.contains("switch NotificationRouteGate.decide(phase: input.phase, updateRequired: false, deletionScreen: input.deletionScreen,"))
+        XCTAssertTrue(stellarRoot.contains("case .deliver: router.deliverPendingNotificationRoute() case .drop: router.pendingNotificationRoute = nil case .hold: break"),
+                      "the Stellar root delivers a tap only when the gate says so")
+        // On Stellar (docs/DESIGN-stellar-native.md §2.6) a tap never opens a Monad screen: a Stellar reference opens its
+        // screen, and a route an earlier build filed for a Monad screen opens its Stellar counterpart.
+        XCTAssertTrue(squeeze(open).contains("if openStellar(reference: reference) { return } guard ensureStellar() else { return } switch route { case .none: break case .home, .perps, .moments: openStellar(.home) case .trade: openStellarSwap() case .launch: openStellar(.launch(token: nil)) case .portfolio: openStellar(.portfolio) } return #endif"))
 
         let root = squeeze(try appSource("App/RootView.swift"))
         XCTAssertTrue(root.contains(".onChange(of: linkGateInput, initial: true) { _, _ in applyLinkGate() }"))

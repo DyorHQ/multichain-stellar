@@ -1,22 +1,22 @@
-// Plans: what the API builds for a user action, step by step (docs/DESIGN-stellar-parity.md §4.8, §6.8). A step is
-// built when it can be (the first at once, later ones after the previous step confirms, so sequence numbers and
-// simulations are always fresh), bids the network's going rate for inclusion, must fit the fee cap and pass the
-// verifier, and is stored; a plan the account can't pay for is refused before anyone signs it. The user pays every
-// step's network fee, exactly as signed. DyorHQ pays only an account's setup and, where activation is sponsored, one
-// starter swap, each reserved (sponsor.ts) before it is sent. A simulation that finds archived data puts a user-paid
+// Plans: what the API builds for a user action, step by step (docs/DESIGN-stellar-parity.md §4.8, §6.8;
+// docs/DESIGN-stellar-native.md §2.4). A step is built when it can be (the first at once, later ones after the previous
+// step confirms, so sequence numbers and simulations are always fresh), must fit the fee cap and pass the verifier, and
+// is stored; a plan that sends more XLM than the account has is refused before anyone signs it. DyorHQ pays every
+// step's network fee: the transaction the user signs declares a fee of 0, and when it is sent the sponsor wraps it in a
+// fee-bump that bids the network's going rate, once the sponsorship is reserved against the account's daily allowance
+// (sponsor.ts). An account's setup is the sponsor's own transaction. A simulation that finds archived data puts a
 // restore step before the step that needs it (§4.9).
 import type { PlanStep as StepView, PlanView, Section, SponsorReason, StepKind, TxStatus } from "./contract.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
-import { assertAffordable, baseReserve, feeCeiling, inclusionFee, Need, positionOf, starterSwapEligibility } from "./fees.ts";
+import { assertAffordable, baseReserve, feeCeiling, inclusionFee, Need, positionOf } from "./fees.ts";
 import { ApiError, bad, notFound, redactUrls } from "./http.ts";
-import { assetById, contractAllowlist } from "./networks.ts";
+import { assetById, contractAllowlist, NetworkConfig } from "./networks.ts";
 import { launchTokensAmong } from "./assets.ts";
-import { refusalError, releaseSponsorship, reserveSponsorship, settleSponsorship, sponsorshipSent, starterUsed } from "./sponsor.ts";
+import { assertSponsorAvailable, releaseSponsorship, reserveSponsorship, settleSponsorship, sponsorshipSent } from "./sponsor.ts";
 import {
   Address,
   classicBalances,
-  feeBumpFee,
   isContractId,
   NeedsRestore,
   parseSigned,
@@ -25,11 +25,12 @@ import {
   restoreTx,
   sendSigned,
   SendUnconfirmed,
-  sendUserTx,
   Settled,
   signedBy,
   sorobanDataOf,
   sponsor,
+  sponsoredFee,
+  sponsoredInner,
   sponsorFeeBump,
   Transaction,
   txStatus,
@@ -43,11 +44,6 @@ export type { PlanView };
 
 export interface StepSpec {
   kind: string;
-  /** Where activation is sponsored: DyorHQ pays this swap's fee as the account's starter swap (§4.3). */
-  starter?: boolean;
-  /** The SDEX route a starter swap takes instead when its own would cost DyorHQ more than starterInnerFeeMax, and the
-   *  step's label then. */
-  fallback?: { label: string; spec: StepSpec } | null;
   [k: string]: unknown;
 }
 
@@ -66,20 +62,24 @@ export interface PlanStep {
   builtAt?: string;
   error?: string;
   stepKind?: StepKind;
-  /** The built transaction's fee, stroops. */
+  /** The built transaction's own fee, stroops: 0 for a step the sponsor's fee-bump pays. */
   maxFee?: string;
   feePayer?: "user" | "sponsor";
   sponsorReason?: SponsorReason | null;
   reserveDelta?: number;
+  /** Base reserves the sponsor holds for the step once it lands (a trustline: 1; a setup: the account's 2 and USDC's). */
+  sponsoredReserves?: number;
 }
 
 export interface BuiltTx {
   tx: Transaction;
   intent: Intent;
-  /** The sponsor signs too (an account's setup): only when the step is submitted, once its sponsorship is reserved
-   *  (submitStep), never when it is built. An envelope the sponsor signed would let anyone who holds it send it
-   *  themselves, past every sponsorship cap. */
+  /** The sponsor signs too (an account's setup, the sponsoring half of a trustline): only when the step is submitted,
+   *  once its sponsorship is reserved (submitStep), never when it is built. An envelope the sponsor signed would let
+   *  anyone who holds it send it themselves, past every sponsorship cap. */
   cosignSponsor?: boolean;
+  /** Base reserves the sponsor holds for it once it lands. */
+  sponsoredReserves?: number;
   /** The step's kind, where the builder knows it better than the spec does (a send: classic, or a token transfer). */
   stepKind?: StepKind;
 }
@@ -107,17 +107,16 @@ export function verifyContext(user: string, extra: string[] = []) {
 const STEP_KINDS: ReadonlySet<string> = new Set<StepKind>([
   "payment", "payment_token", "trust", "activate", "restore", "swap_sdex", "swap_soroswap", "swap_aquarius",
   "blend_submit_deposit", "blend_submit_withdraw", "launch_create", "launch_buy", "launch_sell", "launch_graduate",
-  "launch_claim", "moment_publish", "moment_collect", "token_approve", "cctp_burn",
+  "launch_claim", "token_approve", "cctp_burn", "disperse",
 ]);
 
 /** Contracts v2's step kinds (DESIGN-stellar-contracts-v2 §20.3): each builder's own kind (launchpad_v2.ts
- *  LAUNCH_V2_STEPS, moments_v2.ts SPEC_KINDS) is the step's kind. */
+ *  LAUNCH_V2_STEPS) is the step's kind. */
 const V2_STEP_KINDS: ReadonlySet<string> = new Set<StepKind>([
   "launch_v2_create", "launch_v2_buy", "launch_v2_sell", "launch_v2_refund", "launch_v2_graduate",
   "launch_v2_graduate_fallback", "launch_v2_mark_stuck", "launch_v2_rescue", "launch_v2_claim", "launch_v2_claim_owed",
   "launch_v2_claim_rewards", "launch_v2_harvest", "launch_v2_recipient_transfer", "launch_v2_recipient_cancel",
-  "launch_v2_recipient_execute", "moment_v2_publish", "moment_v2_collect", "moment_v2_claim", "moment_v2_claim_all",
-  "moment_v2_withdraw", "moment_v2_graduate", "moment_v2_expire",
+  "launch_v2_recipient_execute",
 ]);
 
 /** The step kind a spec builds (§6.3), as fees are estimated and transactions logged; null for a builder's kind that
@@ -141,16 +140,10 @@ function builtKindOf(made: BuiltTx, spec: StepSpec): StepKind | null {
   return made.stepKind ?? stepKindOf(spec);
 }
 
-/** New base reserves a step holds back on the user's account: a trustline is one. */
-function reserveDeltaOf(kind: StepKind | null): number {
-  return kind === "trust" ? 1 : 0;
-}
-
-/** Who pays a step: DyorHQ for an account's setup and a starter swap; the user for everything else. */
-function payerOf(kind: StepKind | null, spec: StepSpec): { feePayer: "user" | "sponsor"; sponsorReason: SponsorReason | null } {
-  if (kind === "activate") return { feePayer: "sponsor", sponsorReason: "setup" };
-  if (spec.starter) return { feePayer: "sponsor", sponsorReason: "starter_swap" };
-  return { feePayer: "user", sponsorReason: null };
+/** Who pays a step: DyorHQ, always. An account's setup is the sponsor's own transaction (`setup`); every other step
+ *  is the user's, with a fee of 0, inside the sponsor's fee-bump (`network_fee`). */
+function payerOf(kind: StepKind | null): { feePayer: "sponsor"; sponsorReason: SponsorReason } {
+  return { feePayer: "sponsor", sponsorReason: kind === "activate" ? "setup" : "network_fee" };
 }
 
 function feeTooHigh(fee: bigint, max: bigint): ApiError {
@@ -181,72 +174,50 @@ function footprintContracts(tx: Transaction): string[] {
     .map((c) => Address.fromScAddress(c).toString());
 }
 
-/** Runs `spec`'s builder, then bids the network's going rate for inclusion. */
+/** Runs `spec`'s builder. A transaction of the user's then declares a fee of 0, for the sponsor's fee-bump to pay
+ *  (stellar.ts sponsoredInner); the sponsor's own (an account's setup) bids the network's going rate for inclusion. */
 async function make(user: string, spec: StepSpec): Promise<BuiltTx> {
   const builder = builders.get(spec.kind);
   if (!builder) throw new Error(`no builder for ${spec.kind}`);
   const built = await builder(user, spec);
+  if (built.tx.source !== sponsor().publicKey()) return { ...built, tx: sponsoredInner(built.tx) };
   const bid = await inclusionFee(sorobanDataOf(built.tx) ? "soroban" : "classic");
   return { ...built, tx: withInclusionBid(built.tx, bid) };
 }
 
-/** Whether DyorHQ may fee-bump `tx` as a starter swap: the fee-bump costs at most starterInnerFeeMax (§4.3). */
-function starterFits(tx: Transaction): boolean {
-  return feeBumpFee(tx) <= env.network.feePolicy.starterInnerFeeMax;
+/** The network's going bid for `tx`'s kind of transaction, per operation. */
+function bidFor(tx: Transaction): Promise<bigint> {
+  return inclusionFee(sorobanDataOf(tx) ? "soroban" : "classic");
 }
 
-/** Whether a starter-swap spec still qualifies for this user right now (§4.3). */
-async function starterVerdict(user: string, spec: StepSpec) {
-  const sell = assetById(env.network, String(spec.sell));
-  const buy = assetById(env.network, String(spec.buy));
-  const position = positionOf(await classicBalances(user), await baseReserve());
-  const spendable = BigInt(position?.spendable ?? "0");
-  const policy = env.network.feePolicy;
-  const input = {
-    activation: env.network.activation,
-    buysXlm: buy?.id === "XLM",
-    sellsRegistryAsset: Boolean(sell) && sell!.id !== "XLM",
-    spendable,
-    minOut: BigInt(String(spec.minOut ?? "0")),
-    used: false,
-  };
-  const first = starterSwapEligibility(input, policy);
-  if (!first.eligible) return first;
-  return starterSwapEligibility({ ...input, used: await starterUsed(user) }, policy);
-}
-
-/** Builds a step: the transaction, its fee checks and the verifier's. A starter swap stays DyorHQ's only while it
- *  qualifies and its fee-bump fits starterInnerFeeMax. When its route's doesn't fit, it takes its SDEX route, which
- *  must qualify too (its own minimum out) and then names the step; failing that, the user pays it. */
+/** Builds a step: the transaction, its fee checks and the verifier's. What DyorHQ would pay for it must fit the fee
+ *  cap and, for a step its fee-bump pays, the account's allowance today (429 sponsor_limit otherwise, before anyone
+ *  signs). */
 async function build(user: string, step: PlanStep): Promise<PlanStep> {
-  let { label, spec } = step;
-  if (spec.starter && !(await starterVerdict(user, spec)).eligible) spec = { ...spec, starter: false, fallback: null };
-  let made = await make(user, spec);
-  if (spec.starter && !starterFits(made.tx)) {
-    const fallback = spec.fallback ? { label: spec.fallback.label, spec: { ...spec.fallback.spec, starter: true } } : null;
-    const alt = fallback && (await starterVerdict(user, fallback.spec)).eligible ? await make(user, fallback.spec) : null;
-    if (fallback && alt && starterFits(alt.tx)) {
-      ({ label, spec } = fallback);
-      made = alt;
-    } else {
-      spec = { ...spec, starter: false, fallback: null };
-    }
-  }
+  const { spec } = step;
+  const made = await make(user, spec);
   const { tx, intent } = made;
   const kind = builtKindOf(made, spec);
   const policy = env.network.feePolicy;
-  const fee = BigInt(tx.fee);
-  if (fee > policy.maxFee) throw feeTooHigh(fee, policy.maxFee);
-  if (kind === "activate" && fee > policy.activationMaxFee) throw feeTooHigh(fee, policy.activationMaxFee);
-  // Nobody signs here: the step goes out unsigned, and the sponsor of an account's setup signs only in submitStep,
-  // after its sponsorship is reserved.
-  const payer = payerOf(kind, spec);
+  const payer = payerOf(kind);
+  const reserves = BigInt(made.sponsoredReserves ?? 0) * (made.sponsoredReserves ? await baseReserve() : 0n);
+  if (payer.sponsorReason === "setup") {
+    const fee = BigInt(tx.fee);
+    if (fee > policy.activationMaxFee) throw feeTooHigh(fee, policy.activationMaxFee);
+  } else {
+    const fee = sponsoredFee(tx, await bidFor(tx));
+    if (fee > policy.maxFee) throw feeTooHigh(fee, policy.maxFee);
+    await assertSponsorAvailable(user, "fee", null, fee, reserves);
+  }
+  // Nobody signs here: the step goes out unsigned, and the sponsor signs only in submitStep, after its sponsorship is
+  // reserved.
   const ctx = verifyContext(user, await launchTokensIn(intent, tx));
   try {
     verifyTransaction(tx, intent, ctx);
-    // The phone believes DyorHQ pays only where it can check it (§4.3): so must the step we hand out.
+    // The phone believes DyorHQ pays only where it can check it (a fee of 0, or the sponsor's own setup): so must the
+    // step we hand out.
     const checked = verifyFeePayer(tx, intent, payer, ctx);
-    if ((payer.sponsorReason ?? "user") !== checked) throw new VerifyError(`the step's payer is ${checked}, not ${payer.sponsorReason}`);
+    if (payer.sponsorReason !== checked) throw new VerifyError(`the step's payer is ${checked}, not ${payer.sponsorReason}`);
   } catch (err) {
     // A builder produced something the phone would refuse: never hand it out.
     console.error("self-check failed", spec.kind, err);
@@ -256,8 +227,6 @@ async function build(user: string, step: PlanStep): Promise<PlanStep> {
   }
   return {
     ...step,
-    label,
-    spec,
     status: "built",
     intent,
     xdr: tx.toEnvelope().toXDR("base64"),
@@ -265,14 +234,15 @@ async function build(user: string, step: PlanStep): Promise<PlanStep> {
     builtAt: new Date().toISOString(),
     error: undefined,
     stepKind: kind ?? undefined,
-    maxFee: fee.toString(),
+    maxFee: tx.fee,
     feePayer: payer.feePayer,
     sponsorReason: payer.sponsorReason,
-    reserveDelta: reserveDeltaOf(kind),
+    reserveDelta: 0,
+    sponsoredReserves: made.sponsoredReserves ?? 0,
   };
 }
 
-/** A restore step brings back what a simulation found archived, paid by the user, before the step that needs it. */
+/** A restore step brings back what a simulation found archived, before the step that needs it. */
 registerBuilder("restore", async (user, spec) => {
   const acct = await requireAccount(user);
   const tx = restoreTx(acct, spec.preamble as RestorePreamble);
@@ -317,51 +287,49 @@ async function buildAt(user: string, steps: PlanStep[], idx: number): Promise<Pl
 
 const XLM_ID = "XLM";
 
-/** XLM an unbuilt step will send or spend, from its spec (a send or a swap of XLM); built steps say it in their intent. */
+/** XLM an unbuilt step will send or spend, from its spec (a send, a swap or a dispersal of XLM); built steps say it in
+ *  their intent. */
 function specXlmSpend(spec: StepSpec): bigint {
   const xlm = (id: unknown) => assetById(env.network, String(id))?.id === XLM_ID;
   if (spec.kind === "payment" && xlm(spec.asset)) return BigInt(String(spec.amount ?? "0"));
   if (spec.kind.startsWith("swap_") && xlm(spec.sell)) return BigInt(String(spec.amountIn ?? "0"));
+  if (spec.kind === "disperse" && xlm(spec.asset)) {
+    return ((spec.payouts ?? []) as { amount: string }[]).reduce((sum, p) => sum + BigInt(String(p.amount)), 0n);
+  }
   return 0n;
 }
 
-/** What `steps` take from the user's spendable XLM: their fees (a built step's own fee, an unbuilt one's ceiling),
- *  their new reserves and the XLM they send. Steps DyorHQ pays add no fee. */
-async function needOf(steps: PlanStep[], reserve: () => Promise<bigint>): Promise<Need> {
+/** What `steps` take from the user's spendable XLM: the XLM they send. Their fees and their new entries' reserves
+ *  are DyorHQ's. */
+function needOf(steps: PlanStep[]): Need {
   const xlm = assetById(env.network, XLM_ID)!.contract;
-  let fee = 0n, reserves = 0n, amount = 0n;
+  let amount = 0n;
   for (const s of steps) {
     if (s.status === "done" || s.status === "submitted") continue;
-    const kind = s.stepKind ?? stepKindOf(s.spec);
-    if (payerOf(kind, s.spec).feePayer === "user") fee += s.maxFee ? BigInt(s.maxFee) : await ceilingOf(kind);
-    reserves += BigInt(s.reserveDelta ?? reserveDeltaOf(kind));
     amount += s.intent ? BigInt(s.intent.spend[xlm] ?? "0") : specXlmSpend(s.spec);
   }
-  return { fee, reserve: reserves > 0n ? reserves * (await reserve()) : 0n, amount };
+  return { fee: 0n, reserve: 0n, amount };
 }
 
-/** Refuses, before anyone signs, a plan the user's account can't pay for from steps[from] on (§4.6). */
+/** Refuses, before anyone signs, a plan that sends more XLM than the user's account can spend, from steps[from] on
+ *  (§4.6). An account with 0 XLM runs any plan that sends none. */
 async function assertPlanAffordable(user: string, steps: PlanStep[], from: number): Promise<void> {
-  let reserve: bigint | null = null;
-  const reserveOnce = async () => (reserve ??= await baseReserve());
-  const need = await needOf(steps.slice(from), reserveOnce);
-  if (need.fee === 0n && need.reserve === 0n && need.amount === 0n) return;
-  const position = positionOf(await classicBalances(user), await reserveOnce());
-  // A missing account can't run a user-paid step anyway: its builders answer account_inactive.
+  const need = needOf(steps.slice(from));
+  if (need.amount === 0n) return;
+  const position = positionOf(await classicBalances(user), await baseReserve());
+  // A missing account can't run a step of its own anyway: its builders answer account_inactive.
   if (!position) return;
   assertAffordable({ spendable: BigInt(position.spendable), minBalance: BigInt(position.minBalance) }, need);
 }
 
-async function ceilingOf(kind: StepKind | null): Promise<bigint> {
-  return kind ? await feeCeiling(kind) : env.network.feePolicy.maxFee;
-}
-
 // ------------------------------------------------------------------------------------------------ plans
 
-/** A step as the phone sees it (§6.8): an unbuilt one priced at its kind's ceiling. */
+/** A step as the phone sees it (§6.8). `maxFee` is the most it can cost its signer: 0 for a step the sponsor's
+ *  fee-bump pays, built or not; an account's setup states the sponsor's own fee (its ceiling until it is built). */
 async function stepView(s: PlanStep): Promise<StepView> {
   const kind = s.stepKind ?? stepKindOf(s.spec);
-  const payer = s.feePayer ? { feePayer: s.feePayer, sponsorReason: s.sponsorReason ?? null } : payerOf(kind, s.spec);
+  const payer = payerOf(kind);
+  const unbuilt = payer.sponsorReason === "setup" ? (await feeCeiling("activate")).toString() : "0";
   return {
     id: s.id,
     label: s.label,
@@ -373,26 +341,22 @@ async function stepView(s: PlanStep): Promise<StepView> {
     ...(s.builtAt ? { builtAt: s.builtAt } : {}),
     ...(s.error ? { error: s.error } : {}),
     ...(kind ? { stepKind: kind } : {}),
-    maxFee: s.maxFee ?? (await ceilingOf(kind)).toString(),
+    maxFee: s.maxFee ?? unbuilt,
     feePayer: payer.feePayer,
     sponsorReason: payer.sponsorReason,
-    reserveDelta: s.reserveDelta ?? reserveDeltaOf(kind),
+    reserveDelta: 0,
   };
 }
 
 async function view(id: string, kind: string, expiresAt: Date | string, steps: PlanStep[]): Promise<PlanView> {
   const views = await Promise.all(steps.map(stepView));
-  const userMax = views.filter((s) => s.feePayer === "user").reduce((sum, s) => sum + BigInt(s.maxFee ?? "0"), 0n);
   return {
     planId: id,
     kind,
     expiresAt: new Date(expiresAt).toISOString(),
     steps: views,
-    fees: {
-      userMax: userMax.toString(),
-      sponsored: views.some((s) => s.feePayer === "sponsor"),
-      newReserves: views.reduce((n, s) => n + (s.reserveDelta ?? 0), 0),
-    },
+    // Nothing is the user's to pay: no fee, and no reserve on their own balance.
+    fees: { userMax: "0", sponsored: true, newReserves: 0 },
   };
 }
 
@@ -433,23 +397,13 @@ export async function buildStep(user: string, planId: string, stepId: string): P
   return await view(planId, plan.kind, plan.expiresAt, plan.steps);
 }
 
-/** Throws unless the starter swap `spec` still qualifies (§4.3): one used already is 409 already_set_up; any other
- *  change (the account has XLM to pay with now) makes the signed step stale, so it is reviewed again as user-paid. */
-async function assertStarter(user: string, spec: StepSpec): Promise<void> {
-  const verdict = await starterVerdict(user, spec);
-  if (verdict.eligible) return;
-  if (verdict.reason === "used") throw refusalError("starter", "once");
-  throw new ApiError(409, "stale_step", "DyorHQ no longer pays this swap's network fee. Nothing was sent. Review the swap again.", {
-    reason: verdict.reason,
-  });
-}
-
-/** Sends a signed step (§4.8): the hash must be the step's and the signature the user's; the fee must fit the cap and
- *  the verifier must pass it again. Then the user's own transaction is sent as signed, or for an account's setup and
- *  a starter swap the sponsorship is reserved first, and only then does the sponsor sign (the setup itself, or the
- *  starter swap's fee-bump). Refused, nothing was sent: the step fails, and the sponsorship is
- *  released. Unconfirmed (RPC gave no answer), it may land: it counts as sent, keeping its sponsorship, and settling it
- *  tells. Logged in lite.tx_log with who pays, the step kind, the section and the declared fee. */
+/** Sends a signed step (§4.8; DESIGN-stellar-native §2.4): the hash must be the step's and the signature the user's,
+ *  and the verifier must pass it again. Then DyorHQ's sponsorship is reserved (the fee it would pay, and the reserves
+ *  it would hold, against the caps), and only then does the sponsor sign: the setup itself, or its half of a trustline's
+ *  sponsorship, and the fee-bump that carries the user's transaction at the network's going rate. Refused, nothing was
+ *  sent: the step fails, and the sponsorship is released. Unconfirmed (RPC gave no answer), it may land: it counts as
+ *  sent, keeping its sponsorship, and settling it tells. Logged in lite.tx_log by the hash that reached the network
+ *  (the fee-bump's), with the step's own hash, who pays, the step kind, the section and the declared fee. */
 export async function submitStep(user: string, planId: string, stepId: string, signedXdr: string, ip: string): Promise<{ hash: string; status: "pending" }> {
   const plan = await loadPlan(user, planId);
   const idx = plan.steps.findIndex((s) => s.id === stepId);
@@ -462,6 +416,9 @@ export async function submitStep(user: string, planId: string, stepId: string, s
   }
   if (!signedBy(tx, user)) throw bad("unsigned", "Your signature is missing.");
   const policy = env.network.feePolicy;
+  const setup = step.feePayer === "sponsor" && step.sponsorReason === "setup";
+  // A step built before DyorHQ paid every fee declares one of the user's own: it is built again, with none.
+  if (!setup && tx.fee !== "0") throw new ApiError(409, "stale_step", "This was prepared before network fees were free. Nothing was sent. Review it again.");
   if (BigInt(tx.fee) > policy.maxFee) throw feeTooHigh(BigInt(tx.fee), policy.maxFee);
   try {
     verifyTransaction(tx, step.intent, verifyContext(user, await launchTokensIn(step.intent, tx)));
@@ -470,23 +427,28 @@ export async function submitStep(user: string, planId: string, stepId: string, s
     throw new ApiError(500, "self_check_failed", "We built a transaction that didn't pass our own checks. Nothing was sent.", { reason: err.message });
   }
 
-  const reason = step.feePayer === "sponsor" ? step.sponsorReason ?? null : null;
+  const sp = sponsor();
+  const reserves = step.sponsoredReserves ? BigInt(step.sponsoredReserves) * (await baseReserve()) : 0n;
   let sponsorship: string | null = null;
   let hash: string;
+  // What the sponsor's transaction declares: the setup's own fee, or the fee-bump's.
+  let paid = 0n;
   try {
-    if (reason === "setup") {
+    if (setup) {
       // The sponsor signs only now, once the sponsorship is reserved (the caps counted it), and only the transaction
       // the step's hash names: the envelope the user was handed carries no signature of DyorHQ's.
-      sponsorship = await reserveSponsorship(user, "activate", ip, BigInt(tx.fee));
-      tx.sign(sponsor());
+      paid = BigInt(tx.fee);
+      sponsorship = await reserveSponsorship(user, "activate", ip, paid, reserves);
+      tx.sign(sp);
       hash = await sendSigned(tx, "sponsor");
-    } else if (reason === "starter_swap") {
-      await assertStarter(user, step.spec);
-      const bump = sponsorFeeBump(tx, policy.starterInnerFeeMax);
-      sponsorship = await reserveSponsorship(user, "starter", ip, BigInt(bump.fee));
-      hash = await sendSigned(bump, "sponsor");
     } else {
-      hash = await sendUserTx(tx);
+      const bid = await bidFor(tx);
+      paid = sponsoredFee(tx, bid);
+      if (paid > policy.maxFee) throw feeTooHigh(paid, policy.maxFee);
+      sponsorship = await reserveSponsorship(user, "fee", ip, paid, reserves);
+      // A trustline's sponsoring half is the sponsor's operation, so the transaction needs its signature too.
+      if (tx.operations.some((op) => op.source === sp.publicKey())) tx.sign(sp);
+      hash = await sendSigned(sponsorFeeBump(tx, bid, policy.maxFee), "sponsor");
     }
   } catch (err) {
     if (!(err instanceof SendUnconfirmed)) {
@@ -500,15 +462,21 @@ export async function submitStep(user: string, planId: string, stepId: string, s
     console.warn("submit: unconfirmed, settled later", redactUrls(JSON.stringify(err.detail)).slice(0, 300));
     hash = err.hash;
   }
-  if (sponsorship) await sponsorshipSent(sponsorship, hash);
-  const intent = step.intent;
-  const launches = new Set(await launchTokensAmong([...Object.keys(intent.spend ?? {}), ...Object.keys(intent.receive ?? {})]));
-  await sql()`
-    insert into lite.tx_log (hash, inner_hash, address, plan_id, step_id, kind, intent, max_fee, fee_payer, step_kind, section)
-    values (${hash}, ${step.hash}, ${user}, ${planId}, ${stepId}, ${intent.kind}, ${sql().json(intent as any)}, ${tx.fee},
-            ${reason ? "sponsor" : "user"}, ${step.stepKind ?? null}, ${sectionOf(intent, launches)})`;
-  plan.steps[idx] = { ...step, status: "submitted", txHash: hash };
-  await savePlan(planId, plan.steps);
+  // From here the transaction is on the network, or may be: whatever the bookkeeping does, the phone gets its hash and
+  // reads the step as sent, never as failed (a dispersal's batch read as unpaid would be paid again).
+  try {
+    if (sponsorship) await sponsorshipSent(sponsorship, hash);
+    const intent = step.intent;
+    const launches = new Set(await launchTokensAmong([...Object.keys(intent.spend ?? {}), ...Object.keys(intent.receive ?? {})]));
+    await sql()`
+      insert into lite.tx_log (hash, inner_hash, address, plan_id, step_id, kind, intent, max_fee, fee_payer, step_kind, section)
+      values (${hash}, ${step.hash}, ${user}, ${planId}, ${stepId}, ${intent.kind}, ${sql().json(intent as any)}, ${paid.toString()},
+              ${"sponsor"}, ${step.stepKind ?? null}, ${sectionOf(intent, launches)})`;
+    plan.steps[idx] = { ...step, status: "submitted", txHash: hash };
+    await savePlan(planId, plan.steps);
+  } catch (err) {
+    console.error("submit: sent, bookkeeping failed", hash, redactUrls((err as Error).message ?? String(err)).slice(0, 300));
+  }
   return { hash, status: "pending" };
 }
 
@@ -538,7 +506,7 @@ export async function trackTx(user: string, hash: string): Promise<TxStatus> {
   const row = rows[0] as unknown as LoggedTx;
   if (row.status !== "pending") {
     // The indexer may have settled it first (jobs/settle.ts). A success still answers with its return value (a new
-    // launch token or Moment id), which only RPC keeps; if RPC no longer has it, the settled row stands.
+    // launch token), which only RPC keeps; if RPC no longer has it, the settled row stands.
     if (row.status === "success") {
       try {
         const s = await txStatus(hash);
@@ -602,14 +570,20 @@ function units(v: unknown): string | null {
 }
 
 /** What a settled step delivered (§6.11): an SDEX path payment's last amount, the last element of Soroswap's amounts,
- *  Aquarius's u128, a curve buy's tokens out or a sell's quote out (v2's buy and sell return that amount itself); any
- *  other step's return value when it is an amount. Null when it delivered none. */
-export function outcomeOf(stepKind: string | null | undefined, settled: Pick<Settled, "resultXdr" | "returnValue">): { amountOut: string | null } {
+ *  Aquarius's u128, a curve buy's tokens out or a sell's quote out (v2's buy and sell return that amount itself), what a
+ *  Blend withdrawal paid (blendPaid); any other step's return value when it is an amount. Null when it delivered none. */
+export function outcomeOf(
+  stepKind: string | null | undefined,
+  settled: Pick<Settled, "resultXdr" | "returnValue" | "events">,
+  net: NetworkConfig = env.network,
+): { amountOut: string | null } {
   const rv = settled.returnValue;
   const field = (name: string) => (rv && typeof rv === "object" && !Array.isArray(rv) ? units((rv as Record<string, unknown>)[name]) : null);
   switch (stepKind) {
     case "swap_sdex":
       return { amountOut: pathPaymentOut(settled.resultXdr) };
+    case "blend_submit_withdraw":
+      return { amountOut: blendPaid(settled.events, net) };
     case "swap_soroswap":
       return { amountOut: Array.isArray(rv) && rv.length > 0 ? units(rv[rv.length - 1]) : null };
     case "launch_buy":
@@ -621,6 +595,22 @@ export function outcomeOf(stepKind: string | null | undefined, settled: Pick<Set
     default:
       return { amountOut: units(rv) };
   }
+}
+
+/** What a Blend withdrawal paid, from the transaction's events: the tokens out of each `withdraw` a Blend pool of the
+ *  network emitted ([withdraw, asset, from] [tokens_out, b_tokens_burned]). Blend pays a withdrawal of everything the
+ *  supply when it lands, its interest until then included, which is more than the plan declared when it was built
+ *  (earn.ts submitAmounts); Blend's submit returns the positions left, not the amount. Null when there is none. */
+function blendPaid(events: Settled["events"], net: NetworkConfig): string | null {
+  const pools = new Set(net.contracts.blendPools.map((p) => p.id));
+  let paid: bigint | null = null;
+  for (const e of events ?? []) {
+    if (!pools.has(e.contract) || e.topics[0] !== "withdraw" || !Array.isArray(e.data)) continue;
+    const out = units(e.data[0]);
+    if (out === null) continue;
+    paid = (paid ?? 0n) + BigInt(out);
+  }
+  return paid === null ? null : paid.toString();
 }
 
 /** The amount a pathPaymentStrictSend delivered, from the transaction's result (a fee-bump's inner one included). */
@@ -642,7 +632,7 @@ function pathPaymentOut(resultXdr: string | undefined): string | null {
 }
 
 /** The section a step counts in (§6.11): a swap is `launch` when either side is a launch token, otherwise `spot`; a
- *  send is spot; setup, trustlines, the faucet and restores are `account`; Earn, launches and Moments their own;
+ *  send and a dispersal are spot; setup, trustlines, the faucet and restores are `account`; Earn and launches their own;
  *  allowances and bridging `bridge`. */
 export function sectionOf(intent: Pick<Intent, "kind" | "spend" | "receive">, launchTokens: Set<string>): Section | null {
   const k = intent.kind;
@@ -650,11 +640,10 @@ export function sectionOf(intent: Pick<Intent, "kind" | "spend" | "receive">, la
     const sides = [...Object.keys(intent.spend ?? {}), ...Object.keys(intent.receive ?? {})];
     return sides.some((c) => launchTokens.has(c)) ? "launch" : "spot";
   }
-  if (k === "payment") return "spot";
+  if (k === "payment" || k === "disperse") return "spot";
   if (k === "trust" || k === "activate" || k === "faucet" || k === "restore") return "account";
   if (k.startsWith("earn_")) return "earn";
   if (k.startsWith("launch_")) return "launch";
-  if (k.startsWith("moment_")) return "moments";
   if (k === "approve" || k === "bridge_out") return "bridge";
   return null;
 }

@@ -21,7 +21,7 @@ import StellarKit
 final class StellarPortfolioModel {
     /// Monad's sections, with Earn in Perps' place and no Bridge, which Stellar doesn't have for now.
     enum Section: String, CaseIterable, Identifiable {
-        case spot, earn, launch, moments
+        case spot, earn, launch
         var id: String { rawValue }
 
         /// Monad's section names, and Stellar's Earn.
@@ -30,7 +30,6 @@ final class StellarPortfolioModel {
             case .spot: return PortfolioModel.Section.spot.title
             case .earn: return MenuItem.earnTitle
             case .launch: return PortfolioModel.Section.launch.title
-            case .moments: return PortfolioModel.Section.moments.title
             }
         }
 
@@ -40,7 +39,6 @@ final class StellarPortfolioModel {
             case .earn: return "leaf"
             case .spot: return PortfolioModel.Section.spot.symbol
             case .launch: return PortfolioModel.Section.launch.symbol
-            case .moments: return PortfolioModel.Section.moments.symbol
             }
         }
 
@@ -51,7 +49,6 @@ final class StellarPortfolioModel {
             case .spot: return .spot
             case .earn: return .earn
             case .launch: return .launch
-            case .moments: return .moments
             }
         }
 
@@ -60,7 +57,6 @@ final class StellarPortfolioModel {
             case .spot: return sections.spot
             case .earn: return sections.earn
             case .launch: return sections.launch
-            case .moments: return sections.moments
             }
         }
     }
@@ -71,7 +67,7 @@ final class StellarPortfolioModel {
         var volume = 0.0
         var fees = 0.0
         var pnl = 0.0
-        /// Creator fees claimed and Moments proceeds: the "Fees received" figure.
+        /// Creator fees claimed: the "Fees received" figure.
         var claimedFees = 0.0
         var trades = 0
         /// False when some trades' outcome is missing from `pnl`, which then reads as a lower bound ("*").
@@ -152,7 +148,7 @@ final class StellarPortfolioModel {
     /// bridges stay in Activity, as plain history.
     nonisolated static let pastBridge = "bridge"
 
-    /// A token the Assets card lists: a Spot holding or a launch coin.
+    /// A token the Assets card lists: a Spot holding, or a launch coin.
     enum Asset: Identifiable, Equatable {
         case spot(StellarHoldings.SpotHolding)
         case coin(StellarHoldings.LaunchHolding)
@@ -177,13 +173,23 @@ final class StellarPortfolioModel {
             case .coin(let coin): return coin.symbol
             }
         }
-    }
 
-    /// An edition the NFTs grid shows, keyed by its NFT contract and its number: every v2 Moment has a contract of its
-    /// own that numbers its editions from 1, and v1's editions are listed with them, so a number alone is no key.
-    struct Edition: Identifiable, Equatable {
-        let edition: StellarEdition
-        var id: String { "\(edition.contract ?? "")#\(edition.tokenId)" }
+        /// Its 24h change in percent (1.23 for +1.23%), as Spot's rows show it; nil while unknown.
+        var change24hPercent: Double? {
+            switch self {
+            case .spot(let row): return row.change24hPercent
+            case .coin(let coin): return coin.change24hPercent
+            }
+        }
+
+        /// Where a DyorHQ coin opens, by its contract, wherever it is listed (Home's Spot, Portfolio's Assets): its Launch
+        /// page. Nil for an asset, which each screen opens its own way.
+        var destination: StellarDestination? {
+            switch self {
+            case .spot: return nil
+            case .coin(let coin): return .launch(token: coin.token)
+            }
+        }
     }
 
     /// Each period's figures as saved when the account was last read: shown, said to be saved, until the period's own read
@@ -242,19 +248,24 @@ final class StellarPortfolioModel {
     // MARK: Holdings
 
     /// The tokens the account holds, the most valuable first (ties in the server's order): Spot holdings with a balance,
-    /// then the launch coins, as one list, as Monad's lists every token it holds.
+    /// then the launch coins in the account, as one list, as Monad's lists every token it holds.
     static func assets(_ holdings: StellarHoldings?) -> [Asset] {
         guard let holdings else { return [] }
-        let spot = holdings.spot.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.spot)
-        let coins = holdings.launch.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.coin)
+        return assets(spot: holdings.spot, launch: holdings.launch)
+    }
+
+    /// `assets(_:)` from each part's rows, as Home holds them: the list Home's Spot tab shows too.
+    static func assets(spot: [StellarHoldings.SpotHolding], launch: [StellarHoldings.LaunchHolding]) -> [Asset] {
+        let spot = spot.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.spot)
+        let coins = launch.filter { (BigUInt($0.balance) ?? 0) > 0 }.map(Asset.coin)
         return (spot + coins).enumerated().sorted { a, b in
             let (x, y) = (a.element.valueUsd ?? 0, b.element.valueUsd ?? 0)
             return x != y ? x > y : a.offset < b.offset
         }.map(\.element)
     }
 
-    /// What the tokens are worth together: the server's Spot and Launch totals, once both were read (`parts`); nil while
-    /// one is missing, so a part is never passed off as the whole.
+    /// What the tokens are worth together: the server's Spot and Launch totals, once their parts were read (`parts`);
+    /// nil while one is missing, so a part is never passed off as the whole.
     static func tokensValue(_ holdings: StellarHoldings?) -> Double? {
         guard let holdings, holdings.parts["spot"] != "failed", holdings.parts["launch"] != "failed",
               let spot = holdings.totals.spot, let launch = holdings.totals.launch else { return nil }
@@ -266,29 +277,11 @@ final class StellarPortfolioModel {
         assets.filter { $0.valueUsd == nil }.map(\.code)
     }
 
-    /// The editions the account holds, in the server's order, v1's and v2's together.
-    static func editions(_ holdings: StellarHoldings?) -> [Edition] {
-        (holdings?.moments.editions ?? []).map(Edition.init)
-    }
-
     /// `codes` as one list in the app's language ("XLM, USDC and EURC").
     static func codeList(_ codes: [String]) -> String {
         let list = ListFormatter()
         list.locale = L10n.locale
         return list.string(from: codes) ?? codes.joined(separator: ", ")
-    }
-
-    /// Whether an edition is of the retired v1 Moments contract (`v1Moments`, the pinned "moments" role): one with no
-    /// contract named comes from a server older than contracts v2, which only had v1's.
-    static func isRetired(_ edition: StellarEdition, v1Moments: [String]) -> Bool {
-        guard let contract = edition.contract else { return true }
-        return v1Moments.contains(contract)
-    }
-
-    /// Where an edition opens: a v2 Moment's page by its NFT contract, a retired v1 Moment by its number.
-    static func destination(_ edition: StellarEdition, v1Moments: [String]) -> StellarDestination {
-        if !isRetired(edition, v1Moments: v1Moments), let nft = edition.contract { return .momentV2(nft: nft) }
-        return .moment(id: edition.momentId)
     }
 
     /// Whether each of the account's launches My Launchpad lists is of the retired v1 launchpad (generation 1), by token.
@@ -366,8 +359,9 @@ final class StellarPortfolioModel {
 
     // MARK: Reads
 
-    /// Portfolio's reads, side by side: the period's figures and activity (DyorHQ's history), the holdings (a viewer read)
-    /// unless already read and not `force`, and the words of the activity's rows. Then which held coins are of the retired
+    /// Portfolio's reads, side by side: the period's figures and activity (DyorHQ's history), the all-time figures (the Earn
+    /// card's "Earned so far") and the holdings (a viewer read) unless already read and not `force`, and the words of the
+    /// activity's rows. Then which held coins are of the retired
     /// v1 launchpad. A passkey account with no session gets `.needsSignIn` for the history, and nothing asks: the load
     /// after its sign-in reads the history it waited for.
     func load(_ store: LiteStore?, period: VolumePeriod, force: Bool) async {
@@ -375,15 +369,22 @@ final class StellarPortfolioModel {
         loads += 1
         defer { loads -= 1 }
         async let figures: Void = store.refreshPortfolio(key)
+        async let lifetime: Void = readLifetime(store, besides: key, force: force)
         async let holdings: Void = readHoldings(store, force: force)
         async let words: Void = readActivity(store, force: force)
-        _ = await (figures, holdings, words)
+        _ = await (figures, lifetime, holdings, words)
         await readRetired(store, force: force)
         take(store.portfolio)
     }
 
     private func readHoldings(_ store: LiteStore, force: Bool) async {
         if force || store.holdings == nil { await store.refreshHoldings() }
+    }
+
+    /// The all-time figures beside another period's, unless already read and not `force`: the Earn card's "Earned so far"
+    /// is the all-time Earn P&L. A settled action reads them again with the other periods read (`LiteStore`).
+    private func readLifetime(_ store: LiteStore, besides key: VolumePeriodKey, force: Bool) async {
+        if key != .all, force || store.portfolio[.all] == nil { await store.refreshPortfolio(.all) }
     }
 
     /// The account's activity with the details its rows are worded from (`StellarActivityPresenter`), in the app's
@@ -395,15 +396,16 @@ final class StellarPortfolioModel {
 
     /// Which held coins are of the retired v1 launchpad: once per session, and again on a pull. My Launchpad says it for
     /// the account's launches in one read; a coin it doesn't list, and every coin while it needs the sign-in (a passkey
-    /// account in the public view), is read from its own launch page, a viewer read. A coin whose read failed keeps what
-    /// was known of it, and is read again with the next load.
+    /// account in the public view), is read from its own launch page, a viewer read, without its candles (only its
+    /// generation is needed, and the candles are the page's slowest read). A coin whose read failed keeps what was known
+    /// of it, and is read again with the next load.
     private func readRetired(_ store: LiteStore, force: Bool) async {
         guard let held = store.holdings?.launch.map(\.token), !held.isEmpty, force || !retiredRead else { return }
         var read = (try? await store.myLaunchpad()).map(Self.retiredByToken) ?? [:]
         let unlisted = held.filter { read[$0] == nil }
         let pages = await withTaskGroup(of: (token: String, retired: Bool)?.self) { group in
             for token in unlisted {
-                group.addTask { @MainActor in (try? await store.launchDetail(token)).map { (token: token, retired: $0.launch.generation == 1) } }
+                group.addTask { @MainActor in (try? await store.launchDetail(token, candles: nil)).map { (token: token, retired: $0.launch.generation == 1) } }
             }
             var pages: [String: Bool] = [:]
             for await page in group {

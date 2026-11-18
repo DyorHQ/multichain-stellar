@@ -1536,7 +1536,7 @@ It runs after CT-10, CT-11, the backend work (CT-13…CT-17) and CT-18 (API wiri
 3. Fixes go back to the owning package and are re-reviewed.
 4. Static analysis runs: `cargo clippy -D warnings` and [CoinFabrik Scout for Soroban](https://github.com/CoinFabrik/scout-soroban).
 
-**Exit:** no open Critical, High or Medium findings, and every invariant in §5.8, §6.5, §8 and §9.5 has a test. The exit writes `contracts/review/reviewed-wasm.sha256`: the lines of `contracts/dist/SHA256SUMS` for the reviewed v2 WASMs, plus the commit they were built from. It holds hashes only, never finding text. `deploy-contracts-v2.ts` refuses any WASM that doesn't match it, for testnet-qa and the owner's testnet (§17, F13).
+**Exit:** no open Critical, High or Medium findings, and every invariant in §5.8, §6.5, §8 and §9.5 has a test. The exit writes `contracts/review/reviewed-wasm.sha256`: the lines of `contracts/dist/SHA256SUMS` for the reviewed v2 WASMs, then a commit line naming the commit they were built from. A later review appends its own block the same way (its WASM lines, then its commit line): a commit line always closes its block, and the deploy script refuses a list with a WASM after its last commit line, an empty block or a name listed twice. It holds hashes only, never finding text. `deploy-contracts-v2.ts` refuses any WASM that doesn't match it, for testnet-qa and the owner's testnet (§17).
 
 **Where the reports go:** DyorHQ/internal `ios-app/stellar-v2/`. They never go in this repository or any public one, and commit messages never describe findings.
 

@@ -12,8 +12,9 @@ import SwiftUI
 ///
 /// The review shows what the transaction is bound to, from the plan itself (§5.2): every amount the user pays ("You pay",
 /// or "You pay at most" where the contract may take less), the minimum it must bring back ("Minimum"), the account it
-/// pays (`intent.to`) and its memo. The caller's `details` add what the plan can't say (a route, a rate). Then each asset
-/// the plan enables and its reserve, any archived data it restores, the most its network fees can come to (or, when the
+/// pays (`intent.to`, unless the plan may pay only the user's own) and its memo. The caller's `details` add what the
+/// plan can't say (a route, a rate); Swap's review puts them in Monad's order instead (`receives`). Then each asset the
+/// plan enables and its reserve, any archived data it restores, the most its network fees can come to (or, when the
 /// phone checked it, that DyorHQ pays), and whether the account's XLM covers it all.
 ///
 /// Signing follows Monad's Confirm (decision 6): Confirm runs the plan (`LiteStore.run`), whose key provider asks for Face
@@ -27,26 +28,42 @@ struct StellarConfirmationSheet<Details: View>: View {
     /// The caller's cleanup (clear the form, reload) once the plan settled: on Done, or when the settled sheet is swiped
     /// away.
     let onDone: () -> Void
+    /// Fired once when the run ends, with the plan and where each of its steps got: when it settled, and when it stopped
+    /// after something was sent (never for a run that sent nothing, which Confirm can start again). A screen that pays
+    /// many in several transactions (Disperse) says from it who was paid.
+    var onEnded: ((PreparedAction, StellarPlanProgress) -> Void)? = nil
     /// Fired once with the plan's transactions the moment it settles, not on Done, so a swipe-dismiss or an OS kill on the
     /// Done screen can't lose it (GL-3).
     var onCompleted: (([TxStatus]) -> Void)? = nil
     /// When set, a step's "View" calls this with the transaction's hash instead of opening StellarExpert.
     var onView: ((String) -> Void)? = nil
-    /// The caller's own guard on the built plan (a Moment's terms that changed since the form was filled, §8.11.4): its
+    /// The caller's own guard on the built plan (terms that changed since the form was filled): its
     /// message, and Confirm stays off; nil when the plan may go.
     var check: ((PreparedAction) -> LocalizedStringResource?)? = nil
+    /// Swap's review (§8.6.1): what the quote brings, shown in Monad's swap order. The plan's spends ("You pay"), then
+    /// "You receive" with this amount, then the plan's minimum as "Minimum received", then `details`. Nil for every other
+    /// review: `details`, then the plan's rows.
+    var receives: String? = nil
+    /// What the caller's screen called the assets it trades, by id and contract (Swap's two sides): they name the plan's
+    /// rows for an asset the registry doesn't list (`StellarBoundRows.named`).
+    var named: [String: StellarBoundRows.Name] = [:]
     @ViewBuilder var details: Details
 
     init(title: LocalizedStringResource, confirmTitle: LocalizedStringResource, build: @escaping () async throws -> PreparedAction,
-         onDone: @escaping () -> Void, onCompleted: (([TxStatus]) -> Void)? = nil, onView: ((String) -> Void)? = nil,
-         check: ((PreparedAction) -> LocalizedStringResource?)? = nil, @ViewBuilder details: () -> Details) {
+         onDone: @escaping () -> Void, onEnded: ((PreparedAction, StellarPlanProgress) -> Void)? = nil,
+         onCompleted: (([TxStatus]) -> Void)? = nil, onView: ((String) -> Void)? = nil,
+         check: ((PreparedAction) -> LocalizedStringResource?)? = nil, receives: String? = nil, named: [String: StellarBoundRows.Name] = [:],
+         @ViewBuilder details: () -> Details) {
         self.title = title
         self.confirmTitle = confirmTitle
         self.build = build
         self.onDone = onDone
+        self.onEnded = onEnded
         self.onCompleted = onCompleted
         self.onView = onView
         self.check = check
+        self.receives = receives
+        self.named = named
         self.details = details()
     }
 
@@ -64,6 +81,7 @@ struct StellarConfirmationSheet<Details: View>: View {
     /// Counts the sheet's reads of the account: when two overlap, the later one decides.
     @State private var accountReads = 0
     /// `onCompleted` fired / `onDone` ran: each once per sheet.
+    @State private var ended = false
     @State private var completed = false
     @State private var cleanedUp = false
 
@@ -88,10 +106,19 @@ struct StellarConfirmationSheet<Details: View>: View {
         NavigationStack {
             List {
                 Section {
-                    details
-                    if let action { StellarBoundRows(action: action, store: store) }
+                    if let receives {
+                        // Monad's swap rows, in Monad's order.
+                        if let action { StellarBoundRows(action: action, store: store, parts: [.spends], named: named) }
+                        DetailRow("You receive", verbatim: receives)
+                        if let action { StellarBoundRows(action: action, store: store, parts: [.minimums], minimumReceived: true, named: named) }
+                        details
+                        if let action { StellarBoundRows(action: action, store: store, parts: [.destination]) }
+                    } else {
+                        details
+                        if let action { StellarBoundRows(action: action, store: store, named: named) }
+                    }
                 } header: {
-                    if AppNetwork.stellar.isTestnet { StellarNetworkLine() }
+                    if StellarChain.isTestnet { StellarNetworkLine() }
                 } footer: {
                     if action != nil, !run.isDone {
                         Paragraph(LocalizedStringResource("Your phone checks every transaction against this review before it signs, and refuses anything else.", table: "StellarReview", comment: "The Stellar review sheet, under what the transaction does: the phone signs only what this review shows"))
@@ -153,13 +180,6 @@ struct StellarConfirmationSheet<Details: View>: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     } else {
-                        if isPasskey, let steps = action?.plan.steps.count, steps > 1, !run.isRunning {
-                            // Seed accounts get no such line: one Confirm covers every step, as on Monad.
-                            Text("\(steps) steps · each asks for your passkey", tableName: "StellarReview", comment: "The Stellar review, above Confirm, on a passkey account: how many transactions the action signs, each with its own passkey prompt")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
                         PrimaryButton(title: Text(verbatim: tr(confirmTitle)), isBusy: run.isRunning,
                                       isDisabled: preparing || action == nil || buildError != nil || checkFailure != nil
                                           || accountCheck != .read || shortage != nil) {
@@ -176,8 +196,8 @@ struct StellarConfirmationSheet<Details: View>: View {
             .interactiveDismissDisabled(run.isRunning)
         }
         .onDisappear { cleanUp() }
-        // A Moment link never tears a review down, running or not (RootView's link gate).
-        .holdsMomentLinks()
+        // A tapped banner never tears a review down, running or not (the Stellar root's gate).
+        .holdsTappedBanners()
         .presentationDetents([.medium, .large])
         // Opaque on purpose: the list fades under the footer, and a translucent sheet would show the presenting screen's
         // dark primary button through that fade.
@@ -225,7 +245,7 @@ struct StellarConfirmationSheet<Details: View>: View {
             let reserve = baseReserve.map { StellarFormat.units($0) }
             Section {
                 ForEach(enables) { step in
-                    let code = Self.code(of: step)
+                    let code = Self.code(of: step, in: action)
                     DetailRow(Text("Enable", tableName: "StellarReview", comment: "The Stellar review: a row for an asset this transaction enables (a Stellar trustline), so the account can hold it. The value is the asset's code (USDC)"),
                               Text(verbatim: code))
                         .accessibilityElement(children: .ignore)
@@ -239,7 +259,7 @@ struct StellarConfirmationSheet<Details: View>: View {
                         if case .dyorHQ(.setup)? = action.fees.step(step.id)?.payer {
                             Paragraph(LocalizedStringResource("DyorHQ pays this reserve.", table: "StellarReview", comment: "The Stellar review on mainnet, under the asset the account's setup enables: DyorHQ pays the XLM Stellar holds for it. DyorHQ is never translated"))
                         } else if let reserve {
-                            Paragraph(LocalizedStringResource("Stellar holds \(reserve) XLM of your balance while \(Self.code(of: step)) is enabled. It's returned if you remove it.", table: "StellarReview", comment: "The Stellar review, under an asset this transaction enables: the minimum balance Stellar keeps for it. The first value is an amount of XLM (0.5), the second the asset's code (USDC)"))
+                            Paragraph(LocalizedStringResource("Stellar holds \(reserve) XLM of your balance while \(Self.code(of: step, in: action)) is enabled. It's returned if you remove it.", table: "StellarReview", comment: "The Stellar review, under an asset this transaction enables: the minimum balance Stellar keeps for it. The first value is an amount of XLM (0.5), the second the asset's code (USDC)"))
                         }
                     }
                 }
@@ -272,9 +292,9 @@ struct StellarConfirmationSheet<Details: View>: View {
                 switch summary.sponsorReason {
                 case .setup?:
                     Paragraph(LocalizedStringResource("DyorHQ pays this one: your account's setup.", table: "StellarReview", comment: "The Stellar review, under the network fee DyorHQ pays: it pays the fee of the account's setup only. DyorHQ is never translated"))
-                case .starterSwap?:
-                    Paragraph(LocalizedStringResource("DyorHQ pays this one: your first swap into XLM. After it, you pay each network fee in XLM.", table: "StellarReview", comment: "The Stellar review, under the network fee DyorHQ pays for an account's first swap into XLM (it holds none yet): after it the user pays their own fees. DyorHQ and XLM are never translated"))
-                case nil:
+                case .networkFee?, nil:
+                    // "Paid by DyorHQ" says it all: the fee of every step is DyorHQ's, as the phone read it from each
+                    // transaction (docs/DESIGN-stellar-native.md §2.4).
                     EmptyView()
                 }
             }
@@ -332,6 +352,12 @@ struct StellarConfirmationSheet<Details: View>: View {
         guard let action, let store, !run.isRunning else { return }
         let reason = tr("Confirm \(tr(confirmTitle))")
         let results = await run.start(action, store: store, reason: reason, passkey: isPasskey)
+        if !ended, results != nil || run.progress.reachedNetwork {
+            ended = true
+            // The run's last events are applied on the main actor after it returns: let them land first.
+            await Task.yield()
+            onEnded?(action, run.progress)
+        }
         guard let results, !completed else { return }
         completed = true
         onCompleted?(results)
@@ -368,6 +394,13 @@ struct StellarConfirmationSheet<Details: View>: View {
         case "activate": !(step.intent?.trust ?? []).isEmpty
         default: false
         }
+    }
+
+    /// The asset a trust step enables, as `action` names it: the name its screen gave an asset the registry doesn't list
+    /// (`PreparedAction.names`: Blend's test USDC), else its code.
+    static func code(of step: PlanStep, in action: PreparedAction) -> String {
+        let code = code(of: step)
+        return action.names[code] ?? code
     }
 
     /// The code of the asset a trust step enables.
@@ -447,7 +480,7 @@ final class StellarReviewRun {
     private func record(_ event: PlanRunner.Event, action: PreparedAction, passkey: Bool) {
         let id: String
         switch event {
-        case .building(let step, _), .signing(let step, _), .submitted(let step, _), .confirmed(let step, _): id = step
+        case .building(let step, _), .signing(let step, _), .signed(let step, _, _), .submitted(let step, _), .confirmed(let step, _): id = step
         }
         let title = action.plan.steps.first { $0.id == id }.map(action.title(of:)) ?? action.title
         progress.apply(event, title: title, passkey: passkey)
@@ -499,21 +532,49 @@ struct StellarXLMShortage: Equatable {
 
 /// The review's rows that come from the plan itself, as the phone checks it before signing (§5.2): what the user pays,
 /// the least it must bring back, the account it pays and its memo. Never a display string the server chose.
-private struct StellarBoundRows: View {
+struct StellarBoundRows: View {
+    /// The plan's rows, in the order they show.
+    enum Part { case spends, minimums, destination }
+
     let action: PreparedAction
     let store: LiteStore?
+    /// The rows shown: every one, unless a review places them among its own (Swap's, in Monad's order).
+    var parts: Set<Part> = [.spends, .minimums, .destination]
+    /// The minimum's label: Monad's swap says "Minimum received"; every other review "Minimum".
+    var minimumReceived = false
+    /// What the review's own screen called an asset, by its id and the contract the phone derives from it (Swap's two
+    /// sides, as Monad's review names both by symbol): it names a row for an asset the registry doesn't list (a DyorHQ
+    /// coin, a pasted asset, or Blend's test USDC, which the registry holds unlisted under Circle's code) before anything
+    /// a step's intent says, and reads its units at the decimals that screen used.
+    var named: [String: Name] = [:]
+
+    /// An asset as a row names it: its code, and the decimals its units are read at.
+    struct Name: Equatable {
+        let code: String
+        var decimals = StellarFormat.decimals
+    }
 
     var body: some View {
-        ForEach(spends, id: \.asset) { spend in
-            DetailRow(spend.atMost
-                      ? Text("You pay at most", tableName: "StellarReview", comment: "The Stellar review: the most this transaction may spend of an asset (the contract may take less)")
-                      : Text("You pay"),
-                      Text(verbatim: StellarFormat.amount(spend.units, code: code(spend.asset))))
+        if parts.contains(.spends) {
+            ForEach(spends, id: \.asset) { spend in
+                DetailRow(spend.atMost
+                          ? Text("You pay at most", tableName: "StellarReview", comment: "The Stellar review: the most this transaction may spend of an asset (the contract may take less)")
+                          : Text("You pay"),
+                          Text(verbatim: amount(spend)))
+            }
         }
-        ForEach(minimums, id: \.asset) { minimum in
-            DetailRow(Text("Minimum"), Text(verbatim: StellarFormat.amount(minimum.units, code: code(minimum.asset))))
+        if parts.contains(.minimums) {
+            ForEach(minimums, id: \.asset) { minimum in
+                DetailRow(minimumReceived ? Text("Minimum received") : Text("Minimum"), Text(verbatim: amount(minimum)))
+            }
         }
-        if let to = intents.lazy.compactMap(\.to).first {
+        if parts.contains(.destination) { destination }
+    }
+
+    /// The account the plan pays and its memo. No "To" for a plan the run holds to the user's own account (`.own`, as a
+    /// swap's): every step may pay only the user, so there is no other address to check.
+    @ViewBuilder private var destination: some View {
+        if let to = Self.recipient(action.bindings, intents: intents) {
             // The whole address the transaction pays, never a short form: a look-alike address can share its first and
             // last characters, so the user checks every one (§5.2). Monospaced, selectable, read out character by character.
             LabeledContent {
@@ -541,6 +602,13 @@ private struct StellarBoundRows: View {
         }
     }
 
+    /// The address the review shows as "To": the first a step's intent names, unless the plan is bound to the user's own
+    /// account (`PlanBindings.Destination.own`), under which the run refuses any other address.
+    static func recipient(_ bindings: PlanBindings, intents: [Intent]) -> String? {
+        guard bindings.destination != .own else { return nil }
+        return intents.lazy.compactMap(\.to).first
+    }
+
     private var intents: [Intent] { action.plan.steps.compactMap(\.intent) }
 
     private struct Line: Equatable {
@@ -561,24 +629,48 @@ private struct StellarBoundRows: View {
         }
     }
 
-    /// The least each asset must bring back, from the last step that names it (`intent.receive`).
     private var minimums: [Line] {
-        var found: [String: Int64] = [:]
+        Self.minimums(action.bindings, intents: intents).sorted { $0.key < $1.key }.map { Line(asset: $0.key, units: $0.value) }
+    }
+
+    /// The least each asset must bring back: from the last step that names it (`intent.receive`), else the least the run
+    /// holds it to (`PlanBindings.minimums`, what the screen showed), for a step that is built only once the ones before
+    /// it confirm (a swap after the Enable step it needs).
+    static func minimums(_ bindings: PlanBindings, intents: [Intent]) -> [String: Int64] {
+        var found = bindings.minimums.filter { $0.key != PlanBindings.anyAsset && $0.value > 0 }
         for intent in intents {
             for (asset, text) in intent.receive ?? [:] { if let units = Int64(text), units > 0 { found[asset] = units } }
         }
-        return found.sorted { $0.key < $1.key }.map { Line(asset: $0.key, units: $0.value) }
+        return found
     }
 
-    /// An asset's code: the registry's, else what a step's intent calls it, else its short contract id.
-    private func code(_ asset: String) -> String {
-        if let known = store?.asset(asset)?.code { return known }
+    private func amount(_ line: Line) -> String {
+        // What the plan may spend is named, and read at the decimals it was signed at, from what the screen showed: never
+        // from the server's config (`PreparedAction.spendNames`).
+        if let spent = action.spendNames[line.asset] { return StellarFormat.amount(line.units, code: spent.code, decimals: spent.decimals) }
+        let name = Self.name(line.asset, store: store, named: named, intents: intents)
+        return StellarFormat.amount(line.units, code: name.code, decimals: name.decimals)
+    }
+
+    /// An asset's name: the registry's code (for an asset it holds unlisted, the screen's name first), else what the
+    /// review's screen called it (`named`), else what a step's intent calls it, else its short contract id.
+    static func name(_ asset: String, store: LiteStore?, named: [String: Name], intents: [Intent]) -> Name {
+        name(asset, registry: store?.asset(asset), named: named, intents: intents)
+    }
+
+    /// The same, given the registry's entry for the asset (nil when it has none). An asset the registry holds but doesn't
+    /// list (Blend's test USDC, under Circle's code) is named as the review's screen called it, when it did: its code
+    /// alone would read as the asset the registry lists under that code. A listed asset is always the registry's code.
+    static func name(_ asset: String, registry: AssetInfo?, named: [String: Name], intents: [Intent]) -> Name {
+        if let registry, registry.listed != false { return Name(code: registry.code) }
+        if let shown = named[asset] { return shown }
+        if let registry { return Name(code: registry.code) }
         for intent in intents {
             let display = intent.display ?? [:]
-            if case .string(let token)? = display["token"], token == asset, case .string(let symbol)? = display["symbol"] { return symbol }
+            if case .string(let token)? = display["token"], token == asset, case .string(let symbol)? = display["symbol"] { return Name(code: symbol) }
         }
-        if asset == "native" { return "XLM" }
-        return StellarAccountID(asset)?.short ?? asset
+        if asset == "native" { return Name(code: "XLM") }
+        return Name(code: StellarAccountID(asset)?.short ?? asset)
     }
 }
 #endif

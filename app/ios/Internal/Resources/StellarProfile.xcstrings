@@ -1,0 +1,1212 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them." : {
+      "comment" : "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words control the account's funds on every network. Stellar, Monad and DyorHQ are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cualquier persona con estas palabras tiene control total de tus fondos, en Stellar, en Monad y en todas las demás cadenas. Nunca las compartas. El soporte de DyorHQ nunca te las pedirá."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiconque possède ces mots a le contrôle total de vos fonds, sur Stellar, sur Monad et sur toutes les autres chaînes. Ne les partagez jamais — l'assistance DyorHQ ne vous les demandera jamais."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何人只要拥有这些单词，就能完全控制你的资金，包括在 Stellar、Monad 和其他所有链上。切勿分享。DyorHQ 客服绝不会向你索要这些单词。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 단어를 가진 사람은 누구나 Stellar, Monad와 다른 모든 체인에서 자금을 완전히 통제할 수 있어요. 절대 공유하지 마세요 — DyorHQ 고객 지원팀은 절대 이 단어를 요청하지 않아요."
+          }
+        }
+      }
+    },
+    "Deposits" : {
+      "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: assets that came into the wallet from another account, and the test XLM Friendbot gave",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deposits"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depósitos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dépôts"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입금"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "充值"
+          }
+        }
+      }
+    },
+    "DyorHQ is on Stellar now. Your wallet on Monad is still yours: export its key to use it in another wallet app." : {
+      "comment" : "Profile, under the Monad wallet row: the app moved to the Stellar network; the wallet the account had on Monad still belongs to the user, who can export its key into another wallet app. DyorHQ, Stellar and Monad are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ahora está en Stellar. Tu billetera de Monad sigue siendo tuya: exporta su clave para usarla en otra app de billetera."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ est désormais sur Stellar. Votre portefeuille Monad vous appartient toujours : exportez sa clé pour l’utiliser dans une autre app de portefeuille."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ는 이제 Stellar에서 운영됩니다. Monad 지갑은 여전히 사용자의 것입니다. 키를 내보내 다른 지갑 앱에서 사용하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 现已迁至 Stellar。你在 Monad 上的钱包仍归你所有：导出其密钥即可在其他钱包应用中使用。"
+          }
+        }
+      }
+    },
+    "Export Key" : {
+      "comment" : "The Monad wallet screen: opens the export of the wallet's recovery phrase or private key, after Face ID",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar clave"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exporter la clé"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키 내보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出密钥"
+          }
+        }
+      }
+    },
+    "Import it into a wallet app that supports Monad to move what it holds." : {
+      "comment" : "The Monad wallet screen, under Export Key: what the exported phrase or key is for. Monad is a network's name, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impórtala en una app de billetera compatible con Monad para mover lo que contiene."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importez-la dans une app de portefeuille compatible avec Monad pour déplacer ce qu’il contient."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad를 지원하는 지갑 앱으로 가져와 보유 자산을 옮기세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将其导入支持 Monad 的钱包应用，即可转移其中的资产。"
+          }
+        }
+      }
+    },
+    "Import it into any Stellar wallet (Freighter, LOBSTR, xBull) to reach the same account." : {
+      "comment" : "Under Show Stellar secret key, on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: the key opens the same account in another Stellar wallet app. Stellar, Freighter, LOBSTR and xBull are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Import it into any Stellar wallet (Freighter, LOBSTR, xBull) to reach the same account."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impórtala en cualquier billetera de Stellar (Freighter, LOBSTR, xBull) para acceder a la misma cuenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importez-la dans n'importe quel portefeuille Stellar (Freighter, LOBSTR, xBull) pour accéder au même compte."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将其导入任意 Stellar 钱包（Freighter、LOBSTR、xBull），即可访问同一账户。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 지갑(Freighter, LOBSTR, xBull)에 가져오면 같은 계정을 사용할 수 있어요."
+          }
+        }
+      }
+    },
+    "Minimum balance" : {
+      "comment" : "The Stellar account page in Profile: the row of the XLM the Stellar network keeps in the account (its minimum balance), which can't be sent",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Minimum balance"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saldo mínimo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solde minimum"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最低余额"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최소 잔액"
+          }
+        }
+      }
+    },
+    "Monad wallet" : {
+      "comment" : "Profile: the row of the wallet an account from an earlier version had on the Monad network, where its address shows and its key exports. Monad is a network's name, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Billetera de Monad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Portefeuille Monad"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad 지갑"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad 钱包"
+          }
+        }
+      }
+    },
+    "Network passphrase" : {
+      "comment" : "Profile › Manage Wallets on Stellar, the Network section: the row of the Stellar network's passphrase (its identifier, which every signature commits to, as a chain ID on Monad). Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Network passphrase"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frase de acceso de la red"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phrase de passe du réseau"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网络密码短语"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네트워크 암호 문구"
+          }
+        }
+      }
+    },
+    "Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest." : {
+      "comment" : "The warning under a Stellar wallet's key, in Manage Wallets › Export Wallet on Stellar and on the Stellar account page: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introdúcela solo en una billetera de confianza (Freighter, LOBSTR, xBull…). Una billetera de hardware es lo más seguro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne la saisissez que dans un portefeuille de confiance (Freighter, LOBSTR, xBull…). Un portefeuille matériel est le plus sûr."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能将其输入你信任的钱包（Freighter、LOBSTR、xBull…）。硬件钱包最安全。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신뢰할 수 있는 지갑(Freighter, LOBSTR, xBull…)에만 입력하세요. 하드웨어 지갑이 가장 안전해요."
+          }
+        }
+      }
+    },
+    "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest." : {
+      "comment" : "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: enter the 24 words only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introdúcelas solo en una billetera de confianza (Freighter, LOBSTR, xBull…). Una billetera de hardware es lo más seguro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne les saisissez que dans un portefeuille de confiance (Freighter, LOBSTR, xBull…). Un portefeuille matériel est le plus sûr."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能将它们输入你信任的钱包（Freighter、LOBSTR、xBull…）。硬件钱包最安全。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신뢰할 수 있는 지갑(Freighter, LOBSTR, xBull…)에만 입력하세요. 하드웨어 지갑이 가장 안전해요."
+          }
+        }
+      }
+    },
+    "Open full history on StellarExpert" : {
+      "comment" : "Recent Activity on Stellar, in Profile, under the list: opens the account's page on StellarExpert, a Stellar block explorer, with every transaction. StellarExpert is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Open full history on StellarExpert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir el historial completo en StellarExpert"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir l'historique complet sur StellarExpert"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 StellarExpert 上查看完整历史记录"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "StellarExpert에서 전체 내역 열기"
+          }
+        }
+      }
+    },
+    "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under Export Wallet, for an account whose Stellar key is on this iPhone. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra la clave secreta de esta billetera de Stellar para hacer una copia de seguridad o moverla a otra billetera de Stellar. La clave nunca sale de tu dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affichez la clé secrète de ce portefeuille Stellar pour le sauvegarder ou le transférer vers un autre portefeuille Stellar. La clé ne quitte jamais votre appareil."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示此 Stellar 钱包的私钥以备份，或将其转移到其他 Stellar 钱包。私钥永远不会离开你的设备。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업하거나 다른 Stellar 지갑으로 옮기기 위해 이 Stellar 지갑의 비밀 키를 표시해요. 키는 절대 기기 밖으로 나가지 않아요."
+          }
+        }
+      }
+    },
+    "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device. Only the recovery phrase or private key you imported brings this wallet back in DyorHQ." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under Export Wallet, for an account imported from a recovery phrase or private key: the Stellar secret key backs the Stellar wallet up or moves it to another Stellar wallet app; in DyorHQ only the phrase or key the user imported restores it. Stellar and DyorHQ are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reveal this Stellar wallet's secret key to back it up or move it to another Stellar wallet. The key never leaves your device. Only the recovery phrase or private key you imported brings this wallet back in DyorHQ."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra la clave secreta de esta billetera de Stellar para hacer una copia de seguridad o moverla a otra billetera de Stellar. La clave nunca sale de tu dispositivo. Solo la frase de recuperación o la clave privada que importaste recupera esta billetera en DyorHQ."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affichez la clé secrète de ce portefeuille Stellar pour le sauvegarder ou le transférer vers un autre portefeuille Stellar. La clé ne quitte jamais votre appareil. Seule la phrase de récupération ou la clé privée que vous avez importée permet de retrouver ce portefeuille dans DyorHQ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示此 Stellar 钱包的私钥以备份，或将其转移到其他 Stellar 钱包。私钥永远不会离开你的设备。只有你导入的助记词或私钥才能在 DyorHQ 中恢复此钱包。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업하거나 다른 Stellar 지갑으로 옮기기 위해 이 Stellar 지갑의 비밀 키를 표시해요. 키는 절대 기기 밖으로 나가지 않아요. DyorHQ에서 이 지갑을 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요."
+          }
+        }
+      }
+    },
+    "Secured by" : {
+      "comment" : "The Stellar account page in Profile: the row naming how the account's Stellar key is kept, its value the sign-in method (Email & Password, an imported wallet, a passkey)",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Secured by"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Protección"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Protection"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保护方式"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보안 방식"
+          }
+        }
+      }
+    },
+    "Set up by DyorHQ" : {
+      "comment" : "The Stellar account page in Profile, on Stellar's main network only: the row of the part of the minimum balance DyorHQ provided when it set the account up. DyorHQ is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Set up by DyorHQ"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurado por DyorHQ"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuré par DyorHQ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 DyorHQ 设置"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 설정"
+          }
+        }
+      }
+    },
+    "Show Stellar secret key" : {
+      "comment" : "Button on the Stellar account page and in Manage Wallets › Export Wallet on Stellar: shows the account's Stellar secret key (S…), after Face ID or the passcode. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show Stellar secret key"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar la clave secreta de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher la clé secrète Stellar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示 Stellar 私钥"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 비밀 키 보기"
+          }
+        }
+      }
+    },
+    "Show the 24-word recovery phrase your passkey derives. It also restores this Stellar wallet in Freighter, LOBSTR or xBull, without the passkey. It asks for your passkey every time and is never stored." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under Export Recovery Phrase, for a passkey account: the phrase restores the account's Stellar wallet in another Stellar wallet app. Stellar, Freighter, LOBSTR and xBull are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show the 24-word recovery phrase your passkey derives. It also restores this Stellar wallet in Freighter, LOBSTR or xBull, without the passkey. It asks for your passkey every time and is never stored."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra la frase de recuperación de 24 palabras que deriva tu llave de acceso. También restaura esta billetera de Stellar en Freighter, LOBSTR o xBull, sin la llave de acceso. Pide tu llave de acceso cada vez y nunca se guarda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affichez la phrase de récupération de 24 mots dérivée de votre clé d'accès. Elle restaure aussi ce portefeuille Stellar dans Freighter, LOBSTR ou xBull, sans la clé d'accès. Votre clé d'accès est demandée à chaque fois, et la phrase n'est jamais stockée."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示由你的通行密钥派生的 24 个单词的助记词。它也可以在 Freighter、LOBSTR 或 xBull 中恢复此 Stellar 钱包，无需通行密钥。每次都会要求验证你的通行密钥，且助记词从不存储。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패스키에서 파생된 24단어 복구 구문을 표시해요. 이 구문으로 패스키 없이도 Freighter, LOBSTR 또는 xBull에서 이 Stellar 지갑을 복원할 수 있어요. 매번 패스키를 요청하며 절대 저장되지 않아요."
+          }
+        }
+      }
+    },
+    "Show your Stellar secret key" : {
+      "comment" : "The Face ID or passcode prompt before the Stellar account page or Manage Wallets › Export Wallet on Stellar shows the account's Stellar secret key. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show your Stellar secret key"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar tu clave secreta de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher votre clé secrète Stellar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示你的 Stellar 私钥"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 비밀 키 보기"
+          }
+        }
+      }
+    },
+    "Sign out of Stellar" : {
+      "comment" : "Button on the Stellar account page in Profile: ends DyorHQ's Stellar session on this iPhone, with no prompt, and goes back to Monad. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sign out of Stellar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar sesión en Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se déconnecter de Stellar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 Stellar 退出登录"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar에서 로그아웃"
+          }
+        }
+      }
+    },
+    "Stellar address" : {
+      "comment" : "The Stellar account page in Profile: the row of the account's Stellar address (G…), which copies it. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Stellar address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse Stellar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 地址"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 주소"
+          }
+        }
+      }
+    },
+    "Stellar keeps this much XLM in every account: %@ XLM for the account and %@ XLM for each enabled asset. It's returned when you remove the asset." : {
+      "comment" : "The Stellar account page in Profile, under the minimum balance: why the network keeps it. The first value is the account's own share (1), the second each enabled asset's (0.5). Stellar and XLM are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Stellar keeps this much XLM in every account: %1$@ XLM for the account and %2$@ XLM for each enabled asset. It's returned when you remove the asset."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar retiene esta cantidad de XLM en cada cuenta: %1$@ XLM por la cuenta y %2$@ XLM por cada activo activado. Se te devuelve cuando quitas el activo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar garde cette quantité de XLM sur chaque compte : %1$@ XLM pour le compte et %2$@ XLM pour chaque actif activé. Elle vous est rendue quand vous retirez l'actif."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 会在每个账户中保留这些 XLM：账户本身 %1$@ XLM，每个已启用的资产 %2$@ XLM。移除该资产后即可退回。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar는 모든 계정에 이만큼의 XLM을 보관해요. 계정에 %1$@ XLM, 사용 설정한 자산마다 %2$@ XLM이에요. 자산을 제거하면 돌려받아요."
+          }
+        }
+      }
+    },
+    "Testnet balances have no value. DyorHQ pays every network fee." : {
+      "comment" : "Profile › Network's footer on Stellar's test network: test balances are worth nothing, and DyorHQ pays the network fee of every transaction. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los saldos de testnet no tienen valor. DyorHQ paga todas las comisiones de red."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les soldes du testnet n’ont aucune valeur. DyorHQ paie tous les frais de réseau."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트넷 잔액은 가치가 없습니다. 모든 네트워크 수수료는 DyorHQ가 냅니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试网余额没有价值。DyorHQ 支付所有网络手续费。"
+          }
+        }
+      }
+    },
+    "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first: the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet." : {
+      "comment" : "Profile › Sign Out's confirmation for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key: the Stellar one from Manage Wallets › Export Wallet, the Monad one from Profile's Monad wallet row (translated as that row is). Stellar, Monad and DyorHQ are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto quita de este iPhone la clave importada y la billetera de Stellar que proviene de ella. Solo la frase de recuperación o la clave privada que importaste recupera ambas en DyorHQ. Si no la has guardado, exporta primero la clave de cada billetera: la clave secreta de Stellar desde Gestionar billeteras → Exportar billetera y la clave privada de Monad desde Perfil → Billetera de Monad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette action supprime de cet iPhone la clé importée, ainsi que le portefeuille Stellar qui en provient. Seule la phrase de récupération ou la clé privée que vous avez importée permet de les retrouver tous les deux dans DyorHQ. Si vous ne l'avez pas sauvegardée, exportez d'abord la clé de chaque portefeuille : la clé secrète Stellar depuis Gérer les portefeuilles → Exporter le portefeuille, la clé privée Monad depuis Profil → Portefeuille Monad."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에서 가져온 키와 그 키에서 나온 Stellar 지갑이 제거돼요. DyorHQ에서 두 지갑을 모두 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요. 저장해 두지 않았다면 먼저 각 지갑의 키를 내보내세요. Stellar 비밀 키는 지갑 관리 → 지갑 내보내기에서, Monad 개인 키는 프로필 → Monad 지갑에서 내보낼 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这会从此 iPhone 移除导入的密钥，以及由它派生的 Stellar 钱包。只有你导入的助记词或私钥才能在 DyorHQ 中恢复这两个钱包。如果你还没保存，请先导出每个钱包的密钥：在“管理钱包”→“导出钱包”中导出 Stellar 私钥，在“个人资料”→“Monad 钱包”中导出 Monad 私钥。"
+          }
+        }
+      }
+    },
+    "This Stellar wallet is derived from your passkey each time it signs; its key is never stored, on this device or on a server. The same passkey gives the same wallet on any device." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under This Wallet, for an account that signs in with a passkey: where its Stellar wallet's key comes from. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Stellar wallet is derived from your passkey each time it signs; its key is never stored, on this device or on a server. The same passkey gives the same wallet on any device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta billetera de Stellar se deriva de tu llave de acceso cada vez que firma; su clave nunca se guarda, ni en este dispositivo ni en un servidor. La misma llave de acceso da la misma billetera en cualquier dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce portefeuille Stellar est dérivé de votre clé d'accès à chaque signature ; sa clé n'est jamais stockée, ni sur cet appareil ni sur un serveur. La même clé d'accès donne le même portefeuille sur n'importe quel appareil."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次签名时，此 Stellar 钱包都会由你的通行密钥派生；其密钥从不存储在此设备或服务器上。同一通行密钥在任何设备上都会得到同一个钱包。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Stellar 지갑은 서명할 때마다 패스키에서 파생돼요. 키는 이 기기에도, 서버에도 저장되지 않아요. 같은 패스키라면 어느 기기에서든 같은 지갑이 열려요."
+          }
+        }
+      }
+    },
+    "This Stellar wallet was created on this device and is secured by your %@ account. DyorHQ never holds your keys." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under This Wallet, for an account whose Stellar key is kept on this iPhone. %@ is the sign-in method (Email & Password, Imported wallet). Stellar and DyorHQ are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Stellar wallet was created on this device and is secured by your %@ account. DyorHQ never holds your keys."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta billetera de Stellar se creó en este dispositivo y está protegida por tu cuenta de %@. DyorHQ nunca guarda tus claves."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce portefeuille Stellar a été créé sur cet appareil et est sécurisé par votre compte %@. DyorHQ ne détient jamais vos clés."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Stellar 钱包在此设备上创建，由你的 %@ 账户保护。DyorHQ 从不持有你的密钥。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Stellar 지갑은 이 기기에서 만들어졌으며 %@ 계정으로 보호돼요. DyorHQ는 키를 절대 보관하지 않아요."
+          }
+        }
+      }
+    },
+    "This is a Privy wallet on Stellar, secured by your %@ sign-in. The same sign-in opens it on any device. DyorHQ never holds your keys." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under This Wallet, for an account whose keys Privy holds. %@ is the sign-in method (Apple, Google, Email, Passkey (Privy)). Privy, Stellar and DyorHQ are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This is a Privy wallet on Stellar, secured by your %@ sign-in. The same sign-in opens it on any device. DyorHQ never holds your keys."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta es una billetera de Privy en Stellar, protegida por tu inicio de sesión con %@. El mismo inicio de sesión la abre en cualquier dispositivo. DyorHQ nunca guarda tus claves."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il s'agit d'un portefeuille Privy sur Stellar, sécurisé par votre connexion %@. La même connexion l'ouvre sur n'importe quel appareil. DyorHQ ne détient jamais vos clés."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是 Stellar 上的 Privy 钱包，由你的 %@ 登录保护。使用同一登录方式可在任何设备上打开它。DyorHQ 从不持有你的密钥。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 로그인으로 보호되는 Stellar의 Privy 지갑이에요. 같은 로그인으로 어느 기기에서든 열 수 있어요. DyorHQ는 키를 절대 보관하지 않아요."
+          }
+        }
+      }
+    },
+    "This removes the key from this iPhone. Only the recovery phrase or secret key you imported brings this wallet back in DyorHQ. If you haven't saved it, export it first (Manage Wallets → Export Wallet)." : {
+      "comment" : "Profile › Sign Out's confirmation for a Stellar wallet imported from its recovery phrase or secret key: signing out erases the key from this iPhone; only what the user imported restores the wallet, so back it up first from Manage Wallets › Export Wallet. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto elimina la clave de este iPhone. Solo la frase de recuperación o la clave secreta que importaste recupera esta billetera en DyorHQ. Si no la has guardado, expórtala primero (Gestionar billeteras → Exportar billetera)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cela supprime la clé de cet iPhone. Seule la phrase de récupération ou la clé secrète que vous avez importée permet de retrouver ce portefeuille dans DyorHQ. Si vous ne l’avez pas enregistrée, exportez-la d’abord (Gérer les portefeuilles → Exporter le portefeuille)."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에서 키가 삭제됩니다. 가져온 복구 문구나 비밀 키만 DyorHQ에서 이 지갑을 되찾을 수 있습니다. 아직 저장하지 않았다면 먼저 내보내세요(지갑 관리 → 지갑 내보내기)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这会从这台 iPhone 上删除密钥。只有你导入的助记词或私钥才能在 DyorHQ 中恢复此钱包。如果你还没有保存，请先导出（管理钱包 → 导出钱包）。"
+          }
+        }
+      }
+    },
+    "This wallet is on the Monad network. DyorHQ no longer shows its balances or signs for it." : {
+      "comment" : "The Monad wallet screen, under its address: the wallet is on the Monad network, whose balances the app no longer shows and for which it no longer signs. DyorHQ and Monad are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta billetera está en la red Monad. DyorHQ ya no muestra sus saldos ni firma por ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce portefeuille est sur le réseau Monad. DyorHQ n’affiche plus ses soldes et ne signe plus pour lui."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 지갑은 Monad 네트워크에 있습니다. DyorHQ는 더 이상 잔액을 표시하거나 서명하지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此钱包位于 Monad 网络。DyorHQ 不再显示其余额，也不再为其签名。"
+          }
+        }
+      }
+    },
+    "Transfers" : {
+      "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: moves between the wallet (Spot) and Earn, as Home's Transfer makes them",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Transfers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transferencias"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transferts"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이체"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "划转"
+          }
+        }
+      }
+    },
+    "Withdrawals" : {
+      "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: assets sent from the wallet to another account, as Home's Withdraw sends them",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Withdrawals"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retiros"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retraits"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출금"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提取"
+          }
+        }
+      }
+    },
+    "Your Stellar activity couldn't be read just now. Pull to refresh." : {
+      "comment" : "Recent Activity on Stellar, in Profile: the account's activity couldn't be read (the service didn't answer). Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your Stellar activity couldn't be read just now. Pull to refresh."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer tu actividad de Stellar en este momento. Desliza hacia abajo para actualizar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre activité Stellar n'a pas pu être lue pour le moment. Tirez pour actualiser."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法读取你的 Stellar 动态。下拉刷新。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 Stellar 활동을 읽지 못했어요. 당겨서 새로 고침하세요."
+          }
+        }
+      }
+    },
+    "Your Stellar key and funds stay with your account. The next time you switch to Stellar, you sign in again." : {
+      "comment" : "The Stellar account page in Profile, under Sign out of Stellar: signing out keeps the key and the funds, and the next switch to the Stellar network signs in again. Stellar is never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your Stellar key and funds stay with your account. The next time you switch to Stellar, you sign in again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu clave y tus fondos de Stellar se quedan en tu cuenta. La próxima vez que cambies a Stellar, volverás a iniciar sesión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre clé et vos fonds Stellar restent sur votre compte. La prochaine fois que vous passerez à Stellar, vous vous reconnecterez."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Stellar 密钥和资金仍保留在你的账户中。下次切换到 Stellar 时，你将重新登录。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 키와 자금은 계정에 그대로 남아요. 다음에 Stellar로 전환하면 다시 로그인해요."
+          }
+        }
+      }
+    },
+    "Your Stellar wallet's key is held by Privy, not DyorHQ." : {
+      "comment" : "Profile › Manage Wallets on Stellar, under Export Wallet, for an account whose keys Privy holds. Privy, Stellar and DyorHQ are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your Stellar wallet's key is held by Privy, not DyorHQ."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clave de tu billetera de Stellar la guarda Privy, no DyorHQ."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de votre portefeuille Stellar est détenue par Privy, pas par DyorHQ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Stellar 钱包密钥由 Privy 持有，而不是 DyorHQ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 지갑의 키는 DyorHQ가 아니라 Privy가 보관해요."
+          }
+        }
+      }
+    },
+    "Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for %@, and they hide after a minute unless you keep them showing." : {
+      "comment" : "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words restore the account's Stellar wallet in another Stellar wallet app without the passkey. %@ is what showing them asks for (your passkey). Stellar, Freighter, LOBSTR and xBull are never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for %@, and they hide after a minute unless you keep them showing."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu llave de acceso es la llave de esta billetera. Estas 24 palabras son una segunda forma de entrar: restauran la misma billetera de Stellar en Freighter, LOBSTR, xBull o cualquier billetera de Stellar que acepte una frase de recuperación, incluso sin tu llave de acceso. Mostrarlas siempre pide %@, y se ocultan al cabo de un minuto a menos que sigas mostrándolas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre clé d'accès est la clé de ce portefeuille. Ces 24 mots sont un second moyen d'accès : ils restaurent le même portefeuille Stellar dans Freighter, LOBSTR, xBull ou tout portefeuille Stellar acceptant une phrase de récupération, même sans votre clé d'accès. Les afficher demande toujours %@, et ils se masquent au bout d'une minute, sauf si vous les gardez affichés."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的通行密钥就是此钱包的密钥。这 24 个单词是第二种进入方式：即使没有你的通行密钥，它们也能在 Freighter、LOBSTR、xBull 或任何支持助记词的 Stellar 钱包中恢复同一个 Stellar 钱包。显示它们时始终需要 %@，并且除非你选择继续显示，否则一分钟后会自动隐藏。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패스키가 이 지갑의 키예요. 이 24개 단어는 지갑에 들어가는 두 번째 방법으로, 패스키 없이도 Freighter, LOBSTR, xBull 또는 복구 구문을 지원하는 모든 Stellar 지갑에서 같은 Stellar 지갑을 복원해요. 단어를 표시할 때는 항상 %@를 요청하며, 계속 표시하지 않으면 1분 후 숨겨져요."
+          }
+        }
+      }
+    },
+    "Your swaps, launches, sends and Earn deposits on Stellar show up here." : {
+      "comment" : "Recent Activity on Stellar, in Profile, before the account has done anything on Stellar. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí aparecen tus intercambios, lanzamientos, envíos y depósitos de rendimiento en Stellar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos échanges, lancements, envois et dépôts de rendement sur Stellar apparaissent ici."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar에서 한 스왑, 런칭, 전송, 예치가 여기에 표시돼요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在 Stellar 上的兑换、发射、转账和理财存入会显示在这里。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

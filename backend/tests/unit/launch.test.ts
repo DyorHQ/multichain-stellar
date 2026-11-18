@@ -1,8 +1,9 @@
 // The launchpad (docs/DESIGN-stellar-parity.md §6.9, §6.11, §6.13, §12.5):
 // - decoding of the launchpad's events, from events recorded on testnet on 2026-10-13 (ECAT's launch, a buy, a sell,
 //   its graduation and its creator's claim): launch, trade, graduate and claim_creator;
-// - what the indexer adds to a launch: listed (never a smoke launch), look_alike, metadata joined by URI (only what its
-//   creator wrote for its name and ticker, or an image its creator uploaded);
+// - what the indexer adds to a launch: listed (only on DyorHQ's own metadata, never a smoke launch, and never listed
+//   again once unlisted), look_alike, metadata joined by URI (only what its creator wrote for its name and ticker, or
+//   an image its creator uploaded);
 // - the launchpad's own refusals get their stable codes, from simulation errors recorded on testnet: a failure further
 //   down (a missing account) and another contract's get none;
 // - economics are read live from the contracts (a fake RPC), kept 5 minutes, served from the last read when RPC fails,
@@ -31,7 +32,8 @@ const { economics, forgetEconomics, ECONOMICS_TTL_MS } = await import("../../sup
 const h = await import("../../supabase/functions/lite-indexer/handlers/launchpad.ts");
 
 const PAD = TESTNET.contracts.launchpad!;
-const MOMENTS = TESTNET.contracts.moments!;
+/** Another contract than the launchpad. */
+const OTHER = TESTNET.contracts.soroswapRouter;
 const XLM = TESTNET.assets.find((a) => a.id === "XLM")!.contract;
 const USDC = TESTNET.assets.find((a) => a.id === "USDC")!.contract;
 const ECAT = "CBL376OVOTNZA25S3ZFHIQKPLQ3XFV5SLQTHUWZPF25W2354QY4B4ZZD";
@@ -246,12 +248,12 @@ Deno.test("decode: graduate, the pool's opening reserves priced at the curve's f
   assertEquals(h.decodeClaim(contractEvent(RECORDED.claim)), { token: ECAT, creator: CREATOR, amount: 665_022_071n });
 });
 
-Deno.test("recording a launch: listed unless the deployment made it as a smoke test, look_alike, the metadata by URI, its token watched", async () => {
+Deno.test("recording a launch: listed on its own metadata unless the deployment made it as a smoke test, look_alike, the metadata by URI, its token watched", async () => {
   const uri = `${STORAGE}/storage/v1/object/public/lite-media/launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
   const written = { address: CREATOR, name: "E2E Cat", symbol: "ECAT", image: `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`, description: "A cat.", links: { website: "https://ecat.dyorhq.fun" } };
   respond = (q, p) => (q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && p[0] === uri ? [written] : []);
   const ecat = { token: ECAT, creator: CREATOR, name: "E2E Cat", symbol: "ECAT", uri };
-  const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [ECAT], moments: [] } } };
+  const smoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [ECAT] } } };
   assertEquals(await h.launchFacts(ecat, smoke), {
     listed: false,
     lookAlike: false,
@@ -259,7 +261,7 @@ Deno.test("recording a launch: listed unless the deployment made it as a smoke t
     description: "A cat.",
     links: { website: "https://ecat.dyorhq.fun", x: null, telegram: null },
   });
-  assertEquals((await h.launchFacts({ ...ecat, symbol: "U5DC", uri: "" }, TESTNET)).listed, true);
+  assertEquals((await h.launchFacts(ecat, TESTNET)).listed, true);
   assertEquals((await h.launchFacts({ ...ecat, symbol: "U5DC", uri: "" }, TESTNET)).lookAlike, true);
   // Create's rule, for a launch made on the contract directly too: someone else's metadata, or the creator's for
   // another name or ticker, shows nothing.
@@ -274,10 +276,11 @@ Deno.test("recording a launch: listed unless the deployment made it as a smoke t
   // An older app put the uploaded image itself in the URI: that is the image, when the creator uploaded it.
   const image = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/c1.jpg`;
   respond = () => [];
-  assertEquals(await meta.metadataFor(image, ecat), { image, description: null, links: null });
-  assertEquals(await meta.metadataFor(image, { ...ecat, creator: ME }), none);
-  assertEquals(await meta.metadataFor(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/../${CREATOR}/c1.jpg`, { ...ecat, creator: ME }), none);
-  assertEquals(await meta.metadataFor("https://elsewhere.example/cat.png", ecat), none);
+  const notOwn = { own: false, ...none };
+  assertEquals(await meta.metadataFor(image, ecat), { own: true, image, description: null, links: null });
+  assertEquals(await meta.metadataFor(image, { ...ecat, creator: ME }), notOwn);
+  assertEquals(await meta.metadataFor(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/../${CREATOR}/c1.jpg`, { ...ecat, creator: ME }), notOwn);
+  assertEquals(await meta.metadataFor("https://elsewhere.example/cat.png", ecat), notOwn);
 
   // The handler: the row (terms from get_launch), then the token watched from the launch's ledger.
   answer = (contract, fn) => (contract === PAD && fn === "get_launch" ? struct({ fee_bps: u32(100), protocol_share_bps: u32(5000) }) : { error: "HostError: Error(Contract, #1)" });
@@ -286,13 +289,82 @@ Deno.test("recording a launch: listed unless the deployment made it as a smoke t
   const [insert, watch] = writes;
   assert(insert[0].startsWith("insert into lite.launches"), insert[0]);
   assertEquals(insert[1].slice(0, 6), [ECAT, CREATOR, XLM, "E2E Cat", "ECAT", ""]);
-  assertEquals(insert[1].slice(15, 19), [100, 5000, true, false]);
+  // ECAT's launch carries no metadata (its URI is empty): recorded, never listed; a row read again keeps an unlisting.
+  assertEquals(insert[1].slice(15, 19), [100, 5000, false, false]);
+  assert(insert[0].includes("on conflict (token) do update set listed = lite.launches.listed and excluded.listed,"), insert[0]);
   assertEquals([watch[0].startsWith("insert into lite.watch_contracts"), watch[1]], [true, [ECAT, "token", ECAT, 5173895]]);
   // Fee terms that can't be read are left for the watch job, never the event unrecorded.
   answer = () => ({ error: "HostError: Error(Contract, #1)" });
   writes.length = 0;
   await h.launchpadEvent(contractEvent(RECORDED.launch));
   assertEquals(writes[0][1].slice(15, 17), [null, null]);
+});
+
+Deno.test("listed only on DyorHQ's own metadata: a launch whose URI is another stack's, elsewhere or empty never is", async () => {
+  const own = `${STORAGE}/storage/v1/object/public/lite-media/launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
+  const local = `http://127.0.0.1:7550/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`;
+  const ecat = { token: ECAT, creator: CREATOR, name: "E2E Cat", symbol: "ECAT", uri: own };
+  // The metadata the API recorded: the bucket's, and a local stack's in that stack's own database.
+  respond = (q, p) =>
+    q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && (p[0] === own || p[0] === local)
+      ? [{ address: CREATOR, name: "E2E Cat", symbol: "ECAT", image: null, description: null, links: {} }]
+      : [];
+  const listed = async (uri: string) => (await h.launchFacts({ ...ecat, uri }, TESTNET)).listed;
+  assertEquals(await listed(own), true, "the metadata the API wrote, on this deployment's bucket");
+  assertEquals(await listed(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/c1.jpg`), true, "an older app's image, uploaded here");
+  // The test coins on the live board (2026-10-19): launched from agents' local stacks against the shared testnet
+  // contracts, their metadata and picture on 127.0.0.1, or none at all (even with the metadata recorded, off the base).
+  assertEquals(await listed(local), false);
+  assertEquals(await listed(`http://127.0.0.1:21409/storage/v1/object/public/lite-media/launches/${CREATOR}/x.json`), false);
+  assertEquals(await listed(""), false);
+  assertEquals(await listed("https://elsewhere.example/storage/v1/object/public/lite-media/launches/x.json"), false);
+  assertEquals(await listed(`https://example.supabase.co.evil.example/storage/v1/object/public/lite-media/launches/${CREATOR}/x.json`), false);
+  // A local stack's own launches are on its own media base (its stand-in under LITE_PUBLIC_BASE): listed there.
+  const dir = await Deno.makeTempDir();
+  Deno.env.set("LITE_LOCAL_STORAGE_DIR", dir);
+  Deno.env.set("LITE_PUBLIC_BASE", "http://127.0.0.1:7550/lite");
+  try {
+    assertEquals(await listed(local), true);
+    assertEquals(await listed(`http://127.0.0.1:7540/lite/v1/local-media/lite-media/launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json`), false, "another stack's");
+    assertEquals(await listed(own), false, "the bucket isn't a local stack's media");
+  } finally {
+    Deno.env.delete("LITE_LOCAL_STORAGE_DIR");
+    Deno.env.delete("LITE_PUBLIC_BASE");
+    await Deno.remove(dir, { recursive: true });
+  }
+  // With no media base (no storage configured), nothing is DyorHQ's own.
+  Deno.env.delete("SUPABASE_URL");
+  try {
+    assertEquals(await listed(own), false);
+  } finally {
+    Deno.env.set("SUPABASE_URL", STORAGE);
+  }
+});
+
+Deno.test("listed only on its creator's own metadata for its name and ticker: a launch with another's DyorHQ metadata or picture never is", async () => {
+  const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
+  const vhv = `${base}launches/${CREATOR}/aef9135a-6c53-435a-a2e4-5bb339faa0e1.json`;
+  const picture = `${base}uploads/${CREATOR}/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  respond = (q, p) =>
+    q === "select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?" && p[0] === vhv
+      ? [{ address: CREATOR, name: "Gig", symbol: "VHV", image: picture, description: null, links: {} }]
+      : [];
+  const shown = async (launch: { creator: string; name: string; symbol: string; uri: string }) => {
+    const f = await h.launchFacts({ token: ECAT, ...launch }, TESTNET);
+    return { listed: f.listed, image: f.image };
+  };
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: vhv }), { listed: true, image: picture }, "the creator's own");
+  // A launch made on the shared launchpad directly, carrying a URI the board serves (GET /v1/launches): the row with no
+  // picture the owner saw, were it listed.
+  assertEquals(await shown({ creator: ME, name: "Not VHV", symbol: "NOTVHV", uri: vhv }), { listed: false, image: null }, "a stranger's");
+  assertEquals(await shown({ creator: ME, name: "Gig", symbol: "VHV", uri: vhv }), { listed: false, image: null }, "a stranger's, same name and ticker");
+  assertEquals(await shown({ creator: CREATOR, name: "Gig 2", symbol: "VHV", uri: vhv }), { listed: false, image: null }, "the creator's, another name");
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV2", uri: vhv }), { listed: false, image: null }, "the creator's, another ticker");
+  // Someone else's uploaded picture as the URI, and a file on the bucket the API recorded no metadata for.
+  assertEquals(await shown({ creator: ME, name: "Not VHV", symbol: "NOTVHV", uri: picture }), { listed: false, image: null });
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: `${base}launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json` }), { listed: false, image: null });
+  // The creator's own picture as the URI (an older app's launch): listed, with it.
+  assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: picture }), { listed: true, image: picture });
 });
 
 Deno.test("recording a trade, a graduation and a claim: each once, by event id", async () => {
@@ -329,7 +401,7 @@ Deno.test("refusals: the launchpad's own errors get their stable codes, a failur
   assertEquals([lp.launchRefusal(RECORDED_ERRORS.unknown, PAD), lp.launchpadError(RECORDED_ERRORS.unknown, PAD)], [null, 7]);
   assertEquals([lp.launchRefusal(RECORDED_ERRORS.noAccount, PAD), lp.launchpadError(RECORDED_ERRORS.noAccount, PAD)], [null, null]);
   // Another contract's refusal, whatever its number.
-  assertEquals(lp.launchRefusal(RECORDED_ERRORS.slippage.replaceAll(PAD, MOMENTS), PAD), null);
+  assertEquals(lp.launchRefusal(RECORDED_ERRORS.slippage.replaceAll(PAD, OTHER), PAD), null);
 });
 
 Deno.test("refusals reach the client as simulation_failed with the contract's code (error-contract.json's shape)", async () => {
@@ -399,14 +471,10 @@ function economicsAnswers(contract: string, fn: string, args: xdr.ScVal[]): Answ
     if (quote === XLM) return struct({ phantom: i128(20_000_000_000n), threshold: i128(43_245_553_200n), enabled: xdr.ScVal.scvBool(true) });
     return xdr.ScVal.scvVoid();
   }
-  if (contract === MOMENTS && fn === "config") {
-    return struct({ admin: addr(ADMIN), treasury: addr(TREASURY), platform_bps: u32(500), royalty_bps: u32(500), publishing_enabled: xdr.ScVal.scvBool(false) });
-  }
-  if (contract === MOMENTS && fn === "quote_rule") return struct({ min_price: i128(quote === XLM ? 1_000_000n : 100_000n), enabled: xdr.ScVal.scvBool(quote === XLM) });
   return { error: "HostError: Error(Contract, #1)" };
 }
 
-Deno.test("economics: read live from both contracts, terms as they are (a quote without terms left out), never the admin", async () => {
+Deno.test("economics: read live from the launchpad, terms as they are (a quote without terms left out), never the admin", async () => {
   forgetEconomics();
   answer = economicsAnswers;
   calls = [];
@@ -422,18 +490,8 @@ Deno.test("economics: read live from both contracts, terms as they are (a quote 
       snipeSchedule: [9800, 2500, 300, 30],
       quotes: [{ asset: "XLM", contract: XLM, phantom: "20000000000", threshold: "43245553200", enabled: true }],
     },
-    moments: {
-      contract: MOMENTS,
-      platformBps: 500,
-      royaltyBps: 500,
-      publishingEnabled: false,
-      treasury: TREASURY,
-      maxPerCollect: 20,
-      maxEditions: 100000,
-      quotes: [{ asset: "XLM", minPrice: "1000000", enabled: true }, { asset: "USDC", minPrice: "100000", enabled: false }],
-    },
   });
-  assertEquals(calls.length, 6);
+  assertEquals(calls.length, 3);
   const text = JSON.stringify(e);
   assert(!text.includes("admin") && !text.includes(ADMIN), "the admin is never served");
   assert(!JSON.stringify(e.launchpad).includes(TREASURY), "the launchpad's treasury isn't served");
@@ -445,9 +503,9 @@ Deno.test("economics: kept 5 minutes; when RPC fails, the last read is served, a
   calls = [];
   const first = await economics(TESTNET, 1_000_000);
   await economics(TESTNET, 1_000_000 + ECONOMICS_TTL_MS - 1);
-  assertEquals(calls.length, 6, "read once in 5 minutes");
+  assertEquals(calls.length, 3, "read once in 5 minutes");
   await economics(TESTNET, 1_000_000 + ECONOMICS_TTL_MS);
-  assertEquals(calls.length, 12, "read again after 5 minutes");
+  assertEquals(calls.length, 6, "read again after 5 minutes");
   rpcDown = true;
   try {
     assertEquals(await economics(TESTNET, 1_000_000 + 3 * ECONOMICS_TTL_MS), first);
@@ -460,8 +518,8 @@ Deno.test("economics: kept 5 minutes; when RPC fails, the last read is served, a
   // Where nothing is deployed, nothing is read.
   forgetEconomics();
   calls = [];
-  const none = { ...TESTNET, contracts: { ...TESTNET.contracts, launchpad: null, moments: null } };
-  assertEquals([await economics(none, 1_000_000), calls], [{ launchpad: null, moments: null }, []]);
+  const none = { ...TESTNET, contracts: { ...TESTNET.contracts, launchpad: null } };
+  assertEquals([await economics(none, 1_000_000), calls], [{ launchpad: null }, []]);
 });
 
 // ------------------------------------------------------------------------------------------------ plans
@@ -508,7 +566,7 @@ Deno.test("create acts for the creator; graduation is any user's to call; claims
   const create = await lp.launchCreateStep(ME, { kind: "launch_create", quote: XLM, name: "E2E Cat", symbol: "ECAT", uri: "", creatorFeeBps: 100, initialBuy: "100000000", minOut: "0" });
   // A new v1 launch passes v1's rules only while v2 isn't pinned; once it is, new launches are v2's.
   verifyTransaction(create.tx, create.intent, { ...verifyCtx(ECAT), v2: null });
-  assertRejectsVerify(create.tx, create.intent, ECAT, "this generation no longer takes new launches or Moments");
+  assertRejectsVerify(create.tx, create.intent, ECAT, "this generation no longer takes new launches");
   assertEquals([create.intent.spend, (create.tx.operations[0] as any).func.invokeContract().args().map(native)[0]], [{ [XLM]: "100000000" }, ME]);
   const grad = await lp.launchGraduateStep(ME, { kind: "launch_graduate", token: ECAT });
   verifyTransaction(grad.tx, grad.intent, verifyCtx(ECAT));
@@ -548,6 +606,21 @@ Deno.test("create's rules: a URI this creator's metadata wrote for this name and
   // Buy and sell need the client's minimum.
   const noMin = await lp.buildLaunch(ME, { action: "buy", token: ECAT, amount: "1000" }).catch((e) => e);
   assertEquals([noMin.status, noMin.code], [400, "bad_amount"]);
+});
+
+Deno.test("the phone's Create refuses under the ticker the reserved tickers create refuses, with the server's list and fold", async () => {
+  // The metadata a launch writes before its plan refuses them (look_alike_symbol), and the preview doesn't look: the form
+  // says it first, from its own copy (StellarCreateLaunchView.reservedTickers and .tickerFold), never after Review.
+  const swift = await Deno.readTextFile(new URL("../../../app/ios/DyorHQ/Lite/Launch/StellarCreateLaunchView.swift", import.meta.url));
+  const list = /static let reservedTickers = \[([^\]]*)\]/.exec(swift);
+  assert(list, "StellarCreateLaunchView.reservedTickers");
+  assertEquals([...list[1].matchAll(/"([A-Z0-9]+)"/g)].map((m) => m[1]), TESTNET.reservedSymbols);
+  const fold = /static let tickerFold: \[Character: Character\] = \[([^\]]*)\]/.exec(swift);
+  assert(fold, "StellarCreateLaunchView.tickerFold");
+  const { foldSymbol } = await import("../../supabase/functions/_shared/symbols.ts");
+  const pairs = [...fold[1].matchAll(/"([A-Z0-9])": "([A-Z])"/g)].map((m) => [m[1], m[2]]);
+  // Every character a ticker may hold (A–Z, 0–9) folds on the phone as it does here.
+  for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") assertEquals(pairs.find(([from]) => from === c)?.[1] ?? c, foldSymbol(c), c);
 });
 
 // ------------------------------------------------------------------------------------------------ metadata
@@ -619,7 +692,7 @@ Deno.test("metadata's rules: links https and to their own sites, at most 200 cha
   for (
     const imageUrl of [
       `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`,
-      `${STORAGE}/storage/v1/object/public/lite-media/moments/${ME}/b4.png`,
+      `${STORAGE}/storage/v1/object/public/lite-media/other/${ME}/b4.png`,
       `https://elsewhere.example/storage/v1/object/public/lite-media/uploads/${ME}/b4.png`,
       `${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/b4.mp4`,
       // Under this address's folder by its prefix only: another's file, a folder below, a query.
@@ -635,6 +708,15 @@ Deno.test("metadata's rules: links https and to their own sites, at most 200 cha
   await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", x: "https://twitter.com/ecat", telegram: "https://t.me/ecat", website: " ", description: "" });
   assertEquals(JSON.parse(stored[0].body).links, { website: null, x: "https://twitter.com/ecat", telegram: "https://t.me/ecat" });
   assertEquals(JSON.parse(stored[0].body).description, null);
+});
+
+Deno.test("the asset search's launches carry their image as the board's rows do (image_url, as the indexer recorded it), null without one", async () => {
+  const image = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  respond = (q) =>
+    q.includes("from lite.launches l where l.listed")
+      ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, image_url: image }, { token: PAIR, symbol: "ECAT2", name: "E2E Cat 2", look_alike: false, image_url: null }]
+      : [];
+  assertEquals((await lp.launchSearch("ECAT")).map((r) => [r.id, r.kind, r.image]), [[ECAT, "launch", image], [PAIR, "launch", null]]);
 });
 
 // ------------------------------------------------------------------------------------------------ positions and numbers

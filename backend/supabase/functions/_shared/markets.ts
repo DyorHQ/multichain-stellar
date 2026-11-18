@@ -48,8 +48,10 @@ const ROW_KEYS = [
   "stale",
   "launch",
 ] as const satisfies readonly (keyof MarketRow)[];
-// Every key of MarketRow is in ROW_KEYS: a key added to the contract fails here until it is written.
-const _everyKey: [Exclude<keyof MarketRow, typeof ROW_KEYS[number]>] extends [never] ? true : never = true;
+/** The keys a row carries only when it says them: a look-alike's `imitates`. */
+const OPTIONAL_KEYS = ["imitates"] as const satisfies readonly (keyof MarketRow)[];
+// Every key of MarketRow is in ROW_KEYS or OPTIONAL_KEYS: a key added to the contract fails here until it is written.
+const _everyKey: [Exclude<keyof MarketRow, typeof ROW_KEYS[number] | typeof OPTIONAL_KEYS[number]>] extends [never] ? true : never = true;
 
 /** A registry asset's row, priced through its reference. An unlisted asset (Blend's test USDC, the registry's only
  *  one) is a test asset with no market of its own: it shows its reference's price but no volume. */
@@ -80,11 +82,12 @@ export function registryRow(asset: AssetInfo, prices: Record<PriceRef, RefPrice>
   };
 }
 
-/** A launch row from launchpad.ts as exactly a MarketRow (its keys, in order, nothing else), with no 24h change while
- *  it is new; null for anything that isn't a launch row. */
+/** A launch row from launchpad.ts as exactly a MarketRow (its keys, in order, then a look-alike's `imitates`, nothing
+ *  else), with no 24h change while it is new; null for anything that isn't a launch row. */
 export function launchRow(raw: Record<string, unknown>): MarketRow | null {
   if (raw.kind !== "launch" || typeof raw.id !== "string") return null;
   const row = Object.fromEntries(ROW_KEYS.map((k) => [k, raw[k] ?? null])) as unknown as MarketRow;
+  if (typeof raw.imitates === "string") row.imitates = raw.imitates;
   row.badges = Array.isArray(raw.badges) ? raw.badges : [];
   row.verified = raw.verified === true;
   row.isNew = raw.isNew === true;
@@ -112,9 +115,9 @@ export async function markets(net: NetworkConfig = env.network, now: number = Da
   return { asOf: new Date(now).toISOString(), pricing: pricingOf(net), rows: popular(registry, launches) };
 }
 
-/** GET /v1/markets/:id: a registry asset (by id or contract, listed or not) or a listed launch token. A launch's row is
- *  found in launchMarketRows()' list, so a launch that list leaves out has no page here until launchpad.ts answers
- *  for a single launch (WP-14). */
+/** GET /v1/markets/:id: a registry asset (by id or contract, listed or not) or a listed launch token. A launch's row
+ *  is found in launchMarketRows()' list, so a launch that list leaves out has no page here until launchpad.ts answers
+ *  for a single launch. */
 export async function market(id: string, net: NetworkConfig = env.network, now: number = Date.now()): Promise<MarketDetail> {
   const asset = assetById(net, id);
   if (asset) {
@@ -126,8 +129,8 @@ export async function market(id: string, net: NetworkConfig = env.network, now: 
     };
   }
   const row = (await launchRows()).find((r) => r.id === id);
-  if (!row) throw notFound("Market");
-  return { row, about: { contract: row.contract, classic: null, issuer: null, decimals: row.decimals, homeDomain: null } };
+  if (row) return { row, about: { contract: row.contract, classic: null, issuer: null, decimals: row.decimals, homeDomain: null } };
+  throw notFound("Market");
 }
 
 /** ?range=, day when absent. */
@@ -146,8 +149,8 @@ export function historyComplete(points: { t: string }[], firstStored: Date | nul
   return since === null || firstStored.getTime() <= since.getTime() + interval;
 }
 
-/** GET /v1/markets/:id/history: a registry asset's reference candles (closes, oldest first), or a launch token's
- *  curve and pool prices in USD from launchpad.ts. */
+/** GET /v1/markets/:id/history: a registry asset's reference candles (closes, oldest first), or a launch token's curve
+ *  and pool prices in USD from launchpad.ts. */
 export async function marketHistory(id: string, range: Period, net: NetworkConfig = env.network, now: number = Date.now()): Promise<PriceHistory> {
   const intervalS = HISTORY_INTERVAL[range];
   const reach = RANGE_MS[range];

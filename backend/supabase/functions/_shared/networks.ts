@@ -29,22 +29,18 @@ export interface AssetInfo {
   listed?: boolean;
 }
 
-/** Network fees, in stroops (§4.2). The app pins maxFee, maxInclusionPerOp and starterInnerFeeMax too: a cap the
- *  server served couldn't bound the server. */
+/** Network fees, in stroops (§4.2; DESIGN-stellar-native §2.4). DyorHQ's sponsor pays every one. The app pins maxFee
+ *  and maxInclusionPerOp too: a cap the server served couldn't bound the server. */
 export interface FeePolicy {
-  /** The most one transaction may declare (tx.fee). */
+  /** The most one transaction may cost its payer: the sponsor's fee-bump of a user's step (resource fee and inclusion
+   *  bid together), and the resource fee such a step may declare. */
   maxFee: bigint;
   /** The most a transaction may bid for inclusion, per operation. */
   maxInclusionPerOp: bigint;
-  /** The most a sponsored starter swap's inner transaction may declare. */
-  starterInnerFeeMax: bigint;
   /** The most the sponsor's account-activation transaction may declare. */
   activationMaxFee: bigint;
-  /** Spendable XLM below which the starter swap is offered, where activation is sponsored. */
-  starterThreshold: bigint;
-  /** The least XLM a starter swap must deliver. */
-  starterMinXlmOut: bigint;
-  /** Spendable XLM below which the app shows the add-funds card. */
+  /** Spendable XLM below which the app offers to add some (testnet: Friendbot's grant). Nothing needs it: an account
+   *  with 0 XLM is a normal one. */
   fundingFloor: bigint;
 }
 
@@ -62,14 +58,16 @@ export interface TtlPolicy {
 
 /** Input limits the app checks before asking (§6.2); [min, max] pairs are inclusive. */
 export interface Limits {
-  momentMaxEditions: number;
-  momentWindowSecs: [number, number];
-  collectMax: number;
   /** In UTF-8 bytes. */
   launchName: [number, number];
   launchSymbol: [number, number];
   uriMax: number;
   uploadBytes: number;
+  /** The most payouts one dispersal takes. */
+  disperseMax: number;
+  /** How many payouts go in one transaction: a transaction's events may total 16,384 bytes, and each transfer emits
+   *  the token's own (docs/DESIGN-stellar-native.md §3.2). */
+  disperseBatch: number;
 }
 
 export interface NetworkConfig {
@@ -81,8 +79,9 @@ export interface NetworkConfig {
   horizonUrl: string;
   friendbotUrl: string | null;
   explorer: string;
-  /** Account activation: testnet funds new accounts with Friendbot (10,000 test XLM to play with);
-   *  mainnet creates them with sponsored reserves and 0 XLM. */
+  /** Account activation: `sponsored` creates an account with 0 XLM, its reserves and USDC's paid by DyorHQ, on every
+   *  network (DESIGN-stellar-native §2.3). `friendbot` (testnet only, LITE_ACTIVATION) funds it with Friendbot's
+   *  grant instead, as testnet did before. */
   activation: "friendbot" | "sponsored";
   /** Friendbot's grant, in XLM: one claim per address, ever (decision 7); null where there is no faucet. */
   faucet: { amount: string } | null;
@@ -98,8 +97,8 @@ export interface NetworkConfig {
   assets: AssetInfo[];
   /** The contracts' v1 deployment (deployments/index.ts), the retired generation; null where nothing is deployed. */
   deployment: Deployment | null;
-  /** The v2 deployment, the live generation (DESIGN-stellar-contracts-v2 §20.1): its venues, the runtime contracts'
-   *  WASM hashes and both duration sets. Null until its file exists, and then the v2 routes answer not_deployed. The
+  /** The v2 deployment, the live generation (DESIGN-stellar-contracts-v2 §20.1): its venues, the launch token's WASM
+   *  hash and the launch durations. Null until its file exists, and then the v2 routes answer not_deployed. The
    *  registry constants carry none: withDeployment (env.network, gen-pinned.ts) adds the selected deployment's. */
   deploymentV2: DeploymentV2 | null;
   /** The most a v2 launch's fee may be, in stroops: 10 XLM on testnet and mainnet (decision O6). The verifiers refuse
@@ -109,16 +108,16 @@ export interface NetworkConfig {
   contracts: {
     /** v1 (retired). */
     launchpad: string | null;
-    moments: string | null;
-    /** v2's singletons (§20.1), null until the v2 deployment exists. The contracts they create (launch tokens, Moment
-     *  NFTs and coins) have no fixed address: deploymentV2.runtimeWasmHashes recognises them. */
+    /** v2's singletons (§20.1), null until the v2 deployment exists. The launch tokens the launchpad creates have no
+     *  fixed address: deploymentV2.runtimeWasmHashes recognises them. */
     launchpadV2: string | null;
-    momentsV2: string | null;
     lpLocker: string | null;
     execSoroswap: string | null;
     /** Only where the deployment has the Aquarius venue (decision O7: not on testnet today). */
     execAquarius: string | null;
-    momentsGraduator: string | null;
+    /** Disperse (docs/DESIGN-stellar-native.md §3.2): pays many recipients in one transaction. Null until the
+     *  deployment has one, and then the Disperse routes answer not_deployed. */
+    disperse: string | null;
     soroswapRouter: string;
     soroswapFactory: string;
     aquariusRouter: string | null;
@@ -139,13 +138,12 @@ export interface NetworkConfig {
 }
 
 const LIMITS: Limits = {
-  momentMaxEditions: 100_000,
-  momentWindowSecs: [3_600, 30 * 86_400],
-  collectMax: 20,
   launchName: [1, 32],
   launchSymbol: [2, 10],
   uriMax: 256,
   uploadBytes: 25 * 1024 * 1024,
+  disperseMax: 500,
+  disperseBatch: 50,
 };
 
 const REFERENCE: NetworkConfig["reference"] = { provider: "Kraken", markets: { XLM: "XLMUSD", USDC: "USDCUSD" } };
@@ -154,7 +152,7 @@ const REFERENCE: NetworkConfig["reference"] = { provider: "Kraken", markets: { X
 const MAX_LAUNCH_FEE_STROOPS = 100_000_000n;
 
 /** v2's contracts before its deployment exists. */
-const NO_V2 = { launchpadV2: null, momentsV2: null, lpLocker: null, execSoroswap: null, execAquarius: null, momentsGraduator: null } as const;
+const NO_V2 = { launchpadV2: null, lpLocker: null, execSoroswap: null, execAquarius: null, disperse: null } as const;
 
 const RESERVED_SYMBOLS = ["XLM", "USDC", "EURC", "USDT", "PYUSD", "AQUA", "BLND", "YXLM", "BTC", "WBTC", "ETH", "WETH", "SOL", "MON", "DYOR", "DYORHQ"];
 
@@ -171,17 +169,13 @@ export const TESTNET: NetworkConfig = {
   horizonUrl: "https://horizon-testnet.stellar.org",
   friendbotUrl: "https://friendbot.stellar.org",
   explorer: "https://stellar.expert/explorer/testnet",
-  activation: "friendbot",
+  activation: "sponsored",
   faucet: { amount: "10000" },
-  // Measured on testnet (§4.2): a launch 0.42 XLM, a keeper graduation 0.80, a first Blend deposit 0.30, a 2-edition
-  // collect 0.20. The starter values apply only where activation is sponsored: on testnet, the local rehearsal.
+  // Measured on testnet (§4.2): a launch 0.42 XLM, a keeper graduation 0.80, a first Blend deposit 0.30.
   feePolicy: {
     maxFee: 30_000_000n,
     maxInclusionPerOp: 200_000n,
-    starterInnerFeeMax: 1_000_000n,
     activationMaxFee: 100_000n,
-    starterThreshold: 500_000n,
-    starterMinXlmOut: 10_000_000n,
     fundingFloor: 1_000_000n,
   },
   ttlPolicy: { thresholdDays: 10, extendToDays: 30, perRun: 400, idleDays: 90 },
@@ -222,7 +216,6 @@ export const TESTNET: NetworkConfig = {
   maxLaunchFeeStroops: MAX_LAUNCH_FEE_STROOPS,
   contracts: {
     launchpad: TESTNET_DEPLOYMENT?.launchpad ?? null,
-    moments: TESTNET_DEPLOYMENT?.moments ?? null,
     ...NO_V2,
     soroswapRouter: "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
     soroswapFactory: "CDP3HMUH6SMS3S7NPGNDJLULCOXXEPSHY4JKUKMBNQMATHDHWXRRJTBY",
@@ -271,10 +264,7 @@ export const MAINNET: NetworkConfig = {
   feePolicy: {
     maxFee: 30_000_000n,
     maxInclusionPerOp: 200_000n,
-    starterInnerFeeMax: 1_000_000n,
     activationMaxFee: 100_000n,
-    starterThreshold: 500_000n,
-    starterMinXlmOut: 10_000_000n,
     fundingFloor: 1_000_000n,
   },
   // Re-measure: mainnet rent is about 44 XLM a month for today's contracts.
@@ -302,7 +292,6 @@ export const MAINNET: NetworkConfig = {
   maxLaunchFeeStroops: MAX_LAUNCH_FEE_STROOPS,
   contracts: {
     launchpad: null,
-    moments: null,
     ...NO_V2,
     soroswapRouter: "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH",
     soroswapFactory: "CA4HEQTL2WPEUYKYKCDOHCDNIV4QHNJ7EL4J4NQ6VADP7SYHVRYZ7AW2",
@@ -328,7 +317,7 @@ export function withDeployment(net: NetworkConfig, name: string): NetworkConfig 
   for (const d of [deployment, v2]) {
     if (d && d.network !== net.name) throw new Error(`Deployment "${name}" is on ${d.network}, not ${net.name} (LITE_DEPLOYMENT).`);
   }
-  const v1 = { ...net, deployment, contracts: { ...net.contracts, launchpad: deployment?.launchpad ?? null, moments: deployment?.moments ?? null } };
+  const v1 = { ...net, deployment, contracts: { ...net.contracts, launchpad: deployment?.launchpad ?? null } };
   return withDeploymentV2(v1, v2);
 }
 
@@ -343,20 +332,21 @@ export function assetById(net: NetworkConfig, id: string): AssetInfo | undefined
 }
 
 /** v2's roles, in the order the allowlist and the pins list them. */
-export const V2_ROLES = ["launchpadV2", "momentsV2", "lpLocker", "execSoroswap", "execAquarius", "momentsGraduator"] as const;
+export const V2_ROLES = ["launchpadV2", "lpLocker", "execSoroswap", "execAquarius"] as const;
 
 /** Every contract the app may be asked to call on this network, by role. The phone refuses anything else. v2's roles
- *  are there once its deployment exists (§20.1): its singletons, execAquarius only where the deployment has it. The
- *  contracts v2 creates at runtime are proven by WASM hash instead. qa-exec-fail and testnet-qa's failing Moments stack
- *  are never here, and neither is the treasury: no user transaction pays it (findings F4, A15e; decision O6). */
+ *  are there once its deployment exists (§20.1): its singletons, execAquarius only where the deployment has it, and
+ *  Disperse once the deployment has one. The
+ *  launch tokens v2 creates at runtime are proven by WASM hash instead. testnet-qa's qa-exec-fail is never here, and
+ *  neither is the treasury: no user transaction pays it. */
 export function contractAllowlist(net: NetworkConfig): Record<string, string[]> {
   const c = net.contracts;
   const tokens = net.assets.map((a) => a.contract);
   const v2 = V2_ROLES.filter((role) => c[role]).map((role) => [role, [c[role]!]]);
   return {
     launchpad: c.launchpad ? [c.launchpad] : [],
-    moments: c.moments ? [c.moments] : [],
     ...Object.fromEntries(v2),
+    disperse: c.disperse ? [c.disperse] : [],
     soroswapRouter: [c.soroswapRouter],
     aquariusRouter: c.aquariusRouter ? [c.aquariusRouter] : [],
     blendPool: c.blendPools.map((p) => p.id),

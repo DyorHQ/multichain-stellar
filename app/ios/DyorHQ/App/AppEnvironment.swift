@@ -82,7 +82,8 @@ final class AppEnvironment {
     /// Every bridge deposit sent, tracked until it settles — across relaunches, for the account that sent it.
     let bridgeTracker: BridgeTracker
     let settings = AppSettings()
-    /// The app's language, decided before any screen: English on an install's first launch, then what the user chose
+    /// The app's language, decided before any screen: on an install's first launch the language iOS started it in
+    /// (System, or a language already saved in iOS Settings), then what the user chose
     /// (`LanguageStore`).
     let language = LanguageStore()
     /// The minimum supported build: below it, "Update required" replaces the app (GP-2).
@@ -225,7 +226,7 @@ final class AppEnvironment {
         session.savedScreens = savedScreens
         // An erase of this device's data saves App Lock as a new install has it, and sets it here too (R4).
         session.settings = settings
-        // An erase of this device's data sets the language back to English, as on a new install.
+        // An erase of this device's data sets the language to System, as on a new install (`LanguageStore.reset`).
         session.language = language
         // A passkey session's scope check trusts only the configured Moments cohorts — v2 (collects, once deployed), then
         // cohorts 3, 2 and 1 (claims and creator withdrawals) — and signs a launchpad trade only against the curve a
@@ -266,11 +267,17 @@ final class AppEnvironment {
             return first.items + second.items
         }
         sync = BackendSync(social: social)
+        #if STELLAR_LITE
+        // The Stellar app (docs/DESIGN-stellar-native.md §2.6) reaches no Monad endpoint and no Monad backend: nothing
+        // syncs to it, no remote switch of it is read, and no connection to it is opened ahead of time. Its services are
+        // made but never started.
+        #else
         sync.install(settings: settings, address: { [weak session] in session?.address })
         // The owner's remote switches, read with the minimum build: each on until the row turns it off.
         updateGate.onFlags = { [weak self] flags in self?.apply(flags) }
         // The connections the first screens read over, opened before they ask.
         warmConnections()
+        #endif
     }
 
     /// When `warmConnections` last opened the connections.

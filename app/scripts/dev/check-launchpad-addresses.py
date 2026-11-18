@@ -9,8 +9,9 @@ retired payout wallet. Exit 1 on any problem. Run after a redeploy and before a 
 The v2 addresses are unknown until the owner deploys, so each DyorKit block may be PENDING: every module `.zero` under a
 `// PENDING` marker. A pending block is fine only while its live record is not promoted yet (143.json still names the
 relaunch factory 0x6B1C…, moments-143.json still cohort 3, 0x0FD4…), so the Swift wiring and the record promotion land
-together. `--release` is the archive gate (the DyorHQ target's install-only build phase in ios/project.yml,
-ios/ci_scripts/ci_post_xcodebuild.sh, ios/scripts/testflight.sh): it refuses while either block is pending.
+together. `--release` refuses while either block is pending. It was the archive gate until the app became Stellar's
+only (build 34): no release script or build phase runs it any more (ios/scripts/stellar-release-gate.py gates an
+archive now, with no network). Run it by hand for the Monad side.
 
 The retired Moments cohorts (MomentLink.Cohort c1–c3) are final only by their pins: `finalMomentCount` names how many
 Moments each has, and MomentsAddresses.retiredMainnetCoins every coin they minted. Every run checks the two tables agree

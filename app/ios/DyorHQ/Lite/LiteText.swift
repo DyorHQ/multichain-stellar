@@ -2,8 +2,8 @@
 // (docs/DESIGN-stellar-parity.md §10). Internal builds only (STELLAR_LITE).
 //
 // The tables are ios/Internal/Resources/Lite.xcstrings and Stellar<Area>.xcstrings (StellarCommon, StellarReview,
-// StellarHome, …), which Internal/generate.py adds to the internal target only: the App Store app never ships them, and
-// its Localizable.xcstrings stays build 23's. Each table has one owner, so packages never edit the same catalog. Text
+// StellarHome, …), which project.yml adds to the app target; the app's Localizable.xcstrings stays the upstream
+// snapshot's. Each table has one owner, so packages never edit the same catalog. Text
 // the app already has (Close, Back, Try again, Network, Chain, Monad mainnet, No connection…, Confirm with %@, Signed
 // in, Receive, Send, Max network fee, Up to %@) keeps coming from Localizable, through the app's own `tr()` and
 // `Text("…")`, written with no comment (or through its enum label).
@@ -13,10 +13,10 @@
 // and `InlineError`, which take the resource as it is), and `Text("…", tableName: "StellarCommon", comment: "…")` in
 // SwiftUI.
 //
-// Keeping the tables up to date, from the internal build only (the App Store build has none of this text):
-// 1. Sync: build DyorHQInternal.xcodeproj (SWIFT_EMIT_LOC_STRINGS is on), then
+// Keeping the tables up to date:
+// 1. Sync: build DyorHQ.xcodeproj (SWIFT_EMIT_LOC_STRINGS is on), then
 //    `xcrun xcstringstool sync ios/Internal/Resources/<table>.xcstrings --stringsdata <file>…` with every .stringsdata
-//    under the internal build's DyorHQ.build/Objects-normal (DerivedData/Build/Intermediates.noindex/DyorHQInternal.build/…).
+//    under the build's DyorHQ.build/Objects-normal (DerivedData/Build/Intermediates.noindex/DyorHQ.build/…).
 //    Never scripts/dev/strings-sync.sh: it syncs Localizable and DyorKit's catalog, not these tables.
 // 2. Translate: give every key es, fr, zh-Hans and ko (and its English), with the comment written at its call site; a key
 //    with a [tight] comment stays short. scripts/dev/check-strings.py reads every tracked ios/**/*.xcstrings, these tables

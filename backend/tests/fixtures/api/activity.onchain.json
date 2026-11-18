@@ -1,0 +1,58 @@
+{
+  "items": [
+    {
+      "type": "chain",
+      "id": "22671508857999361",
+      "kind": "deposit",
+      "status": "success",
+      "at": "2026-10-19T11:55:00.000Z",
+      "section": "account",
+      "hash": "00000000000000000000000000000000000000000000000000000000000002be",
+      "feeCharged": null,
+      "feePayer": "external",
+      "ref": null,
+      "summary": "Received 25 XLM",
+      "display": {
+        "asset": "XLM",
+        "amount": "25",
+        "from": "GAMX62ZD4FWIKMWGVPEDR6WNL2TYTPQMO2ZJEAZUAON7VCZ5G2GWDF7W"
+      },
+      "result": null,
+      "symbol": "XLM",
+      "name": "Stellar Lumens",
+      "title": "Received XLM",
+      "subtitle": "25 XLM from GAMX…DF7W",
+      "usd": 5
+    },
+    {
+      "type": "tx",
+      "id": "00000000000000000000000000000000000000000000000000000000000002bc",
+      "kind": "swap",
+      "summary": "Swap 10 XLM for at least 1.8843366 USDC",
+      "status": "success",
+      "at": "2026-10-19T11:50:00.000Z",
+      "display": {
+        "venue": "soroswap",
+        "sell": "XLM",
+        "buy": "USDC",
+        "amountIn": "100000000",
+        "minOut": "18843366"
+      },
+      "section": "spot",
+      "hash": "00000000000000000000000000000000000000000000000000000000000002bc",
+      "feeCharged": "41210",
+      "feePayer": "user",
+      "result": {
+        "amountOut": "18938032"
+      },
+      "ref": null,
+      "symbol": "USDC",
+      "name": "USD Coin",
+      "title": "Swapped",
+      "subtitle": "XLM → USDC",
+      "usd": 2
+    }
+  ],
+  "next": "eyJ2IjoxLCJkIjpbIjIwMjYtMTAtMTlUMTE6NTA6MDAuMDAwWiIsIjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyYmMiXSwiaCI6IjAiLCJsIjp0cnVlfQ",
+  "onchain": "read"
+}

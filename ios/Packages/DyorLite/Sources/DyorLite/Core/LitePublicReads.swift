@@ -44,11 +44,17 @@ public final class LitePublicReads {
         refreshing = nil
     }
 
-    /// A token page: a registry id ("XLM") or a launch token's contract.
+    /// A token page: a registry id ("XLM"), or a launch token's contract.
     public func market(_ id: String) async throws -> StellarMarketDetail { try await api.market(id) }
 
     /// A token's USD price over `range`, oldest first.
     public func history(_ id: String, range: VolumePeriodKey) async throws -> StellarPriceHistory {
         try await api.marketHistory(id, range: range)
+    }
+
+    /// The asset search with no account (`LiteStore.searchAssets` has the account's): by code or name, or exactly by a
+    /// C… id, an issuer's G… or `CODE:G…`. Every `held` is false.
+    public func searchAssets(_ query: String) async throws -> [StellarAssetResult] {
+        try await api.searchAssets(query, publicView: true)
     }
 }

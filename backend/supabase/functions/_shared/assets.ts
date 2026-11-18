@@ -10,8 +10,8 @@ import { AssetInfo, assetById, contractAllowlist } from "./networks.ts";
 import { isContractId, view } from "./stellar.ts";
 
 export interface ResolvedAsset extends AssetInfo {
-  /** native: XLM; classic: a trustline asset (its SAC is `contract`); launch: a DyorHQ launch; sac: any other token
-   *  contract (SEP-41). */
+  /** native: XLM; classic: a trustline asset (its SAC is `contract`); launch: a DyorHQ launch;
+   *  coin; sac: any other token contract (SEP-41). */
   kind: "native" | "classic" | "sac" | "launch";
   /** In DyorHQ's registry, or launched on DyorHQ's launchpad. */
   verified: boolean;

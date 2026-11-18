@@ -26,6 +26,19 @@ public struct Intent: Codable, Equatable, Sendable {
     public let to: String?
     /// The memo the user typed or confirmed. Absent when the transaction carries none, and from older servers' intents.
     public let memo: Memo?
+    /// A dispersal's recipients as the user confirmed them, in order: the call's list and the transfers the user
+    /// authorizes must be exactly these. Absent from every other intent.
+    public let payouts: [Payout]?
+
+    /// One recipient of a dispersal: its address (G… or C…) and what it receives, in base units as a decimal string.
+    public struct Payout: Codable, Equatable, Sendable {
+        public let to: String
+        public let amount: String
+        public init(to: String, amount: String) {
+            self.to = to
+            self.amount = amount
+        }
+    }
 
     /// A transaction memo as the user confirmed it.
     public struct Memo: Codable, Equatable, Sendable {
@@ -38,7 +51,7 @@ public struct Intent: Codable, Equatable, Sendable {
         }
     }
 
-    public init(kind: String, summary: String, spend: [String: String], receive: [String: String]? = nil, calls: [Call]? = nil, ops: [String]? = nil, trust: [String]? = nil, display: [String: StellarJSON]? = nil, to: String? = nil, memo: Memo? = nil) {
+    public init(kind: String, summary: String, spend: [String: String], receive: [String: String]? = nil, calls: [Call]? = nil, ops: [String]? = nil, trust: [String]? = nil, display: [String: StellarJSON]? = nil, to: String? = nil, memo: Memo? = nil, payouts: [Payout]? = nil) {
         self.kind = kind
         self.summary = summary
         self.spend = spend
@@ -49,6 +62,7 @@ public struct Intent: Codable, Equatable, Sendable {
         self.display = display
         self.to = to
         self.memo = memo
+        self.payouts = payouts
     }
 }
 
@@ -89,40 +103,57 @@ public struct VerificationFailure: Error, Equatable, CustomStringConvertible {
     public var description: String { reason }
 }
 
-/// Who pays a step's network fee, as far as the phone can check it (docs/DESIGN-stellar-parity.md §4.3).
+/// Who pays a step's network fee, read from the transaction itself, never from the server's word
+/// (docs/DESIGN-stellar-native.md §2.4).
 public enum StellarFeePayer: Equatable, Sendable {
+    /// The transaction declares a fee of its signer's own.
     case user
-    /// DyorHQ, and the phone checked it: an activation the sponsor is the source of, or a starter swap whose own fee is
-    /// within the pinned `starterInnerFeeMax`.
+    /// DyorHQ, and the phone checked it: an activation the pinned sponsor is the source of, or a transaction whose own
+    /// fee is 0.
     case dyorHQ(StellarSponsorReason)
 }
 
 public enum StellarSponsorReason: String, Equatable, Sendable {
-    /// The account's setup (`activate`).
+    /// The account's setup (`activate`): the sponsor's own transaction.
     case setup
-    /// Mainnet's one swap into XLM for an account that holds none.
-    case starterSwap = "starter_swap"
+    /// Any other step: the user's transaction declares a fee of 0. The network takes such a transaction only inside a
+    /// fee-bump, whose source pays its resource fee and its inclusion bid, so no copy of it can charge its signer.
+    case networkFee = "network_fee"
+}
+
+extension OperationBody {
+    /// A Soroban operation: the network takes it only as its transaction's one operation.
+    var isSoroban: Bool {
+        switch self {
+        case .invokeHostFunction, .restoreFootprint, .extendFootprintTTL: true
+        default: false
+        }
+    }
 }
 
 /// Checks a transaction before the user's key signs it. Same rules as backend/.../verify.ts, with the same reasons
 /// (capitalised here, with a full stop); both are tested against the same vectors (Tests/StellarCoreTests/Vectors).
 ///
-/// The rules (docs/DESIGN-stellar-parity.md §4.4, §4.9, §5.2): the user's own source; a short expiry; the pinned fee
-/// caps; the memo the user confirmed; only the operation types the intent names; the sponsor only in an account's
-/// activation; payments and new accounts only to the address the user confirmed; contract calls only to pinned
+/// The rules (docs/DESIGN-stellar-parity.md §4.4, §4.9, §5.2; docs/DESIGN-stellar-native.md §2.4): the user's own
+/// source; a short expiry; the pinned fee caps, or a fee of 0 (a step DyorHQ's fee-bump pays); the memo the user
+/// confirmed; only the operation types the intent names; the sponsor only in an account's activation and as the
+/// sponsor of a trustline's reserve; payments and new accounts only to the address the user confirmed; contract calls only to pinned
 /// contracts (and verified launch tokens), only the functions the intent names, each bound by its call rule; Soroban
 /// auth only through the source account, of the call itself only, with nothing beneath it but spends of the user's own
 /// tokens; a positive minimum wherever a trade encodes one; restores only as their own intent, of the app's own data;
 /// and the user's total outflow per asset never above what the intent declares.
 ///
 /// Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §20.4): the live generation's contracts are pinned by role, and
-/// the ones it creates at runtime (launch tokens, Moment NFTs and coins) are allowed only by their pinned WASM hash. A
-/// call to launchpad-v2, moments-v2 or the lp-locker is judged by that contract's own rules, since v1's launchpad and
-/// Moments use some of the same function names with other arguments: a launch binds its terms to the pins (the
-/// executors, the locker, the token's WASM and the durations) and pays exactly its terms' fee, at most the pinned
-/// bound, to the launchpad, and the creator-fee recipient, exemptions, creator fee and sharing are the ones the intent
-/// shows (a Moment's price, allocation and window likewise); refunds, collects and claims act for the user; a call
-/// anyone may make carries none of the user's authorization.
+/// the ones it creates at runtime (launch tokens) are allowed only by their pinned WASM hash. A call to launchpad-v2 or
+/// the lp-locker is judged by that contract's own rules, since v1's launchpad uses some of the same function names
+/// with other arguments: a launch binds its terms to the pins (the executors, the locker, the token's WASM and the
+/// durations) and pays exactly its terms' fee, at most the pinned bound, to the launchpad, and the creator-fee
+/// recipient, exemptions, creator fee and sharing are the ones the intent shows; refunds and claims act for the user;
+/// a call anyone may make carries none of the user's authorization.
+///
+/// Disperse (docs/DESIGN-stellar-native.md §3.4): a call to the pinned Disperse contract is judged by its own rule. It
+/// pays for the user, the payouts are the ones the user confirmed, in order, and the user's authorization holds exactly
+/// one transfer of the token per payout, to that payout's address, of that payout's amount.
 public struct TxVerifier {
     public let user: String
     public let pinned: PinnedContracts
@@ -147,6 +178,7 @@ public struct TxVerifier {
     static let arguments = "The call's arguments are not as expected."
     static let belowMinimum = "The minimum received is lower than quoted."
     static let outOfRange = "Amount out of range."
+    static let assetCode = "The transaction names an asset code Stellar doesn't allow."
     static let anyone = "A call anyone may make carries your authorization."
     static let claimSpends = "A claim must not spend anything."
     static let ticker = "The ticker is not 2 to 10 letters or digits."
@@ -155,7 +187,6 @@ public struct TxVerifier {
     static let launchFeeLimit = "The launch fee is above the limit."
     static let launchFeeTo = "The launch fee goes to another address than the launchpad."
     static let launchFeeAmount = "The launch fee is not the one in the terms."
-    static let momentTerms = "The Moment's terms are not the ones this app pins."
     static let creation = "The transaction asks to authorize contract creation."
     /// An authorization entry whose root is not the call being judged (a second call the user would authorize).
     static let extraAuth = "The transaction asks you to authorize a call other than this one."
@@ -165,9 +196,19 @@ public struct TxVerifier {
     static let route = "The swap route goes through a token this app doesn't list."
     static let launchRecipient = "The creator fees go to another address than the one you confirmed."
     static let launchSettings = "The launch settings are not the ones shown."
-    static let momentSettings = "The Moment's price, allocation or window is not the one shown."
-    /// v1's launch or publish once v2 is pinned: their rules bind none of what v2's do (recipient, settings, minimum).
-    static let v1Closed = "This generation no longer takes new launches or Moments."
+    /// v1's launch once v2 is pinned: its rule binds none of what v2's does (recipient, settings, minimum).
+    static let v1Closed = "This generation no longer takes new launches."
+    /// A dispersal whose list is not, payout for payout, the one the intent carries.
+    static let payouts = "The payouts are not the ones you confirmed."
+    /// A dispersal whose authorization is not exactly one transfer of the token per payout, in the list's order.
+    static let payoutAuth = "The transaction doesn't authorize exactly one transfer per payout."
+    /// A payout to the token's own contract or to Disperse itself: neither can ever send it back.
+    static let payoutLost = "A payout goes to the token or to Disperse itself, where it would be lost."
+    /// A contract call (or a restore) with other operations beside it: the network takes it alone, so anything else in
+    /// the transaction is not what the review shows.
+    static let sorobanAlone = "A contract call must be the transaction's only operation."
+    /// A restore step that does anything but bring archived data back (a trustline would hold the user's reserve).
+    static let restoreOnly = "A restore may only bring back archived data."
 
     public init(
         user: String,
@@ -196,6 +237,7 @@ public struct TxVerifier {
             throw fail("The transaction has no short expiry.")
         }
         guard (1...8).contains(tx.operations.count) else { throw fail("Unexpected number of operations.") }
+        if tx.operations.count > 1, tx.operations.contains(where: \.body.isSoroban) { throw fail(Self.sorobanAlone) }
         try checkFees(tx)
         guard Self.memo(tx.memo, matches: intent.memo) else { throw fail("The memo is not the one you confirmed.") }
 
@@ -213,16 +255,21 @@ public struct TxVerifier {
             let opSource = op.source ?? tx.source
             guard opSource == user || opSource == sponsor else { throw fail("An operation runs from a third account.") }
             if opSource == sponsor {
-                // DyorHQ pays only an account's setup (§4.3): anywhere else, the sponsor in a transaction is refused.
-                guard intent.kind == "activate" else { throw fail("The sponsor appears outside account activation.") }
+                // The sponsor acts in an account's setup (it creates the account and sponsors its reserves) and in a
+                // trustline (it sponsors the reserve); anywhere else, the sponsor in a transaction is refused.
+                guard intent.kind == "activate" || intent.kind == "trust" else {
+                    throw fail("The sponsor appears outside an account setup or a trustline.")
+                }
                 switch op.body {
-                case .beginSponsoringFutureReserves, .createAccount: break
+                case .beginSponsoringFutureReserves: break
+                case .createAccount where intent.kind == "activate": break
                 default: throw fail("The sponsor account runs an unexpected operation.")
                 }
             }
             if case .invokeHostFunction = op.body {} else if !allowedOps.contains(op.body.typeName) {
                 throw fail("Operation \(op.body.typeName) is not part of this action.")
             }
+            if intent.kind == "restore", op.body != .restoreFootprint { throw fail(Self.restoreOnly) }
             switch op.body {
             case let .payment(destination, asset, amount):
                 guard destination == intent.to else { throw fail(Self.destination) }
@@ -232,7 +279,7 @@ public struct TxVerifier {
                 try outflow.add(sac(sendAsset), sendAmount)
                 // The intent must quote the minimum: a path payment without one is refused, not let through.
                 guard destMin > 0 else { throw fail(Self.noMinimum) }
-                guard let want = Self.minimum(intent, for: sac(destAsset)), destMin >= want else { throw fail(Self.belowMinimum) }
+                guard let want = try Self.minimum(intent, for: sac(destAsset)), destMin >= want else { throw fail(Self.belowMinimum) }
             case let .changeTrust(asset, limit):
                 guard (intent.trust ?? []).contains(asset.spec) else { throw fail("Unexpected trustline \(asset.spec).") }
                 guard limit > 0 else { throw fail("The transaction removes a trustline.") }
@@ -282,24 +329,32 @@ public struct TxVerifier {
         return outflow.byAsset
     }
 
-    /// Who pays the step's fee, as the phone can check it (§4.3): DyorHQ for an activation whose source is the sponsor,
-    /// or for a step the server marks as the starter swap whose own fee is within `starterInnerFeeMax`; the user
-    /// otherwise. A step the server marks as sponsored is refused above `starterInnerFeeMax`, so a server that claims to
-    /// pay and doesn't can charge the user at most that.
-    public func feePayer(_ envelope: TransactionEnvelope, intent: Intent?, flaggedPayer: String?, sponsorReason: String?) throws -> StellarFeePayer {
+    /// Who pays the step's fee, read from the transaction itself, never from the server's word
+    /// (docs/DESIGN-stellar-native.md §2.4): DyorHQ for an activation whose source is the pinned sponsor (`setup`), and
+    /// for a transaction whose own fee is 0 (`networkFee`), which the network takes only inside a fee-bump that pays for
+    /// it; the user otherwise. A step the server marks as sponsored must be one of the two: a server that claims to pay
+    /// and doesn't is refused. `sponsorReason` is the server's word and decides nothing.
+    public func feePayer(_ envelope: TransactionEnvelope, intent: Intent?, flaggedPayer: String?, sponsorReason: String? = nil) throws -> StellarFeePayer {
         let tx = envelope.transaction
         if tx.source == pinned.sponsor, intent?.kind == "activate" { return .dyorHQ(.setup) }
-        guard flaggedPayer == "sponsor" else { return .user }
-        guard Int64(tx.fee) <= pinned.feePolicy.starterInnerFeeMax else { throw fail("The sponsored step's network fee is above the limit.") }
-        return sponsorReason == StellarSponsorReason.starterSwap.rawValue ? .dyorHQ(.starterSwap) : .user
+        if tx.fee == 0 { return .dyorHQ(.networkFee) }
+        guard flaggedPayer != "sponsor" else { throw fail("The sponsored step's network fee is not zero.") }
+        return .user
     }
 
-    /// The fee caps (§4.4): the whole fee, then the resource fee's range and the inclusion bid per operation. `verify`
-    /// runs them, and PlanFees prices a built step with them, so the review never shows a fee the runner would refuse.
+    /// The fee caps (§4.4): the whole fee, then the resource fee's range and the inclusion bid per operation. A fee of 0
+    /// is a step DyorHQ pays: it can't cost its signer anything, and the resource fee its payer is asked for still fits
+    /// the cap. `verify` runs them, and PlanFees prices a built step with them, so the review never shows a fee the
+    /// runner would refuse.
     public func checkFees(_ tx: Transaction) throws {
         let policy = pinned.feePolicy
         let fee = Int64(tx.fee)
         let ops = Int64(tx.operations.count)
+        if fee == 0 {
+            let resourceFee = tx.resourceFee ?? 0
+            guard resourceFee >= 0, resourceFee <= policy.maxFee else { throw fail("The resource fee is out of range.") }
+            return
+        }
         guard fee <= policy.maxFee else { throw fail("The network fee is above the limit.") }
         if let resourceFee = tx.resourceFee {
             guard resourceFee >= 0, resourceFee <= fee else { throw fail("The resource fee is out of range.") }
@@ -361,9 +416,11 @@ public struct TxVerifier {
         for sub in inv.subInvocations { try walkSpends(sub, outflow: &outflow) }
     }
 
-    /// The Stellar Asset Contract id of a classic asset on this network.
-    public func sac(_ asset: Asset) -> String {
-        AssetContract.id(asset, network: pinned.network)
+    /// The Stellar Asset Contract id of a classic asset on this network. An asset whose code Stellar doesn't allow
+    /// (`Asset.isCode`) is refused: it names no asset, and `AssetContract.id` can't write it.
+    public func sac(_ asset: Asset) throws -> String {
+        if case let .credit(code, _) = asset, !Asset.isCode(code) { throw fail(Self.assetCode) }
+        return AssetContract.id(asset, network: pinned.network)
     }
 
     /// Base units written as a decimal string: digits only, within Int64. Anything else is nil.
@@ -404,16 +461,15 @@ public struct TxVerifier {
 
 extension TxVerifier {
     /// The call rule of each function the app signs (§5.2): what the call's arguments must say for this action. Each was
-    /// written from the contract's own signature: contracts/launchpad and contracts/moments (the deployed v1 WASMs),
-    /// contracts/launchpad-v2, contracts/launch-token-v2, contracts/moments-v2 and contracts/lp-locker (v2), the
-    /// Soroswap and Aquarius routers' published ABIs, Blend's pool, Circle's TokenMessengerMinter and SEP-41. A function
-    /// without a rule is not signed. v2's singletons have their own rules, every other contract v1's. Same order of
-    /// checks as verify.ts's rule tables.
+    /// written from the contract's own signature: contracts/launchpad (the deployed v1 WASM), contracts/launchpad-v2,
+    /// contracts/launch-token-v2 and contracts/lp-locker (v2), the Soroswap and Aquarius routers' published ABIs, Blend's pool, Circle's TokenMessengerMinter and SEP-41. A function
+    /// without a rule is not signed. The pinned Disperse and v2's singletons have their own rules, every other contract
+    /// v1's. Same order of checks as verify.ts's rule tables.
     func checkCall(_ call: InvokeContractArgs, intent: Intent, allowed: Set<String>, listed: Set<String>, auth: [AuthorizationEntry], v2: V2Pins?) throws {
         let rules = CallRules(verifier: self, call: call, intent: intent, auth: auth, listed: listed)
+        if let disperse = pinned.contracts("disperse").first, call.contract.string == disperse { return try rules.disperse() }
         if let v2, let contract = call.contract.string {
             if contract == v2.launchpad { return try rules.launchpadV2(v2) }
-            if contract == v2.moments { return try rules.momentsV2(v2) }
             if contract == v2.locker { return try rules.locker() }
         }
         try rules.v1(allowed: allowed)
@@ -423,48 +479,32 @@ extension TxVerifier {
     /// pinned, and then every call is judged by v1's rules.
     struct V2Pins {
         let launchpad: String
-        let moments: String
         let locker: String
-        let graduator: String
-        /// exec-soroswap: every Moment's venue.
-        let soroswapExecutor: String
         /// The executors a launch's terms may name: the pinned ones (never testnet-qa's qa-exec-fail, finding F4).
         let executors: Set<String>
         let launchTokenWasm: String
-        let nftWasm: String
-        let coinWasm: String
         let durations: PinnedDurations
         let maxLaunchFeeStroops: Int64
 
         /// The pinned runtime WASM hashes: a contract running one of them counts as pinned.
-        var runtimeHashes: Set<String> { [launchTokenWasm, nftWasm, coinWasm] }
+        var runtimeHashes: Set<String> { [launchTokenWasm] }
 
         init?(_ pinned: PinnedContracts) {
             guard let launchpad = pinned.contracts("launchpadV2").first,
-                  let moments = pinned.contracts("momentsV2").first,
                   let locker = pinned.contracts("lpLocker").first,
-                  let graduator = pinned.contracts("momentsGraduator").first,
-                  let soroswap = pinned.contracts("execSoroswap").first,
                   let launchToken = pinned.runtimeWasmHashes["launchTokenV2"], !launchToken.isEmpty,
-                  let nft = pinned.runtimeWasmHashes["momentNft"], !nft.isEmpty,
-                  let coin = pinned.runtimeWasmHashes["momentCoin"], !coin.isEmpty,
                   let durations = pinned.durations else { return nil }
             self.launchpad = launchpad
-            self.moments = moments
             self.locker = locker
-            self.graduator = graduator
-            soroswapExecutor = soroswap
             executors = Set(pinned.contracts("execSoroswap") + pinned.contracts("execAquarius"))
             launchTokenWasm = launchToken
-            nftWasm = nft
-            coinWasm = coin
             self.durations = durations
             maxLaunchFeeStroops = pinned.maxLaunchFeeStroops
         }
     }
 
     /// Contract structs as their ScVal maps name their fields (contracts/launchpad-v2/src/storage.rs,
-    /// contracts/moments-v2, contracts/common/src/types.rs). A struct is read only when it has exactly these fields.
+    /// contracts/common/src/types.rs). A struct is read only when it has exactly these fields.
     static let launchParams = [
         "quote", "name", "symbol", "uri", "creator_fee_bps", "venue", "holder_sharing", "creator_fee_recipient", "snipe_exempt",
         "initial_buy", "min_tokens_out", "nonce",
@@ -474,11 +514,8 @@ extension TxVerifier {
         "fee_asset", "quote", "phantom", "threshold", "venue", "fallback", "venue_locked", "locker", "token_wasm_hash", "durations",
     ]
     static let venueInfo = ["id", "kind", "executor", "params", "enabled"]
-    static let publishParams = ["name", "symbol", "metadata_uri", "media_hash", "place", "date", "price", "creator_alloc_bps", "window_secs", "nonce"]
-    static let momentsTermsFields = [
-        "policy", "external_base", "nft_wasm_hash", "coin_wasm_hash", "graduator", "executor", "locker", "durations", "harvest_bps",
-        "harvest_creator_bps",
-    ]
+    /// contracts/disperse/src/lib.rs Payout.
+    static let payoutFields = ["to", "amount"]
 
     /// A contract struct's fields by name, compared as bytes (Swift's `==` on text would also match another Unicode
     /// normalization of a name).
@@ -544,11 +581,6 @@ extension TxVerifier {
             guard case let .number(d)? = value, let n, d.rounded() == d, abs(d) <= 9_007_199_254_740_991 else { return false }
             return Int64(d) == n
         }
-        /// A displayed amount (base units as a decimal string) equal to the call's `n`.
-        func sameUnits(_ value: StellarJSON?, _ n: Int64?) -> Bool {
-            guard case let .string(text)? = value, let u = TxVerifier.units(text), let n else { return false }
-            return u == n
-        }
         /// The intent's one quoted minimum, for a call whose output asset isn't among its arguments.
         var soleMinimum: Int64? { intent.receive.flatMap { $0.count == 1 ? $0.values.first.flatMap(TxVerifier.units) : nil } }
         /// A call anyone may make needs nobody's authorization: it must carry none of the user's (§20.4).
@@ -560,7 +592,7 @@ extension TxVerifier {
             guard let capText = intent.spend[asset] else { throw fail("The transaction spends an asset this action doesn't declare (\(asset)).") }
             guard let cap = TxVerifier.units(capText), amount <= cap else { throw fail("The transaction spends more than this action declares (\(asset)).") }
         }
-        /// A call anyone may make, of one address: a launch token, a Moment NFT or a pool.
+        /// A call anyone may make, of one address: a launch token or a pool.
         func byAnyone() throws {
             try arity(1)
             try address(0)
@@ -643,16 +675,6 @@ extension TxVerifier {
                 // launch's own creator, pair and treasury, never from the caller.
                 try arity(1)
                 try address(0)
-            case "publish":
-                // Moments publish(creator, uri, price, quote, max_editions, window_secs). Refused once v2 is pinned, as
-                // launch is.
-                guard V2Pins(verifier.pinned) == nil else { throw fail(TxVerifier.v1Closed) }
-                try arity(6)
-                try actsForUser(0)
-            case "collect":
-                // Moments collect(collector, moment_id, quantity, max_total).
-                try arity(4)
-                try actsForUser(0)
             case "submit":
                 // Blend pool submit(from, spender, to, requests).
                 try arity(4)
@@ -751,7 +773,7 @@ extension TxVerifier {
             for v in [venue, fallback] {
                 guard let executor = v["executor"]?.addressString, v2.executors.contains(executor) else { throw fail(TxVerifier.launchVenue) }
             }
-            let xlm = verifier.sac(.native)
+            let xlm = try verifier.sac(.native)
             let pinnedTerms = t["locker"]?.addressString == v2.locker
                 && TxVerifier.hash32(t["token_wasm_hash"]) == v2.launchTokenWasm
                 && TxVerifier.sameDurations(t["durations"], v2.durations.launch.fields)
@@ -797,62 +819,49 @@ extension TxVerifier {
             guard settingsOK else { throw fail(TxVerifier.launchSettings) }
         }
 
-        // ------------------------------------------------------------------------------------------ moments-v2
+        // ------------------------------------------------------------------------------------------ disperse
 
-        /// moments-v2's functions (contracts/moments-v2/src).
-        func momentsV2(_ v2: V2Pins) throws {
-            switch call.function {
-            case "publish":
-                // publish(creator, p: PublishParams, expected: MomentsTerms): the graduator, its executor, the locker,
-                // the NFT and coin WASM hashes and the durations are this app's pins.
-                try arity(3)
-                try actsForUser(0)
-                guard let p = Fields(args[1], TxVerifier.publishParams), let t = Fields(args[2], TxVerifier.momentsTermsFields) else {
+        /// Disperse's function (contracts/disperse/src/lib.rs): disperse(from, token, payouts: Vec<Payout{to, amount}>).
+        /// The user pays the payouts they confirmed, in order, and authorizes exactly one transfer of the token per
+        /// payout, to its address and of its amount, with nothing beneath it.
+        func disperse() throws {
+            guard call.function == "disperse" else { throw fail("Function \(call.function) is not on the allowlist.") }
+            try arity(3)
+            try actsForUser(0)
+            let token = try address(1)
+            guard case let .vec(list?) = args[2], !list.isEmpty else { throw fail(TxVerifier.arguments) }
+            var payouts: [(to: String, amount: Int64)] = []
+            for item in list {
+                guard let p = Fields(item, TxVerifier.payoutFields), let to = p["to"]?.addressString, let amount = p["amount"]?.amount, amount > 0 else {
                     throw fail(TxVerifier.arguments)
                 }
-                guard TxVerifier.isTicker(p["symbol"]) else { throw fail(TxVerifier.ticker) }
-                let pinnedTerms = t["graduator"]?.addressString == v2.graduator
-                    && t["executor"]?.addressString == v2.soroswapExecutor
-                    && t["locker"]?.addressString == v2.locker
-                    && TxVerifier.hash32(t["nft_wasm_hash"]) == v2.nftWasm
-                    && TxVerifier.hash32(t["coin_wasm_hash"]) == v2.coinWasm
-                    && TxVerifier.sameDurations(t["durations"], v2.durations.moments.fields)
-                guard pinnedTerms else { throw fail(TxVerifier.momentTerms) }
-                // What the user chose: the displayed price, creator allocation and collect window are the call's.
-                let chosen = sameUnits(shown("price"), p["price"]?.amount)
-                    && sameNumber(shown("allocationBps"), p["creator_alloc_bps"]?.amount)
-                    && sameNumber(shown("windowSecs"), p["window_secs"]?.amount)
-                guard chosen else { throw fail(TxVerifier.momentSettings) }
-            case "collect":
-                // collect(collector, nft, qty, max_total): the collector pays at most max_total, in the one asset the
-                // intent spends.
-                try arity(4)
-                try actsForUser(0)
-                try address(1)
-                guard args[2].amount != nil, let max = args[3].amount, intent.spend.count == 1, let asset = intent.spend.keys.first else {
-                    throw fail(TxVerifier.arguments)
-                }
-                try declares(asset, max)
-            case "claim":
-                // claim(account, nft): the account's vested coins, minted to it.
-                try arity(2)
-                try actsForUser(0)
-                try address(1)
-                try spendsNothing()
-            case "claim_all":
-                // claim_all(account, nfts).
-                try arity(2)
-                try actsForUser(0)
-                guard case let .vec(nfts?) = args[1], !nfts.isEmpty, nfts.allSatisfy({ $0.addressString != nil }) else {
-                    throw fail(TxVerifier.arguments)
-                }
-                try spendsNothing()
-            case "withdraw_creator", "graduate", "expire":
-                // Anyone may call them; they pay only the Moment's beneficiaries.
-                try byAnyone()
-            default:
-                throw fail("Function \(call.function) is not on the allowlist.")
+                guard to != token, to != call.contract.string else { throw fail(TxVerifier.payoutLost) }
+                payouts.append((to, amount))
             }
+            guard let confirmed = intent.payouts, confirmed.count == payouts.count else { throw fail(TxVerifier.payouts) }
+            // The total, or nil once it is past Int64: above anything an intent can declare.
+            var total: Int64? = 0
+            for (p, want) in zip(payouts, confirmed) {
+                guard want.to.utf8.elementsEqual(p.to.utf8), TxVerifier.units(want.amount) == p.amount else { throw fail(TxVerifier.payouts) }
+                if let sum = total {
+                    let (next, overflow) = sum.addingReportingOverflow(p.amount)
+                    total = overflow ? nil : next
+                }
+            }
+            // The call's own authorization, once, and beneath it one transfer per payout and nothing else.
+            let own = auth.filter { $0.rootInvocation.function == .contractFn(call) }
+            guard own.count == 1, own[0].rootInvocation.subInvocations.count == payouts.count else { throw fail(TxVerifier.payoutAuth) }
+            for (sub, p) in zip(own[0].rootInvocation.subInvocations, payouts) {
+                guard case let .contractFn(c) = sub.function, sub.subInvocations.isEmpty, c.contract.string == token, c.function == "transfer",
+                      c.args.count == 3, c.args[0].addressString == user, c.args[1].addressString == p.to, c.args[2].amount == p.amount else {
+                    throw fail(TxVerifier.payoutAuth)
+                }
+            }
+            guard let total else {
+                guard intent.spend[token] != nil else { throw fail("The transaction spends an asset this action doesn't declare (\(token)).") }
+                throw fail("The transaction spends more than this action declares (\(token)).")
+            }
+            try declares(token, total)
         }
 
         // ------------------------------------------------------------------------------------------ lp-locker
@@ -881,7 +890,7 @@ extension TxVerifier {
         return hex(b)
     }
 
-    /// A launch or Moment ticker: 2 to 10 ASCII letters or digits, as the contracts take it (Soroswap reads a pair's
+    /// A launch's ticker: 2 to 10 ASCII letters or digits, as the contracts take it (Soroswap reads a pair's
     /// symbols as UTF-8).
     static func isTicker(_ value: SCVal?) -> Bool {
         guard case let .string(text)? = value else { return false }
@@ -918,6 +927,8 @@ func hex(_ bytes: [UInt8]) -> String {
 
 /// Deterministic Stellar Asset Contract ids: sha256(HashIDPreimage{ENVELOPE_TYPE_CONTRACT_ID, networkID, fromAsset}).
 public enum AssetContract {
+    /// The id of `asset`'s contract. A credit asset's code must be one Stellar allows (`Asset.isCode`): its caller checks
+    /// first, as `TxVerifier.sac` and `LiteStore.assetContract` do, since a code over 12 bytes can't be written.
     public static func id(_ asset: Asset, network: StellarNetwork) -> String {
         var w = XDRWriter()
         w.uint32(8) // HashIDPreimage: ENVELOPE_TYPE_CONTRACT_ID
@@ -944,16 +955,6 @@ private extension PinnedDurations.Launch {
             ("grace", grace), ("fallback_delay", fallbackDelay), ("rescue_admin", rescueAdmin), ("rescue_public", rescuePublic),
             ("locked_fallback", lockedFallback), ("takeover_delay", takeoverDelay), ("takeover_window", takeoverWindow),
             ("timelock", timelock), ("timelock_window", timelockWindow), ("harvest_interval", harvestInterval),
-        ]
-    }
-}
-
-private extension PinnedDurations.Moments {
-    /// The fields as dyor_common::MomentsDurations names them, in its order.
-    var fields: [(String, UInt64)] {
-        [
-            ("vest_period", vestPeriod), ("stuck_expiry", stuckExpiry), ("pending_backstop", pendingBackstop), ("timelock", timelock),
-            ("timelock_window", timelockWindow), ("min_window", minWindow), ("max_window", maxWindow), ("harvest_interval", harvestInterval),
         ]
     }
 }

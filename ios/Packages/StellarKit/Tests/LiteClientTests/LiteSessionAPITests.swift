@@ -335,7 +335,7 @@ final class LiteSessionAPITests: XCTestCase {
         XCTAssertEqual(SessionServer.seen.map(\.authorization), ["Bearer old"])
         SessionServer.reset(keepingHandler: true)
         do {
-            _ = try await api.myMoments()
+            _ = try await api.myLaunchpad()
             XCTFail("a session call went out without a session")
         } catch LiteAPIError.notSignedIn {}
         XCTAssertEqual(SessionServer.seen.count, 0)
@@ -372,11 +372,11 @@ final class LiteSessionAPITests: XCTestCase {
     func testWithoutARenewalA401GivesUpTheToken() async throws {
         let api = api()
         await api.restore(token: "old", expiresAt: Date().addingTimeInterval(60))
-        let board = try ApiFixtures.data("moments")
+        let board = try ApiFixtures.data("launches")
         SessionServer.handle { request in request.authorization == nil ? (200, board) : (401, SessionServer.unauthorized) }
-        _ = try await api.moments()
+        _ = try await api.launches(sort: "hot")
         XCTAssertEqual(SessionServer.seen.map(\.authorization), ["Bearer old", nil])
-        XCTAssertEqual(SessionServer.seen.map(\.route), ["/v1/moments", "/v1/moments"])
+        XCTAssertEqual(SessionServer.seen.map(\.route), ["/v1/launches?sort=hot", "/v1/launches?sort=hot"])
         let token = await api.token
         XCTAssertNil(token)
     }
@@ -388,10 +388,10 @@ final class LiteSessionAPITests: XCTestCase {
         await api.restore(token: "old", expiresAt: Date().addingTimeInterval(60))
         await api.setRenewal { throw LiteAPIError.server(status: 401, code: "refresh_invalid", message: "Sign in again.") }
         let addressRequired = try ApiFixtures.data("error-address-required")
-        let board = try ApiFixtures.data("moments")
+        let board = try ApiFixtures.data("launches")
         SessionServer.handle { request in
             if request.authorization != nil { return (401, SessionServer.unauthorized) }
-            return request.route == "/v1/moments" ? (200, board) : (400, addressRequired)
+            return request.route == "/v1/launches?sort=hot" ? (200, board) : (400, addressRequired)
         }
         do {
             _ = try await api.account()
@@ -403,12 +403,12 @@ final class LiteSessionAPITests: XCTestCase {
         XCTAssertEqual(SessionServer.seen.map(\.authorization), ["Bearer old"])
 
         SessionServer.reset(keepingHandler: true)
-        _ = try await api.moments()
+        _ = try await api.launches(sort: "hot")
         do {
             _ = try await api.earnPositions()
             XCTFail("an Earn read without a session or a viewer returned")
         } catch LiteAPIError.notSignedIn {}
-        XCTAssertEqual(SessionServer.seen.map(\.route), ["/v1/moments"])
+        XCTAssertEqual(SessionServer.seen.map(\.route), ["/v1/launches?sort=hot"])
         XCTAssertEqual(SessionServer.seen.map(\.authorization), [nil])
     }
 
@@ -434,6 +434,64 @@ final class LiteSessionAPITests: XCTestCase {
 }
 
 /// A count shared with `@Sendable` closures.
+/// An Earn plan says `all` only for a withdrawal of the whole position (POST /v1/earn/build): every other plan is of its
+/// amount, as servers before `all` build it.
+final class EarnBuildRequestTests: XCTestCase {
+    private let base = URL(string: "https://lite.test/functions/v1/lite")!
+
+    override func setUp() {
+        SessionServer.reset()
+    }
+
+    func testOnlyAWithdrawalOfEverythingSaysAll() async throws {
+        let plan = try ApiFixtures.data("plan")
+        SessionServer.handle { _ in (200, plan) }
+        let api = LiteAPI(baseURL: base, network: "testnet", session: SessionServer.session)
+        await api.restore(token: "live", expiresAt: Date().addingTimeInterval(3_600))
+        _ = try await api.buildEarn(deposit: false, pool: "CPOOL", asset: "CASSET", amount: 1_000_000_526, all: true)
+        _ = try await api.buildEarn(deposit: false, pool: "CPOOL", asset: "CASSET", amount: 400_000_000)
+        _ = try await api.buildEarn(deposit: true, pool: "CPOOL", asset: "CASSET", amount: 1_000_000_000)
+        XCTAssertEqual(SessionServer.seen.map(\.route), Array(repeating: "/v1/earn/build", count: 3))
+        let bodies = try SessionServer.seen.map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.body)) as? NSDictionary) }
+        XCTAssertEqual(bodies[0], ["action": "withdraw", "pool": "CPOOL", "asset": "CASSET", "amount": "1000000526", "all": true])
+        XCTAssertEqual(bodies[1], ["action": "withdraw", "pool": "CPOOL", "asset": "CASSET", "amount": "400000000"], "no all: that amount")
+        XCTAssertEqual(bodies[2], ["action": "deposit", "pool": "CPOOL", "asset": "CASSET", "amount": "1000000000"])
+    }
+}
+
+/// A claim of Friendbot's test XLM (POST /v1/account/faucet) is waited for only as long as its caller says: the setup's
+/// tap gives up on a slow Friendbot (`LiteSession.claimTimeout`) as on a lost connection.
+final class FaucetRequestTests: XCTestCase {
+    private let base = URL(string: "https://lite.test/functions/v1/lite")!
+
+    override func setUp() {
+        SessionServer.reset()
+    }
+
+    func testAClaimWaitsOnlyItsTimeout() async throws {
+        #if os(Linux)
+        // FoundationNetworking doesn't time out a request whose URLProtocol stub blocks its thread, as this one does.
+        throw XCTSkip("a blocking URLProtocol stub outlives the request's timeout on Linux")
+        #endif
+        SessionServer.handle { _ in
+            Thread.sleep(forTimeInterval: 2)
+            return (200, Data(#"{"hash":"f0"}"#.utf8))
+        }
+        let api = LiteAPI(baseURL: base, network: "testnet", session: SessionServer.session)
+        await api.restore(token: "live", expiresAt: Date().addingTimeInterval(3_600))
+        let start = Date()
+        do {
+            _ = try await api.faucet(timeout: 0.3)
+            XCTFail("answered after its timeout")
+        } catch let error as LiteAPIError {
+            guard case .transport = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5, "gave up at its timeout, not at the answer")
+        XCTAssertEqual(SessionServer.seen.map(\.route), ["/v1/account/faucet"])
+        XCTAssertEqual(SessionServer.seen.first?.authorization, "Bearer live")
+    }
+}
+
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0

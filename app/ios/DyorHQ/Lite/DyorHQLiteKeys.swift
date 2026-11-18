@@ -9,10 +9,40 @@ import StellarKit
 enum DyorHQLiteKeys {
     /// The Stellar address of `evm`'s account on this iPhone (public), stored once its key was derived here; nil before.
     /// An email & password or imported account has it only with its seed in the Keychain (`LiteKeyBootstrap.save`), so
-    /// for them it also says the Stellar key is on this iPhone (`LiteGate.availability`).
-    static func stellarAddress(for evm: Address, defaults: UserDefaults = .standard) -> String? { defaults.string(forKey: key(evm)) }
+    /// for them it also says the Stellar key is on this iPhone (`LiteGate.availability`). After a reinstall, which deletes
+    /// the app's preferences and keeps its Keychain (the account's Monad key with it), it is the seed's account the
+    /// Keychain still holds for `evm` (`keptSeedAccount`), stored again here.
+    static func stellarAddress(for evm: Address, defaults: UserDefaults = .standard) -> String? {
+        if let stellar = defaults.string(forKey: key(evm)) {
+            keepSeedAccount(stellar, for: evm)
+            return stellar
+        }
+        guard let stellar = keptSeedAccount(for: evm) else { return nil }
+        store(stellar, for: evm, defaults: defaults)
+        return stellar
+    }
+
+    /// A seed kept before the Keychain also named its account (an import or a password sign-in on an earlier build):
+    /// named now, beside it, so that a reinstall finds it as it finds one kept since (`LiteKeyBootstrap.save`). Looked at
+    /// once per account each launch; an address with no seed here (a passkey or Privy account's) is never named.
+    private static func keepSeedAccount(_ stellar: String, for evm: Address) {
+        let owner = evm.checksummed
+        guard SeedAccountChecks.shared.first(owner), StellarKeychain.account(owner: owner) == nil,
+              StellarKeychain.hasSeed(account: stellar, network: network) else { return }
+        try? StellarKeychain.saveAccount(stellar, owner: owner)
+    }
+
     static func store(_ stellar: String, for evm: Address, defaults: UserDefaults = .standard) { defaults.set(stellar, forKey: key(evm)) }
     fileprivate static func key(_ evm: Address) -> String { "lite.stellar.\(evm)" }
+
+    /// The Stellar account an import or a password sign-in kept a seed for, for `evm` (`LiteKeyBootstrap.save`), while
+    /// that seed is still in the Keychain; nil otherwise.
+    static func keptSeedAccount(for evm: Address) -> String? {
+        guard let stellar = StellarKeychain.account(owner: evm.checksummed),
+              let id = StellarAccountID(stellar), id.kind == .account, id.checksummed == stellar,
+              StellarKeychain.hasSeed(account: stellar, network: network) else { return nil }
+        return stellar
+    }
 
     /// The network the Keychain files the seeds and sessions under: the build's pinned one.
     static var network: String { LiteGate.pinned.network.name }
@@ -20,7 +50,7 @@ enum DyorHQLiteKeys {
     /// The provider for the signed-in account, made without a prompt; nil while its Stellar address isn't known (a passkey
     /// account before its setup ceremony, a Privy account before its first switch). A seed account signs its sign-in with no prompt and asks for Face ID or the
     /// passcode once per confirmed action while App Lock applies, as `settings` say at that moment; a passkey account asks
-    /// for its passkey once per signature, never App Lock.
+    /// for its passkey once per confirmed action, never App Lock; a watched address signs nothing.
     @MainActor
     static func provider(session: Session, settings: AppSettings) -> LiteKeyProvider? {
         guard let account = session.account, let stellar = stellarAddress(for: account.address) else { return nil }
@@ -61,7 +91,10 @@ enum DyorHQLiteKeys {
             return PhraseKeyProvider(address: stellar, methodLabel: method.title, phrase: phrase)
         case .emailPassword, .imported:
             return GatedSeedKeyProvider(address: stellar, methodLabel: method.title, network: network, appLockApplies: appLockApplies)
-        case .apple, .google, .email, .passkey, .watchOnly:
+        case .watchOnly:
+            // A watched address: every screen reads it in the public view, and nothing signs.
+            return WatchOnlyKeyProvider(address: stellar)
+        case .apple, .google, .email, .passkey:
             return nil
         }
     }
@@ -75,8 +108,16 @@ enum DyorHQLiteKeys {
             throw LiteSession.Failure.keyNotOnDevice
         }
         let mera = session.mera
-        let signer = try StellarDerivation.sep5(mnemonic: try await passkeyPhrase(mera, evm: evm))
+        // The ceremony that just made or opened the account gave its key too: the setup right after it asks nothing
+        // more (`StellarPasskeyHandoff`). Any other time, one ceremony.
+        let signer: StellarSigner
+        if let handed = StellarPasskeyHandoff.shared.take(for: evm) {
+            signer = handed
+        } else {
+            signer = try StellarDerivation.sep5(mnemonic: try await passkeyPhrase(mera, evm: evm))
+        }
         store(signer.address, for: evm)
+        session.refreshStellarAddress()
         let keys = PhraseKeyProvider(address: signer.address, methodLabel: account.method.title) { _ in try await passkeyPhrase(mera, evm: evm) }
         return LiteSession.UnlockResult(keys: keys, signer: signer)
     }
@@ -102,9 +143,9 @@ enum DyorHQLiteKeys {
     }
 
     /// Sign-out and erase (`LiteKeyBootstrap.forget`): the session's refresh token family is revoked (in the background,
-    /// best effort), then the Stellar seed and session stored for `evm` go, with DyorHQLite's notes about the account (set up,
+    /// best effort), then the Stellar seed, session and account kept for `evm` go, with DyorHQLite's notes about the account (set up,
     /// signed out of Stellar, the transfers it was told about), the Stellar figures saved for it (`StellarSaved`), the
-    /// remembered address, and the network and Stellar intro remembered for it (`AppNetwork.forget`). Call before
+    /// remembered address, and what the network switch of earlier builds remembered for it. Call before
     /// UserDefaults is wiped: it holds the Stellar address the Keychain items are filed under.
     static func forget(evm: Address) {
         let defaults = UserDefaults.standard
@@ -117,10 +158,13 @@ enum DyorHQLiteKeys {
                 defaults.removeObject(forKey: note)
             }
         }
+        StellarKeychain.eraseAccount(owner: evm.checksummed)
         StellarSaved.shared.forget(evm)
         defaults.removeObject(forKey: key(evm))
         defaults.removeObject(forKey: privyKey(evm))
-        AppNetwork.forget(evm)
+        // What the network switch of earlier builds kept for the account (its network, its intro, an older key).
+        for note in ["network.\(evm)", "network.stellarIntroSeen.\(evm)", "lite.mode.\(evm)"] { defaults.removeObject(forKey: note) }
+        StellarOnlyStore.clear(defaults: defaults)
     }
 
     /// Asks the Lite API to revoke the refresh token kept for `stellar` and the tokens it rotated into (§5.9): read now,
@@ -247,6 +291,17 @@ enum StellarSigningFailure: Error, Equatable, LocalizedError {
     }
 }
 
+/// The accounts `DyorHQLiteKeys.stellarAddress(for:)` has looked at for a seed the Keychain doesn't name yet, this launch.
+final class SeedAccountChecks: @unchecked Sendable {
+    static let shared = SeedAccountChecks()
+
+    private let lock = NSLock()
+    private var checked: Set<String> = []
+
+    /// True the first time `owner` is asked about this launch.
+    func first(_ owner: String) -> Bool { lock.withLock { checked.insert(owner).inserted } }
+}
+
 /// Hooks for the two sign-in paths that hold their secret only briefly (docs/INTEGRATION-ios.md §4): the email v2 log-in
 /// and bind (`Session.logInWithPassword` / `bindEmailPassword`, where seed and pepper are in hand) and the import flow
 /// (`ImportWalletView.runImport`, which still has the phrase or key) call these while they still have the secret.
@@ -278,6 +333,8 @@ enum LiteKeyBootstrap {
         guard let seed = try? StrKey.decode(.seed, signer.secret) else { return }
         // Remember the address only once the seed is in the Keychain: an address without its seed can't sign.
         guard (try? StellarKeychain.saveSeed(seed, account: signer.address, network: DyorHQLiteKeys.network)) != nil else { return }
+        // Beside the seed too, which a reinstall keeps as it keeps the account's Monad key (`stellarAddress(for:)`).
+        try? StellarKeychain.saveAccount(signer.address, owner: evm.checksummed)
         DyorHQLiteKeys.store(signer.address, for: evm)
     }
 }

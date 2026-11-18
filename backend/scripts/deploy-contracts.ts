@@ -1,14 +1,14 @@
 // Deploys the v1 Lite contracts (the launchpad, Moments and the launch-token code the launchpad deploys) as one named
-// deployment, configures them from economics.<name>.json and writes deployments/<name>.json, which the API, the
-// indexer and gen-pinned.ts read (docs/DESIGN-stellar-parity.md §6.16). The live testnet's contracts stay as they are
+// deployment, configures them from backend/scripts/economics/v1.<name>.json and writes deployments/<name>.json, which
+// the API, the indexer and gen-pinned.ts read (docs/DESIGN-stellar-parity.md §6.16). The live testnet's contracts stay as they are
 // (owner decision O5): this is tooling for local stacks and QA (the maintainers' runbook).
 //
 //   (cd contracts && ./build.sh)
 //   deno run -A --config backend/supabase/functions/deno.json backend/scripts/deploy-contracts.ts \
 //     --deployment <testnet|testnet-qa|mainnet> [--dry-run] [--replace]
 //
-// Both files live in backend/supabase/functions/_shared/deployments/. economics.<name>.json maps the network's asset
-// ids (networks.ts) to each contract's set_quote arguments, in base units as strings (deployments/index.ts's
+// The deployment's file lives in backend/supabase/functions/_shared/deployments/. v1.<name>.json maps the network's
+// asset ids (networks.ts) to each contract's set_quote arguments, in base units as strings (lib/economics-v1.ts's
 // parseEconomics checks it):
 //   {"launchpad": {"XLM": {"phantom": "…", "threshold": "…", "enabled": true}, …},
 //    "moments": {"XLM": {"minPrice": "…", "enabled": true}, …}}
@@ -42,7 +42,8 @@ import {
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
-import { DEPLOYMENT_NETWORKS, Economics, parseEconomics } from "../supabase/functions/_shared/deployments/index.ts";
+import { DEPLOYMENT_NETWORKS } from "../supabase/functions/_shared/deployments/index.ts";
+import { Economics, parseEconomics } from "./lib/economics-v1.ts";
 import { AssetInfo, NetworkConfig, networkByName } from "../supabase/functions/_shared/networks.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -84,14 +85,14 @@ const rpcUrl = Deno.env.get("STELLAR_RPC_URL")?.trim() || base.rpcUrl;
 if (!rpcUrl) refuse(`${base.name} has no keyless RPC here: set STELLAR_RPC_URL`);
 const net: NetworkConfig = { ...base, rpcUrl };
 
-/** economics.<name>.json, checked against the network's asset registry. Anything unexpected refuses the deploy. */
+/** economics/v1.<name>.json, checked against the network's asset registry. Anything unexpected refuses the deploy. */
 async function readEconomics(): Promise<Economics & { file: string }> {
-  const file = `economics.${name}.json`;
+  const file = `v1.${name}.json`;
   let raw: unknown;
   try {
-    raw = JSON.parse(await Deno.readTextFile(`${folder}/${file}`));
+    raw = JSON.parse(await Deno.readTextFile(`${root}backend/scripts/economics/${file}`));
   } catch (e) {
-    refuse(e instanceof Deno.errors.NotFound ? `no deployments/${file}: write ${name}'s economics first` : `${file}: ${(e as Error).message}`);
+    refuse(e instanceof Deno.errors.NotFound ? `no backend/scripts/economics/${file}: write ${name}'s economics first` : `${file}: ${(e as Error).message}`);
   }
   try {
     return { file, ...parseEconomics(file, raw, net) };

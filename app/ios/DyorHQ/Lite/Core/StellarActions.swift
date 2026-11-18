@@ -9,19 +9,19 @@ import SwiftUI
 struct StellarActions {
     /// Opens Receive, to add XLM or another asset to the account.
     var addFunds: @MainActor () -> Void = {}
-    /// Opens Swap, selling `sell` and buying `buy` (asset ids; nil leaves a side as it is), on the starter swap's terms
-    /// when `starter` is true (§8.6.2). Through `openSwap(sell:buy:starter:)`.
-    var swap: @MainActor (_ sell: String?, _ buy: String?, _ starter: Bool) -> Void = { _, _, _ in }
+    /// Opens Swap, selling `sell` and buying `buy` (asset ids; nil leaves a side as it is). Through `openSwap(sell:buy:)`.
+    var swap: @MainActor (_ sell: String?, _ buy: String?) -> Void = { _, _ in }
     /// `LiteSession.signIn()`: for a history part's "Sign in with your passkey" only (`StellarSignInRow`), a passkey
     /// account with no session. One passkey prompt; throws when it was cancelled or failed.
     var signIn: @MainActor () async throws -> Void = {}
-    /// Back to Monad, from a paused Stellar screen.
-    var switchToMonad: @MainActor () -> Void = {}
+    /// Looks again at a paused session (`LiteSession.refreshHome()`), from a paused Stellar screen: maintenance over, or
+    /// the connection back.
+    var retry: @MainActor () async -> Void = {}
 
     /// Opens Swap (`swap`).
     @MainActor
-    func openSwap(sell: String? = nil, buy: String? = nil, starter: Bool = false) {
-        swap(sell, buy, starter)
+    func openSwap(sell: String? = nil, buy: String? = nil) {
+        swap(sell, buy)
     }
 }
 

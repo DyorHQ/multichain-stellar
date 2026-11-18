@@ -1,7 +1,9 @@
 // Launchpad (docs/DESIGN-stellar-parity.md §6.6, §6.9, §6.13): the board, a launch's page, trade quotes, the create,
 // buy, sell, graduate and claim plans, My Launchpad, and launch tokens' rows in the markets and the asset search.
 // - Lists come from the indexer's tables (lite-indexer/handlers/launchpad.ts, jobs/watch.ts): no RPC call per row. A
-//   launch's page adds its curve and creator fees read live (the curve kept 30 s), and the owner's live balance.
+//   launch's page adds its curve (once graduated, its pool too) and creator fees read live (kept 5 s in the public
+//   view, and never once the index has recorded more since), and the owner's live balance: its price is the curve's or
+//   the pool's now, a trade the indexer hasn't read yet included.
 // - A price in the quote asset is an exact decimal string: on the curve, its last trade's quote reserve / token reserve
 //   (the opening reserves before any trade); after graduation the pool's, from its latest sync. USD figures are those
 //   times the quote's reference price (refprices.ts): a price to 6 significant digits, an amount to the cent.
@@ -38,6 +40,7 @@ import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { Builder, createPlan, PlanView, registerBuilder } from "./plans.ts";
 import { referencePrices, RefPrice, REFS } from "./refprices.ts";
 import { fromStroops, invoke, isContractId, requireAccount, sv, view } from "./stellar.ts";
+import { imitates } from "./symbols.ts";
 import { Intent } from "./verify.ts";
 
 type Row = postgres.Row;
@@ -53,8 +56,12 @@ export const TOKEN_DECIMALS = 7;
  *  fee, so the indexer records this at graduation. */
 export const SOROSWAP_POOL_FEE_BPS = 30;
 
-/** A launch's curve, read live, is kept this long for the public view and My Launchpad. */
+/** A launch's curve, read live, is kept this long for My Launchpad. */
 const CURVE_TTL_MS = 30_000;
+
+/** A launch's page keeps its live reads this long in the public view: about one ledger, well under the page's 20 s
+ *  refresh (StellarLaunchDetailView.refresh), so a viewer's next read is never answered by its last one. */
+const PAGE_TTL_MS = 5_000;
 
 /** The most rows a page of the board takes. */
 export const BOARD_LIMIT_MAX = 100;
@@ -447,7 +454,13 @@ const MAX_POINTS = 300;
 /** Bucket widths for pricePoints when a launch has more trades than points, the smallest first. */
 const POINT_BUCKETS_S = [60, 300, 900, 3_600, 14_400, 86_400, 604_800];
 
-const curves = new Map<string, { at: number; curve: Row }>();
+const curves = new Map<string, { at: number; curve: Row; record?: string }>();
+
+/** The index's record of a launch that a live read of its curve or pool is kept beside: its reserves, and when the
+ *  indexer last changed its row. */
+function recordOf(r: Row): string {
+  return [iso(r.updated_at), r.quote_reserve, r.token_reserve, r.pool_token, r.pool_quote].map(String).join(" ");
+}
 
 /** launchpad-v2's Curve as v1's reads it: completed from the curve's completion on (refund mode too), graduated, and
  *  the pool as the pair. Its phase is launchpad-v2's Phase (Curve, Completed, Graduated, Rescued). */
@@ -457,28 +470,78 @@ export function curveFromV2(c: Row): Row {
 }
 
 /** The get_curve(token) of the launch's own launchpad (v1's, or launchpad-v2 for `generation` 2, read as v1's);
- *  null when it can't be read. A read younger than `maxAgeMs` is answered from the isolate: 30 s for the public view and
- *  My Launchpad, none (a fresh read) for an owner's page, quotes and plans, which must see a trade the user just
- *  made. */
-async function liveCurve(token: string, now: number = Date.now(), maxAgeMs: number = CURVE_TTL_MS, generation: 1 | 2 = 1): Promise<Row | null> {
+ *  null when it can't be read. A read younger than `maxAgeMs` is answered from the isolate: 5 s for a launch's page in
+ *  the public view, 30 s for My Launchpad, none (a fresh read) for an owner's page, quotes and plans, which must see a
+ *  trade the user just made. With `record` (recordOf the launch's row), only a read kept beside that same record
+ *  answers: once the indexer has recorded a trade since, a kept read may predate it, so the curve is read again. */
+async function liveCurve(
+  token: string,
+  now: number = Date.now(),
+  maxAgeMs: number = CURVE_TTL_MS,
+  generation: 1 | 2 = 1,
+  record?: string,
+): Promise<Row | null> {
   const pad = generation === 2 ? env.network.contracts.launchpadV2 : env.network.contracts.launchpad;
   if (!pad) return null;
   const hit = curves.get(token);
-  if (hit && now - hit.at < maxAgeMs && now >= hit.at) return hit.curve;
+  if (hit && now - hit.at < maxAgeMs && now >= hit.at && (record === undefined || hit.record === record)) return hit.curve;
   try {
     const read = await view(pad, "get_curve", [sv.addr(token)]);
     const curve = generation === 2 ? curveFromV2(read) : read;
     if (curves.size > 1_000) curves.clear();
-    curves.set(token, { at: now, curve });
+    curves.set(token, { at: now, curve, record });
     return curve;
   } catch {
     return null;
   }
 }
 
-/** Drops the isolate's curves and launch market rows (tests). */
+const pools = new Map<string, { at: number; reserves: PoolReserves; record: string }>();
+
+/** A Soroswap pool's reserves: the launch token's and the quote's, in base units. */
+export interface PoolReserves {
+  token: bigint;
+  quote: bigint;
+}
+
+/** A graduated launch's Soroswap pair's get_reserves, read live (`token0IsLaunch`: the pair's token_0 is the launch
+ *  token) and kept as liveCurve keeps a curve beside the launch's `record`; null when they can't be read. */
+async function livePool(pair: string, token0IsLaunch: boolean, now: number, maxAgeMs: number, record: string): Promise<PoolReserves | null> {
+  const hit = pools.get(pair);
+  if (hit && now - hit.at < maxAgeMs && now >= hit.at && hit.record === record) return hit.reserves;
+  try {
+    const [r0, r1] = (await view(pair, "get_reserves")) as unknown[];
+    const reserves = token0IsLaunch ? { token: big(r0), quote: big(r1) } : { token: big(r1), quote: big(r0) };
+    if (pools.size > 1_000) pools.clear();
+    pools.set(pair, { at: now, reserves, record });
+    return reserves;
+  } catch {
+    return null;
+  }
+}
+
+/** A launch's row with what its curve or its pool holds now, read live, where that moved since the indexer recorded it
+ *  (a trade it hasn't read yet): the price after that trade, and the market cap and progress with it, as the indexer
+ *  will record them. On the curve, and while it waits to graduate, the curve's reserves; once graduated, its Soroswap
+ *  pool's. A rescued launch, a read that failed and reserves the index already holds leave the row as it is. */
+export function withLiveReserves(r: Row, curve: Row | null, pool: PoolReserves | null): Row {
+  if (r.graduated === true) {
+    if (!pool || pool.token <= 0n || (pool.token === big(r.pool_token) && pool.quote === big(r.pool_quote))) return r;
+    const price = ratio(pool.quote, pool.token);
+    return { ...r, pool_token: pool.token.toString(), pool_quote: pool.quote.toString(), last_price: price };
+  }
+  // A curve that graduated or was rescued since: its new phase is the indexer's to record (the state route says it).
+  if (!curve || curve.graduated === true || phaseOf(r) === "rescued" || Number(curve.phase ?? 0) === 3) return r;
+  const [quote, tokens] = [big(curve.quote_reserve), big(curve.token_reserve)];
+  if (tokens <= 0n || (quote === big(r.quote_reserve) && tokens === big(r.token_reserve))) return r;
+  const realQuote = big(curve.real_quote).toString();
+  return { ...r, quote_reserve: quote.toString(), token_reserve: tokens.toString(), real_quote: realQuote, last_price: ratio(quote, tokens) };
+}
+
+/** Drops the isolate's curves, pools and launch market rows (tests). */
 export function forgetLaunchReads(): void {
   curves.clear();
+  pools.clear();
   marketCache = null;
 }
 
@@ -609,20 +672,26 @@ export interface LaunchViewer {
   scope: View;
 }
 
-/** `you` (§6.9): the owner's live balance, cost basis and P&L; in the public view the indexed balance alone. */
-async function youOf(r: Row, viewer: LaunchViewer): Promise<LaunchDetail["you"]> {
+/** `you` (§6.9): the owner's live balance, cost basis and P&L at `price` (the page's), in the public view the indexed
+ *  balance alone. */
+async function youOf(r: Row, viewer: LaunchViewer, price: Promise<string>): Promise<LaunchDetail["you"]> {
   if (viewer.address === null) return null;
   const token = String(r.token);
   const isCreator = r.creator === viewer.address;
   if (viewer.scope === "public") {
     return { balance: (await indexedBalance(token, viewer.address)).toString(), costBasisQuote: null, pnlQuote: null, isCreator };
   }
-  const [balance, fills] = await Promise.all([liveBalance(token, viewer.address), fillsOf(viewer.address, [token])]);
-  const position = positionOf(fills.get(token) ?? [], balance, scaled(priceOf(r)));
+  const [balance, fills, priceNow] = await Promise.all([liveBalance(token, viewer.address), fillsOf(viewer.address, [token]), price]);
+  const position = positionOf(fills.get(token) ?? [], balance, scaled(priceNow));
   return { balance: balance.toString(), costBasisQuote: position?.costBasis.toString() ?? null, pnlQuote: position?.pnl.toString() ?? null, isCreator };
 }
 
-/** GET /v1/launches/:token (§6.9), for a launch of either generation: its curve is read from its own launchpad. */
+/** GET /v1/launches/:token (§6.9), for a launch of either generation: its curve is read from its own launchpad, and
+ *  the price, market cap and progress are what the curve (once graduated, the pool) holds now (withLiveReserves).
+ *
+ *  The quotes' reference prices are read first, once, for the prices and the position alike. (The page's reads used to
+ *  hang beside theirs, a query without parameters, behind the hosted transaction pooler: db.ts's pool no longer
+ *  pipelines, for any route.) */
 export async function launchDetail(token: string, viewer: LaunchViewer, candles?: string, now: number = Date.now()): Promise<LaunchDetail> {
   if (!isContractId(token)) throw notFound("Launch");
   const net = env.network;
@@ -630,15 +699,26 @@ export async function launchDetail(token: string, viewer: LaunchViewer, candles?
   if (rows.length === 0) throw notFound("Launch");
   const r = rows[0];
   const interval = candles ? CANDLES[candles] : undefined;
-  const [p, curve, trades, candleRows, points, you] = await Promise.all([
-    priceContext(rows, net, now),
-    liveCurve(token, now, viewer.scope === "owner" ? 0 : CURVE_TTL_MS, generationOf(r)),
+  const refs = await referencePrices(now, net);
+  // The owner may have just traded: their page reads the curve and the pool fresh. The public view keeps a read
+  // PAGE_TTL_MS, and only beside the index's record it was read with.
+  const maxAge = viewer.scope === "owner" ? 0 : PAGE_TTL_MS;
+  const record = recordOf(r);
+  const curveRead = liveCurve(token, now, maxAge, generationOf(r), record);
+  const poolRead = r.graduated === true && known(r.pair) && known(r.pair_token0_is_launch)
+    ? livePool(String(r.pair), r.pair_token0_is_launch === true, now, maxAge, record)
+    : Promise.resolve(null);
+  const liveRow = Promise.all([curveRead, poolRead]).then(([c, pool]) => withLiveReserves(r, c, pool));
+  const [p, curve, live, trades, candleRows, points, you] = await Promise.all([
+    priceContext(rows, net, now, refs),
+    curveRead,
+    liveRow,
     recentTrades(token),
     interval ? sql()`select bucket, open, high, low, close, volume from lite.token_candles(${token}, ${interval}::interval, 300)` : Promise.resolve([] as Row[]),
     pricePoints(r, now),
-    youOf(r, viewer),
+    youOf(r, viewer, liveRow.then(priceOf)),
   ]);
-  const launch = launchRowOf(r, p);
+  const launch = launchRowOf(live, p);
   const quote = assetById(net, launch.quote);
   const usd = quoteUsd(quote, p);
   return {
@@ -969,6 +1049,7 @@ function marketRowOf(l: FullLaunchRow, stale: boolean): Record<string, unknown> 
     image: l.image ?? null,
     verified: !l.lookAlike,
     badges: l.lookAlike ? ["launch", "lookAlike"] : ["launch"],
+    ...imitates(l.symbol, l.lookAlike),
     note: null,
     priceUsd: l.priceUsd,
     change24h: l.isNew ? null : l.change24h,
@@ -1040,17 +1121,23 @@ export async function launchHistory(token: string, range: "day" | "week" | "mont
 }
 
 /** Listed launches whose token id is `q`, or whose ticker or name contains it, for /v1/assets (§6.6): at most 30, an
- *  exact ticker first, then by all-time volume. AssetResult's fields but `held`, which the asset search adds. A read
- *  that fails finds none, logged. */
+ *  exact ticker first, then by all-time volume. AssetResult's fields but `held`, which the asset search adds, with the
+ *  launch's image as its board row carries it, what a look-alike imitates, its phase, its creator and its launchpad's
+ *  generation. A read that fails finds none, logged. */
 export async function launchSearch(q: string): Promise<Record<string, unknown>[]> {
   const text = q.trim();
   if (!text) return [];
   try {
     const rows = await sql()`
-      select l.token, l.symbol, l.name, l.look_alike from lite.launches l
+      select l.token, l.symbol, l.name, l.look_alike, l.image_url, l.generation, l.phase, l.completed, l.graduated, l.creator
+        from lite.launches l
        where l.listed ${searchFilter(text)}
        order by upper(l.symbol) = upper(${text}) desc, l.volume_quote desc, l.created_at desc limit 30`;
-    return rows.map((r) => ({ id: String(r.token), kind: "launch", code: String(r.symbol), name: String(r.name), contract: String(r.token), classic: null, verified: r.look_alike !== true }));
+    return rows.map((r) => ({
+      id: String(r.token), kind: "launch", code: String(r.symbol), name: String(r.name), contract: String(r.token), classic: null,
+      image: known(r.image_url) ? String(r.image_url) : null, verified: r.look_alike !== true,
+      ...imitates(String(r.symbol), r.look_alike === true), phase: phaseOf(r), creator: String(r.creator), generation: generationOf(r),
+    }));
   } catch (err) {
     console.warn("launchSearch: none found", String((err as Error).message ?? err).slice(0, 200));
     return [];
@@ -1061,15 +1148,19 @@ export async function launchSearch(q: string): Promise<Record<string, unknown>[]
 
 /** GET /v1/launchpad/me (§6.9): launches held (indexed balances, cost basis and P&L over curve trades and pool swaps),
  *  launches created with their creator fees (unclaimed read live, from each launch's own launchpad), fees by quote
- *  asset, and the launch activity. Both generations, each launch with its own. */
+ *  asset, and the launch activity. Both generations, each launch with its own. A quote asset's `received` counts the
+ *  creator fees claimed on the launches created and the fees launchpad-v2 owed the user from before a recipient change
+ *  and paid it (owed_claim): both are creator fees the user claimed, as the app's Claimable counted the owed ones. */
 export async function myLaunchpad(user: string, now: number = Date.now()): Promise<MyLaunchpad> {
   const net = env.network;
   const dayAgo = new Date(now - DAY);
   const order = sql()`order by l.created_at desc, l.token`;
-  const [held, created, balances] = await Promise.all([
+  const padV2 = net.contracts.launchpadV2;
+  const [held, created, balances, owedPaid] = await Promise.all([
     launchQuery(sql()`where l.token in (select tb.token from lite.token_balances tb where tb.address = ${user} and tb.balance > 0)`, order, 200, 0, dayAgo),
     launchQuery(sql()`where l.creator = ${user}`, order, 200, 0, dayAgo),
     sql()`select token, balance from lite.token_balances where address = ${user} and balance > 0`,
+    padV2 ? sql()`select asset, paid from lite.creator_owed where contract = ${padV2} and account = ${user} and paid > 0 order by asset` : [],
   ]);
   const p = await priceContext([...held, ...created], net, now);
   const balance = new Map(balances.map((b) => [String(b.token), big(b.balance)]));
@@ -1109,6 +1200,12 @@ export async function myLaunchpad(user: string, now: number = Date.now()): Promi
     totals.set(key, { asset: quote, received: t.received + claimed, claimable: t.claimable + unclaimed });
     return { launch, creatorFees: creatorFeesOf(quote, launch.quote, unclaimed, claimed, quoteUsd(quote, p).now) };
   });
+  for (const r of owedPaid) {
+    const quote = assetById(net, String(r.asset));
+    const key = quote?.id ?? String(r.asset);
+    const t = totals.get(key) ?? { asset: quote, received: 0n, claimable: 0n };
+    totals.set(key, { ...t, received: t.received + big(r.paid) });
+  }
   const rank = (id: string) => (QUOTES.includes(id) ? QUOTES.indexOf(id) : QUOTES.length);
   const byQuote = [...totals].sort(([a], [b]) => rank(a) - rank(b)).map(([id, t]) => {
     const fees = creatorFeesOf(t.asset, id, t.claimable, t.received, quoteUsd(t.asset, p).now);
@@ -1146,7 +1243,7 @@ function activityItem(r: Row, launches: Map<string, Row>, p: PriceContext): Acti
   const launch = token ? launches.get(token)! : null;
   const result = (r.result ?? null) as { amountOut?: unknown } | null;
   const out = typeof result?.amountOut === "string" ? result.amountOut : null;
-  const words = activityWords(String(r.kind), d, launch, out !== null && /^[0-9]+$/.test(out) ? BigInt(out) : null, p);
+  const words = activityWords(String(r.kind), d, launch, out !== null && /^[0-9]+$/.test(out) ? BigInt(out) : null, p, String(intent.summary ?? ""));
   return {
     type: "tx",
     id: String(r.hash),
@@ -1167,9 +1264,62 @@ function activityItem(r: Row, launches: Map<string, Row>, p: PriceContext): Acti
   };
 }
 
+/** What one of launchpad v2's own kinds did (docs/DESIGN-stellar-contracts-v2.md §21), beside a launch, a trade, a
+ *  graduation and a creator fee claim: its title, past tense, as the phone titles it when it settles (LaunchV2Store),
+ *  its subtitle, and the amount it is worth in dollars (`worth`: its asset's registry id, and its base units). `symbol`
+ *  is the coin's ticker, `code` its quote asset's; `out` what the transaction returned. Null for any other kind. */
+export function launchV2Words(kind: string, d: Record<string, DisplayValue>, symbol: string, code: string, out: bigint | null): {
+  title: string;
+  subtitle: string | null;
+  worth: { asset: string; units: bigint } | null;
+} | null {
+  const units = (v: DisplayValue | undefined) => (typeof v === "string" && /^[0-9]+$/.test(v) ? BigInt(v) : null);
+  const text = (v: DisplayValue | undefined) => (typeof v === "string" && v !== "" ? v : null);
+  switch (kind) {
+    case "launch_refund": {
+      const amount = units(d.amount);
+      const got = out ?? units(d.quoteOut);
+      return {
+        title: `Refunded ${symbol}`,
+        subtitle: amount === null ? null : got !== null ? `${amountText(amount)} ${symbol} for ${amountText(got)} ${code}` : `${amountText(amount)} ${symbol}`,
+        worth: got !== null ? { asset: code, units: got } : null,
+      };
+    }
+    case "launch_graduate_fallback":
+      return { title: `Graduated ${symbol}`, subtitle: `Moved to ${text(d.venue) ?? "Soroswap"}`, worth: null };
+    case "launch_mark_stuck":
+      return { title: `${symbol}'s graduation marked delayed`, subtitle: null, worth: null };
+    case "launch_rescue":
+      return { title: `Refunds opened for ${symbol}`, subtitle: null, worth: null };
+    case "launch_claim_rewards": {
+      // Holder rewards in the quote asset, and after graduation in the coin itself.
+      const [inQuote, inCoin] = [units(d.pendingQuote) ?? 0n, units(d.pendingToken) ?? 0n];
+      const parts = [inQuote > 0n ? `${amountText(inQuote)} ${code}` : null, inCoin > 0n ? `${amountText(inCoin)} ${symbol}` : null].filter((p) => p !== null);
+      return { title: `Claimed ${symbol} holder rewards`, subtitle: parts.length ? parts.join(" + ") : null, worth: inQuote > 0n ? { asset: code, units: inQuote } : null };
+    }
+    case "launch_claim_owed": {
+      // Owed in an asset, from before a coin's fee recipient changed: no coin of its own.
+      const amount = units(d.amount);
+      const asset = text(d.asset) ?? code;
+      return { title: "Collected creator fees owed to you", subtitle: amount !== null ? `${amountText(amount)} ${asset}` : null, worth: amount !== null ? { asset, units: amount } : null };
+    }
+    case "launch_harvest":
+      return { title: `Collected ${symbol}'s pool fees`, subtitle: null, worth: null };
+    case "launch_recipient_transfer":
+    case "launch_recipient_execute": {
+      const to = text(d.newRecipient);
+      return { title: `Changed ${symbol}'s fee recipient`, subtitle: to ? `To ${to.slice(0, 4)}…${to.slice(-4)}` : null, worth: null };
+    }
+    case "launch_recipient_cancel":
+      return { title: `Vetoed the change of ${symbol}'s fee recipient`, subtitle: null, worth: null };
+    default:
+      return null;
+  }
+}
+
 /** The server's English words for a launch item and its USD value at today's price (the phone words known kinds
- *  itself). */
-function activityWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, amountOut: bigint | null, p: PriceContext): { title: string; subtitle: string | null; usd: Usd } {
+ *  itself): a launch kind this server has no words for is its intent's `summary`, never a swap. */
+function activityWords(kind: string, d: Record<string, DisplayValue>, launch: Row | null, amountOut: bigint | null, p: PriceContext, summary = ""): { title: string; subtitle: string | null; usd: Usd } {
   const symbol = launch ? String(launch.symbol) : typeof d.symbol === "string" ? d.symbol : "a coin";
   const quote = launch ? assetById(p.net, String(launch.quote)) : typeof d.quote === "string" ? assetById(p.net, d.quote) : undefined;
   const code = quote?.code ?? (typeof d.quote === "string" ? d.quote : "");
@@ -1202,6 +1352,9 @@ function activityWords(kind: string, d: Record<string, DisplayValue>, launch: Ro
     case "launch_claim":
       return { title: "Claimed creator fees", subtitle: amountOut !== null ? `${amountText(amountOut)} ${code} from ${symbol}` : symbol, usd: inUsd(amountOut) };
     default: {
+      const v2 = launchV2Words(kind, d, symbol, code, amountOut);
+      if (v2) return { title: v2.title, subtitle: v2.subtitle, usd: v2.worth ? inUsd(v2.worth.units, assetById(p.net, v2.worth.asset)) : null };
+      if (kind.startsWith("launch_")) return { title: summary || kind, subtitle: null, usd: null };
       // A swap in or out of a launch token.
       const side = (id: string) => (id === launch?.token ? symbol : assetById(p.net, id)?.code ?? id);
       const sell = typeof d.sell === "string" ? assetById(p.net, d.sell) : undefined;

@@ -87,10 +87,11 @@ screen-by-screen spec. §9 to §12 cover placeholders, strings, accessibility an
    - **"Fund with Friendbot": one claim of `faucet.amount` (10,000) test XLM per Stellar address, ever.** For a new
      account the setup's account step is the claim: on testnet its button reads "Fund with Friendbot" and Friendbot
      creates the account (`/v1/account/activate`). An address whose account already existed (an imported wallet)
-     and never claimed sees "Fund with Friendbot" on Home's add-funds card and in Deposit while
-     `firstFunding.faucet.claimed` is false; the tap calls `POST /v1/account/faucet` (a Friendbot-funded temporary
-     account merged into the user's). After either claim nothing offers test XLM again: the daily "Get 10,000 test
-     XLM" is gone, and the faucet route answers `faucet_used` "You already claimed your test XLM." The server decides
+     and never claimed sees "Fund with Friendbot" on the setup's account step, on Home's add-funds card and in
+     Deposit while `firstFunding.faucet.claimed` is false; the tap calls `POST /v1/account/faucet` (a Friendbot-funded
+     temporary account merged into the user's). The setup's tap waits for that claim 20 s at most, then enables USDC
+     whatever became of it (§8.14). After either claim nothing offers test XLM again: the daily "Get 10,000 test XLM"
+     is gone, and the faucet route answers `faucet_used` "You already claimed your test XLM." The server decides
      `claimed` (the address's Friendbot activation or any faucet row in `lite.tx_log`), so a later policy change is
      server-only. `firstFunding.faucet` becomes `{amount, claimed}` (claimed null on viewer reads); mainnet has no
      faucet (null). Activity titles the claim "Funded with Friendbot".
@@ -354,7 +355,8 @@ internal names (scratchpad intersection):
 **Reuse as they are.** These are internal, value-driven, and need no edit:
 
 - **Layout and figures:** `HomeHeader(showSearch:error:updatedAt:)`, `View.cardBackground()`,
-  `View.unreadFigure(_:)`, `AllocationDonut`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`.
+  `View.unreadFigure(_:)`, `HomeTokenTab`, `ChangeText`, `ChangeBadge`, `USDText`, `SavedLine`. (`AllocationDonut`
+  is copied as `StellarAllocationDonut`, §8.2.4.)
 - **Controls and text:** `InlineError`, `PrimaryButton`, `DetailRows`/`DetailRow`, `Paragraph`/`ParagraphLabel`,
   `Haptics`, `RemoteImage`, `ImageLoadingSpinner`, `Avatar`, `SettingsRow`, `SheetHeader`.
 - **Network marks:** `NetworkChip`/`NetworkChipRow`/`NetworkMark`, `TestnetBadge` (Lite/NetworkChip.swift:40).
@@ -1118,7 +1120,9 @@ These fields are added:
   "reserves": { "subentries": 1, "sponsoredByDyorHQ": 0 } }
 ```
 
-- **Balances.** Every Horizon trustline, except liquidity-pool shares, plus held launch tokens.
+- **Balances.** Every Horizon trustline, except liquidity-pool shares, plus held launch tokens, as `/v1/holdings`
+  counts them (§6.5): those `lite.token_balances` holds and, for the owner, those it traded, read live (the indexed
+  balance when the read fails).
 - **`BalanceRow`** gains `kind` (`native|classic|sac|launch`), `verified` and `logo`.
 - **Viewer route** (§6.0). The public view (`?address=`) has the same shape with `"view": "public"`;
   `firstFunding.starterSwap` and `firstFunding.faucet.usedToday` are `null` (server state, not on-chain facts), and
@@ -1159,11 +1163,26 @@ Feeds Home's balance card, My Holdings, the allocation ring and Portfolio's asse
 
 **Totals.**
 - `total` is null and `complete` is false when any part failed. The phone also gates on `parts` through `HomeReadState`.
-- Moments are worth 0: editions have no market (Monad counts "no market yet" as zero).
-- `change24h.usd = Σ value × c / (1 + c)` over priced holdings.
+- Moments are worth their coins (contracts v2, WP-52): each v2 Moment in `moments.holdings` (editions held, coins in the
+  account and owed as a collector or as the creator) at its coin's pool price once graduated, as Monad counts a
+  Moment's coins; a Moment not graduated yet counts 0 (Monad counts "no market yet" as zero). `moments.editions` lists
+  v2's editions beside the retired v1 Moments'.
+- `change24h.usd = Σ value × c / (1 + c)` over priced holdings. A Moment's coins (held and owed) move it by their
+  coin's 24-hour change, against the pool price the indexer recorded a day before, as the coin's page gives it (WP-51);
+  none in the coin's first day after graduation.
 
 **Launch balances** come from `lite.token_balances`, confirmed by a live `balance()` view (at most 50 in parallel).
 On an RPC failure, the indexed value is shown with `stale: true`.
+
+**Moment stakes** (WP-52): only Moments with DyorHQ's metadata are listed (one without has no page, §8.11.2). For the
+owner, a graduated Moment's coin in the account (`balance()`) and the coins owed (`position`, and `ledger`'s
+`creator_claimed` for its creator) are read live together, at one ledger, as Monad reads them in one multicall: a claim
+moves coins from owed to the account, so reading one live beside the other indexed would count a claim the index trails
+twice. Reads that straddle a ledger are made again once; when they fail or never meet, both indexed figures are shown
+with `stale: true`. The public view reads both from the index. The index records them in two passes of each run, the
+claims (main_events) before the coins' moves (watch), which can read later ledgers: so the owed coins of an indexed
+read are less the coins minted to the account (`lite.v2_events`, a claim being the only mint to an account) beyond the
+claims its position holds, and a claim the coin's index holds first counts once.
 
 **Public view** (viewer route, §6.0): the same shape with `"view": "public"`. Balances, Earn `supplied`, editions,
 prices, totals and `change24h` are on-chain facts and stay. These are DyorHQ history and are `null`: `earn[].deposited`,
@@ -1221,6 +1240,14 @@ Balances come from the viewer `/v1/account` (§6.0).
 - **Registry assets** use `lite.ref_candles`: day uses 900 s buckets, week and month 3600 s, all 86400 s.
 - **Launch tokens** use `lite.token_candles` close × `lite.ref_usd_at(quoteRef, bucket)`, forward-filled per bucket
   from max(since, createdAt). Their `source` is `"curve+pool"`.
+- **A v2 Moment's coin** (WP-51; its page is `GET /v1/markets/<coin>`: `kind: "moment"`, `badges: ["moment"]`, its
+  Moment beside the row, `priceSource` its Soroswap pool's price read live once the Moment graduated, `{kind: "none"}`
+  before; a ticker that reads as a reserved one is `verified: false` with `lookAlike`, as a launch's) uses the prices the
+  indexer records from its pool (`lite.moment_pool_prices`: each sync, deposit and withdraw), each one when the range
+  holds at most 300 of them, else the last per bucket, × `lite.ref_usd_at("USDC", t)`, then the live price now.
+  Its `source` is `"pool"`; `complete` once the pool was read from its graduation. Its row's `change24h` (null in its
+  first day, `isNew`) is in USD against the last price recorded a day before. The Moments board's graduated rows
+  carry the coin's `fdvUsd` (its 100M coins at the pool's latest recorded price).
 
 **`GET /v1/assets?q=`** (viewer: `held` from the token's address, or in the public view from `?address=`; without
 either, `held` is `false`) →
@@ -1230,7 +1257,7 @@ either, `held` is `false`) →
                  "verified", "held" } ] }
 ```
 
-- At most 30 results, matched with `ilike` on code and name, or exactly on a C… id or a `CODE:G…`.
+- At most 30 results of each kind, matched with `ilike` on code and name, or exactly on a C… id or a `CODE:G…`.
 - A pasted C… id that isn't a launch is looked up live (`symbol()`, `name()`, `decimals()` through the server's RPC)
   and returned as `kind: "contract", verified: false`.
 
@@ -1331,6 +1358,24 @@ and a send to an account without the asset's trustline (`recipient_missing`, `re
 
 - `trades` merges curve and pool trades, each with `venue: "curve"|"soroswap"`, newest 50.
 - `pricePoints` hold at most 300 points.
+- **Live price (WP-46):** the page reads its curve live, and once graduated its Soroswap pool (`get_reserves`): fresh
+  in the owner's view; in the public view a read is kept 5 s (about one ledger, under the page's 20 s refresh), and
+  only while the index still holds the record it was read beside (its reserves and `updated_at`), so the page never
+  goes back past a trade the indexer has recorded. Where those reserves moved since the indexer recorded them,
+  `launch` and `stats` are priced from them, with the market cap and progress: a trade the indexer hasn't read yet
+  already moves the page, and the user's own the moment it settles.
+- **Launch state (WP-50):** `GET /v1/launches/:token/state` also names the coin (`name`, `symbol`, as the launchpad holds
+  them) and, with a viewer, the coins it holds now (`you.balance`, read live), so the page's ticket needs no other read.
+  A curve trade on a coin that shares fees and has never released rewards is simulated once rewards queued in the
+  latest ledger are releasable (at most 12 s): the trade releases them too, and its footprint has the holder entries
+  that release writes.
+- **No pipelining:** the API's pool (`_shared/db.ts`) gives each query a connection of its own. postgres.js would
+  write a query behind one without parameters on a busy connection, and the hosted transaction pooler never answers
+  a query written so: any route's read could hang until the gateway's 150 s limit.
+- **Slow simulations (WP-50):** Stellar's public RPC answers a call in about 0.3 s but now and then holds one for 10 s
+  or more, and a launch's ticket waits on a dozen (its state, its quote, its trade's build). `view()` and `prepare()`
+  simulate through `simulate()` (`_shared/stellar.ts`): a simulation unanswered after 2 s is sent again and the first
+  answer wins; an error counts only once neither can still answer. Nothing else is sent twice.
 - **Viewer routes** (§6.0): the board and the detail answer without a session. In the public view, `you` is
   `{balance, isCreator, costBasisQuote: null, pnlQuote: null}` for `?address=` (indexed balance), or `null` without
   it. `GET /v1/economics` is public.
@@ -1376,7 +1421,8 @@ The admin is never exposed. `treasury` is shown only in the publish review.
   "activity": [ StellarActivityItem ] }
 ```
 
-`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s.
+`unclaimed` is `get_curve(token).creator_fees`, read live and cached 30 s. A quote asset's `received` counts the creator
+fees claimed on the launches created and the owed fees launchpad-v2 paid the user (`owed_claim`).
 
 **Moments** (WP-16):
 
@@ -1439,7 +1485,10 @@ returns `{uri, posterUrl}`.
 
 **Activity** (WP-18). `GET /v1/activity?section=&kind=&period=&market=&limit=` items add `section`, `hash`,
 `feeCharged`, `feePayer`, `result` (with `amountOut`), `ref` (`{token}` or `{momentId}` or `{market}`), resolved
-`symbol`/`name`, `title`, `subtitle` and `usd`.
+`symbol`/`name`, `title`, `subtitle` and `usd`. WP-43 adds pages (`next`, `?cursor=`), several kinds in one `?kind=`, and
+`?onchain=1`: the account's payments on the ledger that DyorHQ didn't make (Horizon), as `chain` items (`deposit`,
+`payment`, `swap`), each transaction once (API-lite.md §14). A v2 Moment's claim, proceeds, graduation and expiry are
+worded as the phone titles them when they settle, about the Moment its NFT names.
 
 **Bridge** (WP-17):
 - **Quote fee:** Iris `GET {iris}/v2/burn/USDC/fees/{src}/{dst}`, row `finalityThreshold 2000`:
@@ -1462,7 +1511,7 @@ returns `{uri, posterUrl}`.
 
 | Event | New behaviour |
 |---|---|
-| launchpad `launch` | `listed = token ∉ deployment.smoke.launches`; `look_alike = symbolLooksReserved(symbol)`; metadata joined from `lite.launch_metadata` by uri (an image uri on our storage counts as the image); watches the token (`watch_contracts`, role `token`). |
+| launchpad `launch` | `listed = uri is the creator's own metadata for this name and ticker, or their own uploaded image ∧ uri on this deployment's media base ∧ token ∉ deployment.smoke.launches` (WP-58: a launch another stack made against the same contracts, with its metadata on 127.0.0.1 or none, is never listed, nor one made on the launchpad directly with another launch's uri, as Moments list only what their creator wrote; the watch job unlists the rows recorded before, and nothing lists a row again); `look_alike = symbolLooksReserved(symbol)`; metadata joined from `lite.launch_metadata` by uri (an image uri on our storage counts as the image); watches the token (`watch_contracts`, role `token`). |
 | `trade` | as today, plus `last_trade_at`. |
 | `graduate` | Records `burned`, `pool_token`, `pool_quote`, `graduated_ledger`, `graduated_at` and `pair_token0_is_launch` (read once with `token_0`). Watches the pair (role `pair`). |
 | `claim_creator` | Inserts into `creator_claims`; adds to `launches.creator_fees_claimed`. |
@@ -1495,6 +1544,7 @@ returns `{uri, posterUrl}`.
 | `swap_aquarius` | the returned `u128` |
 | `launch_buy` | `tokens_out` |
 | `launch_sell` | `quote_out` |
+| `blend_submit_withdraw` | the `tokens_out` of the Blend pool's `withdraw` event in the settled transaction (WP-58): a withdrawal of everything is paid its interest until it lands, more than it declared; Earn's record, Portfolio and the activity item count it |
 | others | `returnValue` |
 
 **Section** (`sectionOf(intent)`):
@@ -1580,6 +1630,7 @@ functions and grants `lite_api`. Storage changes are guarded with `to_regclass('
 | `20261014000011_lite_bridge.sql` | WP-17 | `bridge_transfers.relay_day` and an index for the relay cap. |
 | `20261014000012_lite_auth_refresh.sql` | WP-02b | `lite.auth_refresh` (`id uuid`, `family uuid`, `address`, `token_hash text unique` (sha256 hex), `created_at`, `expires_at`, `used_at`, `revoked_at`, `replaced_by`), indexes on `family` and `address`, the RLS loop, `lite_api` grants. No raw token is ever stored. |
 | `20261014000013_lite_wallet_history.sql` | WP-63 (M4) | `lite.external_trades` (renumbered from 12 so the M0 migration sorts first). |
+| `20261018000014_lite_moment_pools.sql` | WP-51 | `watch_v2_contracts` role `pool`; `moment_pool_prices` (one row per pool reserve change: price in USDC a coin, reserves); `moments.pool_price`, `pool_event`. The indexer watches each graduated Moment's pool from its coin's first ledger. |
 
 Hosted order (owner, O-2): 20261011000001, 0004, 0003, 0002 (the cron, last), then 0005 to 0012 in order, before the
 cron is switched on. 0013 comes with M4.
@@ -1603,6 +1654,9 @@ cron is switched on. 0013 comes with M4.
   from `networks.ts`.
 - **`testnet-qa`** has throwaway keys (`.secrets/testnet-qa-deployer.env`) and small economics. It exists only if the
   owner allows it (Q3). Debug builds select it with `LITE_PINNED=testnet-qa`; Release ignores the setting.
+- **Test coins and Moments are made on `testnet-qa` only** (WP-58): every live test that launches a coin or publishes a
+  Moment (the internal tests through `StellarLiveQA`, the e2e `launch` and `moments` phases through `qa_only.ts`) runs
+  against a stack started with `--deployment testnet-qa`, from a build that pins it, and is skipped anywhere else.
 
 ### 6.17 Local stack (WP-04)
 
@@ -1873,10 +1927,12 @@ deleted: every signature goes through a `LiteSigningRun`.
   public view, one `signIn()` ceremony when the user starts the action (never to view).
 - **Setup run** (§8.14):
   - seed accounts: check, silent sign-in, invite when asked (nothing held while waiting), account read, the Set Up
-    tap, then App Lock if it applies (as a Monad Confirm), activate and enable;
+    tap, then App Lock if it applies (as a Monad Confirm), an existing account's Friendbot claim (decision 7, 20 s
+    at most), activate and enable;
   - passkey accounts: check, the Set Up tap (with the invite field on a first sign-in on this iPhone), then one
     `setupKey` ceremony whose signer signs the sign-in and, with no user wait in between, the Enable USDC step;
-    then the signer is dropped.
+    then the signer is dropped. One set up on this iPhone and signed out of Stellar: one ceremony for the sign-in
+    only, then, if its account isn't set up any more, the Set Up tap as for a seed account.
   `appDidEnterBackground()` ends a running passkey run ("Not finished. Try again.") instead of keeping its signer.
 - **Hygiene.** A `StellarSigner` exists only inside one signing operation that never waits on the user: one
   signature (a sign-in or a step), or a passkey account's setup run. It is never stored, never kept across a user
@@ -1967,7 +2023,7 @@ Every one of these hangs off `AppNetwork.stellar.isTestnet`, so pinning mainnet 
 | Saved line | `SavedLine(date:reading:)` | §3.9 |
 | Total Volume (right column) | Copy of `totalVolume` (:217-259): button "Total Volume" (key) with the figure, which sets `router.presented = .portfolio` (AppCovers shows the Stellar Portfolio); its own SavedLine; the period `Menu` chip bound to `router.period`. There is no "Reading your history… %" line, because the figure is one server call. | `store.portfolio[period].totals.volume` |
 | Avail. Balance / In Use | `statColumn` "Avail. Balance" (key) = `totals.spot`; "In Use" (key) = `totals.earn`, tinted positive when above 0 | §6.5 (R23) |
-| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key) | totals |
+| Split | Four `splitStat`s: Spot (`allocationSpot`, key `homeCategory.spot`), Earn (`allocationPerps`, Stellar key `homeCategory.earn` [tight]), Launch (`allocationLaunchpad`, key), Moments (`allocationMoments`, key); two rows of two at the accessibility text sizes, where Total Volume also goes under the total and every dollar figure stays on one line (WP-53) | totals |
 | Testnet caption | Paragraph, footnote, secondary (§8.1) | |
 
 **Variants.** The chip row always stays. The rest of the card is replaced only when **paused** (maintenance, an update
@@ -2005,8 +2061,12 @@ under it) only in the passkey public-view case of §8.
 
 #### 8.2.4 Allocation
 
-`AllocationDonut` (reuse), shown when every part is read and (total > 0 or there are holdings). Segments: Spot, Earn
-(Earn label, `allocationPerps`), Launchpad (key) and Moments (key).
+`StellarAllocationDonut` (copy of `AllocationDonut`), shown when every part is read and (total > 0 or there are
+holdings). Segments: Spot, Earn (Earn label, `allocationPerps`), Launchpad (key) and Moments (key). Monad's 128 pt ring
+beside its legend where every label and share fits there on one line; else (the accessibility text sizes) the legend
+goes under a ring grown with the text (`@ScaledMetric` 128, at most 240 pt), each share beside its label or under it.
+Labels and shares never break; the total stays in the ring's hole, shrunk to half its size at most and kept clear of
+its round edge by a margin grown with the text (`@ScaledMetric` caption2, 8 pt at the default size) (WP-53).
 
 #### 8.2.5 Top Tokens (copy of `TokenListRow` as `StellarTokenListRow`)
 
@@ -2014,9 +2074,15 @@ under it) only in the passkey public-view case of §8.
 - **Rows.** Six ranked rows. Dividers are inset by the text inset; `@ScaledMetric(relativeTo: .footnote) rankWidth = 16`.
   Each row: rank, `StellarTokenLogo` 34, code (subheadline semibold) plus badge, name (caption, one line),
   `USDText(price:)` and `ChangeBadge` (or `StellarNewBadge` under 24 h). A row pushes `StellarTokenDetailView(asset:)`.
+  The code is always whole; its badge takes the room left beside it, cut down to "Dyor…", and where not even that
+  fits it goes under the code, the row a line taller: never left out (a warning is never cut beside the code; it goes
+  under it whole). At the accessibility text sizes the price and its change go under the code and name (WP-53).
 - **Data.** `session.publicReads.markets`, so the card shows with or without a session, as Monad's always does.
   Tabs are sorted with `StellarMarketRanking`.
-- **States.** Empty: "Loading markets…" (key). Failed: `InlineError("Markets couldn't be loaded just now.")` + Retry (key).
+- **States.** No market read yet: "Loading markets…" (key). Failed with none read: "Markets couldn't be loaded just
+  now." (key) + Retry (key). Read, with no row for the tab (Stellar has few markets, and a launch moves with the asset
+  it is priced in): Gainers "No token has risen in the past 24 hours.", Losers "No token has fallen in the past 24
+  hours.", Popular and Hot "No markets to show just now." (keys) (WP-53).
 
 #### 8.2.6 My Holdings (copy of `holdingsCard`)
 
@@ -2024,10 +2090,10 @@ under it) only in the passkey public-view case of §8.
 
 | Tab | Row | Content | Tap | Empty / reading |
 |---|---|---|---|---|
-| Spot | `StellarHoldingRow` | logo 34, code + badge (BUSDC: "Blend test"; classic unknown: Unverified), compact amount, value, price, `ChangeText` | token page | "No spot balances" / "Buy or swap a token and it appears here." (keys); "Reading your balances…" (key) |
+| Spot | `StellarHoldingRow` | every token in the account, as Monad's Spot (WP-52): the assets, then, badged, the DyorHQ coins (launch coins "DyorHQ Launch", the Moments' coins in the account "DyorHQ Moment"), the most valuable first, as Portfolio's Assets (`StellarPortfolioModel.assets`); logo 34, code + badge (BUSDC: "Blend test"; classic unknown: Unverified), compact amount, value, price, `ChangeText` (a Moment's coin its coin's change; "—" in its first day). A DyorHQ coin counts under Launch or Moments only: Spot's figure stays `totals.spot` | an asset or a launch coin: its token page, pushed, as Monad's Spot rows push it (a launch coin's warns of a look-alike someone sent the account, whose row carries the server's warning badge, and leads to its Launch page); a Moment coin, by its contract, `.momentCoin(coin:)` (its coin page) | "No spot balances" / "Buy or swap a token and it appears here." (keys); "Reading your balances…" (key) until Spot is read |
 | Earn | `StellarEarnPositionRow` (no logo, as Monad) | code + "%@ APY" chip (brand at 15% fill); "%@ %@ supplied"; right: earned `PriceFormat.usdValue(earnedUsd, signed: true)` over "Earned" | `router.openStellar(.earn(market:))` | "No Earn positions" / "Supply XLM or USDC on the Earn tab to start earning."; "Reading your positions…" (key) |
 | Launch | `StellarLaunchHoldingRow` | `StellarArtwork` 34 (radius 9), symbol, units; right: value, then "%lld%% to graduation" (key) or "Graduated" (key) | launch page | "No launch holdings" / "Buy or launch a coin on the Launch tab." (keys) |
-| Moments | `StellarMomentHoldingRow` | art 34; title or "Moment #%lld"; "%lld editions" (key); right: "No market" over "Open" or "Closed" | Moment page | "No Moments yet" (key) / "Collect a Moment on the Moments tab and your editions appear here." |
+| Moments | `StellarMomentHoldingRow` | one row per Moment (WP-52), as Monad's: art 34; title or "Moment #%lld"; a v2 Moment: "%lld editions · <coins held and owed> <TICKER>"; right: the coins' value, or "Not trading yet", over "Graduated", "Expired" or "%lld%% to graduation". A retired v1 Moment: "%lld editions"; right: "No market" over "Open" or "Closed" | its Moment page in DyorHQ: a v2 Moment `.momentV2(nft:)`, a retired one `.moment(id:)` | "No Moments yet" (key) / "Collect a Moment on the Moments tab and your editions and coins appear here." (Monad's key) |
 
 A part whose read failed shows its own InlineError ("Your Stellar balances couldn't be read just now." etc.) + Retry,
 or a spinner while it reloads (Monad :482-525).
@@ -2038,7 +2104,9 @@ or a spinner while it reloads (Monad :482-525).
   first read.
 - **Pull to refresh.** `.refreshable { await Task { async let h = model.load(force: true); async let p = portfolio
   .load(force: true); _ = await (h, p) }.value }`. It never calls `env.history.kick`.
-- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session).
+- **Polling.** Every 30 s while on screen, the scene is active and Home is ready (with or without a session). Back
+  on screen, the first read waits only for what is left of the 30 s since Home's own last read: after them, at once,
+  as Monad's Home (WP-53).
 - **After any settled action:** the store refreshes the account, holdings, Earn and portfolio.
 
 ### 8.3 Token page: `StellarTokenDetailView(asset:)` (WP-30; copy of TokenDetailView, HomeView.swift:1273-1455)
@@ -2061,17 +2129,25 @@ or a spinner while it reloads (Monad :482-525).
 
    | Case | Content |
    |---|---|
-   | Look-alike (`lookAlike` or `badges` contains it) | `StellarTokenBadge(.imitation)` "Not the real %@" + Paragraph "This token carries the name of another token. Check its contract before you trade it." |
+   | Look-alike (`lookAlike` or `badges` contains it) | `StellarTokenBadge(.imitation)` "Not the real %@", naming the code it reads as (the server's `imitates`: "U5DC" reads as USDC; its own code from a server that doesn't say) + Paragraph "This token carries the name of another token. Check its contract before you trade it." A launch coin the account holds is a look-alike when its holding (`lookAlike`), the search or the board says so: it lists with the unverified assets, never in the search's main list. |
    | DyorHQ launch | "Launched on DyorHQ" (key). Rows: "Made on" = "The DyorHQ launchpad on Stellar"; "Phase" = "On its curve" / "Graduated to Soroswap"; `StellarAddressRow` "Creator"; button "Open the Launch Page" (key) → launch page. Footer: the key "Anyone can launch a coin or publish a Moment on DyorHQ…". |
    | Unverified classic or contract | "Unverified token" (key) + Paragraph "DyorHQ didn't list this asset. Anyone can issue a Stellar asset with any code, including a real one's. Check the issuer below before you trade it." |
-3. **Your Balance** (key), when the balance is above 0: "Amount", "Value" (keys). For XLM also:
+3. **Your Balance** (key), when the balance is above 0, as Monad's shows it for any balance: "Amount", "Value" (keys).
+   A DyorHQ coin's balance is its holding's (the launch's, or the Moment coin's in the account), as My Holdings and the
+   search show it, else the account's row; any other asset's is the account's row, else its holdings'. For XLM also:
    - "Locked" = `minBalance + sellingLiabilities`, with the footer "Stellar keeps %@ XLM of your balance as your
      account's minimum balance and for open offers. It's returned when you remove an asset or close an offer.";
    - "Available" (key) = `spendable`.
 4. **About** (key): "Name"; "Code"; "Issuer" (`StellarAddressRow`, classic only); "Contract" (key; `StellarAddressRow`);
    "Decimals" (key).
 5. **Actions.**
-   - A launch on its curve: "Buy on its Launch Page" → launch page. Never Swap.
+   - A launch not in its pool, as Monad's token page (`CurveRoute.actionTitle`, `notice`) → launch page, never Swap: on
+     its curve "Trade %@ on its Launch page" (the retired v1 launchpad's: "Sell %@ on its Launch page"), with Monad's
+     line under it; its curve full, "Open %@'s Launch page" and "…its graduation is pending…"; in refund mode (a v2
+     launch's), "Refund %@ on its Launch page" with Stellar's line (key) "This coin's launch is in refund mode: refund it
+     on its Launch page, at one fixed rate per coin for every holder and with no fees." (Monad's speaks of a sale back
+     into the curve at its price, which a Stellar refund is not); in a phase nothing says, "Open %@'s Launch page"
+     (WP-53).
    - Otherwise: "Swap %@" (key) → `router.openStellarSwap(sell: id == "USDC" ? "XLM" : "USDC", buy: id)`, which
      dismisses the page and opens the Earn tab in Swap mode.
    - "View on StellarExpert" (`safari` symbol) → `StellarExplorer.asset/contract`.
@@ -2088,10 +2164,14 @@ or a spinner while it reloads (Monad :482-525).
   text through `Text`), title "Choose a Token" (key) via `tr(...)`, and Cancel.
 - **Sections.**
   1. "By address" (key): a pasted C… or `CODE:G…`, looked up with `searchAssets`.
-  2. Registry assets, then held assets, then launches held. Held rows float up, keeping curated order within each
-     group.
-  3. While searching: "DyorHQ launches" (server results).
-  4. "Unverified: in your wallet" (Stellar key) for held classic assets with `verified: false`.
+  2. Registry assets, then held assets, then launches and Moment coins held. Held rows float up, keeping curated
+     order within each group.
+  3. While searching: "DyorHQ launches" and "DyorHQ Moments" (server results; a coin the account holds shows what it
+     holds).
+  4. "Unverified: in your wallet" (Stellar key), only when a search matches them: held assets DyorHQ doesn't list
+     (classic assets and tokens with `verified: false`) and held look-alikes (a launch or Moment coin someone sent the
+     account included). Its footer says what to check before a trade: a classic asset's issuer, a token's contract (as
+     Monad's "Check the contract before you trade."; a DyorHQ coin has no issuer), or both while it lists both.
 - **Rows.** `StellarTokenLogo` 32, code (headline) + badge, name (footnote), compact balance, and a checkmark on the
   selected row. For `pay`/`receive`, a launch still on its curve is shown disabled, with "Trades on its Launch page".
 - **No match:** "No token matches. Paste a contract address to add any Stellar token."
@@ -2255,7 +2335,7 @@ it after that signature.
 |---|---|---|---|
 | Swap | "Review Swap" (key) | "Swap" (key) | §8.6.1 |
 | Earn deposit / withdraw | "Supply to Earn" / "Withdraw to Spot" (key) | "Deposit" / "Withdraw" (keys) | "Amount", "To"/"From" = "Blend · %@", "Supply APY" |
-| Send | "Review Send" | "Send" (key) | "To" (bound `intent.to`, short, spelled out), "Amount", "Memo" |
+| Send | "Send %@" (key: Monad's SendSheet, with the asset's code) | "Send" (key) | "To" (bound `intent.to`, short, spelled out), "Amount", "Memo" |
 | Enable | "Enable %@" | "Enable" | the enable section |
 | Bridge out | "Review Bridge" | "Bridge" | "Route" Circle CCTP, "Bridge fee", "To" (Monad address), "Amount" |
 | Anchor payment | "Send to %@" | "Send" (key) | "To" anchor, "Amount", "Memo" (from the anchor) |
@@ -2478,6 +2558,22 @@ phases. Today's New/Hot/Graduated segmented control is removed.
 **Loading.** The header comes from the row passed in. Unread figures show "—" or `unreadFigure`. Each part's failure
 keeps the last good value and shows its own InlineError + Retry, driven by a `reloads` counter.
 
+**Refresh (WP-46).** While the page is on screen and the app is active it reads its coin again every 20 s, the
+cadence of Monad's launch board (`LaunchpadModel.poll`), and at once after a settled action, Retry or a pull. Its price
+is the curve's (once graduated, the pool's) now (§6.9), so anyone's trade moves the price, the chart's end and the
+stats within one read (in the public view, a read under 5 s after the trade may come from another viewer's: the next
+one has it), and joins the chart and Recent Trades as its own point once indexed. The chart has one span, as
+Monad's launch page has (no period picker): every indexed trade of the coin from its launch, at most 300 points, ending
+on the live price. The page asks for no candles.
+
+**The ticket's reads (WP-50).** The coin's page, launchpad v2's state and the account are read side by side, each
+landing on its own. The ticket needs only the state (`GET /v1/launches/:token/state`, which names the coin and, read
+live, the coins the viewer holds) and its quote, so a slow or failed read of the page never holds a trade: after 10 s
+without an answer the page says it couldn't be read, with Retry, and its read goes on. A buy with a quote asset other
+than XLM of more than the account holds shows the shortfall and "Get %@", which opens Swap set to buy it (enabling it
+first when needed). The amount reads a decimal comma as Monad's fields do ("0,5" is a half). Home's search, Top Tokens
+and holdings open a coin on this page, as the Launch tab, Portfolio and Activity do.
+
 #### 8.10.3 Create: `StellarCreateLaunchView` (WP-36; copy of CreateLaunchView :1228-1498)
 
 **Frame.** `NavigationStack { Form }`, title "Launch a Coin" (key) via `tr`, `.keyboardDoneButton()`, Cancel and
@@ -2492,9 +2588,12 @@ Review (keys). Sections in Monad's order:
 3. **Your Coin preview:** `StellarLaunchPreviewCard` (copy of :1501-1533), with "New" (key) and "Pairs with %@" (key).
 4. **Coin.**
    - "Name" (key): at most 32 UTF-8 bytes, with `SymbolSafety.createRefusal(name:symbol:maxName: 32)` shown inline.
-   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters.
+   - "Ticker" (key): `.characters`, filtered to A–Z and 0–9, 2–10 characters. One that reads as a reserved ticker or a
+     registry code (§6.9's fold, `reservedLookAlike`) is refused under the field, as the metadata write would refuse it.
    - "Description" (key): `axis: .vertical`, `lineLimit(2...5)`, at most 500 characters.
-5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard.
+5. **Links:** "Website", "X profile", "Telegram" (keys), URL keyboard. A site typed without its scheme ("dyorhq.fun",
+   "x.com/dyorhq") is sent as https, as Monad's Create takes one; a link the metadata write would refuse is refused under
+   its field.
 6. **Pairing** (key):
    - `Picker("Paired with")` (key) over the enabled `economics.launchpad.quotes`;
    - "Graduates on" = "Soroswap", read-only;
@@ -2518,7 +2617,8 @@ terms are read; there is no blocker; no upload is running.
   `SavedLine`; three stats ("Portfolio", "Launched", "Holdings", keys).
 - **Fees** (key): `feeTile`s (copy :248-271), one line per quote asset with a USD caption:
   - "Total fees" spans the width;
-  - "Received" and "Claimable" sit side by side.
+  - "Received" and "Claimable" sit side by side; Claimable is in the brand colour, as Monad's with something to claim,
+    only while it counts something (creator fees, owed ones included): holder rewards are claims of their own.
 - **Claim rows:** `claimRow` (copy :274-288), "Creator fees · %@" (key) with Claim. "Claim All" (key) when more than
   one is claimable; it runs one transaction per coin, in sequence, in one sheet. The footer explains it.
 - **Picker** Holdings · Launches · Activity (keys):
@@ -2598,9 +2698,9 @@ terms are read; there is no blocker; no upload is running.
    - Button "Collect %lld Editions" (key; plural variant for 1).
    - "Sign in to collect." (key) when the session can't sign.
    - Footer: "Paid in %@: %@ to the creator, %@ DyorHQ. Your editions show in My Moments as soon as it settles."
-4. **Your Position** (key): "Editions" `#12, #13 +4`. For the first 3: "View #%@ in Freighter" (`wallet.bifold`) →
-   `StellarFreighterSheet`. Footer: "Each edition is an NFT in your Stellar account. Freighter can show it once you
-   add it."
+4. **Your Position** (key): "Editions" `#12, #13 +4`. Footer: "Each edition is an NFT in your Stellar account.
+   Freighter can show it once you add it." No Freighter row here (owner, build 31: Freighter is at most one secondary
+   row on the Moment page, and no other screen opens it).
 5. **You Created This** (key): "Earned" per quote. Footer: "%@ of every collect is paid straight to your account as it
    happens; there is nothing to withdraw."
 6. **Collectors:** "Collectors" count and "Largest collector" `short · %lld editions`. Empty: "No collects yet."
@@ -2608,7 +2708,9 @@ terms are read; there is no blocker; no upload is running.
    - `StellarAddressRow` "Creator"; "Published"; "Collect window" "until %@" (keys);
    - "Split" "%@ creator · %@ DyorHQ"; "NFT royalty" (key); "Edition size" (max, or "Open edition");
    - "Open video" / "Open media" (keys; URL through the media policy);
-   - `StellarAddressRow` "Collection"; "View on StellarExpert".
+   - `StellarAddressRow` "Collection"; "View on StellarExpert";
+   - for an account holding editions, one row "View #%@ in Freighter" (`wallet.bifold`, its first edition) →
+     `StellarFreighterSheet`: the app's only way into Freighter.
    - Footer: "Fixed at publish; nothing about a live Moment can be changed." (key)
 
 #### 8.11.3 Collect review (MC)
@@ -2661,10 +2763,9 @@ A sheet, `List(.insetGrouped)`, "My Moments" (key), Done.
   - "Moments" / "collected";
   - "Spent" / "collecting editions" (per quote);
   - "Earned" / "from your Moments" (per quote).
-- **Your Editions:** `StellarEditionRow` (copy :281-320) showing art 44, title, "Edition #%@" and price. Swipe and
-  context menu offer "View in Freighter".
+- **Your Editions:** `StellarEditionRow` (copy :281-320) showing art 44, title, "Edition #%@" and price; a tap opens
+  the Moment's page. No swipe or menu action, and no Freighter (it is only the Moment page's About row).
 - **Published by You:** art, title, "%lld of %lld collected" or "%lld collected", and earned.
-- **Footer:** "Collected on Stellar. OpenSea doesn't list Stellar; add an edition to Freighter to see it there."
 - **States:**
   - loading: "Reading your Moments…" (key);
   - error: InlineError + Retry;
@@ -2705,7 +2806,7 @@ Volume, the side menu, Earn's ⋯ menu, and a `stellar:portfolio` notification.
 | Hero | "Cumulative Volume" (key); the period chip; serif 38 volume with `unreadFigure`; "Across Spot, Earn, Launch, Moments and Bridge"; a 2×2 grid of "Fees paid", "P&L" (with "*" when incomplete), "Fees received", "Trades" (keys); `SavedLine` / "Refreshing…" / an error / "Updated %@ ago" (keys); "Network fees paid: %@ XLM"; the testnet caption. |
 | Volume by Section (key) | A stacked bar and legend: Spot, Earn (`allocationPerps`), Launch, Moments, Bridge (brand). |
 | Section cards | Copy of `sectionCard` (:246-290) for the five sections. Earn's fourth column is "Trades", as Perps'; the others show "Received". A header tap dismisses and, after 300 ms, calls `router.open(menuItem)`, landing on the Stellar tab or mode. |
-| Assets | `StellarAssetsCard` (copy of AssetsCard): tokens with values, then "Editions", a 3-column grid with title and "#%lld". No Past Cohorts card (Monad only). |
+| Assets | `StellarAssetsCard` (copy of AssetsCard): tokens with values, then "Editions", a 3-column grid with title and "#%lld". No Past Cohorts card (Monad only). Every tap opens in DyorHQ, never Freighter: an asset Swap; a launch coin its Launch page; a Moment's coin its coin page (`.momentCoin(coin:)`) and an edition its Moment, Portfolio closing first, as Monad's NFT tiles do (WP-52). |
 | Activity (key) | `StellarActivityRow`s from `portfolio.activity`; "Nothing in this period." / "Loading…" / "Show all %lld" (keys). |
 | Coverage footer | The server's `coverage.note`, verbatim (M4 widens coverage). |
 
@@ -2758,6 +2859,13 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `launch_buy` / `launch_sell` | `arrow.down` / `arrow.up` | "Bought %@" / "Sold %@" (keys) | "%@ %@ for %@ %@" (key) |
 | `launch_claim` | `dollarsign.circle.fill` | "Collected %@ creator fees" (key) | amount + code |
 | `launch_graduate` | `checkmark.seal.fill` | "%@ graduated" (key) | Soroswap |
+| `launch_graduate_fallback` | `checkmark.seal.fill` | "%@ graduated" (key) | its venue |
+| `launch_claim_rewards` | `arrow.down.circle.fill` | "Claimed %@ holder rewards" (LaunchV2) | quote + coin amounts |
+| `launch_claim_owed` | `dollarsign.circle.fill` | "Collected creator fees owed to you" (LaunchV2) | amount + code |
+| `launch_refund` | `arrow.up` | "Refunded %@" (LaunchV2) | "%@ %@ for %@ %@" (key) |
+| `launch_mark_stuck` / `launch_rescue` | `checkmark.seal.fill` | "%@'s graduation marked delayed" / "Refunds opened for %@" (LaunchV2) | |
+| `launch_harvest` | `dollarsign.circle.fill` | "Collected $%@ pool fees" (key) | |
+| `launch_recipient_transfer` / `_execute` / `_cancel` | `dollarsign.circle.fill` | "Changed %@'s fee recipient" / "Vetoed the change of %@'s fee recipient" (LaunchV2) | the new recipient |
 | `moment_publish` | `camera.aperture` | "Published %@" (key) | "%@ per edition" |
 | `moment_collect` | `camera.aperture` | "Collected %@" (key) | "%lld editions · %@" (key) |
 | `swap` | `arrow.left.arrow.right` | "Swapped" | "%@ → %@" |
@@ -2766,7 +2874,24 @@ The faucet and "Reserves paid by DyorHQ" are removed from this page; the faucet 
 | `bridge_out` / `bridge_in` | `point.3.connected.trianglepath.dotted` | "Bridged %@" | from → to |
 | `trust` / `activate` / `restore` / `faucet` | `checkmark.circle` | "Enabled %@" / "Set up your account" / "Restored data" / "Got %@ test XLM" | |
 
+Launchpad v2's own kinds (`launch_claim_rewards`, `launch_claim_owed`, `launch_refund`, `launch_graduate_fallback`,
+`launch_mark_stuck`, `launch_rescue`, `launch_harvest`, `launch_recipient_*`) show the server's words, which both
+`/v1/activity` and My Launchpad's activity take from `launchV2Words` (launchpad.ts): the titles the phone gives them
+when they settle (LaunchV2Store), "Claimed %@ holder rewards" for instance, never "Swapped" or "Claimed creator fees". A
+launch kind the server has no words for is its intent's summary.
+
 **Other states.**
+- **Filters** (WP-43): the notification center's chips (Monad's), each a read of its own: All, Swaps (`kind=swap`), Earn
+  (`section=earn`), Launch (`section=launch`), Moments (`section=moments`), Transfers (`kind=earn_deposit,earn_withdraw`,
+  Home's Transfer), Withdrawals (`kind=payment`, Home's Withdraw), Deposits (`kind=deposit,faucet`: a payment from
+  another wallet, Friendbot's XLM). No Bridge filter (WP-48). Every read asks `onchain=1`, 40 rows a page, the next as
+  the list reaches its end and at once after a page with no rows (API-lite.md §14). The end of the list is a row of its
+  own whose identity is new for each page that lands, so an end still on screen (a short page, or the same first page
+  put back by a pull to refresh) reads on. A filter's reads, its next page's included, end when another is picked, a
+  pull to refresh reads the first page again, or the screen closes: a request already sent finishes and what it reads
+  is dropped, and no page after it is asked for. A filter with none of its kind says "Nothing here yet"; the ledger
+  unread says Monad's "Part of your history couldn't be read just now…". A `chain` deposit reads "Received %@" with "%@ from %@".
+- Each row's context menu: "View on StellarExpert" (its transaction).
 - Footer: "Open full history on StellarExpert" → the account page.
 - Empty: `ContentUnavailableView` "No Activity Yet" (key) / "Your swaps, launches, Moments and Earn deposits on
   Stellar show up here." / "Start Trading" (key), which closes Profile and opens Earn in Swap mode.
@@ -2786,9 +2911,8 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
 | Spot | "Swap across Stellar's venues" |
 | Earn | "Lend XLM and USDC on Blend" (existing) |
 | Launch | "Launch and trade coins on Stellar" (existing) |
-| Moments | "Collect editions on Stellar" (existing) |
 | Portfolio | "Volume, fees and P&L on Stellar" |
-| News, Get Help | Monad's |
+| Moments, News, Get Help | Monad's (a v2 Moment graduates into its coin, as on Monad: "Collect moments, graduate coins") |
 
 ### 8.14 Network sheet setup (WP-22; `Lite/NetworkSheet.swift`)
 
@@ -2797,8 +2921,9 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
 
   | Network | Copy |
   |---|---|
-  | Testnet | The account step's button reads "Fund with Friendbot" (decision 7). Copy: "Get %@ free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM." (`faucet.amount`) |
+  | Testnet | The account step's button reads "Fund with Friendbot" (decision 7). Copy: "Get %@ free test XLM from Stellar's Friendbot (one claim per account), then enable USDC. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your test XLM." (`faucet.amount`). For an account that already existed and never claimed, the tap first claims through `POST /v1/account/faucet`, waiting 20 s at most (`LiteSession.claimTimeout`), then `/v1/account/activate` answers USDC's trust plan whether or not the claim went through. |
   | Mainnet | "Creates your Stellar account and enables USDC. DyorHQ pays this one-time setup. After it, you pay Stellar's network fees in XLM." |
+  | Testnet, an account that exists already (an imported wallet's; WP-58) | The activation funds only an account it creates (§4.3), so the step promises no test XLM and its button reads "Set up". Copy: "Your Stellar account already exists, so no free test XLM comes with this step. Enabling USDC holds 0.5 XLM and costs a small network fee, paid from your XLM." Home and Deposit offer Friendbot's claim while `faucet.claimed` is false. |
 - **Enable USDC row** in the setup checklist. Before the tap it shows "Holds %@ XLM · network fee up to %@ XLM" from
   `session.setupFee`: `baseReserve`, and the `trust` estimate of `/v1/fees` (public). Once the step is built, the
   decoded fee replaces the estimate, and PlanRunner refuses a built fee above the one confirmed (§4.4). It runs only
@@ -2810,7 +2935,7 @@ Perps' slot. The "Now" badge follows `isCurrent` (§3.5). The footer stays "Dyor
   | Account | Checklist | Prompts |
   |---|---|---|
   | Seed (imported phrase or key, email & password v2) | Sign in ("Signing in…", silent SEP-53, §5.8) → Invite code (only when the server asks; nothing is held while it waits) → Set up (the user's tap) | none to sign in. At Enable USDC, Face ID or the passcode once, only when App Lock applies, as a Monad Confirm. |
-  | Passkey (Mera) | Set up first (the user's tap; on a first sign-in on this iPhone, an optional "Invite code" field: "Needed the first time you use Stellar.") → "Confirm with your passkey" → Sign in → Enable USDC | exactly one passkey prompt. Its signer signs the sign-in and then, with no user wait in between, the Enable USDC step, and is dropped. An account already set up stops after the sign-in, and nothing is spent. |
+  | Passkey (Mera) | Set up first (the user's tap; on a first sign-in on this iPhone, an optional "Invite code" field: "Needed the first time you use Stellar.") → "Confirm with your passkey" → Sign in → Enable USDC | exactly one passkey prompt. Its signer signs the sign-in and then, with no user wait in between, the Enable USDC step, and is dropped. An account already set up stops after the sign-in, and nothing is spent. After Sign out of Stellar the run is one ceremony for the sign-in only ("Sign in to DyorHQ on Stellar"); if the account isn't set up on the server any more (a testnet reset), the run then waits for the Set Up tap with its price, as a seed account's does, and the tap's Enable USDC asks for the passkey again. |
 
   A passkey account that left the invite field empty and turns out to need one sees the field again, with "Enter
   your invite code to continue."; the next tap asks for the passkey again (the run kept nothing). Going to the

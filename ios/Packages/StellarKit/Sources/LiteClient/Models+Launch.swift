@@ -69,8 +69,7 @@ extension StellarLaunchDetail {
     }
 }
 
-/// `GET /v1/economics`: the launchpad's and the Moments contract's terms, read live from the contracts. Nil where
-/// the contract isn't deployed.
+/// `GET /v1/economics`: the launchpad's terms, read live from the contract. Nil where it isn't deployed.
 public struct StellarEconomics: Codable, Equatable, Sendable {
     public struct Launchpad: Codable, Equatable, Sendable {
         public struct Quote: Codable, Equatable, Sendable {
@@ -95,27 +94,7 @@ public struct StellarEconomics: Codable, Equatable, Sendable {
         public let quotes: [Quote]
     }
 
-    public struct Moments: Codable, Equatable, Sendable {
-        public struct Quote: Codable, Equatable, Sendable {
-            public let asset: String
-            /// The lowest price per edition, in base units.
-            public let minPrice: String
-            public let enabled: Bool
-        }
-
-        public let contract: String
-        public let platformBps: Int
-        public let royaltyBps: Int
-        public let publishingEnabled: Bool
-        /// Where DyorHQ's share goes; shown in the publish review only.
-        public let treasury: String
-        public let maxPerCollect: Int
-        public let maxEditions: Int
-        public let quotes: [Quote]
-    }
-
     public let launchpad: Launchpad?
-    public let moments: Moments?
 }
 
 /// `GET /v1/launchpad/me`: My Launchpad.

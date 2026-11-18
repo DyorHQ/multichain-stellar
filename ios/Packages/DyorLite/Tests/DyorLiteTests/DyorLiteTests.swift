@@ -30,13 +30,20 @@ final class KeyProviderTests: XCTestCase {
         let second = try await run.signer(reason: "Swap")
         XCTAssertEqual(first.address, address)
         XCTAssertEqual(second.address, address)
-        XCTAssertEqual(tally.prompts, 2, "one ceremony per signature")
+        XCTAssertEqual(tally.prompts, 1, "one ceremony for the whole plan: the second step signs with the same key")
         run.end()
         do {
             _ = try await run.signer(reason: "Swap")
             XCTFail("a signer after the run ended")
-        } catch {}
-        XCTAssertEqual(tally.prompts, 2, "and no ceremony either")
+        } catch {
+            XCTAssertEqual(error as? LiteSession.Failure, .cancelled)
+        }
+        XCTAssertEqual(tally.prompts, 1, "and no ceremony either")
+        // Another action is another run, and asks again: nothing of the key outlives its run.
+        let next = try await p.beginSigning(reason: "Confirm Send")
+        _ = try await next.signer(reason: "Send")
+        XCTAssertEqual(tally.prompts, 2)
+        next.end()
     }
 
     func testAPhraseProviderRefusesAPhraseForAnotherAccount() async throws {
@@ -120,11 +127,24 @@ final class KeyProviderTests: XCTestCase {
     }
 
     @MainActor
-    func testLimitsMapAssetIdsToContracts() {
+    func testLimitsMapAssetIdsToContracts() throws {
         let env = LiteEnvironment(apiURL: URL(string: "https://example.invalid/lite")!, buildNumber: 1)
         let store = LiteStore(env: env, backend: TestBackend(api: LiteAPI(baseURL: env.apiURL)), address: address, monad: nil, config: nil)
-        // Without config, an id passes through unchanged (launch tokens are already contract ids).
-        XCTAssertEqual(store.limit("CABC", "10"), ["CABC": 10])
+        // A coin's contract is capped by that contract, named as the screen named it.
+        let coin = StrKey.contractID([UInt8](repeating: 41, count: 32))
+        XCTAssertEqual(try store.limit(.token(contract: coin, code: "ECAT", decimals: 7), "10", step: "Send").limits, [coin: 10])
+        // A classic asset is capped by its asset contract, the id the verifier counts by, and named by its own code.
+        let classic = "QAT:\(address)"
+        let sac = LiteStore.assetContract(classic, network: env.pinned.network)!
+        let qat = try store.limit(.classic(classic), "10", step: "Send")
+        XCTAssertEqual(qat.limits, [sac: 10])
+        XCTAssertEqual(qat.names, [sac: LiteSpendName(code: "QAT", decimals: 7)])
+        XCTAssertEqual(try store.limit(.classic("native"), "5", step: "Send").limits, [LiteStore.assetContract("native", network: env.pinned.network)!: 5])
+        // Without config, an id names only what needs none: XLM, a pasted CODE:ISSUER, a contract.
+        XCTAssertEqual(store.spendAsset(id: "XLM"), .classic("native"))
+        XCTAssertEqual(store.spendAsset(id: classic), .classic(classic))
+        XCTAssertNil(store.spendAsset(id: "USDC"))
+        XCTAssertThrowsError(try store.limit(store.spendAsset(id: "USDC"), "10", step: "Send"))
     }
 
     func testTheEnvironmentPinsTheMediaBaseUntilTheHostSetsIt() {

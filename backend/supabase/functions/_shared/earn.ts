@@ -4,11 +4,12 @@
 //   free liquidity in USD at the reference price (refprices.ts, through priceRef: Blend's test USDC as USDC), and the
 //   pool's status. A pool is read through Blend's SDK and kept a minute.
 // - Positions (a viewer route): what an account supplies, valued now. The owner's view adds DyorHQ's own record:
-//   deposited and withdrawn, from the account's successful earn_deposit and earn_withdraw transactions, and earned =
-//   supplied + withdrawn − deposited. The public view leaves those null.
+//   deposited and withdrawn, from the account's successful earn_deposit and earn_withdraw transactions (a withdrawal
+//   at what Blend paid, read from its settled transaction), and earned = supplied + withdrawn − deposited. The public
+//   view leaves those null.
 // - History (public): the indexer's earn job snapshots every market into lite.earn_snapshots every 10 minutes.
 // - Plans: a deposit or a withdrawal is one Blend submit from, spent by and paid to the user (verify.ts's call rule),
-//   built here with the same stellar-sdk as the rest.
+//   built here with the same stellar-sdk as the rest. A withdrawal of everything (`all`) leaves nothing behind.
 import { PoolMetadata, PoolV2 } from "@blend-capital/blend-sdk";
 import { xdr } from "@stellar/stellar-sdk";
 import { accountView, needsTrustline } from "./account.ts";
@@ -100,12 +101,25 @@ async function loadPool(id: string, maxAgeMs: number): Promise<PoolV2> {
   const network = { rpc: net.rpcUrl, passphrase: net.passphrase, opts: { allowHttp: net.rpcUrl.startsWith("http://") } };
   let meta = metadata.get(id);
   if (!meta || Date.now() - meta.at >= METADATA_MAX_AGE_MS) {
-    meta = { at: Date.now(), meta: await PoolMetadata.load(network, id) };
+    meta = { at: Date.now(), meta: await fromRpc(() => PoolMetadata.load(network, id)) };
     metadata.set(id, meta);
   }
-  const pool = await PoolV2.loadWithMetadata(network, id, meta.meta);
+  const pool = await fromRpc(() => PoolV2.loadWithMetadata(network, id, meta.meta));
   loaded.set(id, { at: Date.now(), pool });
   return pool;
+}
+
+/** A read of Blend's contracts through Blend's SDK. RPC's failure (a provider's 502, a timeout, an answer the SDK can't
+ *  parse) is 502 rpc_unavailable, as every other RPC read answers it: its client's error text, which can carry the
+ *  RPC's URL, is logged with URLs stripped and never answered (http.ts), and never reaches the log whole as an
+ *  unhandled error. */
+async function fromRpc<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(502, "rpc_unavailable", "Blend's pool couldn't be read just now. Try again.", { raw: String((err as Error)?.message ?? err).slice(0, 300) });
+  }
 }
 
 function stateOf(pool: PoolV2): PoolState {
@@ -130,7 +144,7 @@ const blend: PoolSource = {
   },
   async supplies(id, account, maxAgeMs) {
     const pool = await loadPool(id, maxAgeMs);
-    const user = await pool.loadUser(account);
+    const user = await fromRpc(() => pool.loadUser(account));
     const supplied = new Map<string, Supplied>();
     for (const [asset, r] of pool.reserves) supplied.set(asset, { supply: user.getSupply(r), collateral: user.getCollateral(r) });
     return { state: stateOf(pool), supplied };
@@ -219,24 +233,33 @@ export interface Flows {
   deposits: number;
 }
 
-/** A logged transaction as positions read it (lite.tx_log). */
+/** A logged transaction as positions read it (lite.tx_log): what it declared, and what it delivered once settled. */
 export interface LoggedFlow {
   kind: string;
   intent: Intent | null;
+  result?: { amountOut?: unknown } | null;
 }
 
+const AMOUNT = /^[0-9]{1,30}$/;
+
 /** An account's successful earn transactions → its recorded deposits and withdrawals by market (`<pool>:<asset>`): a
- *  deposit counts what its intent spends, a withdrawal what it receives, in the pool its submit call names. */
+ *  deposit counts what its intent spends, in the pool its submit call names; a withdrawal what Blend paid, as its
+ *  settled transaction says it (`result.amountOut`, plans.ts outcomeOf), else what its intent receives. A withdrawal of
+ *  everything is paid the supply when it lands, the interest earned since it was built included: more than it
+ *  declared, and the interest counts. */
 export function flowsOf(rows: LoggedFlow[]): Map<string, Flows> {
   const out = new Map<string, Flows>();
-  for (const { kind, intent } of rows) {
+  for (const { kind, intent, result } of rows) {
     const deposit = kind === "earn_deposit";
     if (!deposit && kind !== "earn_withdraw") continue;
     const pool = intent?.calls?.find((c) => c.fn === "submit")?.contract;
     const amounts = deposit ? intent?.spend : intent?.receive;
     if (!pool || !amounts) continue;
-    for (const [asset, amount] of Object.entries(amounts)) {
-      if (typeof amount !== "string" || !/^[0-9]{1,30}$/.test(amount)) continue;
+    const entries = Object.entries(amounts);
+    const paid = !deposit && entries.length === 1 && typeof result?.amountOut === "string" && AMOUNT.test(result.amountOut) ? result.amountOut : null;
+    for (const [asset, declared] of entries) {
+      const amount = paid ?? declared;
+      if (typeof amount !== "string" || !AMOUNT.test(amount)) continue;
       const key = `${pool}:${asset}`;
       const f = out.get(key) ?? { deposited: 0n, withdrawn: 0n, deposits: 0 };
       if (deposit) {
@@ -282,7 +305,7 @@ export function positionRow(pool: BlendPool, asset: AssetInfo, f: ReserveFigures
 
 async function recordedFlows(account: string): Promise<Map<string, Flows>> {
   const rows = await sql()`
-    select kind, intent from lite.tx_log
+    select kind, intent, result from lite.tx_log
      where address = ${account} and kind in ('earn_deposit', 'earn_withdraw') and status = 'success'`;
   return flowsOf(rows as unknown as LoggedFlow[]);
 }
@@ -414,8 +437,10 @@ export async function snapshot(net: NetworkConfig = env.network, now: number = D
 
 /** POST /v1/earn/build: a deposit, or a withdrawal, after enabling the asset when its trustline is missing. A withdrawal
  *  asks for at most what the account supplies (as supply, which is what it takes): Blend pays a larger request only up
- *  to that, and the review would show more than arrives. */
-export async function buildEarn(user: string, action: "deposit" | "withdraw", poolId: string, assetId: string, amount: bigint): Promise<PlanView> {
+ *  to that, and the review would show more than arrives. A withdrawal of `all` takes the whole supply with whatever it
+ *  earns until it lands (submitAmounts); `amount` is then the least the user accepts: what their screen showed. */
+export async function buildEarn(user: string, action: "deposit" | "withdraw", poolId: string, assetId: string, amount: bigint, all = false): Promise<PlanView> {
+  if (all && action !== "withdraw") throw bad("bad_arg", "all is for a withdrawal only.");
   const net = env.network;
   const pool = poolConfig(net, poolId);
   const asset = registryAsset(net, assetId);
@@ -431,9 +456,34 @@ export async function buildEarn(user: string, action: "deposit" | "withdraw", po
   }
   steps.push({
     label: action === "deposit" ? "Deposit to Earn" : "Withdraw from Earn",
-    spec: { kind: "blend_submit", pool: pool.id, asset: asset.contract, amount: amount.toString(), requestType: action === "deposit" ? REQUEST.Supply : REQUEST.Withdraw },
+    spec: {
+      kind: "blend_submit",
+      pool: pool.id,
+      asset: asset.contract,
+      amount: amount.toString(),
+      requestType: action === "deposit" ? REQUEST.Supply : REQUEST.Withdraw,
+      ...(all ? { all: true } : {}),
+    },
   });
   return await createPlan(user, action === "deposit" ? "earn_deposit" : "earn_withdraw", steps);
+}
+
+/** A withdrawal of everything asks Blend for this share more than the account supplies when its step is built: Blend
+ *  pays a withdrawal larger than the supply only up to it and burns every b-token, so the interest earned until the
+ *  transaction lands comes too, and no dust stays in the pool. 1% is more than a supply rate below about 50,000% a year
+ *  earns in a transaction's 10-minute window (USER_TX_TIMEOUT_S). */
+const ALL_HEADROOM_DIVISOR = 100n;
+
+/** What a submit step asks Blend for (`request`) and declares it receives or spends (`receive`), in base units. A
+ *  deposit and a withdrawal of an amount: that amount, both. A withdrawal of `all`: the request is the account's supply
+ *  when the step is built (`supply`, read then) and 1% more, and the declared amount that supply, which is at least
+ *  what the user saw (`spec.amount`) and at most what arrives; a supply below what the user saw is refused. */
+export function submitAmounts(spec: { readonly [key: string]: unknown }, supply: bigint | null): { request: string; receive: string } {
+  const amount = String(spec.amount);
+  if (spec.all !== true) return { request: amount, receive: amount };
+  if (Number(spec.requestType) !== REQUEST.Withdraw) throw bad("bad_arg", "all is for a withdrawal only.");
+  if (supply === null || supply < BigInt(amount)) throw bad("bad_amount", "That's more than you can withdraw from this market.");
+  return { request: (supply + supply / ALL_HEADROOM_DIVISOR + 1n).toString(), receive: supply.toString() };
 }
 
 function requestVec(asset: string, amount: string, type: number): xdr.ScVal {
@@ -462,10 +512,12 @@ registerBuilder("blend_submit", async (user, spec) => {
   const net = env.network;
   const pool = poolConfig(net, String(spec.pool));
   const asset = registryAsset(net, String(spec.asset));
-  const amount = String(spec.amount);
   const type = Number(spec.requestType);
   if (type !== REQUEST.Supply && type !== REQUEST.Withdraw) throw new ApiError(400, "bad_request_type", "Only deposit and withdraw are offered.");
+  // A withdrawal of everything reads the supply now, when its transaction is built.
+  const supply = spec.all === true ? (await pools.supplies(pool.id, user, 0)).supplied.get(asset.contract)?.supply ?? null : null;
+  const { request, receive } = submitAmounts(spec, supply);
   const acct = await requireAccount(user);
-  const tx = await invoke(acct, pool.id, "submit", submitArgs(user, asset.contract, amount, type));
-  return { tx, intent: submitIntent(pool, asset, amount, type) };
+  const tx = await invoke(acct, pool.id, "submit", submitArgs(user, asset.contract, request, type));
+  return { tx, intent: submitIntent(pool, asset, receive, type) };
 });

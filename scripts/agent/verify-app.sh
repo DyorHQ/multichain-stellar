@@ -1,16 +1,17 @@
 #!/bin/bash
 # V-APP, V-STR and V-DYORKIT of docs/DESIGN-stellar-parity.md §12.3, in that order, for one work package that changes
-# the app copy. It stops at the first failure.
+# the app copy. It stops at the first failure. Since docs/DESIGN-stellar-native.md §2.6 the app is one project,
+# DyorHQ.xcodeproj generated from project.yml (through the worktree's project.local.yml), with the Stellar packages and
+# STELLAR_LITE for every build.
 #
 #   scripts/agent/verify-app.sh <S> <WP-xx> [--clean]
 #
 # S is the package's worktree of this repository (scripts/agent/worktree.sh) and A=S/app its app copy. Every build
-# uses one derived data folder, A/ios/DerivedData-<WP-xx>, for the internal project and the App Store project alike,
-# and runs under the `xcode` lock (scripts/agent/lock.sh), taken once before the first build and given back after the
+# uses one derived data folder, A/ios/DerivedData-<the second argument>, and runs under the `xcode` lock (scripts/agent/lock.sh), taken once before the first build and given back after the
 # last one (DyorKit's swift test): it waits for the lock for up to LOCK_WAIT seconds (default 7200). --clean deletes
 # the derived data folder and DyorKit's .build when the run ends, if this run made them; otherwise delete them yourself
 # when the package is done (README). Each command writes to its own log in a temporary directory; a failure prints the
-# log's errors and its last lines. `swift test` and the internal build rewrite app/ios/DyorKit/Package.resolved, which
+# log's errors and its last lines. `swift test` and the app build rewrite app/ios/DyorKit/Package.resolved, which
 # must never change (invariant I2): it is restored from git on every exit, failures and Ctrl-C included.
 set -euo pipefail
 
@@ -32,7 +33,7 @@ WP="$2"
 A="$S/app"
 IOS="$A/ios"
 LOCK="$(cd "$(dirname "$0")" && pwd)/lock.sh"
-[ -f "$IOS/Internal/generate.py" ] || die "$S has no app copy (no app/ios/Internal/generate.py)"
+[ -f "$IOS/project.yml" ] || die "$S has no app copy (no app/ios/project.yml)"
 [ -f "$S/ios/Packages/StellarKit/Package.swift" ] || die "$S isn't a multichain-stellar checkout (no ios/Packages/StellarKit)"
 [ -f "$IOS/project.local.yml" ] || die "$IOS/project.local.yml is missing: scripts/agent/worktree.sh writes it"
 DD="DerivedData-$WP"
@@ -136,31 +137,19 @@ APP="$DD/Build/Products/Release-iphonesimulator/DyorHQ.app"
 take_xcode
 
 # V-APP
-step V-APP "generate.py (internal project)" "$IOS" python3 -I Internal/generate.py --spec project.local.yml --lite "$S/ios/Packages"
-# QUICK=1 (work packages): the internal Debug build and the source checks only. The lead's integration runs the full
-# set: the internal Release build, the App Store build with check-build23 --app, and DyorKit's tests (DyorKit never
-# changes under §3.1, so a package can't break it).
+step V-APP "xcodegen (DyorHQ.xcodeproj)" "$IOS" xcodegen generate --spec project.local.yml
+# QUICK=1: the Debug build only. Without it, Release is built too and DyorKit's tests run.
 CONFIGS=(Debug Release)
 [ -n "${QUICK:-}" ] && CONFIGS=(Debug)
 for c in "${CONFIGS[@]}"; do
-  step V-APP "internal $c build" "$IOS" xcodebuild -project DyorHQInternal.xcodeproj -scheme DyorHQ -configuration "$c" \
+  step V-APP "$c build" "$IOS" xcodebuild -project DyorHQ.xcodeproj -scheme DyorHQ -configuration "$c" \
     "${XCB_SIM[@]}" -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO build
 done
-if [ -n "${QUICK:-}" ]; then
-  # The Debug build rewrites DyorKit's Package.resolved (StellarKit's packages); put it back before the worktree check
-  # compares the app with build 23.
-  restore
-  step V-APP "check-build23.py --worktree" "$IOS" python3 -I Internal/check-build23.py --worktree
-else
-step V-APP "xcodegen (App Store project)" "$IOS" xcodegen generate --spec project.local.yml
-# Both projects build DyorHQ.app into the same products folder: the internal Release build's app is removed first, so
-# that nothing of the internal build is left in the app the check looks into.
-rm -rf "${IOS:?}/$APP"
-step V-APP "App Store Release build" "$IOS" xcodebuild -project DyorHQ.xcodeproj -scheme DyorHQ -configuration Release \
-  "${XCB_SIM[@]}" -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO build
-step V-APP "check-build23.py --app" "$IOS" python3 -I Internal/check-build23.py --app "$APP"
+# The Release app never allows plain HTTP to local addresses: only the Debug build's script adds it.
+if [ -z "${QUICK:-}" ]; then
+  step V-APP "Release Info.plist: no local networking" "$IOS" sh -c \
+    'test -f "$1/Info.plist" && ! /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:NSAllowsLocalNetworking" "$1/Info.plist" >/dev/null 2>&1' _ "$APP"
 fi
-step V-APP "check-copies.py" "$IOS" python3 -I Internal/check-copies.py
 
 # V-STR
 step V-STR "check-lite-strings.py --enforce" "$IOS" python3 -I Internal/check-lite-strings.py --derived "$DD" --enforce

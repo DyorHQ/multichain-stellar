@@ -19,7 +19,9 @@ import StellarKit
 ///   → the account → the Set Up tap, which is the consent to the write → App Lock when it applies → activate and enable;
 /// - a passkey account: the Set Up tap first (with the invite code on a first sign-in, where one is needed) → one
 ///   passkey ceremony, whose signer signs the sign-in and, with no wait on the user in between, the account's setup, and
-///   is dropped. Going to the background ends such a run ("Not finished. Try again.").
+///   is dropped. Going to the background ends such a run ("Not finished. Try again."). One set up on this iPhone and
+///   signed out of Stellar: one ceremony for the sign-in only; an account that isn't set up on the server any more then
+///   waits for the Set Up tap, as a seed account's does.
 ///
 /// `plan()` says, without the network or a prompt, which of those a switch needs.
 @MainActor
@@ -119,8 +121,9 @@ public final class LiteSession {
     public let env: LiteEnvironment
     /// Markets and prices, which need no session and no account: Top Tokens and the token pages read them.
     public let publicReads: LitePublicReads
-    /// The setup's Enable USDC step, priced (§8.14): its estimate (`/v1/fees`) before the Set Up tap, then its own
-    /// transaction's fee once the server has built it. Its `newReserves` × `baseReserve` is what the step holds back.
+    /// The setup, priced (docs/DESIGN-stellar-native.md §2.3): before its plan exists, what DyorHQ says of it (it pays
+    /// the account's creation, its reserves and USDC's); then the plan's own steps as the phone decoded them. Its
+    /// `paidByDyorHQ` is what the setup screen's "Fees are on us" stands on, and its `newReserves` is 0.
     public private(set) var setupFee: PlanFees?
     /// The ledger's base reserve in stroops (0.5 XLM today), from `/v1/fees`; nil until read.
     public private(set) var baseReserve: Int64?
@@ -188,7 +191,6 @@ public final class LiteSession {
     static let readTimeout: TimeInterval = 10
     /// A sign-in or a refresh: a little longer, they are two requests or one that rotates.
     static let authTimeout: TimeInterval = 20
-
     /// - Parameters:
     ///   - stellarAddress: the account's Stellar address when the host knows it (stored at a sign-in, an import or a
     ///     past setup); nil for a passkey account before its first setup ceremony derives it.
@@ -472,9 +474,7 @@ public final class LiteSession {
                 await passkeyRun(invite: nil, gen)
             } else {
                 // A passkey account's first setup waits for the Set Up tap; nothing is held while it waits.
-                if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
-                set(.setUp, .needsYou)
-                state = .waiting(.setUp)
+                await waitForSetUpTap(gen)
             }
         case .join(let code):
             if config == nil { guard await check(gen) else { return } }
@@ -491,7 +491,7 @@ public final class LiteSession {
             if signsInSilently || hasSession {
                 await seedSetUp(gen)
             } else {
-                await passkeyRun(invite: code, gen)
+                await passkeyRun(invite: code, tapped: true, gen)
             }
         }
     }
@@ -526,15 +526,41 @@ public final class LiteSession {
     }
 
     /// The fees `/v1/fees` gives (public): the setup's estimate and the base reserve. Without them the setup has no
-    /// price before its plan is built, and the plan's own transaction prices it.
+    /// price, and the run doesn't wait for the Set Up tap (`priceSetUp`).
     private func readFees() async {
-        guard let fees = try? await api.fees(timeout: Self.readTimeout) else { return }
+        try? await loadFees()
+    }
+
+    private func loadFees() async throws {
+        let fees = try await api.fees(timeout: Self.readTimeout)
         self.fees = fees
         store?.adopt(fees: fees)
         baseReserve = Int64(fees.baseReserve)
         if setupFee == nil || setupFee?.steps.contains(where: \.built) == false {
             setupFee = Self.setupEstimate(fees: fees, pinned: env.pinned)
         }
+    }
+
+    /// Before the run waits for the Set Up tap, which confirms the price the account step shows (§8.14): the fees
+    /// again when the check couldn't read them (a slow or failed `/v1/fees`). Still no price: the run fails as a check
+    /// that couldn't read the server does, and Try again reads it all again; it never waits unpriced. True when the
+    /// step has its price.
+    private func priceSetUp(_ gen: Int) async -> Bool {
+        if setupFee == nil || baseReserve == nil {
+            do {
+                try await loadFees()
+            } catch {
+                guard gen == generation else { return false }
+                fail(nil, Self.failure(for: error))
+                return false
+            }
+        }
+        guard gen == generation else { return false }
+        guard setupFee != nil, baseReserve != nil else {
+            fail(nil, .setUpFailed)
+            return false
+        }
+        return true
     }
 
     /// A Privy account's first run: its provider, from the host's `resolveKeys` (the wallet looked up and checked, no
@@ -603,11 +629,13 @@ public final class LiteSession {
 
     /// A passkey account's run: one ceremony, whose signer signs the sign-in and, when the account isn't set up yet,
     /// its setup, with no wait on the user in between; then the signer is dropped. The prompt says which it is: an
-    /// account set up on this iPhone (signed out of Stellar since) only signs in.
-    private func passkeyRun(invite: String?, _ gen: Int) async {
+    /// account set up on this iPhone (signed out of Stellar since) only signs in, unless the Set Up tap started the run
+    /// (`tapped`); any other account's run follows that tap. One that only signed in and finds its account isn't set up
+    /// on the server any more (a testnet reset) spends nothing: it waits for the tap, as a seed account does.
+    private func passkeyRun(invite: String?, tapped: Bool = false, _ gen: Int) async {
         replace(.invite, with: .signIn)
         set(.signIn, .running)
-        let signsInOnly = address.map(isActivated) ?? false
+        let signsInOnly = !tapped && (address.map(isActivated) ?? false)
         let box: SignerBox
         do {
             box = try await ceremony(reason: signsInOnly ? tr("Sign in to DyorHQ on Stellar") : tr("Set up your Stellar account"))
@@ -630,9 +658,13 @@ public final class LiteSession {
         guard let account = await setupAccount(gen) else { return }
         if Self.isSetUp(account) {
             completeSetUp()
-            return
+        } else if signsInOnly {
+            // The ceremony was for the sign-in: its signer goes before the run waits on the user.
+            release(box)
+            await waitForSetUpTap(gen)
+        } else {
+            await activate(signer: { try box.signer() }, gen)
         }
-        await activate(signer: { try box.signer() }, gen)
     }
 
     /// A seed account's Set Up: App Lock when it applies (as a Monad Confirm), then the activation and Enable USDC, each
@@ -652,17 +684,22 @@ public final class LiteSession {
         await activate(signer: { try await run.signer(reason: tr("Enable USDC")) }, gen)
     }
 
-    /// Creates the account (Friendbot on testnet, DyorHQ's sponsor on mainnet) and runs the plan that enables USDC, at
-    /// no more than the fee shown before the tap; then the account must read as set up.
+    /// Runs the account's setup plan (DyorHQ's sponsored account with 0 XLM and USDC, one signature; USDC's sponsored
+    /// trustline alone for an account that exists), at no more than what was shown before the tap; then the account must
+    /// read as set up. Without a price shown, nothing is asked of the server: Try again reads the price first. Testnet's
+    /// one claim of Friendbot's test XLM is never made here: it is the user's own first task (`LiteStore.faucet()`).
     private func activate(signer: @escaping @Sendable () async throws -> any StellarHashSigner, _ gen: Int) async {
         guard let address else { return }
+        guard let confirmed = setupFee else {
+            fail(nil, .setUpFailed)
+            return
+        }
         set(.setUp, .running)
         isSending = true
         defer { isSending = false }
-        let confirmed = setupFee
         let sent = SentFlag()
         do {
-            // Friendbot can take 20 s on testnet: the activation keeps the API's long timeout.
+            // A stack that activates through Friendbot can take 20 s: the activation keeps the API's long timeout.
             let result = try await api.activate()
             if let plan = result.plan {
                 let priced = try PlanFees(plan: plan, pinned: env.pinned, estimates: fees)
@@ -691,10 +728,17 @@ public final class LiteSession {
         if Self.isSetUp(account) {
             completeSetUp()
         } else {
-            if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
-            set(.setUp, .needsYou)
-            state = .waiting(.setUp)
+            await waitForSetUpTap(gen)
         }
+    }
+
+    /// The run waits for the user's tap on Set Up, the consent to the write, with the account step's price shown
+    /// (`priceSetUp`), and the step listed when the plan didn't list it (an account set up on this iPhone, signed out).
+    private func waitForSetUpTap(_ gen: Int) async {
+        guard await priceSetUp(gen) else { return }
+        if !steps.contains(where: { $0.step == .setUp }) { steps.append(StepRow(step: .setUp, status: .pending)) }
+        set(.setUp, .needsYou)
+        state = .waiting(.setUp)
     }
 
     /// The account read during the run; nil when the read failed (the run failed) or the run moved on.
@@ -1104,22 +1148,32 @@ public final class LiteSession {
 
     // MARK: - The setup's price
 
-    /// The Enable USDC step as `/v1/fees` prices it before its plan exists: one user-paid trust step at its estimate,
-    /// holding one more base reserve.
-    nonisolated static func setupEstimate(fees: StellarFees, pinned: PinnedContracts) -> PlanFees? {
-        guard let estimate = fees.estimate("trust") ?? StellarFeeDefaults.estimate("trust") else { return nil }
-        let step: [String: Any] = ["id": "trust", "label": "Enable USDC", "status": "pending", "stepKind": "trust",
-                                   "maxFee": String(estimate), "feePayer": "user", "reserveDelta": 1]
-        let plan: [String: Any] = ["planId": "setup", "kind": "trust", "expiresAt": "", "steps": [step]]
+    /// The setup as it is priced before its plan exists (docs/DESIGN-stellar-native.md §2.3): the account's creation,
+    /// which is the sponsor's own transaction, or USDC's trustline alone, whose fee and reserve DyorHQ pays. Neither
+    /// holds anything back on the account, and the run signs neither if it is built at a cost to the user
+    /// (`confirmed`). `fees` only says the server was read.
+    nonisolated static func setupEstimate(fees _: StellarFees, pinned: PinnedContracts) -> PlanFees? {
+        let steps: [[String: Any]] = [
+            ["id": "activate", "label": "Create your account", "status": "pending", "stepKind": "activate",
+             "maxFee": String(pinned.feePolicy.maxFee), "feePayer": "sponsor", "sponsorReason": "setup", "reserveDelta": 0],
+            ["id": "trust", "label": "Enable USDC", "status": "pending", "stepKind": "trust",
+             "maxFee": "0", "feePayer": "sponsor", "sponsorReason": "network_fee", "reserveDelta": 0],
+        ]
+        let plan: [String: Any] = ["planId": "setup", "kind": "activate", "expiresAt": "", "steps": steps]
         guard let data = try? JSONSerialization.data(withJSONObject: plan),
               let view = try? JSONDecoder().decode(PlanView.self, from: data) else { return nil }
         return try? PlanFees(plan: view, pinned: pinned)
     }
 
-    /// The fees the setup plan runs with: no step above the fee the user saw before the Set Up tap. A step built at
-    /// once that costs more is refused before anything is signed; one built later must fit the figure that was shown.
-    nonisolated static func confirmed(_ priced: PlanFees, plan: PlanView, by shown: PlanFees?, pinned: PinnedContracts) throws -> PlanFees {
-        guard let shown else { return priced }
+    /// The fees the setup plan runs with: no step above the fee the user saw before the Set Up tap, which is always
+    /// shown (`priceSetUp`). A step built at once that costs more is refused before anything is signed; one built later
+    /// must fit the figure that was shown.
+    nonisolated static func confirmed(_ priced: PlanFees, plan: PlanView, by shown: PlanFees, pinned: PinnedContracts) throws -> PlanFees {
+        // Shown as DyorHQ's to pay, it stays DyorHQ's: a step that would cost the user anything, whatever kind the
+        // server calls it, is refused before anything is signed.
+        if shown.paidByDyorHQ, let mine = priced.steps.first(where: { $0.payer == .user }) {
+            throw PlanRunner.Failure.feeAboveConfirmed(step: plan.steps.first { $0.id == mine.id }?.label ?? mine.id)
+        }
         let cap: (String?) -> Int64? = { kind in kind.flatMap { k in shown.steps.first { $0.stepKind == k }?.maxFee } }
         for step in priced.steps where step.built {
             if let max = cap(step.stepKind), step.maxFee > max {

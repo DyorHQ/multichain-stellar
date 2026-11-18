@@ -39,7 +39,6 @@ final class LiteTitlesTests: XCTestCase {
         XCTAssertEqual(title("launch_sell", ["symbol": .string("ABC"), "quote": .string("XLM"), "amount": .string("1000000000"), "minOut": .string("0")]), "Sell 100 ABC")
         XCTAssertEqual(title("launch_graduate"), "Move this launch to Soroswap")
         XCTAssertEqual(title("launch_claim"), "Claim your creator fees")
-        XCTAssertEqual(title("moment_publish", ["price": .string("10000000"), "quote": .string("USDC"), "editions": .number(100)]), "Publish a Moment at 1 USDC")
         XCTAssertEqual(title("approve", ["amount": .string("50000000"), "spender": .string("Circle CCTP")]), "Allow Circle's bridge to move 5 USDC")
         XCTAssertEqual(title("bridge_out", ["amount": .string("50000000"), "to": .string("0x1234")]), "Send 5 USDC to Monad")
         // Friendbot's one grant (decision 7), by the faucet or by its activation of the account, logged as the same row.
@@ -47,14 +46,44 @@ final class LiteTitlesTests: XCTestCase {
         XCTAssertEqual(title("faucet"), "Funded with Friendbot", "an older row carries no intent: never the bare kind")
     }
 
+    func testADispersalsBatchSaysWhatItSendsToHowManyAndWhichBatchItIs() {
+        // The batch's total is written out by the server (disperse.ts), as a payment's amount is.
+        let one: [String: StellarJSON] = ["asset": .string("USDC"), "total": .string("16"), "count": .number(3), "batch": .number(1), "batches": .number(1)]
+        XCTAssertEqual(title("disperse", one), "Send 16 USDC to 3 recipients")
+        var later = one
+        later["total"] = .string("50.0001225")
+        later["count"] = .number(50)
+        later["batch"] = .number(2)
+        later["batches"] = .number(3)
+        XCTAssertEqual(title("disperse", later), "Send 50.0001 XLM to 50 recipients (2 of 3)".replacingOccurrences(of: "XLM", with: "USDC"))
+        XCTAssertEqual(LiteTitles.disperse(total: "5", asset: "XLM", count: 20, batch: 3, batches: 3), "Send 5 XLM to 20 recipients (3 of 3)")
+        XCTAssertEqual(LiteTitles.disperse(total: "5", asset: "XLM", count: 20, batch: nil, batches: nil), "Send 5 XLM to 20 recipients")
+        XCTAssertNil(title("disperse", ["asset": .string("USDC"), "total": .string("16")]), "how many it pays is missing")
+        XCTAssertNil(title("disperse", ["asset": .string("USDC"), "count": .number(3)]))
+        // Once it settles.
+        let settled = LiteTitles.settled(.disperse(total: 4_050_000_000, code: "USDC", count: 4, decimals: 7), results: [])
+        XCTAssertEqual(settled.title, "Sent")
+        XCTAssertEqual(settled.body, "405 USDC to 4 recipients")
+        XCTAssertEqual(LiteActionSummary.disperse(total: 1, code: "XLM", count: 2, decimals: 7).kind, "disperse")
+        if compiled {
+            XCTAssertEqual(LiteTitles.recipients(1), "1 recipient")
+            LiteL10n.locale = Locale(identifier: "fr_FR")
+            XCTAssertEqual(LiteTitles.disperse(total: "5", asset: "XLM", count: 20, batch: 2, batches: 3), "Envoyer 5 XLM à 20 destinataires (2 sur 3)")
+            LiteL10n.locale = Locale(identifier: "ko_KR")
+            XCTAssertEqual(LiteTitles.disperse(total: "5", asset: "XLM", count: 20, batch: nil, batches: nil), "수신자 20명에게 5 XLM 보내기")
+        }
+    }
+
     func testAnUnknownKindOrAMissingFieldKeepsTheServersWords() {
         XCTAssertNil(title("blend_borrow", ["asset": .string("USDC")]))
         XCTAssertNil(title("trust"))
         XCTAssertNil(title("payment", ["asset": .string("XLM")]))
         XCTAssertNil(title("swap", ["sell": .string("XLM"), "buy": .string("USDC"), "amountIn": .string("not a number")]))
-        XCTAssertNil(title("moment_publish", ["price": .string("10000000"), "quote": .string("")]), "an empty code is missing")
+        XCTAssertNil(title("earn_deposit", ["amount": .string("10000000"), "asset": .string("")]), "an empty code is missing")
+        // A kind this build no longer words is titled by nothing here: the server's own words show.
+        XCTAssertNil(title("moment_publish", ["price": .string("10000000"), "quote": .string("USDC")]))
         XCTAssertNil(title("approve", ["amount": .string("1"), "spender": .string("someone else")]), "only Circle's bridge moves USDC alone")
-        XCTAssertNil(title("moment_collect", ["quantity": .number(0), "total": .string("1"), "quote": .string("USDC")]))
+        XCTAssertNil(title("disperse", ["total": .string("16"), "asset": .string("USDC")]), "a dispersal that doesn't say how many it pays")
     }
 
     func testActivityRowsWordBridgeTransfersThemselvesAndOldCashTransfersNeutrally() throws {
@@ -111,14 +140,14 @@ final class LiteTitlesTests: XCTestCase {
 
     func testPluralsAndLanguages() throws {
         guard compiled else { throw XCTSkip("the catalog is compiled into the bundle by Xcode's build (xcodebuild), not by swift build") }
-        let collect = { (quantity: Double) in
-            LiteTitles.intent(kind: "moment_collect", display: ["momentId": .number(7), "quantity": .number(quantity), "total": .string("30000000"), "quote": .string("USDC")])
+        let send = { (count: Double) in
+            LiteTitles.intent(kind: "disperse", display: ["total": .string("3"), "asset": .string("USDC"), "count": .number(count)])
         }
-        XCTAssertEqual(collect(1), "Collect 1 edition for 3 USDC")
-        XCTAssertEqual(collect(3), "Collect 3 editions for 3 USDC")
+        XCTAssertEqual(send(1), "Send 3 USDC to 1 recipient")
+        XCTAssertEqual(send(3), "Send 3 USDC to 3 recipients")
 
         LiteL10n.locale = Locale(identifier: "fr_FR")
-        XCTAssertEqual(collect(1), "Collecter 1 édition pour 3 USDC")
+        XCTAssertEqual(send(1), "Envoyer 3 USDC à 1 destinataire")
         XCTAssertEqual(title("swap", ["sell": .string("XLM"), "buy": .string("USDC"), "amountIn": .string("100000000")]), "Échanger 10 XLM contre USDC")
         XCTAssertEqual(tr("Earn"), "Rendement")
 
@@ -127,7 +156,7 @@ final class LiteTitlesTests: XCTestCase {
         XCTAssertEqual(LiteTitles.assetName(id: "BUSDC", name: "Blend USDC"), "USDC de prueba de Blend")
 
         LiteL10n.locale = Locale(identifier: "ko_KR")
-        XCTAssertEqual(collect(3), "에디션 3개 수집 (3 USDC)", "values reordered by position")
+        XCTAssertEqual(send(3), "수신자 3명에게 3 USDC 보내기", "values reordered by position")
     }
 
     func testNamesRowsAndVenuesUse() {
@@ -156,10 +185,9 @@ final class LiteTitlesTests: XCTestCase {
                        "10.5 XLM to GDRX…JUJ6")
         XCTAssertEqual(LiteTitles.settled(.launchTrade(buy: true, symbol: "ECAT", amount: 20_000_000, quoteCode: "XLM"), results: []).title, "Bought ECAT")
         XCTAssertEqual(LiteTitles.settled(.launchCreate(symbol: "ECAT", name: "E Cat"), results: []).title, "Launched $ECAT")
-        XCTAssertEqual(LiteTitles.settled(.publish(title: "Sunset"), results: []).title, "Published Sunset")
         XCTAssertEqual(LiteTitles.settled(.launchGraduate(symbol: "ECAT"), results: []).title, "ECAT graduated")
         for summary: LiteActionSummary in [.enable(code: "USDC"), .launchClaim(symbol: "ECAT"), .bridgeOut(amount: 50_000_000),
-                                           .collect(title: "Sunset", quantity: 2, total: 20_000_000, quoteCode: "XLM")] {
+                                           .disperse(total: 160_000_000, code: "USDC", count: 3, decimals: 7)] {
             XCTAssertFalse(LiteTitles.settled(summary, results: []).title.isEmpty, "\(summary)")
         }
     }

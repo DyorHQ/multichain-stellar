@@ -6,3 +6,10 @@
 app/ios/DyorHQ/Lite/*/StellarConfirmationSheet.swift Paid by DyorHQ # the value of a verified sponsored step's row (§4.3, §4.6)
 app/ios/Internal/Resources/Stellar*.xcstrings Paid by DyorHQ # that row's key and its translations
 ios/Packages/DyorLite/Tests/DyorLiteTests/DyorLiteTests.swift example.invalid # a never-called test host (RFC 2606); beyond §9: lead to confirm
+app/ios/Internal/Tests/StellarSwapTests.swift Paid by DyorHQ # the tests of that row, for a step the phone verified as sponsored
+app/ios/Internal/Tests/StellarProfileTests.swift Reserves paid by DyorHQ # the test that keeps that phrase out of Profile
+ios/Packages/DyorLite/Sources/DyorLite/Confirm/ConfirmSheet.swift Paid by DyorHQ # the package's review row for a step the phone verified as sponsored (PlanFees)
+ios/Packages/DyorLite/Sources/DyorLite/Resources/Localizable.xcstrings Paid by DyorHQ # that row's key and its translations
+ios/Packages/StellarKit/Sources/LiteClient/PlanFees.swift Paid by DyorHQ # the rule that decides that row, in its doc comment
+ios/Packages/StellarKit/Tests/LiteClientTests/PlanFeesTests.swift Paid by DyorHQ # the tests of that rule
+ios/Packages/DyorLite/Sources/DyorLite/Core/LiteErrorText.swift "TOKEN" # the stand-in names the phone refuses to show (LiteFormat.standIns)

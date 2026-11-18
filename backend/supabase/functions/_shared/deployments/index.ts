@@ -6,15 +6,14 @@
 // - testnet-qa: v2 from testnet-qa-v2.json and v1 from testnet-qa.json, each where it was made (read when testnet-qa is
 //   first selected);
 // - mainnet: nothing deployed yet.
-// deploy-contracts.ts writes the v1 files, from economics.<name>.json beside them, and deploy-contracts-v2.ts the v2
-// ones; gen-pinned.ts pins the app to one deployment. Every format is checked here (parseDeployment,
-// parseDeploymentV2, parseEconomics).
-import type { AssetInfo, NetworkConfig } from "../networks.ts";
+// deploy-contracts.ts writes the v1 files and deploy-contracts-v2.ts the v2 ones; gen-pinned.ts pins the app to one
+// deployment. Every format is checked here (parseDeployment, parseDeploymentV2). A file is the record of everything its
+// deploy put on chain: what this API no longer serves stays in it, well-formed and unread.
 import testnet from "./testnet.json" with { type: "json" };
 import testnetV2 from "./testnet-v2.json" with { type: "json" };
 
 /** The contract generations (DESIGN-stellar-contracts-v2 §17). v1 is retired: immutable and never redeployed, its
- *  launches keep selling and claiming and its Moments stay collectible to their deadlines. v2 is live. */
+ *  launches keep selling and claiming. v2 is live. */
 export const GENERATIONS = [
   { generation: 1, name: "v1", status: "retired" },
   { generation: 2, name: "v2", status: "live" },
@@ -26,14 +25,12 @@ export interface Deployment {
   id: string;
   network: "testnet" | "mainnet";
   launchpad: string;
-  moments: string;
   launchTokenWasmHash: string;
   launchpadWasmHash: string;
-  momentsWasmHash: string;
   deployLedger: number;
   deployedAt: string;
   /** What the deploy's own smoke test created: indexed, never listed in a live feed. */
-  smoke: { launches: string[]; moments: number[] };
+  smoke: { launches: string[] };
   /** The first ledger worth indexing, after configuration and any smoke test. Null: from deployLedger. */
   indexFromLedger: number | null;
 }
@@ -65,14 +62,10 @@ export function parseDeployment(id: string, raw: Record<string, unknown>): Deplo
   if (!Number.isInteger(raw.deployLedger)) fail("deployLedger is missing");
   const deployLedger = raw.deployLedger as number;
   // A smoke id that doesn't parse would leave a test item listed: refuse the file instead.
-  const smoke = (raw.smoke ?? {}) as { launches?: unknown; moments?: unknown };
+  const smoke = (raw.smoke ?? {}) as { launches?: unknown };
   const launches = smoke.launches ?? [];
-  const moments = smoke.moments ?? [];
   if (!Array.isArray(launches) || !launches.every((t) => typeof t === "string" && CONTRACT_ID.test(t))) {
     fail("smoke.launches must list launch token contract ids (C…)");
-  }
-  if (!Array.isArray(moments) || !moments.every((m) => Number.isInteger(m) && (m as number) > 0)) {
-    fail("smoke.moments must list Moment ids (whole numbers from 1)");
   }
   const from = raw.indexFromLedger ?? null;
   if (from !== null && !(Number.isInteger(from) && (from as number) >= deployLedger)) {
@@ -82,13 +75,11 @@ export function parseDeployment(id: string, raw: Record<string, unknown>): Deplo
     id,
     network: network as Deployment["network"],
     launchpad: text("launchpad"),
-    moments: text("moments"),
     launchTokenWasmHash: text("launchTokenWasmHash"),
     launchpadWasmHash: text("launchpadWasmHash"),
-    momentsWasmHash: text("momentsWasmHash"),
     deployLedger,
     deployedAt: text("deployedAt"),
-    smoke: { launches: launches as string[], moments: moments as number[] },
+    smoke: { launches: launches as string[] },
     indexFromLedger: from as number | null,
   };
 }
@@ -178,19 +169,6 @@ export interface LaunchDurationsV2 {
   harvest_interval: number;
 }
 
-/** moments-v2's durations in seconds (dyor_common::MomentsDurations). */
-export interface MomentsDurationsV2 {
-  vest_period: number;
-  stuck_expiry: number;
-  /** After completed_at, when a Moment still pending graduation may expire without a recorded failure (finding V11). */
-  pending_backstop: number;
-  timelock: number;
-  timelock_window: number;
-  min_window: number;
-  max_window: number;
-  harvest_interval: number;
-}
-
 export const LAUNCH_DURATION_KEYS: readonly (keyof LaunchDurationsV2)[] = [
   "grace",
   "fallback_delay",
@@ -204,27 +182,15 @@ export const LAUNCH_DURATION_KEYS: readonly (keyof LaunchDurationsV2)[] = [
   "harvest_interval",
 ];
 
-export const MOMENTS_DURATION_KEYS: readonly (keyof MomentsDurationsV2)[] = [
-  "vest_period",
-  "stuck_expiry",
-  "pending_backstop",
-  "timelock",
-  "timelock_window",
-  "min_window",
-  "max_window",
-  "harvest_interval",
-];
-
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** dyor-common's two duration sets (contracts/common/src/durations.rs, §14.3), which deploy-contracts-v2.ts deploys
- *  and no other (lib/v2-profile.ts checkDurations; a unit test compares the values): production on every deployment
- *  but testnet-qa. The pins and the verifiers bind the production values for the owner's testnet. */
-export const DURATION_SETS_V2: Readonly<
-  Record<"production" | "testnet-qa", { launch: LaunchDurationsV2; moments: MomentsDurationsV2 }>
-> = {
+/** dyor-common's two sets of launch durations (contracts/common/src/durations.rs, §14.3), which
+ *  deploy-contracts-v2.ts deploys and no other (lib/v2-profile.ts checkDurations; a unit test compares the values):
+ *  production on every deployment but testnet-qa. The pins and the verifiers bind the production values for the
+ *  owner's testnet. */
+export const DURATION_SETS_V2: Readonly<Record<"production" | "testnet-qa", { launch: LaunchDurationsV2 }>> = {
   production: {
     launch: {
       grace: HOUR,
@@ -236,16 +202,6 @@ export const DURATION_SETS_V2: Readonly<
       takeover_window: 3 * DAY,
       timelock: 48 * HOUR,
       timelock_window: 7 * DAY,
-      harvest_interval: HOUR,
-    },
-    moments: {
-      vest_period: 30 * DAY,
-      stuck_expiry: 7 * DAY,
-      pending_backstop: 30 * DAY,
-      timelock: 48 * HOUR,
-      timelock_window: 7 * DAY,
-      min_window: HOUR,
-      max_window: 30 * DAY,
       harvest_interval: HOUR,
     },
   },
@@ -260,16 +216,6 @@ export const DURATION_SETS_V2: Readonly<
       takeover_window: 5 * MINUTE,
       timelock: 2 * MINUTE,
       timelock_window: 10 * MINUTE,
-      harvest_interval: MINUTE,
-    },
-    moments: {
-      vest_period: 10 * MINUTE,
-      stuck_expiry: 5 * MINUTE,
-      pending_backstop: 30 * MINUTE,
-      timelock: 2 * MINUTE,
-      timelock_window: 10 * MINUTE,
-      min_window: 2 * MINUTE,
-      max_window: 30 * DAY,
       harvest_interval: MINUTE,
     },
   },
@@ -298,42 +244,48 @@ export interface DeploymentV2 {
   /** The singletons. execAquarius only where the deployment has the Aquarius venue. */
   contracts: {
     launchpadV2: string;
-    momentsV2: string;
     lpLocker: string;
     execSoroswap: string;
     execAquarius: string | null;
-    momentsGraduator: string;
+    /** Disperse (docs/DESIGN-stellar-native.md §3.2), where the deployment has one: it has no admin and no state, so
+     *  it is deployed on its own, after the rest. Null until then, and the Disperse routes answer not_deployed. */
+    disperse: string | null;
   };
-  /** testnet-qa only (decision O3): the failing venue and the failing Moments stack, which the indexer watches and the
-   *  e2e calls directly. Never in contractAllowlist and never pinned in the app (findings F4, F5). Null elsewhere. */
-  qa: { qaExecFail: string; momentsV2QaFail: string; momentsGraduatorQaFail: string } | null;
+  /** testnet-qa only: the failing venue, which the indexer watches and the e2e calls directly. Never in
+   *  contractAllowlist and never pinned in the app. Null elsewhere. */
+  qa: { qaExecFail: string } | null;
   /** testnet-qa's own classic quote asset (the venue-locked one); null elsewhere. */
   qaAsset: { code: string; issuer: string; sac: string } | null;
-  /** The sha256 of every WASM the deploy uploaded, by camel-case name (launchpadV2, launchTokenV2, …). */
+  /** The sha256 of each WASM this API's contracts run, by camel-case name (launchpadV2, launchTokenV2, …), as the
+   *  deploy uploaded it. */
   wasmHashes: Record<string, string>;
-  /** The contracts the singletons create at runtime have no fixed address: they are recognised by these hashes. */
-  runtimeWasmHashes: { launchTokenV2: string; momentNft: string; momentCoin: string };
+  /** The contracts the launchpad creates at runtime have no fixed address: they are recognised by this hash. */
+  runtimeWasmHashes: { launchTokenV2: string };
   venues: VenueV2[];
   /** launchpad-v2's quote_economics() per quote ("XLM", "USDC", "QA"), as read at deploy time. Live reads win. */
   quotes: Record<string, unknown>;
   aquarius: { enabled: boolean; reason: string | null };
-  /** Both duration sets: "production" everywhere but testnet-qa (§14.3, decision O3). */
-  durations: { set: "production" | "testnet-qa"; launch: LaunchDurationsV2; moments: MomentsDurationsV2 };
+  /** The launch durations: the "production" set everywhere but testnet-qa (§14.3). */
+  durations: { set: "production" | "testnet-qa"; launch: LaunchDurationsV2 };
   ttl: { threshold: number; extend_to: number };
   deployLedger: number;
   deployedAt: string;
 }
 
-const SINGLETON_KEYS = ["launchpadV2", "momentsV2", "lpLocker", "execSoroswap", "momentsGraduator"] as const;
-const QA_CONTRACTS = ["qaExecFail", "momentsV2QaFail", "momentsGraduatorQaFail"] as const;
-const RUNTIME_KEYS = ["launchTokenV2", "momentNft", "momentCoin"] as const;
+const SINGLETON_KEYS = ["launchpadV2", "lpLocker", "execSoroswap"] as const;
+const QA_CONTRACTS = ["qaExecFail"] as const;
+const RUNTIME_KEYS = ["launchTokenV2"] as const;
+/** A testnet-qa test contract, by its name in a file: the failing venue, and every contract made to fail beside it. */
+const isQaOnly = (key: string) => /QaFail$|^qaExecFail$/.test(key);
 const VENUE_KINDS: readonly VenueKindV2[] = ["Soroswap", "Aquarius", "HoldOnly", "QaFail"];
 
 /** deployments/<id>.json of v2, checked: throws on anything deploy-contracts-v2.ts wouldn't have written, and on any
- *  test-only piece (qa-exec-fail, the failing Moments stack, the QA durations) outside testnet-qa (decision O3). The
- *  durations must be the deployment's own set exactly, value by value, not only by its label (§14.3). The
- *  file also records the deployer and the roles (admin, guardians, treasury), for the runbook. Nothing here reads them:
- *  the API never depends on who they are, and the treasury is settable (decision O6, finding A15e). */
+ *  test-only piece (qa-exec-fail and the other contracts made to fail, the QA durations) outside testnet-qa. The
+ *  launch durations must be the deployment's own set exactly, value by value, not only by its label (§14.3).
+ *  The file also records the deployer and the roles (admin, guardians, treasury), for the record, and whatever else
+ *  its deploy put on chain that this API doesn't serve: a contract id or a WASM hash under another name is checked to
+ *  be one and left unread. Nothing here reads the roles: the API never depends on who they are, and the treasury is
+ *  settable. */
 export function parseDeploymentV2(id: string, raw: Record<string, unknown>): DeploymentV2 {
   const fail = (what: string): never => {
     throw new Error(`deployments/${id}.json: ${what}`);
@@ -358,9 +310,9 @@ export function parseDeploymentV2(id: string, raw: Record<string, unknown>): Dep
   const qaDeployment = deployment === QA;
 
   const contracts = object(raw.contracts, "contracts");
-  const known = [...SINGLETON_KEYS, "execAquarius", ...QA_CONTRACTS] as string[];
-  const unknown = Object.keys(contracts).filter((k) => !known.includes(k));
-  if (unknown.length) fail(`contracts: unknown ${unknown.join(", ")}`);
+  // Every entry is a contract id, the ones this API doesn't read included.
+  const malformed = Object.keys(contracts).filter((k) => typeof contracts[k] !== "string" || !CONTRACT_ID.test(contracts[k] as string));
+  if (malformed.length) fail(`contracts.${malformed[0]} must be a contract id (C…)`);
   const contract = (k: string): string => {
     const v = contracts[k];
     if (typeof v !== "string" || !CONTRACT_ID.test(v)) fail(`contracts.${k} must be a contract id (C…)`);
@@ -374,21 +326,29 @@ export function parseDeploymentV2(id: string, raw: Record<string, unknown>): Dep
     fail(`contracts.execAquarius must be there exactly when aquarius.enabled is true`);
   }
   const execAquarius = aquarius.enabled ? contract("execAquarius") : null;
-  const qaThere = QA_CONTRACTS.filter((k) => k in contracts);
+  const disperse = "disperse" in contracts ? contract("disperse") : null;
+  const qaThere = Object.keys(contracts).filter(isQaOnly);
   if (!qaDeployment && qaThere.length) fail(`${qaThere.join(", ")}: testnet-qa only (decision O3, finding F4)`);
-  if (qaDeployment && qaThere.length !== QA_CONTRACTS.length) fail(`testnet-qa needs ${QA_CONTRACTS.join(", ")} (finding F5)`);
+  if (qaDeployment && QA_CONTRACTS.some((k) => !(k in contracts))) fail(`testnet-qa needs ${QA_CONTRACTS.join(", ")}`);
   const qa = qaDeployment ? Object.fromEntries(QA_CONTRACTS.map((k) => [k, contract(k)])) as DeploymentV2["qa"] : null;
 
   const hashes = object(raw.wasmHashes, "wasmHashes");
-  const needHashes = ["launchpadV2", "launchTokenV2", "execSoroswap", "lpLocker", "momentsV2", "momentNft", "momentCoin", "momentsGraduator"];
+  const needHashes = ["launchpadV2", "launchTokenV2", "execSoroswap", "lpLocker"];
   if (execAquarius) needHashes.push("execAquarius");
+  if (disperse) needHashes.push("disperse");
   if (qaDeployment) needHashes.push("qaExecFail");
   for (const k of needHashes) {
     if (typeof hashes[k] !== "string" || !WASM_HASH.test(hashes[k] as string)) fail(`wasmHashes.${k} must be a sha256 in hex`);
   }
-  const extraHashes = Object.keys(hashes).filter((k) => !needHashes.includes(k));
-  if (extraHashes.length) fail(`wasmHashes: unexpected ${extraHashes.join(", ")}`);
-  const wasmHashes = hashes as Record<string, string>;
+  // Every other entry is a hash too; Disperse's goes with its contract, and a test contract's with testnet-qa.
+  for (const [k, v] of Object.entries(hashes)) {
+    if (typeof v !== "string" || !WASM_HASH.test(v)) fail(`wasmHashes.${k} must be a sha256 in hex`);
+  }
+  if (!disperse && "disperse" in hashes) fail("wasmHashes: unexpected disperse");
+  const qaHashes = Object.keys(hashes).filter(isQaOnly);
+  if (!qaDeployment && qaHashes.length) fail(`wasmHashes: unexpected ${qaHashes.join(", ")}`);
+  // The hashes this API reads: what its deploy uploaded besides stays in the file.
+  const wasmHashes = Object.fromEntries(needHashes.map((k) => [k, hashes[k] as string]));
   const runtimeWasmHashes = Object.fromEntries(RUNTIME_KEYS.map((k) => [k, wasmHashes[k]])) as DeploymentV2["runtimeWasmHashes"];
 
   // Each venue's executor is this deployment's executor of that kind, read back from the chain (finding F8).
@@ -422,15 +382,12 @@ export function parseDeploymentV2(id: string, raw: Record<string, unknown>): Dep
     return Object.fromEntries(keys.map((k) => [k, whole(d[k], `${what}.${k}`, 1)])) as Record<K, number>;
   };
   const launch = durationSet(durations.launch, "durations.launch", LAUNCH_DURATION_KEYS);
-  const moments = durationSet(durations.moments, "durations.moments", MOMENTS_DURATION_KEYS);
   // A set labelled production but holding other values would be pinned in the app: compare every value,
-  // harvest_interval (equal in both, finding F6), fallback_delay and pending_backstop included.
+  // harvest_interval (equal in both sets) and fallback_delay included.
   const own = DURATION_SETS_V2[set as "production" | "testnet-qa"];
-  for (const [what, got, want] of [["launch", launch, own.launch], ["moments", moments, own.moments]] as const) {
-    for (const [k, v] of Object.entries(want)) {
-      const value = (got as Record<string, number>)[k];
-      if (value !== v) fail(`durations.${what}.${k} is ${value} s: the ${set} set has ${v} s (§14.3)`);
-    }
+  for (const [k, v] of Object.entries(own.launch)) {
+    const value = (launch as unknown as Record<string, number>)[k];
+    if (value !== v) fail(`durations.launch.${k} is ${value} s: the ${set} set has ${v} s (§14.3)`);
   }
 
   const ttl = object(raw.ttl, "ttl");
@@ -446,7 +403,7 @@ export function parseDeploymentV2(id: string, raw: Record<string, unknown>): Dep
     deployment,
     network: "testnet",
     saltGeneration: whole(raw.generation, "generation", 1),
-    contracts: { ...singletons, execAquarius },
+    contracts: { ...singletons, execAquarius, disperse },
     qa,
     qaAsset: qaAsset ? { code: qaAsset.code as string, issuer: qaAsset.issuer as string, sac: qaAsset.sac as string } : null,
     wasmHashes,
@@ -454,7 +411,7 @@ export function parseDeploymentV2(id: string, raw: Record<string, unknown>): Dep
     venues,
     quotes,
     aquarius: { enabled: aquarius.enabled as boolean, reason: (aquarius.reason as string | null) ?? null },
-    durations: { set: set as "production" | "testnet-qa", launch, moments },
+    durations: { set: set as "production" | "testnet-qa", launch },
     ttl: { threshold: whole(ttl.threshold, "ttl.threshold", 1), extend_to: whole(ttl.extend_to, "ttl.extend_to", 1) },
     deployLedger: whole(raw.deployLedger, "deployLedger", 1),
     deployedAt: text("deployedAt"),
@@ -480,75 +437,4 @@ export function deploymentV2ByName(name: string): DeploymentV2 | null {
     v2Parsed.set(file, raw ? parseDeploymentV2(file, raw) : null);
   }
   return v2Parsed.get(file)!;
-}
-
-/** One quote asset's launch curve: the launchpad's set_quote arguments, in base units. */
-export interface CurveQuote {
-  asset: AssetInfo;
-  phantom: bigint;
-  threshold: bigint;
-  enabled: boolean;
-}
-
-/** One quote asset's minimum Moment price: Moments' set_quote arguments, in base units. */
-export interface MomentsQuote {
-  asset: AssetInfo;
-  minPrice: bigint;
-  enabled: boolean;
-}
-
-/** What deploy-contracts.ts configures a new deployment with, from economics.<name>.json. */
-export interface Economics {
-  launchpad: CurveQuote[];
-  moments: MomentsQuote[];
-}
-
-/** economics.<name>.json, checked against the network's asset registry (networks.ts): throws on anything unexpected,
- *  so a deploy never sets a quote nobody meant. Amounts are base units, as strings:
- *    {"launchpad": {"XLM": {"phantom": "…", "threshold": "…", "enabled": true}, …},
- *     "moments": {"XLM": {"minPrice": "…", "enabled": true}, …}} */
-export function parseEconomics(file: string, raw: unknown, net: Pick<NetworkConfig, "name" | "assets">): Economics {
-  const bad = (what: string): never => {
-    throw new Error(`${file}: ${what}`);
-  };
-  const object = (v: unknown, what: string, keys: string[]): Record<string, unknown> => {
-    if (typeof v !== "object" || v === null || Array.isArray(v)) bad(`${what} must be an object`);
-    const extra = Object.keys(v as object).filter((k) => !keys.includes(k));
-    if (extra.length) bad(`${what}: unknown ${extra.join(", ")} (expected ${keys.join(", ")})`);
-    return v as Record<string, unknown>;
-  };
-  const amount = (v: unknown, what: string): bigint => {
-    if (typeof v !== "string" || !/^[1-9][0-9]{0,29}$/.test(v)) {
-      bad(`${what} must be a positive whole number of base units, as a string`);
-    }
-    return BigInt(v as string);
-  };
-  const quotes = (section: string, fields: string[]): [AssetInfo, Record<string, unknown>][] => {
-    const byAsset = (raw as Record<string, unknown>)[section];
-    if (typeof byAsset !== "object" || byAsset === null || Array.isArray(byAsset)) {
-      bad(`"${section}" must map asset ids to their settings`);
-    }
-    const entries = Object.entries(byAsset as object);
-    if (!entries.length) bad(`"${section}" lists no quote asset`);
-    return entries.map(([id, v]) => {
-      const asset = net.assets.find((a) => a.id === id) ??
-        bad(`${section}.${id}: not an asset of ${net.name} (networks.ts)`);
-      const settings = object(v, `${section}.${id}`, [...fields, "enabled"]);
-      if (typeof settings.enabled !== "boolean") bad(`${section}.${id}.enabled must be true or false`);
-      return [asset, settings];
-    });
-  };
-  object(raw, file, ["launchpad", "moments"]);
-  const launchpad = quotes("launchpad", ["phantom", "threshold"]).map(([asset, v]) => ({
-    asset,
-    phantom: amount(v.phantom, `launchpad.${asset.id}.phantom`),
-    threshold: amount(v.threshold, `launchpad.${asset.id}.threshold`),
-    enabled: v.enabled as boolean,
-  }));
-  const moments = quotes("moments", ["minPrice"]).map(([asset, v]) => ({
-    asset,
-    minPrice: amount(v.minPrice, `moments.${asset.id}.minPrice`),
-    enabled: v.enabled as boolean,
-  }));
-  return { launchpad, moments };
 }

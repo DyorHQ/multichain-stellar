@@ -22,11 +22,10 @@ enum StellarTradeMode: String, CaseIterable, Identifiable {
 }
 
 /// A swap to open: the asset to sell and the one to buy (registry ids, or a coin's contract; nil leaves a side as Swap
-/// has it), and whether DyorHQ pays its network fee as the starter swap (§8.6.2).
+/// has it).
 struct StellarSwapRequest: Hashable {
     var sell: String?
     var buy: String?
-    var starter = false
 }
 
 /// A place in the Stellar section, and its reference: "stellar:<tab>[/<id>]", what a Stellar notification carries
@@ -39,22 +38,18 @@ struct StellarSwapRequest: Hashable {
 /// | `stellar:swap[/<sell>,<buy>]` | Swap, either side may be empty |
 /// | `stellar:earn[/<marketId>]` | Earn |
 /// | `stellar:launch[/<C…>]` | Launch |
-/// | `stellar:moment[/<id>]` | Moments; a retired v1 Moment by its number |
-/// | `stellar:moment/<C…>` | A v2 Moment, by its NFT contract |
+/// | `stellar:disperse` | Disperse |
 /// | `stellar:portfolio` | Portfolio |
 ///
-/// The starter swap is never in a reference: a notification never offers DyorHQ's fee again. Stellar has no Bridge for
-/// now: a bridge's reference ("stellar:bridge[/<id>]", from a notification posted before) names no destination, so it
-/// opens Stellar Home (`Router.openStellar(reference:)`).
+/// A reference this build has no screen for names no destination, so it opens Stellar Home
+/// (`Router.openStellar(reference:)`): a bridge's ("stellar:bridge[/<id>]"), or any other a notification posted by an
+/// earlier build carries.
 enum StellarDestination: Hashable {
     case home
     case swap(StellarSwapRequest)
     case earn(market: String?)
     case launch(token: String?)
-    /// The Moments tab, or a retired v1 Moment over it by its number.
-    case moment(id: Int?)
-    /// A v2 Moment over the Moments tab, by its NFT contract (its id): `StellarMomentDetailView(nft:)`.
-    case momentV2(nft: String)
+    case disperse
     case portfolio
 
     /// What starts every Stellar reference.
@@ -71,6 +66,7 @@ enum StellarDestination: Hashable {
         switch tab {
         case "home" where id == nil: self = .home
         case "portfolio" where id == nil: self = .portfolio
+        case "disperse" where id == nil: self = .disperse
         case "swap":
             guard let id else { self = .swap(StellarSwapRequest()); return }
             let sides = id.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -80,16 +76,11 @@ enum StellarDestination: Hashable {
         case "launch":
             if let id, !StrKey.isValid(.contract, id) { return nil }
             self = .launch(token: id)
-        case "moment":
-            guard let id else { self = .moment(id: nil); return }
-            if StrKey.isValid(.contract, id) { self = .momentV2(nft: id); return }
-            guard id.allSatisfy(\.isASCII), let number = Int(id), number >= 0 else { return nil }
-            self = .moment(id: number)
         default: return nil
         }
     }
 
-    /// The reference that names it; `init?(reference:)` reads it back as this destination (the starter flag aside).
+    /// The reference that names it; `init?(reference:)` reads it back as this destination.
     var reference: String {
         let path: String
         switch self {
@@ -98,8 +89,7 @@ enum StellarDestination: Hashable {
             path = request.sell == nil && request.buy == nil ? "swap" : "swap/\(request.sell ?? ""),\(request.buy ?? "")"
         case .earn(let market): path = market.map { "earn/\($0)" } ?? "earn"
         case .launch(let token): path = token.map { "launch/\($0)" } ?? "launch"
-        case .moment(let id): path = id.map { "moment/\($0)" } ?? "moment"
-        case .momentV2(let nft): path = "moment/\(nft)"
+        case .disperse: path = "disperse"
         case .portfolio: path = "portfolio"
         }
         return Self.scheme + path
@@ -111,7 +101,7 @@ enum StellarDestination: Hashable {
         case .home: .home
         case .swap, .earn: .earn
         case .launch: .launch
-        case .moment, .momentV2: .moments
+        case .disperse: .disperse
         case .portfolio: nil
         }
     }
@@ -125,42 +115,32 @@ enum StellarDestination: Hashable {
 }
 
 extension Router {
-    /// How long a cover takes to close: the network sheet is asked for only after it, since SwiftUI drops a presentation
-    /// asked for while another is still closing (the side menu waits the same).
+    /// How long a cover takes to close: SwiftUI drops a presentation asked for while another is still closing, so the
+    /// next one waits this long (the side menu waits the same).
     static let coverCloses: Duration = .milliseconds(350)
 
-    /// The account's Stellar session as `NetworkRoot` keeps it (nil: none): whether a Stellar destination can open
-    /// (`stellarAvailable`), and whether at once (`stellarIsSetUp`, its plan read when asked: a setup or a Sign out of
-    /// Stellar changes it).
+    /// The account's Stellar session as `StellarAppRoot` keeps it (nil: none): whether a Stellar destination can open.
     func keepStellar(_ session: LiteSession?) {
         stellarAvailable = session != nil
-        stellarIsSetUp = { [weak session] in session?.plan() == .instant }
     }
 
-    /// To Stellar for a Stellar destination: at once, with no sheet and no prompt, as at a cold launch, where the account
-    /// can use Stellar on this iPhone (`stellarAvailable`, which `NetworkRoot` keeps) and is set up on it
-    /// (`stellarIsSetUp`). An account that can but isn't set up here, or signed out of Stellar, stays on Monad and gets
-    /// the network sheet once what is presented has closed: its switch runs the setup first, as the chip's does, where
-    /// Stellar would only show its tabs waiting. Otherwise the app stays where it is, saying why. False unless Stellar is
-    /// on screen.
+    /// Another account, or nobody: what the last account had open goes (a cover, the menu, a tab, a screen waiting to
+    /// open), so the next one starts on Home.
+    func resetStellar() {
+        presented = nil
+        menuOpen = false
+        stellarTab = .home
+        stellarTradeMode = .earn
+        pendingStellar = nil
+    }
+
+    /// Whether a Stellar destination can open: the app shows the account's Stellar screens. Otherwise (nobody signed in,
+    /// or the account's onboarding still on screen) the app stays where it is, saying why.
     func ensureStellar() -> Bool {
         guard stellarAvailable else {
             linkNotice = liteTr(LocalizedStringResource("Stellar isn't available for this account.", table: "StellarShell", comment: "A notice at the bottom of the screen: a Stellar notification or link was tapped, but this account can't use Stellar on this iPhone. Stellar is a network's name, never translated"))
             return false
         }
-        guard stellarIsSetUp() else {
-            ensureMonad()
-            presented = nil
-            menuOpen = false
-            Task { [weak self] in
-                try? await Task.sleep(for: Self.coverCloses)
-                guard let self, self.stellarAvailable, !self.stellarIsSetUp(), self.network == .monad, self.presented == nil,
-                      !self.menuOpen, self.networkSheet == nil else { return }
-                self.networkSheet = NetworkSheetRequest(origin: .home)
-            }
-            return false
-        }
-        network = .stellar
         return true
     }
 
@@ -173,12 +153,12 @@ extension Router {
         switch destination {
         case .swap: stellarTradeMode = .swap
         case .earn: stellarTradeMode = .earn
-        case .home, .launch, .moment, .momentV2, .portfolio: break
+        case .home, .launch, .disperse, .portfolio: break
         }
         switch destination {
-        case .home, .portfolio, .earn(market: nil), .launch(token: nil), .moment(id: nil):
+        case .home, .portfolio, .disperse, .earn(market: nil), .launch(token: nil):
             pendingStellar = nil
-        case .swap, .earn, .launch, .moment, .momentV2:
+        case .swap, .earn, .launch:
             pendingStellar = destination
         }
         if destination == .portfolio { presented = .portfolio }
@@ -195,22 +175,22 @@ extension Router {
 
     /// The one way into a Stellar swap: Home's search, a token page's Swap, a graduated launch's Buy and Sell, the side
     /// menu's Spot and the add-funds card. The Earn tab opens on its Swap side.
-    func openStellarSwap(sell: String? = nil, buy: String? = nil, starter: Bool = false) {
-        openStellar(.swap(StellarSwapRequest(sell: sell, buy: buy, starter: starter)))
+    func openStellarSwap(sell: String? = nil, buy: String? = nil) {
+        openStellar(.swap(StellarSwapRequest(sell: sell, buy: buy)))
     }
 
-    /// A side menu row on Stellar: Home, Launch and Moments are its tabs, Spot the Earn tab's Swap side, Earn its Earn side,
-    /// and Portfolio Stellar's own, over the tabs. False for the rows both networks share (News, Get Help), which Monad's
-    /// handling opens as they are.
+    /// A side menu row: Home, Launch and Disperse are its tabs, Spot the Earn tab's Swap side, Earn its Earn side, and
+    /// Portfolio Stellar's own, over the tabs. A row the menu doesn't list (Monad's Perps and Moments) opens Home. False
+    /// for Get Help and News, which the app's own handling presents.
     func openOnStellar(_ item: MenuItem) -> Bool {
         switch item {
-        case .home: openStellar(.home)
+        case .home, .perps, .moments: openStellar(.home)
         case .spot: openStellarSwap()
         case .earn: openStellar(.earn(market: nil))
         case .launch: openStellar(.launch(token: nil))
-        case .moments: openStellar(.moment(id: nil))
+        case .disperse: openStellar(.disperse)
         case .portfolio: openStellar(.portfolio)
-        case .perps, .news, .help: return false
+        case .news, .help: return false
         }
         return true
     }
@@ -222,7 +202,7 @@ extension Router {
         switch item {
         case .spot: return stellarTradeMode == .swap
         case .earn: return stellarTradeMode == .earn
-        case .home, .perps, .launch, .moments, .news, .portfolio, .help: return true
+        case .home, .perps, .launch, .disperse, .moments, .news, .portfolio, .help: return true
         }
     }
 }

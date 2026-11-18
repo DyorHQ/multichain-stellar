@@ -9,6 +9,17 @@ struct DyorHQApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if STELLAR_LITE
+            StellarAppRoot()
+                .environment(environment)
+                .environment(environment.session)
+                .environment(environment.settings)
+                .environment(environment.language)
+                .environment(environment.perplTrading)
+                .environment(environment.social)
+                .environment(router)
+                .tint(.brand)
+            #else
             RootView()
                 .environment(environment)
                 .environment(environment.session)
@@ -18,6 +29,7 @@ struct DyorHQApp: App {
                 .environment(environment.social)
                 .environment(router)
                 .tint(.brand)
+            #endif
         }
     }
 }

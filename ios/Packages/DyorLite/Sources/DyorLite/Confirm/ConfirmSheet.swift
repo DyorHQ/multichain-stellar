@@ -139,7 +139,7 @@ struct ConfirmSheet: View {
                 Task { @MainActor in
                     switch event {
                     case let .building(id, _): progress[id] = .preparing
-                    case let .signing(id, _): progress[id] = .signing
+                    case let .signing(id, _), let .signed(id, _, _): progress[id] = .signing
                     case let .submitted(id, _): progress[id] = .sent
                     case let .confirmed(id, _): progress[id] = .confirmed
                     }
@@ -219,7 +219,6 @@ struct IntentLines: View {
         case "activate": tr("Creates your Stellar account.")
         case "launch_graduate": tr("Moves this launch to Soroswap. Spends nothing.")
         case "launch_claim": tr("Sends your creator fees to you.")
-        case "moment_publish": tr("Publishes your Moment. Spends nothing.")
         default: tr("Spends nothing.")
         }
     }

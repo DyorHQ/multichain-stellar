@@ -3,8 +3,9 @@ import Observation
 import XCTest
 @testable import DyorKit
 
-/// The app's language (build 18, L1): English by default, System on request, stored as iOS's per-app language
-/// (`LanguageResolution`), and applied at once through `L10n.locale`. The app's wiring is `LanguageWiringTests`.
+/// The app's language: the language iOS started a new install in, then the
+/// user's choice, stored as iOS's per-app language (`LanguageResolution`), and applied at once through `L10n.locale`.
+/// The app's wiring is `LanguageWiringTests`.
 final class LanguageResolutionTests: XCTestCase {
     /// Every language build 19 plans to ship.
     private let all = ["en", "es", "fr", "zh-Hans", "ko"]
@@ -37,20 +38,37 @@ final class LanguageResolutionTests: XCTestCase {
         XCTAssertEqual(LanguageResolution.systemLanguage(device: ["es-419"], shipped: ["en", "fr"]), .en)
     }
 
-    // MARK: - English by default
+    // MARK: - The first launch
 
-    /// The table behind owner decision 16.
-    func testEnglishIsTheDefault() {
+    /// The first launch takes the language iOS started the app in.
+    func testTheFirstLaunchTakesTheLanguageIOSStartedIn() {
         let device = ["fr-FR", "en"]
-        let english = LanguageResolution.Write(appleLanguages: ["en"], markInitialized: true)
+        let markOnly = LanguageResolution.Write(appleLanguages: nil, markInitialized: true)
 
-        // No marker: a new install, the first launch after the update, or the first after an erase. English, saved with
-        // the marker, whatever the device's language and whatever was in the key.
-        for stored in [nil, ["fr"], ["ko-KR"]] as [[String]?] {
+        // No marker and no key: a new install, the first launch after the update, or the first after an erase. iOS
+        // followed the device's list, so the app does too: System, with only the marker saved (no AppleLanguages, which
+        // would pin a language iOS Settings didn't choose).
+        for (device, expected) in [(["fr-FR", "en"], AppLanguage.fr), (["es-419"], .es), (["zh-CN"], .zhHans), (["ko-KR"], .ko),
+                                   (["en-GB"], .en), (["de-DE"], .en), (["zh-Hant-TW"], .en), (["de", "fr"], .fr), ([], .en)] {
+            for stored in [nil, []] as [[String]?] {
+                let first = LanguageResolution.launch(stored: stored, initialized: false, device: device, shipped: all)
+                XCTAssertEqual(first.choice, .system, "\(device) \(String(describing: stored))")
+                XCTAssertEqual(first.resolved, expected, "\(device)")
+                XCTAssertEqual(first.write, markOnly, "\(device)")
+            }
+        }
+        // While only English ships, a new install is in English on any device.
+        let englishOnly = LanguageResolution.launch(stored: nil, initialized: false, device: device, shipped: ["en"])
+        XCTAssertEqual(englishOnly.choice, .system)
+        XCTAssertEqual(englishOnly.resolved, .en)
+
+        // No marker and a key: iOS Settings › Apps › DyorHQ › Language was set before the first launch, and iOS started
+        // the app in it. That language, kept as saved, plus the marker.
+        for (stored, expected) in [(["ko"], AppLanguage.ko), (["ko-KR"], .ko), (["es"], .es), (["zh-Hans-US"], .zhHans), (["de"], .en)] {
             let first = LanguageResolution.launch(stored: stored, initialized: false, device: device, shipped: all)
-            XCTAssertEqual(first.choice, .language(.en), "\(String(describing: stored))")
-            XCTAssertEqual(first.resolved, .en)
-            XCTAssertEqual(first.write, english)
+            XCTAssertEqual(first.choice, .language(expected), "\(stored)")
+            XCTAssertEqual(first.resolved, expected, "\(stored)")
+            XCTAssertEqual(first.write, LanguageResolution.Write(appleLanguages: stored, markInitialized: true), "\(stored)")
         }
 
         // Marker and no key: System, chosen in the app or as "Default" in iOS Settings.
@@ -86,11 +104,14 @@ final class LanguageResolutionTests: XCTestCase {
             XCTAssertEqual(chosen.write, LanguageResolution.Write(appleLanguages: [language.code], markInitialized: true))
         }
 
-        // An erase: English again.
-        let erased = LanguageResolution.erased(device: device, shipped: all)
-        XCTAssertEqual(erased.choice, .language(.en))
-        XCTAssertEqual(erased.resolved, .en)
-        XCTAssertEqual(erased.write, english)
+        // An erase while the app runs: System saved, as on a new install, so the next launch follows the device; until
+        // then the text stays in the language iOS started this process in, whatever the device's language is now.
+        for (process, expected) in [(["en"], AppLanguage.en), (["fr"], .fr), (["ko"], .ko), (["zh-Hans"], .zhHans), (["de"], .en), ([], .en)] {
+            let erased = LanguageResolution.erased(process: process, shipped: all)
+            XCTAssertEqual(erased.choice, .system, "\(process)")
+            XCTAssertEqual(erased.resolved, expected, "\(process)")
+            XCTAssertEqual(erased.write, markOnly, "\(process)")
+        }
     }
 
     /// A store in memory, as `UserDefaults` keeps the app's domain apart from the device's global one.
@@ -102,8 +123,9 @@ final class LanguageResolutionTests: XCTestCase {
         func removeObject(forKey defaultName: String) { domains[app]?[defaultName] = nil }
     }
 
-    /// The whole life of an install, through the store: the first launch saves English, a choice of System is read back
-    /// as System, iOS Settings' "Default" and its languages are honoured, and an erase brings English back.
+    /// The whole life of an install, through the store: the first launch takes the phone's language without saving one,
+    /// a choice is read back, iOS Settings' "Default" and its languages are honoured, and an erase starts over as a new
+    /// install.
     func testTheStoredChoiceRoundTrips() throws {
         let store = Store()
         store.domains[UserDefaults.globalDomain] = [LanguageResolution.appleLanguagesKey: ["fr-FR"]]
@@ -117,20 +139,27 @@ final class LanguageResolutionTests: XCTestCase {
         }
         func saved() -> [String: Any] { store.domains[store.app] ?? [:] }
 
-        // The device's own list is never read as the app's choice.
+        // The device's own list is never read as the app's choice, and never copied into the app's domain.
         XCTAssertNil(LanguageResolution.stored(in: store, domain: store.app).appleLanguages)
-        XCTAssertEqual(launch().choice, .language(.en), "a new install starts in English on a French phone")
-        XCTAssertEqual(saved()[LanguageResolution.appleLanguagesKey] as? [String], ["en"])
+        let first = launch()
+        XCTAssertEqual(first.choice, .system, "a new install on a French phone starts in French, as iOS started it")
+        XCTAssertEqual(first.resolved, .fr)
+        XCTAssertNil(saved()[LanguageResolution.appleLanguagesKey])
         XCTAssertEqual(saved()[LanguageResolution.initializedKey] as? Bool, true)
         XCTAssertEqual(store.domains[UserDefaults.globalDomain]?[LanguageResolution.appleLanguagesKey] as? [String], ["fr-FR"], "untouched")
-        XCTAssertEqual(launch().choice, .language(.en), "and stays English")
-        XCTAssertNil(launch().write)
+        let second = launch()
+        XCTAssertEqual(second.choice, .system, "System is never mistaken for a new install")
+        XCTAssertEqual(second.resolved, .fr)
+        XCTAssertNil(second.write)
 
+        LanguageResolution.save(try XCTUnwrap(LanguageResolution.select(.language(.en), device: device, shipped: all).write), to: store)
+        XCTAssertEqual(saved()[LanguageResolution.appleLanguagesKey] as? [String], ["en"])
+        XCTAssertEqual(launch().choice, .language(.en), "English, chosen, stays")
         LanguageResolution.save(try XCTUnwrap(LanguageResolution.select(.system, device: device, shipped: all).write), to: store)
         XCTAssertNil(saved()[LanguageResolution.appleLanguagesKey])
         XCTAssertEqual(saved()[LanguageResolution.initializedKey] as? Bool, true)
         let system = launch()
-        XCTAssertEqual(system.choice, .system, "System is never mistaken for a new install")
+        XCTAssertEqual(system.choice, .system)
         XCTAssertEqual(system.resolved, .fr)
 
         // iOS Settings › Apps › DyorHQ › Language writes the same key.
@@ -143,12 +172,25 @@ final class LanguageResolutionTests: XCTestCase {
         XCTAssertEqual(saved()[LanguageResolution.appleLanguagesKey] as? [String], ["es"])
         XCTAssertEqual(launch().choice, .language(.es))
 
-        // Delete Account erases the app's domain; the app's reset then saves English again.
+        // Delete Account erases the app's domain while the app runs in Spanish; the reset keeps Spanish for the rest of
+        // this run and saves System, so the next launch is in the device's French.
         store.domains[store.app] = nil
-        LanguageResolution.save(try XCTUnwrap(LanguageResolution.erased(device: device, shipped: all).write), to: store)
-        XCTAssertEqual(saved()[LanguageResolution.appleLanguagesKey] as? [String], ["en"])
-        XCTAssertEqual(launch().choice, .language(.en))
-        XCTAssertEqual(Set(saved().keys), [LanguageResolution.appleLanguagesKey, LanguageResolution.initializedKey], "nothing else is written")
+        let erased = LanguageResolution.erased(process: ["es"], shipped: all)
+        XCTAssertEqual(erased.resolved, .es)
+        LanguageResolution.save(try XCTUnwrap(erased.write), to: store)
+        XCTAssertNil(saved()[LanguageResolution.appleLanguagesKey])
+        let afterErase = launch()
+        XCTAssertEqual(afterErase.choice, .system)
+        XCTAssertEqual(afterErase.resolved, .fr)
+        XCTAssertEqual(Set(saved().keys), [LanguageResolution.initializedKey], "nothing else is written")
+
+        // A language set in iOS Settings before the first launch is the one iOS started the app in: kept.
+        store.domains[store.app] = [LanguageResolution.appleLanguagesKey: ["ko"]]
+        let preset = launch()
+        XCTAssertEqual(preset.choice, .language(.ko))
+        XCTAssertEqual(saved()[LanguageResolution.appleLanguagesKey] as? [String], ["ko"])
+        XCTAssertEqual(saved()[LanguageResolution.initializedKey] as? Bool, true)
+        XCTAssertNil(launch().write)
     }
 
     // MARK: - Languages and the locale

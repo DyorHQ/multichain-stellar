@@ -1,10 +1,10 @@
 import StellarKit
 import SwiftUI
 
-/// The Stellar screens: Home · Earn · Launch · Moments, in DyorHQ's own look (the host's tokens, header and chip).
+/// The Stellar screens: Home · Earn · Launch, in DyorHQ's own look (the host's tokens, header and chip).
 /// The host shows it in place of Monad's tabs while the account is on Stellar, and keeps the selection.
 ///
-/// It follows the session: ready → the four tabs with the account's figures; unavailable → Home with the paused card;
+/// It follows the session: ready → the tabs with the account's figures; unavailable → Home with the paused card;
 /// still opening → a spinner. Nothing on Stellar locks (decision 6). Each time it appears it looks again, without a
 /// prompt, at a session that isn't ready or mid-run (`resumeAtLaunch()`), and a ready one shows its last figures at once
 /// and reads them again (spec §2.6 rule 6).
@@ -33,9 +33,6 @@ public struct LiteRootView: View {
             tab { LiteLaunchView() }
                 .tabItem { Label(tr("Launch"), systemImage: "flame") }
                 .tag(LiteTab.launch)
-            tab { LiteMomentsView() }
-                .tabItem { Label(tr("Moments"), systemImage: "camera.aperture") }
-                .tag(LiteTab.moments)
         }
         .sensoryFeedback(.selection, trigger: selection)
         .environment(\.liteStyle, style)
@@ -57,7 +54,7 @@ public struct LiteRootView: View {
     }
 }
 
-/// Earn, Launch or Moments while the session is paused or still opening: what Home's card says, with its button.
+/// Earn or Launch while the session is paused or still opening: what Home's card says, with its button.
 struct LiteRestingTab: View {
     let session: LiteSession
     @Environment(\.liteChrome) private var chrome

@@ -1,7 +1,7 @@
 #!/bin/zsh
-# Archive the internal DyorHQ app (DyorHQInternal.xcodeproj: the app with the Stellar network) and upload it to
+# Archive DyorHQ on Stellar (DyorHQ.xcodeproj, generated from project.yml: the app is Stellar's only) and upload it to
 # TestFlight for the INTERNAL group only. The export sets testFlightInternalTestingOnly, so App Store Connect never lets
-# this build reach external testers or the App Store, whose builds come from scripts/testflight.sh (no Stellar code).
+# this build reach external testers or the App Store.
 #
 # Needs what scripts/testflight.sh needs (DEVELOPMENT_TEAM in DyorHQ/Config/Secrets.xcconfig, the fun.dyorhq.app record,
 # an App Store Connect API key or Xcode signed in to the account), plus the build number App Store Connect expects next:
@@ -10,8 +10,10 @@
 #   BUILD=<n> ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_PATH=… Internal/testflight-internal.sh
 #   BUILD=<n> NO_UPLOAD=1 Internal/testflight-internal.sh      # archive and check only
 #
-# The build number is set on the generated Internal/Info.plist for this archive only (project.yml stays build 24, as the
-# App Store build-23 check requires) and put back afterwards. The archive's Lite API must be the hosted one.
+# The build number is set on the generated DyorHQ/Info.plist for this archive only (project.yml keeps its own) and put
+# back afterwards. It is asked for, never taken from project.yml: internal and App Store builds share one number space
+# in App Store Connect, so an internal build uses a number neither scripts/testflight.sh nor an earlier upload has.
+# The archive passes the same Stellar release gate as scripts/testflight.sh (scripts/stellar-release-gate.py).
 set -euo pipefail
 set +x # never trace: the security gate below holds secret values in variables
 cd "$(dirname "$0")/.."
@@ -20,37 +22,29 @@ cd "$(dirname "$0")/.."
 [[ -f DyorHQ/Config/Secrets.xcconfig ]] || { echo "DyorHQ/Config/Secrets.xcconfig is missing in this checkout (copy the app's own, git-ignored)" >&2; exit 1; }
 TEAM=$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' DyorHQ/Config/Secrets.xcconfig | tr -d ' ')
 if [[ -z "$TEAM" ]]; then echo "DEVELOPMENT_TEAM is not set in DyorHQ/Config/Secrets.xcconfig" >&2; exit 1; fi
-if grep -q "127.0.0.1" DyorHQ/Config/Secrets.xcconfig; then echo "Secrets.xcconfig points at a local fork; restore the mainnet RPC first" >&2; exit 1; fi
-# The same release gates as scripts/testflight.sh: the Monad side of this app is the App Store app's.
-python3 ../scripts/dev/check-launchpad-addresses.py --release || { echo "The release gate failed (above); nothing was built." >&2; exit 1; }
-RELEASE_TESTS='AppStringsTests|PerpsWalletStringsTests|MomentsStringsTests|DyorKitStringsTests|TradeStringsTests|ShippedLanguagesTests|V2WiringTests'
-PINS=$(mktemp "${TMPDIR:-/tmp}/dyorkit-pins.XXXXXX")
-cp DyorKit/Package.resolved "$PINS"
-GATE=0
-(cd DyorKit && DYORHQ_RELEASE_GATE=1 swift test --filter "$RELEASE_TESTS") || GATE=$?
-cp "$PINS" DyorKit/Package.resolved && rm -f "$PINS"
-(( GATE == 0 )) || { echo "The strings and v2 wiring tests failed under DYORHQ_RELEASE_GATE=1 (above); nothing was built." >&2; exit 1; }
+# The same Stellar release gate as scripts/testflight.sh (scripts/stellar-release-gate.py, no network): its tree part
+# here, the archive's own build phases, and its built part after the archive.
+python3 -I scripts/stellar-release-gate.py tree || { echo "The Stellar release gate refused this tree (above); nothing was built." >&2; exit 1; }
 
-python3 -I Internal/generate.py >/dev/null
-restore_plists() { git checkout -- Internal/Info.plist Internal/Info-Debug.plist DyorKit/Package.resolved 2>/dev/null || true; }
+xcodegen generate >/dev/null
+restore_plists() { git checkout -- DyorHQ/Info.plist DyorKit/Package.resolved 2>/dev/null || true; }
 trap restore_plists EXIT
-VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Internal/Info.plist)
-for plist in Internal/Info.plist Internal/Info-Debug.plist; do /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$plist"; done
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' DyorHQ/Info.plist)
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" DyorHQ/Info.plist
 echo "DyorHQ internal $VERSION ($BUILD) · team $TEAM"
 
-ARCHIVE=build/DyorHQInternal-$VERSION-$BUILD.xcarchive
+ARCHIVE=build/DyorHQ-Stellar-$VERSION-$BUILD.xcarchive
 rm -rf "$ARCHIVE"
-xcodebuild -project DyorHQInternal.xcodeproj -scheme DyorHQ -configuration Release \
+xcodebuild -project DyorHQ.xcodeproj -scheme DyorHQ -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -derivedDataPath DerivedDataInternalDevice \
-  -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation archive | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)"
+  -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation archive | grep -E "error:|REFUSED|ARCHIVE (SUCCEEDED|FAILED)"
 
 APP="$ARCHIVE/Products/Applications/DyorHQ.app"
 [[ -d "$APP" ]] || { echo "Archive has no app bundle at $APP" >&2; exit 1; }
-# The internal app talks to the hosted Lite API, never a local stack, and carries the build number asked for.
-API=$(/usr/libexec/PlistBuddy -c 'Print :LITE_API_URL' "$APP/Info.plist" 2>/dev/null || true)
-[[ "$API" == https://*.supabase.co/functions/v1/lite ]] || { echo "The archive's LITE_API_URL is '$API', not the hosted Lite API; nothing was uploaded." >&2; exit 1; }
+# The internal app carries the build number asked for, and passes the gate's built part (the hosted Lite API, no App
+# Transport Security exception, no testnet-qa pins, its Stellar text translated).
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" == "$BUILD" ]] || { echo "The archive's build number isn't $BUILD; nothing was uploaded." >&2; exit 1; }
-echo "Lite API: $API ✓"
+python3 -I scripts/stellar-release-gate.py built DerivedDataInternalDevice "$APP" || { echo "The Stellar release gate refused the archive (above); nothing was uploaded." >&2; exit 1; }
 
 # SECURITY GATE, as in scripts/testflight.sh: nothing secret may ship. Values are never printed.
 PUBLIC_VARS=(DEVELOPMENT_TEAM DYOR_SLASH PRIVY_APP_ID PRIVY_CLIENT_ID PASSKEY_RP_ID PERPL_BUILDER_ID SOCIAL_LOGINS_ENABLED

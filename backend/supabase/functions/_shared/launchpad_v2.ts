@@ -710,6 +710,9 @@ export interface LaunchStatusV2 {
 }
 
 export interface LaunchStateV2 {
+  /** The coin's name and ticker, as the launchpad holds them: a page whose row isn't read yet still names its trade. */
+  name: string;
+  symbol: string;
   status: LaunchStatusV2;
   quote: { id: string; code: string; contract: string };
   /** Who the creator fees and the creator side of harvests go to now. */
@@ -729,8 +732,9 @@ export interface LaunchStateV2 {
     pendingQuote: string | null;
     pendingToken: string | null;
   };
-  /** The viewer's: owed fees from before a recipient change (L14), in the quote. */
-  you: { isRecipient: boolean; creatorOwed: string } | null;
+  /** The viewer's: owed fees from before a recipient change (L14), in the quote, and the coins it holds now (read live:
+   *  what a sale may take). */
+  you: { isRecipient: boolean; creatorOwed: string; balance: string } | null;
 }
 
 function failureNamed(f: { origin: number; code: number }, source: GraduationFailure["source"]): GraduationFailure {
@@ -827,15 +831,15 @@ export async function launchStatusV2(token: string, opts: StatusOptions = {}): P
   return (await readStatus(pad, token, await launchOf(pad, token), opts)).status;
 }
 
-/** A launch's live reads for its page (§20.2–20.3): status, the recipient and a pending takeover, booked creator
- *  fees, holder rewards in both assets, and the viewer's owed fees. */
+/** A launch's live reads for its page (§20.2–20.3): its name and ticker, status, the recipient and a pending takeover,
+ *  booked creator fees, holder rewards in both assets, and the viewer's owed fees and coins. */
 export async function launchStateV2(token: string, viewer: string | null, opts: StatusOptions = {}): Promise<LaunchStateV2> {
   const net = env.network;
   const { pad } = deployed(net);
   const nowMs = opts.now ?? Date.now();
   const launch = await launchOf(pad, token);
   const t = sv.addr(token);
-  const [{ status, curve }, recipient, takeover, sharing, queued, pending, owed] = await Promise.all([
+  const [{ status, curve }, recipient, takeover, sharing, queued, pending, owed, balance] = await Promise.all([
     readStatus(pad, token, launch, opts),
     view(pad, "creator_fee_recipient", [t]),
     view(pad, "pending_recipient_change", [t]),
@@ -843,11 +847,14 @@ export async function launchStateV2(token: string, viewer: string | null, opts: 
     view(token, "queued_rewards"),
     viewer ? view(token, "pending_rewards", [sv.addr(viewer)]) : Promise.resolve(null),
     viewer ? view(pad, "creator_owed", [sv.addr(viewer), sv.addr(launch.quote)]) : Promise.resolve(null),
+    viewer ? view(token, "balance", [sv.addr(viewer)]) : Promise.resolve(null),
   ]);
   const now = nowSecs(nowMs);
   const q = quoteNamed(net, launch.quote);
   const on = sharing !== null && sharing !== undefined;
   return {
+    name: launch.name,
+    symbol: launch.symbol,
     status,
     quote: { id: q.id, code: q.code, contract: launch.quote },
     recipient: String(recipient),
@@ -869,7 +876,7 @@ export async function launchStateV2(token: string, viewer: string | null, opts: 
       pendingQuote: pending ? String(pending[0]) : null,
       pendingToken: pending ? String(pending[1]) : null,
     },
-    you: viewer ? { isRecipient: String(recipient) === viewer, creatorOwed: String(owed ?? 0) } : null,
+    you: viewer ? { isRecipient: String(recipient) === viewer, creatorOwed: String(owed ?? 0), balance: String(balance ?? 0) } : null,
   };
 }
 
@@ -1548,7 +1555,7 @@ export const launchCreateStepV2: Builder = async (user, spec) => {
 function tradeStep(side: "buy" | "sell"): Builder {
   return async (user, spec) => {
     const { pad, token, launch, quote } = await stepLaunch(spec);
-    const acct = await requireAccount(user);
+    const [acct] = await Promise.all([requireAccount(user), awaitQueuedRelease(token)]);
     const amount = String(spec.amount);
     const minOut = minimumOf(spec);
     const tx = await refusing(() => invoke(acct, pad, side, [sv.addr(user), sv.addr(token), sv.i128(amount), sv.i128(minOut)]));
@@ -1566,6 +1573,57 @@ function tradeStep(side: "buy" | "sell"): Builder {
       stepKind: side === "buy" ? "launch_buy" : "launch_sell",
     };
   };
+}
+
+/** How long a curve trade's build waits for its coin's queued holder rewards to become releasable, polling every
+ *  `RELEASE_POLL_MS`: a ledger closes about every 5 s. A poll RPC holds is cut off at the wait's end. */
+const RELEASE_WAIT_MS = 12_000;
+const RELEASE_POLL_MS = 500;
+
+/** Before a curve trade is simulated: when `token` shares fees with holders, has never released any, and holds rewards
+ *  queued in the latest ledger, waits for the next one. A transfer of the coin first releases what an earlier ledger
+ *  queued, and from the coin's first release on it writes the entry of each holder it moves (launch-token-v2
+ *  rewards.rs, written lazily). RPC simulates at the latest ledger, so a trade simulated in the ledger that queued the
+ *  first rewards releases nothing: its footprint leaves out the trader's entry, and a ledger later, when it lands, the
+ *  release writes that entry and the trade fails on chain (a sale right after a new coin's first buy did). Simulated
+ *  once they are releasable, the trade releases them too, and its footprint has every entry it writes. Once a coin has
+ *  released rewards, every simulation writes its traders' entries, so nothing waits; neither does a coin that doesn't
+ *  share fees or has nothing queued, nor a build that has waited `waitMs` already. When RPC can't name the latest ledger
+ *  (its getHealth fails, or hasn't answered by then), the wait ends there too and the simulation decides, as it does
+ *  when the coin's rewards can't be read. */
+export async function awaitQueuedRelease(
+  token: string,
+  sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  waitMs: number = RELEASE_WAIT_MS,
+): Promise<void> {
+  let sharing: any;
+  try {
+    sharing = await view(token, "sharing");
+  } catch {
+    return; // RPC can't say: the simulation decides, as before.
+  }
+  const pools = [sharing?.q, sharing?.t];
+  if (pools.some((p) => !p) || pools.some((p) => big(p.acc) > 0n) || pools.every((p) => big(p.queued) === 0n)) return;
+  const releasableFrom = Number(sharing.queued_ledger) + 1;
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    const latest = await latestLedgerBy(until);
+    if (latest === null || latest >= releasableFrom) return;
+    await sleep(RELEASE_POLL_MS);
+  }
+}
+
+/** RPC's latest ledger, from getHealth (it names it in a few bytes; getLatestLedger carries the whole ledger's
+ *  metadata); null when the call fails, or hasn't answered by `until` (epoch ms), so a call RPC holds never holds a
+ *  build past it. */
+async function latestLedgerBy(until: number): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), Math.max(0, until - Date.now()))));
+  try {
+    return await Promise.race([rpcServer().getHealth().then((health) => health.latestLedger, () => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** refund(user, token, tokens_in) (Rescued): the tokens are burned, for the fixed pro-rata rate (O2). */

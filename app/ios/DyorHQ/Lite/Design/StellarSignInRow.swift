@@ -3,7 +3,7 @@
 import DyorLite
 import SwiftUI
 
-/// What a part of DyorHQ's own history (Total Volume, Portfolio, Recent Activity, My Launchpad, My Moments, Swap History)
+/// What a part of DyorHQ's own history (Total Volume, Portfolio, Recent Activity, My Launchpad, Swap History)
 /// shows in place of its figures for a passkey account whose session is gone (its refresh token revoked, signed out, or
 /// unused for 30 days, §6.18): it says why, and offers the passkey. Nothing prompts until the button is tapped; seed
 /// accounts never see it, since they sign in again silently. Figures from the chain fill in with no session at all.

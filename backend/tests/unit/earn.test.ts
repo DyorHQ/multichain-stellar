@@ -4,16 +4,19 @@
 // - markets: registry reserves only, in the pool's order, read at most a minute ago; USD at the reference price through
 //   priceRef (Blend's test USDC as USDC), to the cent, and null without a price; free liquidity never negative;
 // - positions: supply and collateral; the owner's view reads the pools now and adds DyorHQ's record, earned = supplied
-//   + withdrawn − deposited from the account's successful earn transactions, complete only with a recorded deposit;
+//   + withdrawn − deposited from the account's successful earn transactions (a withdrawal at what Blend paid, once its
+//   transaction settled), complete only with a recorded deposit;
 //   the public view reads the pools as markets do and leaves the record null;
 // - history: week when absent, week or month, else 400; one market's snapshots after the range's start; the last
 //   snapshot of each hour, oldest first;
 // - snapshots: every registry reserve read now, one row each; a pool that can't be read, or a rate that isn't a number,
 //   named in the result; old snapshots deleted; the job waits for migration 08;
 // - plans: a deposit and a withdrawal are Blend submits from, spent by and paid to the user, which the verifier's call
-//   rule accepts; a withdrawal asks for at most the account's supply;
+//   rule accepts; a withdrawal asks for at most the account's supply; one of everything asks Blend for the supply read
+//   when its step is built and 1% more, declares that supply, and is refused below what the user saw;
+// - RPC: a Blend read RPC fails (a provider's 502) is 502 rpc_unavailable, never an unhandled client error;
 // - routes: markets and history answer with no token (any token ignored), positions answer the public view for
-//   ?address= with no token, and the build needs a session.
+//   ?address= with no token, and the build needs a session; all is a boolean, for a withdrawal only.
 import { Account, Address, nativeToScVal, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { fakeSql, goOffline, OTHER, type Row, routeRows, setTestEnv, SPONSOR, USER, userToken } from "../fixtures/routes/harness.ts";
@@ -105,7 +108,7 @@ function database(init: Partial<Db> = {}): Db {
   replaceSql(fakeSql((q, params) => {
     db.asked.push([q, params]);
     if (q === "select ref, usd, source, market, change_24h, volume_24h_usd, quoted_at from lite.ref_quotes") return db.quotes;
-    if (q === "select kind, intent from lite.tx_log where address = ? and kind in ('earn_deposit', 'earn_withdraw') and status = 'success'") {
+    if (q === "select kind, intent, result from lite.tx_log where address = ? and kind in ('earn_deposit', 'earn_withdraw') and status = 'success'") {
       return params[0] === ME ? db.flows as unknown as Row[] : [];
     }
     if (q === "select taken_at, supply_apy, utilization from lite.earn_snapshots where pool = ? and asset = ? and taken_at > ? order by taken_at") {
@@ -226,7 +229,7 @@ Deno.test("positions: the owner's view reads the pools now; earned = supplied + 
   const p = pools({ supplied: new Map([[XLM.contract, { supply: 1_100_012_340n, collateral: 0n }], [BUSDC.contract, { supply: 0n, collateral: 0n }], [WETH, { supply: 5n, collateral: 0n }]]) });
   const rows = await e.positions(ME, "owner", TESTNET, NOW);
   assertEquals(p.reads, [[`supplies ${ME}`, POOL.id, 0]]);
-  assert(db.asked.some(([q, params]) => q.startsWith("select kind, intent from lite.tx_log") && params[0] === ME));
+  assert(db.asked.some(([q, params]) => q.startsWith("select kind, intent, result from lite.tx_log") && params[0] === ME));
   // Nothing for a market the account doesn't supply, nor for wETH, which isn't a registry asset.
   assertEquals(rows, [{
     pool: POOL.id,
@@ -268,6 +271,40 @@ Deno.test("positions: an account that supplies nothing has none; one the pool ca
   await assertRejects(() => e.positions(ME, "owner", TESTNET, NOW), Error, "Stellar RPC is down");
 });
 
+Deno.test("RPC: Blend's pool read answered with a 502 is 502 rpc_unavailable, its client's text logged without the RPC's URL, never an unhandled error", async () => {
+  database({ quotes: quotes() });
+  e.replacePools(null);
+  const offline = globalThis.fetch;
+  const [error, warn] = [console.error, console.warn];
+  const errors: unknown[][] = [];
+  const warnings: string[] = [];
+  const rpc: string[] = [];
+  // RPC's provider answers 502, as Blend's SDK met it (its PoolMetadata.load's getLedgerEntries); nothing else is online.
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.startsWith(TESTNET.rpcUrl)) return offline(input, init);
+    rpc.push(url);
+    return Promise.resolve(new Response("<html><body><h1>502 Bad Gateway</h1></body></html>", { status: 502, headers: { "content-type": "text/html" } }));
+  }) as typeof fetch;
+  console.error = (...args: unknown[]) => void errors.push(args);
+  console.warn = (...args: unknown[]) => void warnings.push(args.join(" "));
+  try {
+    assertEquals(await refusal(e.markets(TESTNET, NOW)), [502, "rpc_unavailable"]);
+    assertEquals(await refusal(e.positions(ME, "owner", TESTNET, NOW)), [502, "rpc_unavailable"]);
+    const res = await get("/v1/earn/markets");
+    const body = await res.json();
+    assertEquals([res.status, body.error.code, body.error.detail], [502, "rpc_unavailable", null]);
+    assert(rpc.length >= 3, `RPC asked ${rpc.length} times`);
+    assertEquals(errors, [], "nothing reached the log as an unhandled error");
+    assert(warnings.some((w) => w.startsWith("rpc_unavailable:") && w.includes("502")), warnings.join("\n"));
+    assert(!warnings.some((w) => w.includes("soroban-testnet")), "the RPC's URL never reaches the log");
+  } finally {
+    globalThis.fetch = offline;
+    [console.error, console.warn] = [error, warn];
+    pools();
+  }
+});
+
 // ------------------------------------------------------------------------------------------------ earned
 
 Deno.test("earned: deposits count what they spend, withdrawals what they receive, by pool and asset", () => {
@@ -291,6 +328,35 @@ Deno.test("earned: deposits count what they spend, withdrawals what they receive
     [`${POOL.id}:${BUSDC.contract}`, { deposited: 70_000_000n, withdrawn: 0n, deposits: 1 }],
     [`${other}:${XLM.contract}`, { deposited: 5n, withdrawn: 0n, deposits: 1 }],
   ]));
+});
+
+Deno.test("earned: a withdrawal counts what Blend paid once it settled, the interest a withdrawal of everything earned until it landed included", () => {
+  // The e2e earn phase on testnet (2026-10-19, outcome.test.ts): 100 XLM supplied, 40 taken back, then everything,
+  // declared at the 600001129 stroops supplied when it was built and paid 600001235 when it landed.
+  const paid = (flow: LoggedFlow, amountOut: unknown): LoggedFlow => ({ ...flow, result: { amountOut } });
+  const recorded = [deposit(XLM.contract, "1000000000"), paid(withdrawal(XLM.contract, "400000000"), "400000000"), paid(withdrawal(XLM.contract, "600001129"), "600001235")];
+  const flows = e.flowsOf(recorded);
+  assertEquals(flows.get(`${POOL.id}:${XLM.contract}`), { deposited: 1_000_000_000n, withdrawn: 1_000_001_235n, deposits: 1 });
+  assertEquals(e.earnedOf(0n, flows.get(`${POOL.id}:${XLM.contract}`)).earned, "1235", "the 106 stroops it earned while it landed count");
+  // Settled before Blend's payment was read, or delivering no amount: what it declared. A deposit counts what it spent.
+  for (const out of [undefined, null, "", "-5", "1.5", 600001235]) {
+    assertEquals(e.flowsOf([paid(withdrawal(XLM.contract, "600001129"), out)]).get(`${POOL.id}:${XLM.contract}`)!.withdrawn, 600_001_129n, String(out));
+  }
+  assertEquals(e.flowsOf([withdrawal(XLM.contract, "600001129")]).get(`${POOL.id}:${XLM.contract}`)!.withdrawn, 600_001_129n);
+  assertEquals(e.flowsOf([paid(deposit(XLM.contract, "1000000000"), "7")]).get(`${POOL.id}:${XLM.contract}`)!.deposited, 1_000_000_000n);
+});
+
+Deno.test("positions: the owner's view counts a withdrawal at what it delivered", async () => {
+  // 100 XLM supplied, 99.99999 XLM asked back and 100.000025 paid: the 5 stroops left in the pool and the 250 paid
+  // over the deposit are what it earned.
+  const db = database({
+    quotes: quotes(),
+    flows: [deposit(XLM.contract, "1000000000"), { ...withdrawal(XLM.contract, "999999900"), result: { amountOut: "1000000250" } }],
+  });
+  pools({ supplied: new Map([[XLM.contract, { supply: 5n, collateral: 0n }]]) });
+  const [row] = await e.positions(ME, "owner", TESTNET, NOW);
+  assert(db.asked.some(([q]) => q.startsWith("select kind, intent, result from lite.tx_log where address = ?")));
+  assertEquals([row.supplied, row.deposited, row.withdrawn, row.earned, row.earnedComplete], ["5", "1000000000", "1000000250", "255", true]);
 });
 
 Deno.test("earned: supplied now + withdrawn − deposited, signed; complete only with a recorded deposit", () => {
@@ -461,6 +527,50 @@ Deno.test("plans: a withdrawal asks for at most the account's supply; unknown po
   assertEquals(await refusal(e.buildEarn(ME, "withdraw", POOL.id, BUSDC.contract, 1n)), [400, "bad_asset"]);
 });
 
+Deno.test("plans: a withdrawal of everything asks Blend for the supply read when its step is built and 1% more, and declares that supply", () => {
+  const withdraw = { amount: "1000000526", requestType: e.REQUEST.Withdraw };
+  // An amount: asked for and declared as it is, whatever the supply.
+  assertEquals(e.submitAmounts(withdraw, null), { request: "1000000526", receive: "1000000526" });
+  assertEquals(e.submitAmounts({ ...withdraw, all: false }, 2_000_000_000n), { request: "1000000526", receive: "1000000526" });
+  // Everything: the supply now (what the screen showed plus the interest since) and 1% more, which Blend pays only up to
+  // the supply, so every b-token is burned; the declared amount is the supply, at least what the user saw.
+  assertEquals(e.submitAmounts({ ...withdraw, all: true }, 1_000_001_756n), { request: "1010001774", receive: "1000001756" });
+  assertEquals(e.submitAmounts({ ...withdraw, all: true }, 1_000_000_526n), { request: "1010000532", receive: "1000000526" });
+  assertEquals(e.submitAmounts({ amount: "1", requestType: e.REQUEST.Withdraw, all: true }, 1n), { request: "2", receive: "1" });
+});
+
+Deno.test("plans: a withdrawal of everything is refused below what the user saw, without a supply, and for a deposit", async () => {
+  const withdraw = { amount: "1000000526", requestType: e.REQUEST.Withdraw, all: true };
+  for (const supply of [1_000_000_525n, 0n, null]) {
+    let code = "";
+    try {
+      e.submitAmounts(withdraw, supply);
+    } catch (err) {
+      code = (err as InstanceType<typeof ApiError>).code;
+    }
+    assertEquals(code, "bad_amount", `supply ${supply}`);
+  }
+  let code = "";
+  try {
+    e.submitAmounts({ ...withdraw, requestType: e.REQUEST.Supply }, 2_000_000_000n);
+  } catch (err) {
+    code = (err as InstanceType<typeof ApiError>).code;
+  }
+  assertEquals(code, "bad_arg");
+  database({ quotes: quotes() });
+  pools({ supplied: new Map([[XLM.contract, { supply: 600_000_000n, collateral: 400_000_000n }]]) });
+  assertEquals(await refusal(e.buildEarn(ME, "deposit", POOL.id, XLM.contract, 1n, true)), [400, "bad_arg"]);
+  // What the user saw is still at most the supply: the collateral isn't withdrawn this way.
+  assertEquals(await refusal(e.buildEarn(ME, "withdraw", POOL.id, XLM.contract, 600_000_001n, true)), [400, "bad_amount"]);
+});
+
+Deno.test("plans: the verifier accepts a withdrawal of everything: a submit to the user that spends nothing", () => {
+  const { request, receive } = e.submitAmounts({ amount: "400000000", requestType: e.REQUEST.Withdraw, all: true }, 400_001_000n);
+  const intent = e.submitIntent(POOL, BUSDC, receive, e.REQUEST.Withdraw);
+  assertEquals([intent.summary, intent.receive], ["Withdraw 40.0001 USDC", { [BUSDC.contract]: "400001000" }]);
+  assertEquals(verify(e.submitArgs(ME, BUSDC.contract, request, e.REQUEST.Withdraw), intent).outflow, {});
+});
+
 // ------------------------------------------------------------------------------------------------ routes
 
 Deno.test("routes: markets and history answer with no token, cached 30 s, and ignore one that is sent", async () => {
@@ -496,4 +606,19 @@ Deno.test("routes: positions without a token answer the public view of ?address=
 Deno.test("routes: a deposit or withdrawal plan needs a session", async () => {
   const res = await handle(new Request("http://127.0.0.1/lite/v1/earn/build", { method: "POST", body: JSON.stringify({ action: "deposit", pool: POOL.id, asset: XLM.contract, amount: "1" }) }));
   assertEquals([res.status, (await res.json()).error.code], [401, "unauthorized"]);
+});
+
+Deno.test("routes: all is true or false, and only for a withdrawal", async () => {
+  database({ quotes: quotes(Date.now()) });
+  pools({ supplied: new Map([[XLM.contract, { supply: 1_000_000_000n, collateral: 0n }]]) });
+  const token = await userToken();
+  const build = (body: unknown) =>
+    handle(new Request("http://127.0.0.1/lite/v1/earn/build", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) }));
+  const plan = { pool: POOL.id, asset: XLM.contract, amount: "1000000000" };
+  for (const all of ["yes", 1, null]) {
+    const res = await build({ action: "withdraw", ...plan, all });
+    assertEquals([res.status, (await res.json()).error.code], [400, "bad_arg"], `all ${JSON.stringify(all)}`);
+  }
+  const deposit = await build({ action: "deposit", ...plan, all: true });
+  assertEquals([deposit.status, (await deposit.json()).error.code], [400, "bad_arg"]);
 });

@@ -10,10 +10,8 @@
 // - GET /v1/activity (activity.json), which never names a token by a stand-in, nor do the rows an API before WP-10
 //   logged with one (their summary and display name the token);
 // - GET /v1/assets: each of assets.json's results is what a search for it finds (no one query finds all four).
-// Two of the fixtures' figures aren't what §6.5 gives for their own rows, and the comparisons put §6.5's in their place
-// (WP-03's fixtures to be corrected): AQUA's contract (the SAC of AQUA:GAX2… on testnet is CBWKQU57…, not CALSEG…),
-// and holdings.json's 24-hour change (−$22.89, −1.17%: Σ value × c / (1 + c) over XLM, USDC, ECAT and the XLM in
-// Blend, not −$22.63, −1.16%).
+// One of the fixtures' figures isn't what §6.5 gives for its own rows, and the comparisons put §6.5's in its place
+// (until the fixtures are corrected): AQUA's contract (the SAC of AQUA:GAX2… on testnet is CBWKQU57…, not CALSEG…).
 import { Address, Asset, nativeToScVal, SorobanDataBuilder, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, setTestEnv } from "../fixtures/routes/harness.ts";
@@ -74,6 +72,8 @@ const world = {
   activityQuery: null as [string, unknown[]] | null,
   activityBridges: [] as Record<string, unknown>[],
   cash: [] as Record<string, unknown>[],
+  /** Earn's record in place of the fixture's one deposit (lite.tx_log's successful earn transactions). */
+  earnRows: null as Record<string, unknown>[] | null,
 };
 
 const line = (code: string, issuer: string, balance: string) => ({
@@ -179,16 +179,6 @@ const ECAT_ROW = {
   created_at: at("2026-10-13T07:00:00.000Z"),
 };
 
-const EDITIONS = HOLDINGS.moments.editions.map((e: Record<string, unknown>) => ({
-  token_id: e.tokenId,
-  moment_id: e.momentId,
-  contract: e.contract,
-  title: e.title,
-  media_url: e.mediaUrl,
-  poster_url: e.posterUrl,
-  media_type: e.mediaType,
-}));
-
 /** XLM in base units for `usd` at XLM's reference price (Portfolio's rows, worked back from its figures). */
 const xlmFor = (usd: number) => Math.round((usd / 0.1901) * 1e7);
 
@@ -208,7 +198,6 @@ const PORTFOLIO_TXS = [
   // The launch trades as logged: their network fees only.
   { kind: "launch_buy", section: "launch", status: "success", fee_payer: "user", fee_charged: "41210", intent: {}, result: null },
   { kind: "launch_sell", section: "launch", status: "success", fee_payer: "user", fee_charged: "41210", intent: {}, result: null },
-  { kind: "moment_collect", section: "moments", status: "success", fee_payer: "user", fee_charged: "2010000", intent: {}, result: null },
   { kind: "approve", section: "bridge", status: "success", fee_payer: "user", fee_charged: "100000", intent: {}, result: null },
   { kind: "bridge_out", section: "bridge", status: "success", fee_payer: "user", fee_charged: "200000", intent: {}, result: null },
   // Counted in no section: the account's own setup.
@@ -259,7 +248,7 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select ref, lite.ref_usd_at(ref, ?) as usd from unnest(")) return [{ ref: "XLM", usd: "0.1901" }, { ref: "USDC", usd: "0.9999" }];
   // AQUA's issuer publishes nothing about it, or a name.
   if (q.startsWith("select asset, home_domain, name, image from lite.asset_directory")) return [{ asset: AQUA, home_domain: null, name: world.aquaName, image: null }];
-  // Holdings: ECAT, its one buy, the editions.
+  // Holdings: ECAT and its one buy.
   if (q.startsWith("select l.*, coalesce(tb.balance, 0) as indexed_balance")) {
     if (world.launchesFail) throw new Error("the launch read failed");
     return [{ ...ECAT_ROW, indexed_balance: "12000000000000", price_24h: "0.00003710455357142857" }];
@@ -267,11 +256,11 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select token, side, quote_amount, token_amount from (")) {
     return [{ token: ECAT, side: "buy", quote_amount: "500000000", token_amount: "12000000000000" }];
   }
-  if (q.includes("from lite.moment_editions e join lite.moments m")) return EDITIONS;
   // Earn's record: one deposit of 100 XLM, in the week.
-  if (q.startsWith("select kind, intent") && q.includes("kind in ('earn_deposit', 'earn_withdraw') and status = 'success'")) {
+  if (q.startsWith("select kind, intent, result") && q.includes("kind in ('earn_deposit', 'earn_withdraw') and status = 'success'")) {
+    if (world.earnRows) return world.earnRows;
     const intent = { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "1000000000" }, calls: [{ contract: POOL, fn: "submit" }] };
-    return [{ kind: "earn_deposit", intent, created_at: at("2026-10-10T12:00:00.000Z") }];
+    return [{ kind: "earn_deposit", intent, result: { amountOut: null }, created_at: at("2026-10-10T12:00:00.000Z") }];
   }
   // Portfolio's week.
   if (q.startsWith("select kind, section, status, fee_payer, fee_charged, intent, result from lite.tx_log t")) return PORTFOLIO_TXS;
@@ -285,8 +274,6 @@ replaceSql(fakeSql((q, ps) => {
     ];
   }
   if (q.startsWith("select l.quote, c.amount from lite.creator_claims")) return [];
-  if (q.startsWith("select m.quote, c.paid, m.platform_bps from lite.moment_collects")) return [{ quote: XLM.contract, paid: String(xlmFor(0.38)), platform_bps: 500 }];
-  if (q.startsWith("select m.quote, sum(lite.moment_creator_share(c.paid, m.platform_bps)) as amount")) return [{ quote: XLM.contract, amount: String(xlmFor(0.36)) }];
   if (q.startsWith("select direction, amount, message from lite.bridge_transfers b")) return [BRIDGE_IN("12501250")];
   if (q === "select min(created_at) as first from lite.tx_log where address = ?") return [{ first: at("2026-10-05T09:41:00.000Z") }];
   // GET /v1/activity's rows (Portfolio's: the period's settled ones).
@@ -297,9 +284,14 @@ replaceSql(fakeSql((q, ps) => {
   if (q.startsWith("select id, direction, amount, status, source_tx, dest_tx, created_at from lite.bridge_transfers b")) return world.activityBridges;
   if (q.startsWith("select id, anchor, kind, asset, amount, status, created_at from lite.anchor_transfers c")) return world.cash;
   if (q.startsWith("select * from lite.launches where token = any(")) return (ps[0] as string[]).includes(ECAT) ? [ECAT_ROW] : [];
-  // The asset search: the listed launches it finds, ECAT held.
-  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike from lite.launches l where l.listed")) {
-    return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat")) ? [{ token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false }] : [];
+  // The asset search: the listed launches it finds, ECAT held, on its curve, with its image.
+  if (q.startsWith("select l.token, l.symbol, l.name, l.look_alike, l.image_url, l.generation, l.phase, l.completed, l.graduated, l.creator from lite.launches l where l.listed")) {
+    return ps.some((p) => p === ECAT || String(p).toLowerCase().includes("ecat"))
+      ? [{
+        token: ECAT, symbol: "ECAT", name: "E2E Cat", look_alike: false, image_url: ECAT_ROW.image_url, generation: 2, phase: "curve", completed: false,
+        graduated: false, creator: ECAT_ROW.creator,
+      }]
+      : [];
   }
   if (q === "select token from lite.token_balances where address = ? and balance > 0") return [{ token: ECAT }];
   if (q === "select token, symbol, name from lite.launches where token = ?") return [];
@@ -319,12 +311,11 @@ async function ask(path: string, auth: string | null = token) {
 /** A holdings fixture as §6.5 answers it from its own rows (see the head of this file), at the answer's time. */
 function asAnswered(f: Record<string, any>, asOf: string): Record<string, unknown> {
   const spot = f.spot.map((r: Record<string, unknown>) => (r.id === AQUA ? { ...r, contract: AQUA_SAC } : r));
-  const change24h = f.change24h.usd === null ? f.change24h : { usd: -22.89, pct: -0.0117, complete: false };
-  return { ...f, asOf, spot, change24h };
+  return { ...f, asOf, spot };
 }
 
 function reset(): void {
-  Object.assign(world, { xlmUsd: "0.1901", usdcUsd: "0.9999", aqua: "25.0000000", aquaName: null, horizonDown: false, supplied: 1_000_012_340n, launchesFail: false, member: true, rpcCalls: 0, poolReads: 0 });
+  Object.assign(world, { xlmUsd: "0.1901", usdcUsd: "0.9999", aqua: "25.0000000", aquaName: null, horizonDown: false, supplied: 1_000_012_340n, launchesFail: false, member: true, rpcCalls: 0, poolReads: 0, earnRows: null });
   forgetReferencePrices();
   forgetPublicHoldings();
 }
@@ -336,7 +327,8 @@ Deno.test("GET /v1/holdings as its owner is holdings.json, ECAT's balance confir
   const h = await ask("/holdings");
   assertEquals([h.status, h.cache], [200, "no-store"]);
   assertEquals(h.body, asAnswered(HOLDINGS, h.body.asOf));
-  assert(world.rpcCalls >= 1, "the owner's launch balance is read live");
+  // The owner's launch balance read live.
+  assertEquals(world.rpcCalls, 1);
   // The 24-hour change, by hand: XLM 1901 × −0.0123/0.9877, USDC 5.2295 × 0.0001/1.0001, ECAT 9.48 × 0.12/1.12 and the
   // XLM in Blend 19.01 × −0.0123/0.9877; over the value a day ago, 1934.7195 + 22.894.
   const moved = (1901 * -0.0123) / 0.9877 + (5.2295 * 0.0001) / 1.0001 + (9.48 * 0.12) / 1.12 + (19.01 * -0.0123) / 0.9877;
@@ -361,7 +353,7 @@ Deno.test("GET /v1/holdings?address= with no token is holdings.public.json, cach
   const pub = await ask(`/holdings?address=${ME}`, null);
   assertEquals([pub.status, pub.cache], [200, "public, max-age=15"]);
   assertEquals(pub.body, asAnswered(fixture("holdings.public"), pub.body.asOf));
-  // No RPC call of its own; Earn's read of each pool is the one §6.5 keeps.
+  // No balance() call: over RPC, only Earn's read of each Blend pool, the one §6.5 keeps.
   const pools = TESTNET.contracts.blendPools.length;
   assertEquals([world.rpcCalls, world.poolReads], [0, pools]);
   // Kept 15 s: the same answer, byte for byte, read from nothing.
@@ -384,12 +376,47 @@ Deno.test("GET /v1/portfolio?period=week is portfolio.json", async () => {
   world.activityBridges = [BRIDGE_IN("12501250")];
   world.cash = [];
   assertEquals(await portfolio(ME, "week", NOW), fixture("portfolio"));
+  // The route answers the week up to its own now: what portfolio() answers at that time, whatever the day the test runs
+  // (the fixture's Earn deposit of 10-10 leaves the week from 10-17 on).
   const p = await ask("/portfolio?period=week");
   assertEquals([p.status, p.cache], [200, "no-store"]);
   assertEquals(Date.parse(p.body.asOf) - Date.parse(p.body.since), 7 * 86_400_000);
-  assertEquals({ ...p.body, asOf: NOW, since: NOW }, { ...fixture("portfolio"), asOf: NOW, since: NOW });
+  assertEquals(p.body, JSON.parse(JSON.stringify(await portfolio(ME, "week", Date.parse(p.body.asOf)))));
   // DyorHQ's history: a session route.
   assertEquals((await ask("/portfolio?period=week", null)).status, 401);
+});
+
+Deno.test("GET /v1/portfolio and /v1/activity count what a withdrawal of a whole Earn position paid, the interest it earned while it landed included", async () => {
+  reset();
+  // 100 XLM supplied, then everything withdrawn: built when the position was 100.1 XLM, which it declared; Blend paid
+  // 100.2 XLM when it landed (plans.ts outcomeOf). Nothing is left in the pool.
+  world.supplied = 0n;
+  const submit = [{ contract: POOL, fn: "submit" }];
+  const withdrawal = {
+    hash: "0bc983916e14a648887811a0aa45e3a0c2d7b96ef785895f47424ff8cc1715d1",
+    address: ME,
+    kind: "earn_withdraw",
+    intent: { kind: "earn_withdraw", summary: "Withdraw 100.1 XLM", spend: {}, receive: { [XLM.contract]: "1001000000" }, calls: submit, display: { asset: "XLM", amount: "1001000000", pool: "Blend TestnetV2" } },
+    status: "success",
+    ledger: 5_300_100,
+    created_at: at("2026-10-14T09:30:00.000Z"),
+    section: "earn",
+    fee_charged: "41210",
+    fee_payer: "user",
+    result: { amountOut: "1002000000" },
+  };
+  world.earnRows = [
+    { kind: "earn_deposit", intent: { kind: "earn_deposit", summary: "", spend: { [XLM.contract]: "1000000000" }, calls: submit }, result: { amountOut: null }, created_at: at("2026-10-13T09:00:00.000Z") },
+    { kind: withdrawal.kind, intent: withdrawal.intent, result: withdrawal.result, created_at: withdrawal.created_at },
+  ];
+  world.activityTxs = [withdrawal];
+  const p = await portfolio(ME, "all", NOW);
+  // Earned so far: 100.2 − 100 = 0.2 XLM at $0.1901, not the 0.1 XLM the withdrawal declared.
+  assertEquals(p.sections.earn.pnl, 0.038);
+  assertEquals(p.sections.earn.pnlComplete, true);
+  const a = await ask("/activity");
+  const item = a.body.items.find((i: { id: string }) => i.id === withdrawal.hash);
+  assertEquals([item.title, item.subtitle, item.usd], ["Withdrew XLM", "100.2 XLM · Blend TestnetV2", 19.05]);
 });
 
 // ------------------------------------------------------------------------------------------------ activity
@@ -428,6 +455,38 @@ Deno.test("GET /v1/activity is activity.json, and never names a token by a stand
   assertEquals(a.body, fixture("activity"));
   assert(!new RegExp(`\\b${PLACEHOLDER}\\b|"Token"`).test(a.text), a.text.slice(0, 300));
   assertEquals((await ask("/activity", null)).status, 401);
+});
+
+Deno.test("GET /v1/activity words launchpad v2's own kinds as My Launchpad does: a holder reward claim or a refund is no creator fee claim", async () => {
+  reset();
+  world.xlmUsd = "0.19";
+  world.usdcUsd = "1";
+  const v2 = (n: number, kind: string, summary: string, display: Record<string, unknown>, result: Record<string, unknown> | null = null) => ({
+    ...LAUNCH_BUY,
+    hash: String(n).repeat(64),
+    kind,
+    intent: { kind, summary, spend: {}, display: { generation: 2, ...display } },
+    created_at: at(`2026-10-14T09:${String(50 - n).padStart(2, "0")}:00.000Z`),
+    result,
+  });
+  world.activityTxs = [
+    v2(1, "launch_claim_rewards", "Claim 1 XLM of ECAT holder rewards", { token: ECAT, symbol: "ECAT", quote: "XLM", pendingQuote: "10000000", pendingToken: "0" }),
+    v2(2, "launch_claim_owed", "Claim 10 XLM of creator fees owed to you", { asset: "XLM", assetContract: XLM.contract, amount: "100000000", to: ME }),
+    v2(3, "launch_refund", "Refund: 48 XLM for 1200000 ECAT, no fees", { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "12000000000000", quoteOut: "480000000" }, { amountOut: "480000000" }),
+    v2(4, "launch_rescue", "Open refunds for ECAT", { token: ECAT, symbol: "ECAT", venue: "Soroswap" }),
+    v2(5, "launch_claim", "Claim 1.2 XLM of ECAT creator fees", { token: ECAT, symbol: "ECAT", quote: "XLM", amount: "12000000" }, { amountOut: "12000000" }),
+  ];
+  world.activityBridges = [];
+  world.cash = [];
+  const a = await ask("/activity");
+  assertEquals(a.status, 200);
+  assertEquals(a.body.items.map((i: any) => [i.kind, i.title, i.subtitle, i.usd]), [
+    ["launch_claim_rewards", "Claimed ECAT holder rewards", "1 XLM", 0.19],
+    ["launch_claim_owed", "Collected creator fees owed to you", "10 XLM", 1.9],
+    ["launch_refund", "Refunded ECAT", "1,200,000 ECAT for 48 XLM", 9.12],
+    ["launch_rescue", "Refunds opened for ECAT", null, null],
+    ["launch_claim", "Claimed creator fees", "1.2 XLM from ECAT", 0.23],
+  ]);
 });
 
 Deno.test("GET /v1/activity names the tokens an API before WP-10 logged by a stand-in, in the section the migration gave", async () => {

@@ -26,6 +26,9 @@ const SETTINGS: Record<string, RegExp> = {
   LITE_INVITE_REQUIRED: /^[01]$/,
   LITE_LOCAL_STORAGE_DIR: /^\/[^\n]+$/,
   LITE_PUBLIC_BASE: /^http:\/\/127\.0\.0\.1:[0-9]{4,5}\/lite$/,
+  // The sponsor's daily caps per IP: a local stack's requests all come from 127.0.0.1.
+  LITE_SPONSOR_PER_IP_PER_DAY: /^[0-9]{1,9}$/,
+  LITE_SPONSOR_FEE_PER_IP_PER_DAY: /^[0-9]{1,9}$/,
 };
 const DEFAULT_DB_URL = "postgresql://lite_api@127.0.0.1:54329/lite";
 

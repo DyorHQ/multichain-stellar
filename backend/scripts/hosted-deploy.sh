@@ -130,7 +130,7 @@ import json, sys
 e = json.load(sys.stdin)
 lp = e.get("launchpad") or {}
 print("  launchpad keys:", sorted(lp.keys())[:12])
-print("  launch fee:", lp.get("launchFee"), "| moments:", "present" if e.get("moments") else "absent")
+print("  launch fee:", lp.get("launchFee"))
 '
   say "the cron job's last runs"
   query "select status, left(coalesce(return_message, ''), 120) as message, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'lite-indexer') order by start_time desc limit 5"

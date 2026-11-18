@@ -42,6 +42,8 @@ const ROUTES: [string, string, boolean][] = [
   ["POST /v1/account/faucet", "/v1/account/faucet", false],
   ["POST /v1/send", "/v1/send", false],
   ["GET /v1/recipient/:address", "/v1/recipient/GABC", false],
+  ["POST /v1/disperse/check", "/v1/disperse/check", false],
+  ["POST /v1/disperse", "/v1/disperse", false],
   ["POST /v1/plans/:plan/steps/:step/build", `/v1/plans/${ID}/steps/s2/build`, false],
   ["POST /v1/tx/submit", "/v1/tx/submit", false],
   ["GET /v1/tx/:hash", `/v1/tx/${"ab".repeat(32)}`, false],
@@ -65,26 +67,12 @@ const ROUTES: [string, string, boolean][] = [
   ["GET /v1/earn/positions", "/v1/earn/positions", false],
   ["POST /v1/earn/build", "/v1/earn/build", false],
   ["GET /v1/earn/history", "/v1/earn/history", true],
-  ["GET /v1/moments", "/v1/moments", false],
-  ["GET /v1/moments/owned", "/v1/moments/owned", false],
-  ["GET /v1/moments/mine", "/v1/moments/mine", false],
-  // Contracts v2's Moments, keyed by their NFT address, read as the indexer recorded them.
-  ["GET /v1/moments/v2", "/v1/moments/v2", false],
-  ["GET /v1/moments/v2/owned", "/v1/moments/v2/owned", false],
-  ["GET /v1/moments/v2/mine", "/v1/moments/v2/mine", false],
-  ["GET /v1/moments/v2/:nft", `/v1/moments/v2/${TOKEN}`, false],
-  ["GET /v1/moments/:id", "/v1/moments/7", false],
-  ["POST /v1/moments/metadata", "/v1/moments/metadata", false],
-  ["POST /v1/moments/build", "/v1/moments/build", false],
   ["POST /v1/media/upload-url", "/v1/media/upload-url", false],
   ["PUT /v1/local-media/upload/:token", "/v1/local-media/upload/t0k3n", true],
   ["GET /v1/local-media/lite-media/*path", "/v1/local-media/lite-media/uploads/GABC/1.jpg", true],
-  // Contracts v2's own routes (lite/index.ts): a launch's preview and live state, a Moment's live status (public) and an
-  // account's vesting in it.
+  // Contracts v2's own routes (lite/index.ts): a launch's preview and live state.
   ["POST /v1/launches/preview", "/v1/launches/preview", false],
   ["GET /v1/launches/:token/state", `/v1/launches/${TOKEN}/state`, false],
-  ["GET /v1/moments/:nft/status", `/v1/moments/${TOKEN}/status`, true],
-  ["GET /v1/moments/:nft/vesting", `/v1/moments/${TOKEN}/vesting`, false],
   ["POST /v1/bridge/quote", "/v1/bridge/quote", false],
   ["POST /v1/bridge/start", "/v1/bridge/start", false],
   ["POST /v1/bridge/:id/source", `/v1/bridge/${ID}/source`, false],
@@ -96,24 +84,19 @@ const ROUTES: [string, string, boolean][] = [
 ];
 
 /** Viewer routes whose handlers serve the public view (§6.0) of the account ?address= names: 400 address_required
- *  without it. Earn's positions read Blend's pools and a v2 Moment's vesting reads moments-v2, which the route harness
- *  can't reach: earn.test.ts and moments_v2.test.ts cover their public views with stand-ins. */
-const PUBLIC_VIEWS = ["GET /v1/account", "GET /v1/holdings", "GET /v1/earn/positions", "GET /v1/moments/owned", "GET /v1/moments/v2/owned", "GET /v1/moments/:nft/vesting"];
+ *  without it. Earn's positions read Blend's pools, which the route harness can't reach: earn.test.ts covers their
+ *  public view with a stand-in. */
+const PUBLIC_VIEWS = ["GET /v1/account", "GET /v1/holdings", "GET /v1/earn/positions"];
 /** The public views the route harness itself can serve. */
-const HARNESS_PUBLIC_VIEWS = PUBLIC_VIEWS.filter((spec) => spec !== "GET /v1/earn/positions" && spec !== "GET /v1/moments/:nft/vesting");
+const HARNESS_PUBLIC_VIEWS = PUBLIC_VIEWS.filter((spec) => spec !== "GET /v1/earn/positions");
 
 /** Viewer routes whose handlers serve the public view (§6.0) and need no ?address=: what each answers with neither a
- *  token nor ?address= (the route harness has no launch at TOKEN, no Moment 7 and no v2 Moment at TOKEN; the asset
- *  search with no q lists the registry; a v2 launch's state is read live from launchpad-v2, which the harness can't
- *  reach: 500, as earn-markets-rpc-down records for a route whose RPC is down). */
+ *  token nor ?address= (the route harness has no launch at TOKEN; the asset search with no q lists the registry; a v2
+ *  launch's state is read live from launchpad-v2, which the harness can't reach: 500). */
 const PUBLIC_BOARDS: Record<string, number> = {
   "GET /v1/assets": 200,
   "GET /v1/launches": 200,
   "GET /v1/launches/:token": 404,
-  "GET /v1/moments": 200,
-  "GET /v1/moments/v2": 200,
-  "GET /v1/moments/v2/:nft": 404,
-  "GET /v1/moments/:id": 404,
   "GET /v1/launches/:token/state": 500,
 };
 
@@ -169,24 +152,7 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
     }
   });
 
-  Deno.test("Moments' static paths never reach /v1/moments/:id, and v2's never reach a v2 Moment's own", async () => {
-    assertEquals(router.match("GET", "/v1/moments/owned")?.spec, "GET /v1/moments/owned");
-    assertEquals(router.match("GET", "/v1/moments/mine")?.spec, "GET /v1/moments/mine");
-    assertEquals(router.match("GET", "/v1/moments/v2")?.spec, "GET /v1/moments/v2");
-    assertEquals(router.match("GET", "/v1/moments/v2/owned")?.spec, "GET /v1/moments/v2/owned");
-    assertEquals(router.match("GET", "/v1/moments/v2/mine")?.spec, "GET /v1/moments/v2/mine");
-    assertEquals(router.match("GET", `/v1/moments/${TOKEN}/status`)?.spec, "GET /v1/moments/:nft/status");
-    const ownedV2 = await handle(request("GET /v1/moments/v2/owned", "/v1/moments/v2/owned", token));
-    assertEquals([ownedV2.status, await ownedV2.json()], [200, { moments: [], view: "owner" }]);
-    const mineV2 = await handle(request("GET /v1/moments/v2/mine", "/v1/moments/v2/mine", token));
-    assertEquals([mineV2.status, await mineV2.json()], [200, { created: [], collected: [], totals: { editions: 0, moments: 0, spentByQuote: {}, earnedByQuote: {} } }]);
-    const owned = await handle(request("GET /v1/moments/owned", "/v1/moments/owned", token));
-    assertEquals([owned.status, await owned.json()], [200, { editions: [], view: "owner" }]);
-    const mine = await handle(request("GET /v1/moments/mine", "/v1/moments/mine", token));
-    assertEquals([mine.status, await mine.json()], [200, { created: [], collected: [], totals: { editions: 0, moments: 0, spentByQuote: {}, earnedByQuote: {} } }]);
-  });
-
-  Deno.test("public: sign-in, config, fees, market data, economics, Earn's markets and history, a v2 Moment's status; nothing else", () => {
+  Deno.test("public: sign-in, config, fees, market data, economics, Earn's markets and history; nothing else", () => {
     const open = [
       "POST /v1/auth/verify",
       "POST /v1/auth/refresh",
@@ -200,11 +166,10 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
       "GET /v1/economics",
       "GET /v1/earn/markets",
       "GET /v1/earn/history",
-      "GET /v1/moments/:nft/status",
     ];
     for (const r of open) assert(isPublic(r) && !isViewer(r), r);
     const closed = ["GET /v1/assets", "GET /v1/holdings", "GET /v1/portfolio", "GET /v1/feesx", "GET /v1/marketsx", "GET /v1/configs", "GET /v1/account"];
-    const v2 = ["GET /v1/moments/v2", "GET /v1/moments/:nft/vesting", "GET /v1/moments/:nft/statusx", "GET /v1/launches/:token/state"];
+    const v2 = ["GET /v1/launches/:token/state", "POST /v1/launches/preview"];
     for (const r of [...closed, ...v2, "GET /v1/economicsx", "GET /v1/earn/positions", "POST /v1/earn/build", "GET /v1/earn/historyx", "GET /v1/earn/markets/x"]) {
       assert(!isPublic(r), r);
     }
@@ -216,37 +181,25 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
       "GET /v1/account",
       "GET /v1/holdings",
       "GET /v1/earn/positions",
-      "GET /v1/moments/owned",
       "GET /v1/launches",
       "GET /v1/launches/:token",
-      "GET /v1/moments",
-      "GET /v1/moments/:id",
       "GET /v1/assets",
       "GET /v1/launches/:token/state",
-      "GET /v1/moments/:nft/vesting",
-      "GET /v1/moments/v2",
-      "GET /v1/moments/v2/owned",
-      "GET /v1/moments/v2/:nft",
     ];
     for (const r of viewers) assert(isViewer(r) && !isPublic(r), r);
     const sessions = [
       "GET /v1/portfolio",
       "GET /v1/activity",
       "GET /v1/launchpad/me",
-      "GET /v1/moments/mine",
       "GET /v1/tx/:hash",
       "POST /v1/account/activate",
       "POST /v1/launches/:token/quote",
       "POST /v1/launches/build",
-      "POST /v1/moments/build",
       "POST /v1/account",
       "GET /v1/accounts",
       "GET /v1/account/x",
       "GET /v1/launches/:token/x",
-      "GET /v1/moments/v2/mine",
-      "GET /v1/moments/v2/:nft/x",
       "POST /v1/launches/preview",
-      "POST /v1/moments/v2",
     ];
     for (const r of sessions) assert(!isViewer(r) && !isPublic(r), r);
   });
@@ -254,7 +207,7 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
   Deno.test("every route's class is the API contract's (_shared/contract.ts Routes)", async () => {
     const source = await Deno.readTextFile(new URL("../../supabase/functions/_shared/contract.ts", import.meta.url));
     const contract = new Map([...source.matchAll(/"([A-Z]+ \/v1\/[^"]+)":\s*\{\s*auth:\s*"(\w+)"/g)].map((m) => [m[1], m[2]]));
-    assert(contract.size >= 50, `${contract.size} routes in the contract`);
+    assert(contract.size >= 45, `${contract.size} routes in the contract`);
     const classOf = (spec: string) => (isPublic(spec) ? "public" : isViewer(spec) ? "viewer" : "session");
     for (const [spec, auth] of contract) {
       // The local media stand-in's upload carries its own signed token: public, as far as the session check goes.
@@ -268,7 +221,7 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
   });
 
   // Viewer routes pass the guard without a header and serve the public view. Those about an account (PUBLIC_VIEWS) need
-  // ?address= there; the asset search, the launch and Moments boards and their pages (PUBLIC_BOARDS) need none.
+  // ?address= there; the asset search, the launch board and its pages (PUBLIC_BOARDS) need none.
   Deno.test("without a session, every route answers 401 but the open ones, the public views and the public boards", async () => {
     for (const [spec, path, open] of ROUTES) {
       const res = await quietly(() => handle(request(spec, path, null)));
@@ -288,15 +241,7 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
     }
   });
 
-  Deno.test("the Moments feed and an account's editions: the public view with no token, cached 15 s; with a token, the owner's", async () => {
-    for (const path of ["/v1/moments", `/v1/moments?address=${OTHER.publicKey()}`, `/v1/moments/owned?address=${OTHER.publicKey()}`]) {
-      const res = await quietly(() => handle(request("GET /v1/moments", path, null)));
-      assertEquals([res.status, res.headers.get("cache-control"), (await res.json()).view], [200, "public, max-age=15", "public"], path);
-    }
-    for (const path of ["/v1/moments", "/v1/moments/owned"]) {
-      const owner = await quietly(() => handle(request("GET /v1/moments", path, token)));
-      assertEquals([owner.status, owner.headers.get("cache-control"), (await owner.json()).view], [200, "no-store", "owner"], path);
-    }
+  Deno.test("the local media stand-in answers only on a local testnet stack", async () => {
     // The local media stand-in answers only on a local testnet stack: here it isn't configured.
     for (const [spec, path] of ROUTES.filter(([s]) => s.includes("local-media"))) {
       const res = await quietly(() => handle(request(spec, path, null)));
@@ -322,7 +267,7 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
       }
     }
     // Session routes still need the JWT, whatever the query names.
-    for (const spec of ["GET /v1/activity", "GET /v1/portfolio", "GET /v1/moments/mine", "POST /v1/send"]) {
+    for (const spec of ["GET /v1/activity", "GET /v1/portfolio", "GET /v1/launchpad/me", "POST /v1/send"]) {
       await assertRejects(() => guard(new Request(`http://127.0.0.1/lite/v1/x?address=${USER.publicKey()}`), spec), ApiError, "Sign in on Stellar to continue.");
     }
   });
@@ -416,13 +361,13 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
     assertEquals(c.passphrase, "Test SDF Network ; September 2015");
     assertEquals(c.rpcUrl, "https://soroban-testnet.stellar.org");
     assertEquals(c.horizonUrl, "https://horizon-testnet.stellar.org");
-    assertEquals(c.activation, "friendbot");
+    assertEquals(c.activation, "sponsored");
     assertEquals(c.sponsor, SPONSOR.publicKey());
-    assertEquals(c.deployment, { id: "testnet", launchpad: testnetDeployment.launchpad, moments: testnetDeployment.moments });
+    assertEquals(c.deployment, { id: "testnet", launchpad: testnetDeployment.launchpad });
     assertEquals(c.explorer, "https://stellar.expert/explorer/testnet");
-    assertEquals(c.fees, { payer: "user", maxFee: "30000000", maxInclusionPerOp: "200000", starterInnerFeeMax: "1000000", starterSwap: false, fundingFloor: "1000000" });
+    assertEquals(c.fees, { payer: "sponsor", maxFee: "30000000", maxInclusionPerOp: "200000", fundingFloor: "1000000" });
     assertEquals(c.faucet, { amount: "10000" });
-    assertEquals(c.limits, { momentMaxEditions: 100000, momentWindowSecs: [3600, 2592000], collectMax: 20, launchName: [1, 32], launchSymbol: [2, 10], uriMax: 256, uploadBytes: 26214400 });
+    assertEquals(c.limits, { launchName: [1, 32], launchSymbol: [2, 10], uriMax: 256, uploadBytes: 26214400, disperseMax: 500, disperseBatch: 50 });
     assertEquals(c.pricing, { kind: "reference", source: "Kraken", network: "mainnet", note: "Testnet assets have no market. XLM and USDC are valued at mainnet market prices." });
     assertEquals(Object.keys(c.assets[0]), ["id", "code", "name", "decimals", "contract", "classic", "note", "priceRef", "logo", "listed"]);
     assertEquals(c.assets.map((a: Record<string, unknown>) => [a.id, a.priceRef, a.logo, a.listed]), [["XLM", "XLM", "XLM", true], ["USDC", "USDC", "USDC", true], ["BUSDC", "USDC", null, false]]);
@@ -455,11 +400,11 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
     }
   });
 
-  Deno.test("GET /v1/config: where activation is sponsored, the starter swap is offered", async () => {
-    Deno.env.set("LITE_ACTIVATION", "sponsored");
+  Deno.test("GET /v1/config: a testnet stack may still activate through Friendbot; DyorHQ pays the fees either way", async () => {
+    Deno.env.set("LITE_ACTIVATION", "friendbot");
     try {
       const c = await (await handle(request("GET /v1/config", "/v1/config", null))).json();
-      assertEquals([c.activation, c.fees.starterSwap, c.fees.payer], ["sponsored", true, "user"]);
+      assertEquals([c.activation, c.fees.payer], ["friendbot", "sponsor"]);
     } finally {
       Deno.env.delete("LITE_ACTIVATION");
     }
