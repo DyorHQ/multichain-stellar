@@ -23,7 +23,7 @@ BINARYEN_VERSION=133
 RUSTC_VERSION="rustc 1.99.0 (b940084d7 2026-09-28)"
 V2_STACK_SIZE=131072
 
-if ! wasm-opt --version 2>/dev/null | grep -qx "wasm-opt version $BINARYEN_VERSION"; then
+if ! wasm-opt --version 2>/dev/null | grep -qxE "wasm-opt version $BINARYEN_VERSION( \(version_$BINARYEN_VERSION\))?"; then
   echo "build.sh: needs wasm-opt from binaryen $BINARYEN_VERSION exactly (found: $(wasm-opt --version 2>/dev/null || echo none))" >&2
   exit 1
 fi
