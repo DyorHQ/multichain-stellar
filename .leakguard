@@ -1,0 +1,324 @@
+# Paths that must never be committed to or pushed from this repository. Checked by scripts/dev/forbidden-paths.sh from
+# the .githooks/ hooks and the leak-guard workflow, on top of its built-in list (env files and their copies, keys,
+# keystores, signing material, .xcarchive/.ipa, local Claude settings).
+#
+# One glob per line. A glob without "/" matches the file name at any depth; a glob with "/" matches the whole path from
+# the repository root, and a leading "/" anchors a file name at the root. "*" also matches "/", matching ignores case,
+# and one "{a,b,…}" group expands to one glob per alternative. "!glob" exempts a path that a deny glob matched (secret
+# material only by an exact path).
+# "@" lines: @push-url GLOB (the only remotes a push may go to), @pin PATH SHA256 (a file that must keep exactly that
+# content), @allow GLOB NAME (a reviewed secret-scan false positive: findings called NAME in paths matching GLOB),
+# @public / @internal (repository kind, for secret-scan), @history-base SHA (CI checks history only after these).
+#
+# The hooks read the committed .leakguard as well as the pending one, and CI reads the default branch's: a change here
+# takes effect from the next commit, so commit it on its own, with a reason, and expect CI to flag it for review.
+#
+# Internal documents live in the private repository DyorHQ/internal, never here: audit reports and findings,
+# checklists, security reviews, runbooks and owner procedures, handoffs, incident and relaunch notes, plans and
+# decision logs. docs/ holds developer documentation only.
+#
+# app/ is a copy of the iOS app's repository with that repository's own leak guard (app/.leakguard, app/.gitleaks.toml).
+# GitHub runs only this repository's workflows, so the rules here cover app/ too, with app/'s exemptions under app/.
+
+# Pushes go to GitHub, or through the local git proxy of a cloud session, and only to this repository.
+@push-url github.com/dyorhq/multichain-stellar
+@push-url ssh.github.com:443/dyorhq/multichain-stellar
+@push-url *127.0.0.1*/dyorhq/multichain-stellar
+@push-url *localhost*/dyorhq/multichain-stellar
+# A public repository: internal audit finding IDs are findings in content and in commit and tag messages.
+@public
+# Everything on origin when the leak guard was added is history; CI's full scans look at newer commits only.
+@history-base 29e008a66042c4e7999e9752029775f90c248fb9
+@history-base 9cce0b3f3b8482f419327ff73d423a33a3423237
+
+# Reviewed test vectors of app/'s DyorKit unit tests (BIP-39/BIP-32 vectors, HKDF and signing fixtures), none of them a
+# real key: app/.leakguard's own @allow lines, under app/. A new test vector gets its own line here, committed first.
+@allow app/ios/DyorKit/Tests/DyorKitTests/EmailWalletTests.swift 32-byte hex key after a key-like name
+@allow app/ios/DyorKit/Tests/DyorKitTests/EmailWalletTests.swift 32-byte hex key in a key-named array
+@allow app/ios/DyorKit/Tests/DyorKitTests/MeraTests.swift 32-byte hex key after a key-like name
+@allow app/ios/DyorKit/Tests/DyorKitTests/MeraTests.swift 32-byte hex key passed to a key or wallet constructor
+@allow app/ios/DyorKit/Tests/DyorKitTests/PerplEnrollmentTests.swift 32-byte hex key after a key-like name
+@allow app/ios/DyorKit/Tests/DyorKitTests/WalletAuthClientTests.swift 32-byte hex key after a key-like name
+@allow app/ios/DyorKit/Tests/DyorKitTests/WalletImportTests.swift 32-byte hex key after a key-like name
+
+# Files that were in this repository before the leak guard and carry the iOS app's internal reference numbers in their
+# text, most of them in app/ as that repository has them. Each exemption covers its file as a whole, new lines
+# included; every other file is checked, and so is every commit and tag message.
+@allow app/contracts/keepers/keeper.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/lib/abis.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/lib/decide.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/lib/jobs.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/ops/crontab internal audit finding ID (public repository)
+@allow app/contracts/keepers/test/anvil.test.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/test/cursor.test.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/test/decide.test.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/test/jobs.test.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/test/receipt.test.mjs internal audit finding ID (public repository)
+@allow app/contracts/keepers/test/send.test.mjs internal audit finding ID (public repository)
+@allow app/contracts/script/AddPairToken.s.sol internal audit finding ID (public repository)
+@allow app/contracts/script/Deploy.s.sol internal audit finding ID (public repository)
+@allow app/contracts/script/deploy-v2.sh internal audit finding ID (public repository)
+@allow app/contracts/script/lib/MainnetGuard.sol internal audit finding ID (public repository)
+@allow app/contracts/script/mainnet.sh internal audit finding ID (public repository)
+@allow app/contracts/script/moments/Deploy.s.sol internal audit finding ID (public repository)
+@allow app/contracts/script/moments/Lifecycle.s.sol internal audit finding ID (public repository)
+@allow app/contracts/script/moments/PolicyOps.s.sol internal audit finding ID (public repository)
+@allow app/contracts/script/relaunch/relaunch-new-wallets.sh internal audit finding ID (public repository)
+@allow app/contracts/src/BondingCurve.sol internal audit finding ID (public repository)
+@allow app/contracts/src/LaunchpadFactory.sol internal audit finding ID (public repository)
+@allow app/contracts/src/moments/MomentLocker.sol internal audit finding ID (public repository)
+@allow app/contracts/src/moments/MomentNFT.sol internal audit finding ID (public repository)
+@allow app/contracts/src/moments/MomentsFactory.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/V1MomentLocker.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_HolderBacklog.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_LiveDeployment.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_LockerKey.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_MomentsLockerAccounting.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_MomentsUnlockGrief.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_MomentsUnlockGriefFixed.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/audit/Z_MondayTickGrief.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/Buyback.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/Locker.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/MomentsBase.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/NFTMetadata.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/fork/Adversarial.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/fork/Lifecycle.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/moments/fork/LiveDeployment.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/sec2/Sec2Launchpad.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/sec2/Sec2LiveV1.t.sol internal audit finding ID (public repository)
+@allow app/contracts/test/sec2/Sec2Moments.t.sol internal audit finding ID (public repository)
+@allow app/docs/app-wiring.md internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/App/AppEnvironment.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/App/DyorHQApp.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/App/RootView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/App/UpdateGate.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Backend/BackendSync.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Bridge/BridgeModel.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Bridge/BridgeTracker.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Bridge/BridgeView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Design/Components.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Design/RemoteImage.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Design/Theme.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Home/AddFundsCard.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Home/HomeView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Home/TransferSheet.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Launchpad/LaunchpadView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Lite/Trade/StellarSwapView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Lite/Wallet/StellarConfirmationSheet.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Moments/CreateMomentView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Moments/MomentDetailView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Moments/MomentsUI.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Moments/MomentsView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/News/NewsView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Notifications/AlertCenter.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Notifications/NotificationHub.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Perps/PerpOrderOutcomeView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Perps/PerpTradeView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Perps/PerpTriggerSheets.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Perps/PerpTriggers.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Perps/PerpsView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Portfolio/AssetsModel.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Portfolio/PortfolioModel.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Profile/AccountDeletion.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Profile/ProfileView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Profile/Settings.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Social/SocialSession.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Swap/SwapView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/ActivityLog.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/KnownTokenStore.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/Mera/MeraWallet.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/Mera/RecoveryPhraseView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/PerplOrderTracker.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/PerplTrading.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/PriceAlerts.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/Session.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/TransactionRun.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/WalletExportView.swift internal audit finding ID (public repository)
+@allow app/ios/DyorHQ/Wallet/WalletTokens.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Chain/ERC721.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Chain/EmailWallet.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Chain/NetworkFeeLimits.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Chain/Transactions.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Core/Address.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Core/AppLockStore.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Core/ChainCache.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Core/ImagePipeline.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Core/MediaLoading.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Core/RemoteMedia.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/DyorCoins/DyorCoin.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/DyorCoins/ImageSourcePolicy.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/DyorCoins/TokenBadge.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Launchpad/LaunchpadService.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Mera/MeraCalldata.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Mera/MeraSigningPolicy.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Moments/MomentLink.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Moments/MomentsModels.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Moments/MomentsService.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/News/NewsService.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Perpl/PerplExchange.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Perpl/PerplOutcomeText.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Perpl/PerplTracker.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Perpl/PerplTradeClient.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Perpl/PerplTriggers.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Prices/PriceService.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Supabase/BackendMirror.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Supabase/MinimumBuild.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Supabase/SupabaseClient.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Swap/KuruFlowClient.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/Swap/TokenPickerList.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/WalletHoldings.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Sources/DyorKit/Services/WalletTokenDiscovery.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/AccountSafetyTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/AppLockStoreTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/BackendMirrorTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/CoinIconTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/CoreTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/DyorCoinWiringTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/HomeReadStateTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/ImagePipelineTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/KeccakFileTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/LaunchpadTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/MediaLoadingTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/MeraPolicyTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/MinimumBuildTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/MomentMediaUploadTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/MomentsPendingPolicyTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/NFTMetadataTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/NetworkFeeLimitsTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/NewsCacheTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PerplDemoScriptTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PerplTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PerplTrackerTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PerplTriggerTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PerpsOutcomeWiringTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PoolLookupCacheTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/PriceLookupOutageTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/RemoteMediaTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/SharedPriceReadsTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/SwapRetiredCoinTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/TokenBadgeTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/TransactionLifecycleTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/UnverifiedTokensTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/V2ForkTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/VenueTokensTests.swift internal audit finding ID (public repository)
+@allow app/ios/DyorKit/Tests/DyorKitTests/WalletAuthClientTests.swift internal audit finding ID (public repository)
+@allow app/supabase/config.toml internal audit finding ID (public repository)
+@allow app/supabase/functions/_shared/privy.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/_shared/wallet_session.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/_shared/wallet_session_test.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/aurora-proxy/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/aurora-proxy/request.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/aurora-proxy/request_test.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/delete-account/deletion.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/delete-account/deletion_test.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/delete-account/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/email-pepper/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/email-rebind/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/email-rebind/rebind.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/email-rebind/rebind_test.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/history-indexer/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/pin-media/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/pin-media/pin.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/pin-media/pin_test.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/waitlist/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/waitlist/signup.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/wallet-auth/index.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/wallet-auth/session.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/wallet-auth/session_test.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/wallet-auth/sign_in.ts internal audit finding ID (public repository)
+@allow app/supabase/functions/wallet-auth/sign_in_test.ts internal audit finding ID (public repository)
+@allow app/supabase/migrations-deferred/30_activity_primary_key_wallet_id.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations-deferred/31_launch_media_strict_write_once.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/23_default_privileges_least_privilege.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/24_email_pepper_network_limit_anonymous_only.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/25_activity_wallet_id_unique.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/26_storage_write_once_and_upload_limits.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/27_edge_rate_limits.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/28_app_config.sql internal audit finding ID (public repository)
+@allow app/supabase/migrations/29_waitlist.sql internal audit finding ID (public repository)
+@allow app/supabase/tests/migrations_test.ts internal audit finding ID (public repository)
+@allow app/tests/leak-guard.test.mjs internal audit finding ID (public repository)
+@allow docs/DESIGN-stellar-parity.md internal audit finding ID (public repository)
+
+# Secrets and credentials beyond the built-in list (.secrets/ holds the local testnet keys)
+.secrets/*
+*/.secrets/*
+.netrc
+.pgpass
+*.secret
+secrets.json
+secrets.yml
+secrets.yaml
+credentials.json
+service-account*.json
+wallet*.json
+*keystore*.json
+.foundry/*
+*/.foundry/*
+
+# Deployment output, local data and logs (forge's cache/ keeps RPC URLs; logs can hold anything a script printed)
+*contracts/broadcast/*
+*contracts/cache/*
+.local-stack/*
+*.log
+.wrangler/*
+*/.wrangler/*
+
+# Documents whose text is compressed or binary, which the secret scanner cannot read, and office files: none belongs in a
+# code repository
+*.{pdf,doc,docx,xls,xlsx,ppt,pptx,odt,ods,odp,rtf,pages,numbers}
+
+# Local AI-session files (transcripts too)
+CLAUDE.local.md
+.claude/projects/*
+.claude/shell-snapshots/*
+.claude/todos/*
+*/.claude/*.local.*
+*.jsonl
+
+# Internal documents, by name, in any document format
+HAND*OFF*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*handover*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*RUNBOOK*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*security-audit*
+*security-audit*/*
+*security*review*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*security-review*/*
+*-audit-*/*
+*audit*/REPORT*
+*audit*/FIXES*
+*audit*/CHECKLIST*
+*audit*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+REPORT*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*findings*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*vulnerabilit*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*threat*model*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*pentest*
+*postmortem*
+*post-mortem*
+*confidential*
+*incident*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*relaunch*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*redeploy*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*decisions*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*decision-log*
+*readiness-review*
+*checklist*.{md,markdown,mdx,txt,text,rst,adoc,org,rtf,pdf,doc,docx,odt,pages,html,htm,csv,tsv,xls,xlsx,numbers,json}
+*work-package*
+*workpackage*
+*-plan.md
+*_plan.md
+plan.md
+planning*.md
+internal/*
+
+# app/: the iOS app's docs folders hold its developer docs only, as app/.leakguard has them
+app/docs/*
+app/ios/docs/*
+!app/docs/README.md
+!app/docs/app-wiring.md
+!app/docs/swap-spec.md
+
+# docs/DECISIONS.md: the project's numbered design decisions, public before this guard and cited across the code and
+# docs (contracts, backend, architecture). It records design choices, not plans or procedures.
+!docs/DECISIONS.md
