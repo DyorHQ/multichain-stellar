@@ -469,6 +469,10 @@ final class FaucetRequestTests: XCTestCase {
     }
 
     func testAClaimWaitsOnlyItsTimeout() async throws {
+        #if os(Linux)
+        // FoundationNetworking doesn't time out a request whose URLProtocol stub blocks its thread, as this one does.
+        throw XCTSkip("a blocking URLProtocol stub outlives the request's timeout on Linux")
+        #endif
         SessionServer.handle { _ in
             Thread.sleep(forTimeInterval: 2)
             return (200, Data(#"{"hash":"f0"}"#.utf8))
