@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The release gate's own tests
@@ -33,7 +33,7 @@ jobs:
     # swift:6.1's multi-arch index, by digest (deps.yml checks it): a tag can be moved to other contents.
     container: swift:6.1@sha256:6d5517e79420e85f3269422c4cc64c61a75ba5b1489565eea72f01f5be504780
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: swift test
@@ -43,7 +43,7 @@ jobs:
     # The DyorHQ app ships with Xcode 26.6 (App Store uploads need the iOS 26 SDK), so Lite is built with Xcode 26 too.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Xcode 26
@@ -80,7 +80,7 @@ jobs:
     # §2.6). It generates and builds for the simulator. Locally, scripts/agent/verify-app.sh runs the whole gate.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # check-lite-strings.py finds the app's upstream snapshot in the history.
           fetch-depth: 0
