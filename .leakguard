@@ -40,6 +40,17 @@
 @allow app/ios/DyorKit/Tests/DyorKitTests/PerplEnrollmentTests.swift 32-byte hex key after a key-like name
 @allow app/ios/DyorKit/Tests/DyorKitTests/WalletAuthClientTests.swift 32-byte hex key after a key-like name
 @allow app/ios/DyorKit/Tests/DyorKitTests/WalletImportTests.swift 32-byte hex key after a key-like name
+# The same published vectors at the paths git subtree's squash commits give them. A "Squashed 'app/' …" commit (the
+# first import, and the snapshot each scripts/app-subtree-pull.sh run writes) holds app/'s tree at the repository root,
+# so these files appear there as ios/DyorKit/…, exactly as app/.leakguard names them. This repository has no DyorKit of
+# its own at the root, so the exact paths exempt nothing else; a new test vector gets a line in both places.
+@allow ios/DyorKit/Tests/DyorKitTests/EmailWalletTests.swift 32-byte hex key after a key-like name
+@allow ios/DyorKit/Tests/DyorKitTests/EmailWalletTests.swift 32-byte hex key in a key-named array
+@allow ios/DyorKit/Tests/DyorKitTests/MeraTests.swift 32-byte hex key after a key-like name
+@allow ios/DyorKit/Tests/DyorKitTests/MeraTests.swift 32-byte hex key passed to a key or wallet constructor
+@allow ios/DyorKit/Tests/DyorKitTests/PerplEnrollmentTests.swift 32-byte hex key after a key-like name
+@allow ios/DyorKit/Tests/DyorKitTests/WalletAuthClientTests.swift 32-byte hex key after a key-like name
+@allow ios/DyorKit/Tests/DyorKitTests/WalletImportTests.swift 32-byte hex key after a key-like name
 
 # Files that were in this repository before the leak guard and carry the iOS app's internal reference numbers in their
 # text, most of them in app/ as that repository has them. Each exemption covers its file as a whole, new lines

@@ -290,6 +290,89 @@ test("test vectors need a reviewed @allow line, committed before them", () => {
   assert.match(r.out, /"@allow tests\/\*\.test\.mjs FAKE_API_KEY \(fake\.env\)": no finding has that name; ignored/);
 });
 
+// app/'s DyorKit test vectors: each test file app/.leakguard allows, with lines that set off the key-literal findings
+// allowed in it. The controls are a sibling file with no @allow line and a copy of an allowed file at another depth.
+const DYORKIT_TESTS = "ios/DyorKit/Tests/DyorKitTests";
+const DYORKIT_CONTROLS = [`${DYORKIT_TESTS}/OtherTests.swift`, `vendor/${DYORKIT_TESTS}/MeraTests.swift`];
+const dyorKitVectors = () => ({
+  EmailWalletTests: [`RELAYER_PK=0x${fake(hex(32))}`, `const signerKeys = [\n  "0x${fake(hex(32))}",\n];`],
+  MeraTests: [`RELAYER_PK=0x${fake(hex(32))}`, `const account = privateKeyToAccount("0x${fake(hex(32))}");`],
+  PerplEnrollmentTests: [`RELAYER_PK=0x${fake(hex(32))}`],
+  WalletAuthClientTests: [`RELAYER_PK=0x${fake(hex(32))}`],
+  WalletImportTests: [`RELAYER_PK=0x${fake(hex(32))}`],
+});
+
+test("app/'s test vectors are allowed at the root paths a subtree squash commit gives them, and only there", () => {
+  // git subtree pull --squash (scripts/app-subtree-pull.sh) writes a "Squashed 'app/' …" commit that holds app/'s tree
+  // at the repository root, so the same vectors appear as ios/DyorKit/… there and as app/ios/DyorKit/… after the merge.
+  // newRepo copies the real .leakguard, so its @allow lines decide: both places pass, by exact path and finding name,
+  // and the same kind of line in a control file is still a finding.
+  const repo = newRepo("squash");
+  const files = [];
+  let allowed = 0;
+  for (const [name, vectors] of Object.entries(dyorKitVectors())) {
+    for (const prefix of ["", "app/"]) {
+      const file = `${prefix}${DYORKIT_TESTS}/${name}.swift`;
+      write(repo, file, `${vectors.join("\n")}\n`);
+      files.push(file);
+      allowed += vectors.length;
+    }
+  }
+  for (const file of DYORKIT_CONTROLS) write(repo, file, `RELAYER_PK=0x${fake(hex(32))}\n`);
+  git(repo, "add", "--", ...files, ...DYORKIT_CONTROLS);
+  const message = "Squashed 'app/' changes from 1111111..2222222";
+  assert.equal(git(repo, "commit", "-q", "--no-verify", "-m", message).status, 0);
+
+  const r = scan(repo, "--history", "HEAD^..HEAD");
+  assert.equal(r.status, 1, r.out);
+  const found = r.out.split("\n").filter((l) => /^[0-9a-f]+:.*: 32-byte hex key /.test(l))
+    .map((l) => l.replace(/^[0-9a-f]+:/, "")).sort();
+  assert.deepEqual(found, DYORKIT_CONTROLS.map((f) => `${f}:1: 32-byte hex key after a key-like name`).sort(), r.out);
+  assert.match(r.out, new RegExp(`${allowed} finding\\(s\\) allowed by \\.leakguard @allow`), r.out);
+});
+
+// The gitleaks rules a 32-byte hex key in a test vector can set off. A test vector's file is allowed for exactly these:
+// a Stellar secret seed or any other kind of secret in the same file is still a finding.
+const HEX_KEY_RULES = ["generic-api-key", "dyorhq-eth-private-key", "dyorhq-eth-key-assignment", "dyorhq-eth-key-literal",
+  "dyorhq-eth-key-call", "dyorhq-eth-key-array"];
+
+test("gitleaks and .leakguard allow app/'s test vectors at both places, as app/.leakguard names them", () => {
+  // app/.leakguard names the vectors at its own root (ios/DyorKit/…). This repository's guard needs each of those lines
+  // twice: under app/, and at the root path a subtree squash commit gives the file. gitleaks, which CI runs over the
+  // same commits, needs an [[allowlists]] entry in .gitleaks.toml for every one of those files that allows the whole
+  // file (paths alone, with no regexes or condition narrowing it) for exactly the hex-key rules, and none for the
+  // controls.
+  const allowLines = (file) => [...readFileSync(path.join(root, file), "utf8")
+    .matchAll(/^@allow (\S*ios\/DyorKit\/\S+) (32-byte hex key .+)$/gm)].map(([, glob, name]) => `${glob} ${name}`);
+  const own = allowLines("app/.leakguard");
+  const here = allowLines(".leakguard");
+  assert.ok(own.length > 0, "app/.leakguard allows no test vector");
+  assert.deepEqual(here.filter((l) => !l.startsWith("app/")).sort(), [...own].sort(), "the root paths");
+  assert.deepEqual(here.filter((l) => l.startsWith("app/")).sort(), own.map((l) => `app/${l}`).sort(), "the app/ paths");
+
+  // Each top-level [[allowlists]] entry on its own (a rule's own [[rules.allowlists]] is not one): the rules it applies
+  // to (null when it names none, which means every rule), whether a regexes or condition line narrows it, and its paths.
+  const toml = readFileSync(path.join(root, ".gitleaks.toml"), "utf8");
+  const regex = (re) => (re.startsWith("(?i)") ? new RegExp(re.slice(4), "i") : new RegExp(re));
+  const entries = toml.split(/^(?=\[)/m).filter((b) => b.startsWith("[[allowlists]]\n")).map((b) => ({
+    rules: JSON.parse(b.match(/^targetRules = (\[.*\])$/m)?.[1] ?? "null"),
+    narrowed: /^(?:condition|regexes) = /m.test(b),
+    paths: [...(b.match(/^paths = \[\n([\s\S]*?)^\]/m)?.[1] ?? "").matchAll(/'''(.+?)'''/g)].map(([, re]) => regex(re)),
+  }));
+  assert.ok(entries.length > 0, ".gitleaks.toml has no [[allowlists]] entry");
+  const wholeFileForHexKeys = (e) => !e.narrowed && Array.isArray(e.rules)
+    && [...e.rules].sort().join() === [...HEX_KEY_RULES].sort().join();
+  for (const file of here.map((l) => l.split(" ")[0])) {
+    const matching = entries.filter((e) => e.paths.some((re) => re.test(file)));
+    assert.ok(matching.length > 0, `${file} has no [[allowlists]] entry in .gitleaks.toml`);
+    assert.ok(matching.some(wholeFileForHexKeys),
+      `${file}'s [[allowlists]] entry must allow the whole file for exactly ${HEX_KEY_RULES.join(", ")}`);
+  }
+  for (const file of DYORKIT_CONTROLS) {
+    assert.ok(!entries.some((e) => e.paths.some((re) => re.test(file))), `.gitleaks.toml allows ${file}`);
+  }
+});
+
 test("archives, office files and UTF-16 text are unpacked and checked", () => {
   const repo = newRepo("archives");
   const work = path.join(dir, "archive-src");
