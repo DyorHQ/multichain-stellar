@@ -1,21 +1,41 @@
 name: ios
 on:
   push:
-    paths: ["ios/**", "app/ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "app/ios/**", "app/tests/stellar-release-gate.test.mjs", ".github/workflows/ios.yml"]
   pull_request:
-    paths: ["ios/**", "app/ios/**"]
+    paths: ["ios/**", "app/ios/**", "app/tests/stellar-release-gate.test.mjs", ".github/workflows/ios.yml"]
+# Every job reads the repository and nothing else: no step writes to it or needs a token.
+permissions:
+  contents: read
 # An explicit `shell: bash` runs with -o pipefail (the default shell does not), so `xcodebuild … | tail` fails when
 # xcodebuild fails instead of reporting tail's success.
 defaults:
   run:
     shell: bash
 jobs:
+  release-gate:
+    # The archive's release gate (app/ios/scripts/stellar-release-gate.py) on made-up build settings, Info.plists and
+    # project trees, with the runner's own node and python3: no Xcode, no network, no action but the pinned checkout.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: The release gate's own tests
+        run: node --test app/tests/stellar-release-gate.test.mjs
+
   stellarkit-linux:
     # StellarCore and LiteClient are pure Swift: the verifier vectors run on Linux too.
     runs-on: ubuntu-24.04
-    container: swift:6.1
+    # swift:6.1's multi-arch index, by digest (deps.yml checks it): a tag can be moved to other contents.
+    container: swift:6.1@sha256:6d5517e79420e85f3269422c4cc64c61a75ba5b1489565eea72f01f5be504780
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - run: swift test
         working-directory: ios/Packages/StellarKit
 
@@ -23,7 +43,9 @@ jobs:
     # The DyorHQ app ships with Xcode 26.6 (App Store uploads need the iOS 26 SDK), so Lite is built with Xcode 26 too.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: Xcode 26
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app || sudo xcode-select -s /Applications/Xcode_26.5.app
@@ -58,10 +80,11 @@ jobs:
     # §2.6). It generates and builds for the simulator. Locally, scripts/agent/verify-app.sh runs the whole gate.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # check-lite-strings.py finds the app's upstream snapshot in the history.
           fetch-depth: 0
+          persist-credentials: false
       - name: Xcode 26
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app || sudo xcode-select -s /Applications/Xcode_26.5.app

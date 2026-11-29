@@ -317,10 +317,14 @@ final class MeraSession {
     }
 
     /// "I already have a passkey": a discoverable assertion with no allowCredentials, so any DyorHQ passkey on this
-    /// phone, in iCloud Keychain or on another phone (QR in the system sheet) reconstructs its account.
-    func signIn() async throws -> Address {
+    /// phone, in iCloud Keychain or on another phone (QR in the system sheet) reconstructs its account. `onDeviceOnly`:
+    /// only a passkey already on this phone (or its iCloud Keychain) may answer, and none throws
+    /// `PasskeyCeremony.Failure.noCredential` with nothing shown (the passkey door, which then makes an account).
+    func signIn(onDeviceOnly: Bool = false) async throws -> Address {
         try await ceremony.exclusive {
-            let result = try await ceremony.assert(rpId: rpId, salts: salts, pinnedTo: nil)
+            let result = onDeviceOnly
+                ? try await ceremony.assertOnDevice(rpId: rpId, salts: salts)
+                : try await ceremony.assert(rpId: rpId, salts: salts, pinnedTo: nil)
             let address = try open(result, expecting: nil).address
             #if STELLAR_LITE
             StellarPasskeyHandoff.shared.opened(prf: result.account, account: address)

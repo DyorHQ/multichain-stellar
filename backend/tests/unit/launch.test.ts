@@ -3,7 +3,10 @@
 //   its graduation and its creator's claim): launch, trade, graduate and claim_creator;
 // - what the indexer adds to a launch: listed (only on DyorHQ's own metadata, never a smoke launch, and never listed
 //   again once unlisted), look_alike, metadata joined by URI (only what its creator wrote for its name and ticker, or
-//   an image its creator uploaded);
+//   an image its creator uploaded, unless that image was rejected against its upload ticket or never stored; that
+//   image is shown only once it is verified, never while its upload is still to come or Storage can't check it; the
+//   row of a launch on its creator's own picture is written under the upload's lock, its ticket read again in the
+//   row's transaction, so a picture given up since its check is recorded unlisted and with no image);
 // - the launchpad's own refusals get their stable codes, from simulation errors recorded on testnet: a failure further
 //   down (a missing account) and another contract's get none;
 // - economics are read live from the contracts (a fake RPC), kept 5 minutes, served from the last read when RPC fails,
@@ -11,11 +14,14 @@
 // - quotes give every fee apart and what a full curve leaves of a buy;
 // - curve buys and sells act for the user and bind the client's minimum, as the verifier's call rules read them; the
 //   graduation is the user's to call; only a creator claims;
-// - create and metadata rules: the URI, links, the image's place;
+// - create and metadata rules: the URI, links, the image's place, and the image checked against its upload ticket (a
+//   file of another type or size, or not an image, is deleted and refused before any metadata is written; one given
+//   up since its check is refused by the ticket's second read, under the upload's lock, in the insert's transaction);
 // - positions: average cost basis and P&L over curve trades and pool swaps.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv, USER } from "../fixtures/routes/harness.ts";
+import { PNG, storageObject, type StoredObject, TICKET } from "../fixtures/storage.ts";
 
 setTestEnv();
 const STORAGE = "https://example.supabase.co";
@@ -128,6 +134,12 @@ let calls: string[] = [];
 let rpcDown = false;
 /** What the fake storage was given. */
 const stored: { path: string; type: string | null; body: string }[] = [];
+/** What the fake storage holds for reads, by path (uploads), and the paths it was asked to delete. */
+const objects = new Map<string, StoredObject>();
+const deleted: string[] = [];
+let storageDown = false;
+/** Storage reads, but refuses every delete. */
+let deleteDown = false;
 
 function simulate(transaction: string) {
   const tx = TransactionBuilder.fromXDR(transaction, TESTNET.passphrase) as Transaction;
@@ -178,19 +190,51 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   }
   if (url.origin === STORAGE && url.pathname.startsWith("/storage/v1/object/lite-media/")) {
-    stored.push({ path: url.pathname.slice("/storage/v1/object/lite-media/".length), type: req.headers.get("content-type"), body: await req.text() });
+    const path = url.pathname.slice("/storage/v1/object/lite-media/".length);
+    if (storageDown) return new Response("unavailable", { status: 500 });
+    if (req.method === "GET") return storageObject(objects.get(path), req.headers.get("range"));
+    if (req.method === "DELETE") {
+      if (deleteDown) return new Response("unavailable", { status: 500 });
+      deleted.push(path);
+      objects.delete(path);
+      return Response.json({ message: "Successfully deleted" });
+    }
+    stored.push({ path, type: req.headers.get("content-type"), body: await req.text() });
     return Response.json({ Key: url.pathname });
   }
   return new Response("offline", { status: 503 });
 }) as typeof fetch;
 
-/** The database: answers by query, and remembers every write. */
-let respond: (q: string, p: unknown[]) => Row[] = () => [];
+/** The database: answers by query, and remembers every write. `respond` also hears whether the statement was sent in a
+ *  transaction, through the `tx` sql.begin hands its callback, or outside one; `onTransaction` hears each begin and
+ *  its commit or rollback, in order with the statements. */
+let respond: (q: string, p: unknown[], inTransaction: boolean) => Row[] = () => [];
+let onTransaction: (step: "begin" | "commit" | "rollback") => void = () => {};
 const writes: [string, unknown[]][] = [];
-replaceSql(fakeSql((q, p) => {
+const answerer = (inTransaction: boolean) => (q: string, p: unknown[]) => {
   if (/^(insert|update|delete)/.test(q)) writes.push([q, p]);
-  return respond(q, p);
-}));
+  return respond(q, p, inTransaction);
+};
+const txDatabase = fakeSql(answerer(true));
+const database = fakeSql(answerer(false));
+// A transaction, as postgres.js runs one: its own `tx` for the statements inside it, then a commit, or a rollback when
+// it fails.
+(database as unknown as { begin: (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown> }).begin = async (fn) => {
+  onTransaction("begin");
+  try {
+    const out = await fn(txDatabase);
+    onTransaction("commit");
+    return out;
+  } catch (err) {
+    onTransaction("rollback");
+    throw err;
+  }
+};
+replaceSql(database);
+/** How a test's steps name a statement sent outside a transaction. */
+const outside = (tx: boolean) => (tx ? "" : " (outside a transaction)");
+const LOCK = "select pg_advisory_xact_lock(hashtextextended(?, 0))";
+const UPLOAD_STATUS = "select status from lite.media_uploads where path = ?";
 
 const LAUNCH_OF_ECAT = (q: string) => (q === "select l.quote, l.symbol, l.creator from lite.launches l where l.token = ? and l.launch_index is not null" ? [{ quote: XLM, symbol: "ECAT", creator: CREATOR }] : null);
 
@@ -258,8 +302,11 @@ Deno.test("recording a launch: listed on its own metadata unless the deployment 
     listed: false,
     lookAlike: false,
     image: `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`,
+    imageUnknown: false,
     description: "A cat.",
     links: { website: "https://ecat.dyorhq.fun", x: null, telegram: null },
+    // On metadata, not on an upload of the creator's: its row is written under no upload's lock.
+    upload: null,
   });
   assertEquals((await h.launchFacts(ecat, TESTNET)).listed, true);
   assertEquals((await h.launchFacts({ ...ecat, symbol: "U5DC", uri: "" }, TESTNET)).lookAlike, true);
@@ -276,11 +323,48 @@ Deno.test("recording a launch: listed on its own metadata unless the deployment 
   // An older app put the uploaded image itself in the URI: that is the image, when the creator uploaded it.
   const image = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/c1.jpg`;
   respond = () => [];
-  const notOwn = { own: false, ...none };
-  assertEquals(await meta.metadataFor(image, ecat), { own: true, image, description: null, links: null });
+  const notOwn = { own: false, ...none, imageUnknown: false };
+  assertEquals(await meta.metadataFor(image, ecat), { own: true, image, description: null, links: null, imageUnknown: false });
   assertEquals(await meta.metadataFor(image, { ...ecat, creator: ME }), notOwn);
   assertEquals(await meta.metadataFor(`${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/../${CREATOR}/c1.jpg`, { ...ecat, creator: ME }), notOwn);
   assertEquals(await meta.metadataFor("https://elsewhere.example/cat.png", ecat), notOwn);
+  // The picture is checked against its upload ticket: no ticket (an upload from before tickets) is the creator's own,
+  // as above, and so is one that fits; one rejected, or with nothing stored before its upload URL expired, isn't.
+  const picturePath = `uploads/${CREATOR}/c1.jpg`;
+  const ticketed = (status: string, expired = false) => (q: string, p: unknown[]) =>
+    q === TICKET && p[1] === picturePath ? [{ content_type: "image/jpeg", bytes: 1000, status, expired }] : [];
+  for (const status of ["rejected", "missing"]) {
+    respond = ticketed(status);
+    assertEquals(await meta.metadataFor(image, ecat), notOwn, status);
+  }
+  respond = ticketed("verified");
+  assertEquals(await meta.metadataFor(image, ecat), { own: true, image, description: null, links: null, imageUnknown: false });
+  // An issued ticket with nothing stored yet: its upload URL may still store the picture, so the launch stays its
+  // creator's own (an unlisting is for good; the take-up asks again), with no image until one is stored and verified.
+  // Once that URL has expired, it isn't its creator's own.
+  objects.delete(picturePath);
+  respond = ticketed("issued");
+  assertEquals(await meta.metadataFor(image, ecat), { own: true, image: null, description: null, links: null, imageUnknown: false });
+  respond = ticketed("issued", true);
+  assertEquals(await meta.metadataFor(image, ecat), notOwn);
+  // An issued ticket whose stored file isn't a JPEG: deleted, and not the creator's own.
+  const notJpeg = { type: "image/jpeg", bytes: new TextEncoder().encode("<!DOCTYPE html><p>Not a picture.</p>") };
+  respond = ticketed("issued");
+  objects.set(picturePath, notJpeg);
+  deleted.length = 0;
+  assertEquals(await meta.metadataFor(image, ecat), notOwn);
+  assertEquals(deleted, [picturePath]);
+  // The same when Storage refuses the delete: rejected all the same (the media job deletes it later), never "can't
+  // tell", which would keep the launch listed on the file just rejected.
+  objects.set(picturePath, notJpeg);
+  deleteDown = true;
+  try {
+    assertEquals(await meta.metadataFor(image, ecat), notOwn);
+  } finally {
+    deleteDown = false;
+  }
+  objects.delete(picturePath);
+  respond = () => [];
 
   // The handler: the row (terms from get_launch), then the token watched from the launch's ledger.
   answer = (contract, fn) => (contract === PAD && fn === "get_launch" ? struct({ fee_bps: u32(100), protocol_share_bps: u32(5000) }) : { error: "HostError: Error(Contract, #1)" });
@@ -365,6 +449,172 @@ Deno.test("listed only on its creator's own metadata for its name and ticker: a 
   assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: `${base}launches/${CREATOR}/0b5c2a1e-4f7d-4c1a-9e2b-6d8f3a7c5e10.json` }), { listed: false, image: null });
   // The creator's own picture as the URI (an older app's launch): listed, with it.
   assertEquals(await shown({ creator: CREATOR, name: "Gig", symbol: "VHV", uri: picture }), { listed: true, image: picture });
+});
+
+Deno.test("a launch whose URI is its creator's own picture is listed with no image until that picture is verified against its ticket: none while nothing is stored yet or Storage can't check it, the picture once it fits, and never one rejected", async () => {
+  const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
+  const [fits, page] = [`uploads/${CREATOR}/d1ce0000-0296-4ba8-a4c8-9ebd74f07d5e.png`, `uploads/${CREATOR}/d1ce0001-0296-4ba8-a4c8-9ebd74f07d5e.png`];
+  // Each ticket as the database holds it, issued and not yet expired: the check's own writes move it on, as Postgres
+  // would.
+  const tickets = new Map<string, Row>([fits, page].map((path) => [path, { content_type: "image/png", bytes: PNG.length, status: "issued", expired: false }]));
+  respond = (q, p) => {
+    const ticket = tickets.get(String(p.at(-1)));
+    if (ticket && q.startsWith("update lite.media_uploads set status = 'verified'")) ticket.status = "verified";
+    if (ticket && q.startsWith("update lite.media_uploads set status = 'rejected'")) ticket.status = "rejected";
+    return q === TICKET && ticket ? [ticket] : [];
+  };
+  const launchOn = (path: string) => ({ token: ECAT, creator: CREATOR, name: "Gig", symbol: "VHV", uri: `${base}${path}` });
+  const shown = async (path: string) => {
+    const f = await h.launchFacts(launchOn(path), TESTNET);
+    return { listed: f.listed, image: f.image };
+  };
+  objects.delete(fits);
+  objects.delete(page);
+  deleted.length = 0;
+  try {
+    // Made on the contract directly before anything was uploaded: listed, but with no image, so a file stored there
+    // later is never on the board before it is checked.
+    assertEquals(await shown(fits), { listed: true, image: null }, "nothing stored yet");
+    assertEquals(await meta.metadataFor(`${base}${fits}`, launchOn(fits)), { own: true, image: null, description: null, links: null, imageUnknown: false });
+    // Storage can't answer: the same, and the ticket isn't marked; the answer says the picture's check is unknown, so a
+    // launch already showing it keeps it (the take-up, watch.test.ts).
+    storageDown = true;
+    writes.length = 0;
+    try {
+      assertEquals(await shown(fits), { listed: true, image: null }, "Storage can't check it");
+      assertEquals(await meta.metadataFor(`${base}${fits}`, launchOn(fits)), { own: true, image: null, description: null, links: null, imageUnknown: true });
+      assertEquals((await h.launchFacts(launchOn(fits), TESTNET)).imageUnknown, true);
+    } finally {
+      storageDown = false;
+    }
+    assert(!writes.some(([q]) => q.startsWith("update lite.media_uploads set status")), "nothing marked without an answer");
+    assertEquals(tickets.get(fits)!.status, "issued");
+    // The picture lands and fits its ticket: the next check verifies it, and from then on the launch shows it. The check
+    // that verifies it sets it on the listed launch made on it that shows none yet (media.ts settle), so a launch
+    // recorded before the verification gets it too, whichever check that was.
+    const setsImage = "update lite.launches set image_url = ?, updated_at = now() where uri = ? and creator = ? and listed and image_url is null";
+    objects.set(fits, { type: "image/png", bytes: PNG });
+    writes.length = 0;
+    assertEquals(await shown(fits), { listed: true, image: `${base}${fits}` }, "verified");
+    assertEquals(tickets.get(fits)!.status, "verified");
+    assertEquals(writes.filter(([q]) => q === setsImage), [[setsImage, [`${base}${fits}`, `${base}${fits}`, CREATOR]]], "set once, as it is verified");
+    writes.length = 0;
+    assertEquals(await shown(fits), { listed: true, image: `${base}${fits}` }, "verified, read again");
+    assertEquals(writes, [], "nothing is written for a picture already verified");
+    assertEquals(deleted, []);
+    // Another launch, listed while its upload was still to come, then a page stored there as a PNG: rejected, deleted,
+    // taken off any launch, never set on one, and the launch is neither listed nor shown with it.
+    assertEquals(await shown(page), { listed: true, image: null }, "nothing stored yet");
+    objects.set(page, { type: "image/png", bytes: new TextEncoder().encode("<!DOCTYPE html><p>Not a picture.</p>") });
+    writes.length = 0;
+    assertEquals(await shown(page), { listed: false, image: null }, "rejected");
+    assertEquals([tickets.get(page)!.status, deleted], ["rejected", [page]]);
+    assert(!writes.some(([q]) => q === setsImage), "a rejected picture is never set on a launch");
+    assert(writes.some(([q, p]) => q === "update lite.launches set image_url = null where image_url = ?" && p[0] === `${base}${page}`), "taken off any launch");
+    assertEquals(await shown(page), { listed: false, image: null }, "rejected, read again");
+  } finally {
+    objects.delete(fits);
+    objects.delete(page);
+    respond = () => [];
+  }
+});
+
+Deno.test("a launch's event read again while its picture's check can't be read keeps the picture its row shows; read again with an answer, the row takes the answer's image", async () => {
+  const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
+  const picture = `uploads/${CREATOR}/d1ce0002-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  // ECAT's launch event, as if its creator had made it on the contract directly with the picture as its URI.
+  const recorded = contractEvent(RECORDED.launch);
+  const event = { ...recorded, data: { ...recorded.data, uri: `${base}${picture}` } };
+  const ticket = { content_type: "image/png", bytes: PNG.length, status: "issued", expired: false };
+  respond = (q, p) => {
+    if (q.startsWith("update lite.media_uploads set status = 'verified'") && p.at(-1) === picture) ticket.status = "verified";
+    return q === TICKET && p[1] === picture ? [ticket] : [];
+  };
+  answer = (contract, fn) => (contract === PAD && fn === "get_launch" ? struct({ fee_bps: u32(100), protocol_share_bps: u32(5000) }) : { error: "HostError: Error(Contract, #1)" });
+  const KEEP = "image_url = case when ?::boolean then lite.launches.image_url else excluded.image_url end";
+  /** The image the row shows after the insert, as Postgres runs it on a row read again that showed `before`: the
+   *  conflict clause keeps it when its parameter (the launch's imageUnknown, the insert's last one) is true. */
+  const after = (insert: [string, unknown[]], before: string | null) => {
+    assert(insert[0].includes(`look_alike = excluded.look_alike, ${KEEP}, description = excluded.description`), insert[0]);
+    return insert[1].at(-1) === true ? before : insert[1][19] as string | null;
+  };
+  objects.set(picture, { type: "image/png", bytes: PNG });
+  try {
+    // Storage down: the picture's check can't be read, so the event's facts give no image and say so; the row read
+    // again keeps the verified picture it shows.
+    storageDown = true;
+    writes.length = 0;
+    try {
+      await h.launchpadEvent(event);
+    } finally {
+      storageDown = false;
+    }
+    const down = writes.find(([q]) => q.startsWith("insert into lite.launches")) as [string, unknown[]];
+    assertEquals([down[1][17], down[1][19], down[1].at(-1)], [true, null, true], "listed, no image read, the check unknown");
+    assertEquals(after(down, `${base}${picture}`), `${base}${picture}`, "the picture it showed stays");
+    // Storage back: the check verifies the picture, the facts give it, and the row takes it.
+    writes.length = 0;
+    await h.launchpadEvent(event);
+    const up = writes.find(([q]) => q.startsWith("insert into lite.launches")) as [string, unknown[]];
+    assertEquals([up[1][19], up[1].at(-1)], [`${base}${picture}`, false]);
+    assertEquals(after(up, null), `${base}${picture}`);
+  } finally {
+    objects.delete(picture);
+    respond = () => [];
+  }
+});
+
+Deno.test("a launch on its creator's own picture is recorded under the upload's lock, its ticket read again in the row's transaction: a picture marked rejected since its check (given up as its owner's profile photo) is recorded unlisted and with no image", async () => {
+  const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
+  const picture = `uploads/${CREATOR}/d1ce0003-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  // ECAT's launch event, as if its creator had made it on the contract directly with the picture as its URI. The check
+  // (launchFacts, before the transaction) reads the ticket verified; the read under the lock reads `status`, as if
+  // deleteOwnUpload had marked it in between, finding no launch row yet.
+  const recorded = contractEvent(RECORDED.launch);
+  const event = { ...recorded, data: { ...recorded.data, uri: `${base}${picture}` } };
+  let status = "rejected";
+  const steps: string[] = [];
+  respond = (q, p, tx) => {
+    if (q === TICKET && p[1] === picture) return [{ content_type: "image/png", bytes: PNG.length, status: "verified", expired: false }];
+    if (q === LOCK) {
+      steps.push(`lock ${p[0]}${outside(tx)}`);
+      return [{}];
+    }
+    if (q === UPLOAD_STATUS && p[0] === picture) {
+      steps.push(`status ${status}${outside(tx)}`);
+      return [{ status }];
+    }
+    if (q.startsWith("insert into lite.launches")) steps.push(`insert${outside(tx)}`);
+    if (q.startsWith("insert into lite.watch_contracts")) steps.push(`watch${outside(tx)}`);
+    return [];
+  };
+  onTransaction = (step) => steps.push(step);
+  answer = (contract, fn) => (contract === PAD && fn === "get_launch" ? struct({ fee_bps: u32(100), protocol_share_bps: u32(5000) }) : { error: "HostError: Error(Contract, #1)" });
+  const insertOf = () => writes.find(([q]) => q.startsWith("insert into lite.launches")) as [string, unknown[]];
+  try {
+    writes.length = 0;
+    await h.launchpadEvent(event);
+    // The lock, the read and the row, in one transaction: rejected by then, so the launch is recorded as a launch on a
+    // rejected picture is (metadataFor), not listed and with no image, and a row read again keeps none either.
+    assertEquals(steps, ["begin", `lock upload:${picture}`, "status rejected", "insert", "watch", "commit"]);
+    const refused = insertOf();
+    assertEquals([refused[1][5], refused[1][17], refused[1][19], refused[1].at(-1)], [`${base}${picture}`, false, null, false]);
+    // Still verified: listed with its picture, written the same way, after the read under the lock.
+    status = "verified";
+    steps.length = 0;
+    writes.length = 0;
+    await h.launchpadEvent(event);
+    assertEquals(steps, ["begin", `lock upload:${picture}`, "status verified", "insert", "watch", "commit"]);
+    const shown = insertOf();
+    assertEquals([shown[1][17], shown[1][19], shown[1].at(-1)], [true, `${base}${picture}`, false]);
+    // A launch on no upload of its creator's (ECAT's own event: no URI) takes no lock.
+    steps.length = 0;
+    await h.launchpadEvent(contractEvent(RECORDED.launch));
+    assertEquals(steps, ["begin", "insert", "watch", "commit"]);
+  } finally {
+    respond = () => [];
+    onTransaction = () => {};
+  }
 });
 
 Deno.test("recording a trade, a graduation and a claim: each once, by event id", async () => {
@@ -600,6 +850,16 @@ Deno.test("create's rules: a URI this creator's metadata wrote for this name and
   assertEquals(await refused({ symbol: "U5DC" }), [400, "look_alike_symbol"]);
   assertEquals(await refused({ symbol: "E" }), [422, "bad_symbol"]);
   assertEquals(await refused({ name: "🐱".repeat(9) }), [400, "bad_name"]);
+  assertEquals(await refused({ name: "E2E\u202eCat" }), [400, "bad_name"]);
+  // Create composes the name as metadata did (launchName): "Cafe" and a combining accent is the "Café" recorded.
+  const cafe = `${STORAGE}/storage/v1/object/public/lite-media/launches/${ME}/cafe.json`;
+  respond = (q, p) =>
+    q === "select address, name, symbol from lite.launch_metadata where uri = ?"
+      ? p[0] === uri ? [{ address: ME, name: "E2E Cat", symbol: "ECAT" }] : p[0] === cafe ? [{ address: ME, name: "Café", symbol: "ECAT" }] : []
+      : [];
+  // Past the URI check, so on to the simulation, which this test's RPC refuses; another name is refused there.
+  assertEquals(await refused({ uri: cafe, name: "Cafe\u0301" }), [422, "simulation_failed"]);
+  assertEquals(await refused({ uri: cafe, name: "Cafe" }), [400, "bad_uri"]);
   assertEquals(await refused({ creatorFeeBps: 1001 }), [400, "bad_fee"]);
   assertEquals(await refused({ quote: "BUSDC" }), [400, "bad_quote"]);
   assertEquals(await refused({ amount: "1.5" }), [400, "bad_amount"]);
@@ -646,11 +906,14 @@ Deno.test("a v1 ticker is 2-10 ASCII letters or digits, refused first (422 bad_s
   assertEquals(lp.v1LaunchSymbol("ABCDEFGHIJ"), "ABCDEFGHIJ");
 });
 
-Deno.test("metadata: written as {name, symbol, description, image, links} under launches/<address>/, recorded by its URI", async () => {
+Deno.test("metadata: written as {name, symbol, description, image, links} under launches/<address>/, recorded by its URI, its picture checked against its ticket first", async () => {
   const image = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${ME}/b4e32bb4.png`;
-  respond = () => [];
+  const path = `uploads/${ME}/b4e32bb4.png`;
+  respond = (q, p) => (q === TICKET && p[1] === path ? [{ content_type: "image/png", bytes: PNG.length, status: "issued", expired: false }] : []);
+  objects.set(path, { type: "image/png", bytes: PNG });
   writes.length = 0;
   stored.length = 0;
+  deleted.length = 0;
   const { uri } = await meta.writeLaunchMetadata(ME, {
     name: "E2E Cat",
     symbol: "ecat",
@@ -668,10 +931,126 @@ Deno.test("metadata: written as {name, symbol, description, image, links} under 
     image,
     links: { website: "https://ecat.dyorhq.fun/", x: "https://x.com/ecat", telegram: null },
   }]);
-  assertEquals(writes[0][1].slice(0, 6), [uri, ME, "E2E Cat", "ECAT", "A cat that runs end-to-end tests.", image]);
+  // The picture fit its ticket: verified, with its stored size, and set on any listed launch made on the contract
+  // directly with that picture as its URI that shows none yet (media.ts settle), before the metadata was recorded;
+  // nothing deleted.
+  assertEquals(writes.slice(0, 2), [
+    ["update lite.media_uploads set status = 'verified', actual_bytes = ?, checked_at = now() where path = ? and status = 'issued'", [PNG.length, path]],
+    ["update lite.launches set image_url = ?, updated_at = now() where uri = ? and creator = ? and listed and image_url is null", [image, image, ME]],
+  ]);
+  assert(writes[2][0].startsWith("insert into lite.launch_metadata"), writes[2][0]);
+  assertEquals(writes[2][1].slice(0, 6), [uri, ME, "E2E Cat", "ECAT", "A cat that runs end-to-end tests.", image]);
+  assertEquals(deleted, []);
 });
 
-Deno.test("metadata's rules: links https and to their own sites, at most 200 characters; the image this address uploaded; 500 characters of description", async () => {
+Deno.test("metadata refuses a picture that isn't what its ticket said, and deletes it before anything uses it", async () => {
+  const path = `uploads/${ME}/c0ffee00-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  const image = `${STORAGE}/storage/v1/object/public/lite-media/${path}`;
+  let ticket: Row | null = null;
+  respond = (q, p) => (q === TICKET && p[1] === path && ticket ? [ticket] : []);
+  const attempt = async (object: StoredObject | null, row: Row | null) => {
+    ticket = row;
+    objects.delete(path);
+    if (object) objects.set(path, object);
+    writes.length = 0;
+    stored.length = 0;
+    deleted.length = 0;
+    const err = await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", imageUrl: image }).catch((e) => e);
+    assert(err instanceof ApiError, String(err));
+    return [err.status, err.code];
+  };
+  const issued = { content_type: "image/png", bytes: PNG.length, status: "issued", expired: false };
+  const text = (t: string) => new TextEncoder().encode(t);
+  const wrong: [string, StoredObject][] = [
+    ["more bytes than the ticket's", { type: "image/png", bytes: PNG, size: 30_000_000 }],
+    ["an HTML page sent as a PNG", { type: "image/png", bytes: text("<html><body><p>Not a picture.</p></body></html>") }],
+    ["an SVG sent as a PNG", { type: "image/png", bytes: text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>') }],
+    ["a PNG stored as JSON", { type: "application/json", bytes: PNG }],
+  ];
+  for (const [what, object] of wrong) {
+    assertEquals(await attempt(object, issued), [400, "bad_media"], what);
+    assertEquals(stored.length, 0, `${what}: no metadata written`);
+    assertEquals(deleted, [path], `${what}: deleted`);
+    const rejected = writes.find(([q]) => q.startsWith("update lite.media_uploads set status = 'rejected'"));
+    assertEquals(rejected?.[1], [object.size ?? object.bytes.length, path], what);
+    assert(!writes.some(([q]) => q.startsWith("insert into lite.launch_metadata")), `${what}: nothing recorded`);
+  }
+  // Refused by the same answer when Storage refuses the delete: the picture is rejected all the same.
+  deleteDown = true;
+  try {
+    assertEquals(await attempt({ type: "image/png", bytes: PNG, size: 30_000_000 }, issued), [400, "bad_media"], "delete refused");
+    assertEquals(stored.length, 0, "delete refused: no metadata written");
+  } finally {
+    deleteDown = false;
+  }
+  // Without a ticket, or with one already rejected or never stored: refused, without asking Storage to delete anything.
+  for (const row of [null, { ...issued, status: "rejected" }, { ...issued, status: "missing" }]) {
+    assertEquals(await attempt({ type: "image/png", bytes: PNG }, row), [400, "bad_media"], JSON.stringify(row));
+    assertEquals([stored.length, deleted.length], [0, 0]);
+  }
+  // Nothing uploaded yet under a ticket still open: refused, nothing deleted, and the ticket stays open.
+  assertEquals(await attempt(null, issued), [400, "bad_media"], "nothing uploaded yet");
+  assertEquals([stored.length, deleted.length], [0, 0]);
+  assert(!writes.some(([q]) => q.includes("set status")), "the ticket stays open");
+  // Storage can't answer: 502, nothing deleted, nothing marked.
+  storageDown = true;
+  try {
+    assertEquals(await attempt({ type: "image/png", bytes: PNG }, issued), [502, "storage_error"]);
+    assertEquals([stored.length, deleted.length, writes.length], [0, 0, 0]);
+  } finally {
+    storageDown = false;
+  }
+  objects.delete(path);
+  respond = () => [];
+});
+
+Deno.test("metadata with a picture is recorded under the upload's lock, its ticket read once more first: a picture marked rejected since its check (given up as its owner's profile photo) is 400 bad_media, and nothing is recorded", async () => {
+  const path = `uploads/${ME}/5e1f0a11-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  const image = `${STORAGE}/storage/v1/object/public/lite-media/${path}`;
+  // The check reads the ticket verified; the second read, under the lock, reads `status`. Each step names a statement
+  // sent outside a transaction, and the transaction's begin and its commit or rollback are steps too, so the lock, the
+  // read and the insert are seen to share one transaction.
+  let status = "rejected";
+  const steps: string[] = [];
+  respond = (q, p, tx) => {
+    if (q === TICKET && p[1] === path) return [{ content_type: "image/png", bytes: PNG.length, status: "verified", expired: false }];
+    if (q === LOCK) {
+      steps.push(`lock ${p[0]}${outside(tx)}`);
+      return [{}];
+    }
+    if (q === UPLOAD_STATUS && p[0] === path) {
+      steps.push(`status ${status}${outside(tx)}`);
+      return [{ status }];
+    }
+    if (q.startsWith("insert into lite.launch_metadata")) steps.push(`insert${outside(tx)}`);
+    return [];
+  };
+  onTransaction = (step) => steps.push(step);
+  try {
+    writes.length = 0;
+    const err = await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", imageUrl: image }).catch((e) => e);
+    assert(err instanceof ApiError, String(err));
+    assertEquals([err.status, err.code], [400, "bad_media"]);
+    assertEquals(steps, ["begin", `lock upload:${path}`, "status rejected", "rollback"]);
+    assert(!writes.some(([q]) => q.startsWith("insert into lite.launch_metadata")), "nothing recorded");
+    // Still verified: recorded, under the lock, after that read, all three between one begin and its commit.
+    status = "verified";
+    steps.length = 0;
+    writes.length = 0;
+    const { uri } = await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", imageUrl: image });
+    assertEquals(steps, ["begin", `lock upload:${path}`, "status verified", "insert", "commit"]);
+    assertEquals(writes[0][1].slice(0, 6), [uri, ME, "E2E Cat", "ECAT", null, image]);
+    // No picture: no lock, and no transaction.
+    steps.length = 0;
+    await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT" });
+    assertEquals(steps, ["insert (outside a transaction)"]);
+  } finally {
+    respond = () => [];
+    onTransaction = () => {};
+  }
+});
+
+Deno.test("metadata's rules: links https and to their own sites, at most 200 characters; the image this address uploaded; 500 characters of description; no control or invisible characters in the name or description", async () => {
   const refused = async (input: Record<string, unknown>) => {
     const err = await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", ...input }).catch((e) => e);
     assert(err instanceof ApiError, `${JSON.stringify(input)}: ${err}`);
@@ -687,8 +1066,50 @@ Deno.test("metadata's rules: links https and to their own sites, at most 200 cha
       { x: "https://x.com" },
       { telegram: "https://telegram.me/ecat" },
       { description: "a".repeat(501) },
+      // Characters that draw nothing or change how the text around them reads: a right-to-left override, a zero-width
+      // space, a joiner between letters, a NUL, a tab, a C1 control, the line separator, a byte-order mark.
+      { description: "Buy\u202enow" },
+      { description: "a\u200bb" },
+      { description: "a\u200db" },
+      { description: "a\u0000b" },
+      { description: "a\tb" },
+      { description: "a\u0085b" },
+      { description: "a\u2028b" },
+      { description: "a\ufeffb" },
+      // A joiner beside a line break joins nothing, even with emoji on both sides of the break.
+      { description: "\ud83d\udc08\n\u200d\u2b1b" },
+      { description: "\ud83d\udc08\u200d\n\u2b1b" },
+      // Letters and marks that draw nothing: Hangul fillers, blank braille, the combining grapheme joiner; and a
+      // variation selector that follows nothing it can vary (after a line break, a space, another selector or a Latin
+      // letter).
+      { description: "\u3164\u3164\u3164" },
+      { description: "Buy\u3164now" },
+      { description: "Buy\u115fnow" },
+      { description: "Buy\u1160now" },
+      { description: "Buy\uffa0now" },
+      { description: "Buy now\ufe0f" },
+      { description: "a\u2800b" },
+      { description: "a\u034fb" },
+      { description: "\u2764\n\ufe0f" },
+      { description: "a \ufe0f" },
+      { description: "\u2764\ufe0f\ufe0f" },
+      // Default-ignorable code points (a Khmer inherent vowel, a reserved invisible operator, a reserved special), a
+      // noncharacter and the Khitan filler; a style selector after a digit with no keycap; a selector after an ASCII
+      // symbol, which has no registered form.
+      { description: "\u17b4" },
+      { description: "Buy\u17b5now" },
+      { description: "a\u2065b" },
+      { description: "a\uffffb" },
+      { description: "a\ufff0b" },
+      { description: "a\u{16fe4}b" },
+      { description: "Buy 1\ufe0f now" },
+      { description: "A+\ufe00B" },
+      { description: "USD|\ufe01Coin" },
     ]
   ) assertEquals(await refused(input), [400, "bad_arg"], JSON.stringify(input));
+  for (const name of ["E2E\u202eCat", "E2E\u200bCat", "E2E\nCat", "\u3164\u3164", "E2E\u2800Cat", "\ufe0fCat", "\u17b4", "Coin1\ufe0f", "A+\ufe00B"]) {
+    assertEquals(await refused({ name }), [400, "bad_name"], JSON.stringify(name));
+  }
   for (
     const imageUrl of [
       `${STORAGE}/storage/v1/object/public/lite-media/uploads/${CREATOR}/b4.png`,
@@ -708,6 +1129,19 @@ Deno.test("metadata's rules: links https and to their own sites, at most 200 cha
   await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", x: "https://twitter.com/ecat", telegram: "https://t.me/ecat", website: " ", description: "" });
   assertEquals(JSON.parse(stored[0].body).links, { website: null, x: "https://twitter.com/ecat", telegram: "https://t.me/ecat" });
   assertEquals(JSON.parse(stored[0].body).description, null);
+  // A description keeps its line breaks, each stored as "\n" however the app wrote it, an emoji's joiners, a
+  // variation selector right after what it varies (a red heart in its picture style, at the start of a line too, and
+  // a keycap's), and an emoji newer than the runtime's Unicode (Unicode 17's U+1FAC8).
+  stored.length = 0;
+  await meta.writeLaunchMetadata(ME, { name: "E2E Cat", symbol: "ECAT", description: "Line one\r\nLine two\rLine three\n\n🐈\u200d⬛ inside\n\u2764\ufe0f 1\ufe0f\u20e3 \u{1fac8}" });
+  assertEquals(JSON.parse(stored[0].body).description, "Line one\nLine two\nLine three\n\n🐈\u200d⬛ inside\n\u2764\ufe0f 1\ufe0f\u20e3 \u{1fac8}");
+  // The name is composed (NFC) in the JSON and in the recorded row alike, the form create compares (checkLaunchUri).
+  stored.length = 0;
+  writes.length = 0;
+  await meta.writeLaunchMetadata(ME, { name: "Cafe\u0301", symbol: "ECAT" });
+  assertEquals(JSON.parse(stored[0].body).name, "Café");
+  assert(writes[0][0].startsWith("insert into lite.launch_metadata"), writes[0][0]);
+  assertEquals(writes[0][1][2], "Café");
 });
 
 Deno.test("the asset search's launches carry their image as the board's rows do (image_url, as the indexer recorded it), null without one", async () => {

@@ -18,10 +18,15 @@
 //   The deployment's smoke launches are unlisted, and so is every launch whose metadata isn't on this deployment's own
 //   media base (handlers/launchpad.ts onOwnMedia): a test coin another stack launched against the same contracts; and
 //   every launch whose URI isn't its creator's own metadata for its name and ticker, or picture (launchFacts): one made
-//   on the shared launchpad directly with another launch's URI. A launch unlisted is never listed again.
+//   on the shared launchpad directly with another launch's URI. A launch unlisted is never listed again. A launch
+//   listed on its creator's own picture shows it only once the picture is verified against its upload ticket (or at
+//   once when the upload has no ticket: from before tickets were recorded, or its ticket deleted by housekeeping a week
+//   after it settled): the check that verifies it sets it (_shared/media.ts settle), the media job's repair sets it on
+//   every network where one is missing (repairLaunchImages), and the take-up below also sets it where one is missing.
 import type { rpc } from "@stellar/stellar-sdk";
 import { sql } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
+import { errorText } from "../../_shared/http.ts";
 import { ratio, SOROSWAP_POOL_FEE_BPS } from "../../_shared/launchpad.ts";
 import { mediaBase } from "../../_shared/media.ts";
 import { NetworkConfig } from "../../_shared/networks.ts";
@@ -265,25 +270,38 @@ async function handleWatched(e: Event, members: Map<string, Member>): Promise<bo
  *  fee and pair side once graduated, the time of their last curve trade, and their token and pair watched from their
  *  first ledgers. A launch whose reads fail waits for the next run. Also unlists the deployment's smoke launches and
  *  the launches listed under an earlier rule that launchFacts doesn't list: metadata off this deployment's media base,
- *  or a URI that isn't the creator's own; it lists none. */
+ *  or a URI that isn't the creator's own; it lists none. A listed launch whose URI is its creator's own picture gets
+ *  that picture once it is verified, and loses it while it is still waiting for its upload (launchFacts' image); one
+ *  whose check can't be read right now keeps what it has (launchFacts' imageUnknown). */
 export async function takeUp(net: NetworkConfig = env.network): Promise<number> {
   const smoke = net.deployment?.smoke?.launches ?? [];
   if (smoke.length) await sql()`update lite.launches set listed = false where listed and token = any(${smoke}::text[])`;
   const base = mediaBase();
   if (base) await sql()`update lite.launches set listed = false where listed and not starts_with(coalesce(uri, ''), ${base})`;
   // The listed launches whose URI is no metadata their creator wrote for their name and ticker, checked as a new launch
-  // is: an older app's launch on its creator's own picture stays listed, any other is unlisted.
+  // is: an older app's launch on its creator's own picture stays listed, any other is unlisted. A launch that stays
+  // listed shows its picture only once the picture is verified against its upload ticket (_shared/launch_metadata.ts
+  // metadataFor). The check that verifies it sets it on the launch (_shared/media.ts settle), whichever check that is,
+  // and the media job's repair sets it on a launch recorded after that check (repairLaunchImages), so a launch gets it
+  // on networks without a v1 launchpad too, where this job doesn't run; here it is set as well where it is still
+  // missing, and taken off a launch recorded with it while its upload is still to come. A check that can't be read
+  // right now changes nothing: a verified picture never disappears for one failed read. A rejected picture never comes
+  // back: its launch is unlisted here, and the rejection itself took it off the launch (_shared/media.ts rejectUpload).
   const unowned = await sql()`
-    select token, creator, name, symbol, uri from lite.launches l
+    select token, creator, name, symbol, uri, image_url from lite.launches l
      where listed and not exists (select 1 from lite.launch_metadata m where m.uri = l.uri and m.address = l.creator and m.name = l.name and m.symbol = l.symbol)`;
   const notOwn: string[] = [];
   for (const r of unowned) {
     const launch = { token: String(r.token), creator: String(r.creator), name: String(r.name), symbol: String(r.symbol), uri: String(r.uri ?? "") };
-    if (!(await launchFacts(launch, net)).listed) notOwn.push(launch.token);
+    const facts = await launchFacts(launch, net);
+    if (!facts.listed) notOwn.push(launch.token);
+    else if (!facts.imageUnknown && facts.image !== ((r.image_url as string | null) ?? null)) {
+      await sql()`update lite.launches set image_url = ${facts.image}, updated_at = now() where token = ${launch.token} and listed`;
+    }
   }
   if (notOwn.length) await sql()`update lite.launches set listed = false where listed and token = any(${notOwn}::text[])`;
   const rows = await sql()`
-    select l.token, l.creator, l.name, l.symbol, l.uri, l.created_ledger, l.graduated, l.pair, l.graduated_ledger, l.pair_token0_is_launch,
+    select l.token, l.creator, l.name, l.symbol, l.uri, l.image_url, l.created_ledger, l.graduated, l.pair, l.graduated_ledger, l.pair_token0_is_launch,
            exists (select 1 from lite.watch_contracts w where w.contract = l.token) as watched
       from lite.launches l
      where l.fee_bps is null or not exists (select 1 from lite.watch_contracts w where w.contract = l.token)
@@ -298,11 +316,13 @@ export async function takeUp(net: NetworkConfig = env.network): Promise<number> 
     if (pair !== null && side === null) continue;
     const launch = { token, creator: String(r.creator), name: String(r.name), symbol: String(r.symbol), uri: String(r.uri ?? "") };
     const facts = r.watched ? null : await launchFacts(launch, net);
+    // A picture whose check can't be read right now leaves the image as it is, as above.
+    const image = facts === null || !facts.imageUnknown ? facts?.image ?? null : (r.image_url as string | null) ?? null;
     await sql().begin(async (tx) => {
       await tx`update lite.launches set fee_bps = ${terms.feeBps}, protocol_share_bps = ${terms.protocolShareBps}, updated_at = now() where token = ${token}`;
       if (facts === null) return;
       await tx`
-        update lite.launches set listed = listed and ${facts.listed}, look_alike = ${facts.lookAlike}, image_url = ${facts.image},
+        update lite.launches set listed = listed and ${facts.listed}, look_alike = ${facts.lookAlike}, image_url = ${image},
                description = ${facts.description}, links = ${facts.links === null ? null : tx.json(facts.links)},
                last_trade_at = coalesce(last_trade_at, (select max(t.ts) from lite.launch_trades t where t.token = ${token})),
                pair_token0_is_launch = coalesce(pair_token0_is_launch, ${side}),
@@ -476,7 +496,7 @@ export async function watchContracts(): Promise<WatchReport | { skipped: string 
     } catch (err) {
       failed++;
       lastError = err;
-      console.warn(`watch: group ${g.id} not read this run`, String((err as Error).message ?? err).slice(0, 200));
+      console.warn(`watch: group ${g.id} not read this run`, errorText(err, 200));
     }
   }
   if (failed > 0 && failed === tried) throw lastError;

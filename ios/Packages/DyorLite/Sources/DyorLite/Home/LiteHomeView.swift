@@ -2,7 +2,7 @@ import StellarKit
 import SwiftUI
 
 /// Stellar Home, in Monad Home's frame (design spec §3.3): the host's header, the balance card with the network chip
-/// and the serif figure, four actions, My Holdings and Activity. Paused, the card says why and offers Monad; nothing on
+/// and the serif figure, its actions, My Holdings and Activity. Paused, the card says why and offers Monad; nothing on
 /// Stellar locks (decision 6).
 @MainActor
 struct LiteHomeView: View {
@@ -12,14 +12,13 @@ struct LiteHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     enum SheetKind: Identifiable {
-        case send, receive, bridge
+        case send, receive
         case swap(buy: String?)
 
         var id: String {
             switch self {
             case .send: "send"
             case .receive: "receive"
-            case .bridge: "bridge"
             case .swap(let buy): "swap.\(buy ?? "")"
             }
         }
@@ -94,7 +93,6 @@ struct LiteHomeView: View {
         switch kind {
         case .send: SendSheet()
         case .receive: ReceiveSheet(address: session.address ?? "", store: store)
-        case .bridge: BridgeSheet()
         case .swap(let buy):
             if let buy {
                 SwapSheet(initialSell: buy == "XLM" ? "USDC" : "XLM", initialBuy: buy)
@@ -192,7 +190,6 @@ struct LiteHomeView: View {
     private func tile(_ action: LiteHomeAction) -> some View {
         LiteHomeTile(action: action) {
             switch action.id {
-            case .bridge: sheet = .bridge
             case .deposit: sheet = .receive
             case .withdraw: sheet = .send
             case .swap: sheet = .swap(buy: nil)
@@ -294,17 +291,16 @@ struct LiteHomeView: View {
     }
 }
 
-/// One of the four Home actions: the first three are Monad Home's, for the same jobs. Adding cash is removed until
-/// mainnet (decision 7).
+/// One of the Home actions, as on Monad Home, for the same jobs. Adding cash and the bridge are removed from the
+/// Stellar app for now.
 struct LiteHomeAction: Identifiable {
-    enum Kind { case bridge, deposit, withdraw, swap }
+    enum Kind { case deposit, withdraw, swap }
     let id: Kind
     let title: String
     let symbol: String
 
     static var all: [LiteHomeAction] {
         [
-            LiteHomeAction(id: .bridge, title: tr("Bridge"), symbol: "point.3.connected.trianglepath.dotted"),
             LiteHomeAction(id: .deposit, title: tr("Deposit"), symbol: "creditcard"),
             LiteHomeAction(id: .withdraw, title: tr("Withdraw"), symbol: "arrow.up"),
             LiteHomeAction(id: .swap, title: tr("Swap"), symbol: "arrow.left.arrow.right"),

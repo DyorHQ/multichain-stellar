@@ -13,7 +13,7 @@ public struct StellarActivityPresentation: Equatable, Sendable {
     public let subtitle: Subtitle?
     /// The network fee the user paid, in stroops; nil when DyorHQ paid it or it isn't known.
     public let feeStroops: Int64?
-    /// DyorHQ paid this transaction's fee (a sponsored setup, or any step's fee-bump): "Fee paid by DyorHQ".
+    /// DyorHQ paid this transaction's fee (a sponsored setup or starter swap): "Fee paid by DyorHQ".
     public let paidByDyorHQ: Bool
 
     public enum Title: Equatable, Sendable {

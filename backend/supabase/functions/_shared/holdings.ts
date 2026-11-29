@@ -25,9 +25,10 @@ import { directory } from "./directory.ts";
 import { positions } from "./earn.ts";
 import { env } from "./env.ts";
 import { baseReserve, positionOf as xlmPositionOf } from "./fees.ts";
-import { ApiError } from "./http.ts";
+import { ApiError, errorText } from "./http.ts";
 import { Fill, launchRowOf, positionOf, PriceContext, scaled, unitsText } from "./launchpad.ts";
 import { AssetInfo, assetById, NetworkConfig, PriceRef } from "./networks.ts";
+import type { LiveCount } from "./ratelimit.ts";
 import { pricingOf, referencePrices, RefPrice, REFS, usdOf } from "./refprices.ts";
 import { usd4 } from "./stats.ts";
 import { ClassicAccount, classicBalances, Keypair, rpcServer, sv, view, viewAt, xdr } from "./stellar.ts";
@@ -229,7 +230,7 @@ async function part<T>(name: string, read: () => Promise<T>, empty: T): Promise<
   try {
     return { ok: true, value: await read() };
   } catch (err) {
-    console.warn(`holdings: the ${name} part couldn't be read`, String((err as Error)?.message ?? err).slice(0, 200));
+    console.warn(`holdings: the ${name} part couldn't be read`, errorText(err, 200));
     return { ok: false, value: empty };
   }
 }
@@ -313,10 +314,13 @@ export async function holdings(address: string, scope: View, now: number = Date.
 const PUBLIC_TTL_MS = 15_000;
 const publicViews = new Map<string, { at: number; holdings: Holdings }>();
 
-/** The public view of `address`, kept 15 s per address (§6.5): the same answer for every caller. */
-export async function publicHoldings(address: string, now: number = Date.now()): Promise<Holdings> {
+/** The public view of `address`, kept 15 s per address (§6.5): the same answer for every caller. `opts.count` (the
+ *  route's: ratelimit.ts liveCount) is called when this isolate holds no copy young enough, before Horizon or the RPC
+ *  is asked, and never for an answer from the copy; what it throws (429 rate_limited) ends the call with nothing read. */
+export async function publicHoldings(address: string, now: number = Date.now(), opts: { count?: LiveCount } = {}): Promise<Holdings> {
   const hit = publicViews.get(address);
   if (hit && now - hit.at < PUBLIC_TTL_MS && now >= hit.at) return hit.holdings;
+  await opts.count?.();
   const h = await holdings(address, "public", now);
   if (publicViews.size >= 1_000) publicViews.clear();
   publicViews.set(address, { at: now, holdings: h });

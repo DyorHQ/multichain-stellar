@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "%@ from %@" : {
-      "comment" : "A row of Stellar activity, under a deposit from another wallet: the amount with its code (25 XLM), then the short address it came from (GBQ4…7ZKD)",
+      "comment" : "A row of Stellar activity, under a deposit from another wallet: the amount with its code (25 XLM), then the account it came from: its short address (GBQ4…7ZKD), or its public @handle when it has one",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -37,7 +37,7 @@
       }
     },
     "%@ to %@" : {
-      "comment" : "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the short address it went to (GBQ4…7ZKD)",
+      "comment" : "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the account it went to: its short address (GBQ4…7ZKD), or its public @handle when it has one",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -270,6 +270,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已通过 Friendbot 充值"
+          }
+        }
+      }
+    },
+    "History isn't shown for a watched address." : {
+      "comment" : "In place of the account's DyorHQ history (Total Volume, portfolio, activity) when the app only watches an address, which never signs in, so there is no button. Watched as in the profile's “Watching this address”",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se muestra el historial de una dirección observada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'historique n'est pas affiché pour une adresse surveillée."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지켜보는 주소는 기록이 표시되지 않아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "观察的地址不显示记录。"
           }
         }
       }

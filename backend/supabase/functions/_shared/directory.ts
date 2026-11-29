@@ -11,6 +11,7 @@
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { NetworkConfig } from "./networks.ts";
+import type { LiveCount } from "./ratelimit.ts";
 import { isAccountId } from "./stellar.ts";
 
 export interface DirectoryEntry {
@@ -45,8 +46,14 @@ export async function directoryEntry(asset: string, net: NetworkConfig = env.net
 
 /** The directory's entries for classic assets ("CODE:ISSUER"): from lite.asset_directory while kept, otherwise read
  *  from the issuer's stellar.toml and kept, for the first LOOKUPS_PER_CALL misses; the other misses get an empty entry,
- *  with nothing kept, until a later call. Anything that isn't a classic asset gets an empty entry. */
-export async function directory(assets: string[], net: NetworkConfig = env.network): Promise<Map<string, DirectoryEntry>> {
+ *  with nothing kept, until a later call. Anything that isn't a classic asset gets an empty entry. `opts.count` (the
+ *  asset search's: ratelimit.ts liveCount) is called once there is a miss to look up, before Horizon or a toml is read,
+ *  and never for an answer the table kept; what it throws (429 rate_limited) ends the call with nothing looked up. */
+export async function directory(
+  assets: string[],
+  net: NetworkConfig = env.network,
+  opts: { count?: LiveCount } = {},
+): Promise<Map<string, DirectoryEntry>> {
   const wanted = [...new Set(assets.filter(isClassicAsset))];
   const out = new Map<string, DirectoryEntry>(assets.map((a) => [a, empty(a)]));
   if (wanted.length === 0) return out;
@@ -54,6 +61,7 @@ export async function directory(assets: string[], net: NetworkConfig = env.netwo
     select asset, home_domain, name, image from lite.asset_directory where asset = any(${wanted}::text[]) and expires_at > now()`;
   for (const r of rows) out.set(r.asset, { asset: r.asset, homeDomain: r.home_domain, name: r.name, image: r.image });
   const misses = wanted.filter((a) => !rows.some((r) => r.asset === a)).slice(0, LOOKUPS_PER_CALL);
+  if (misses.length) await opts.count?.();
   await Promise.all(misses.map(async (asset) => {
     const { entry, definite } = await lookUp(asset, net);
     await sql()`

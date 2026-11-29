@@ -186,7 +186,7 @@ final class LiteTitlesTests: XCTestCase {
         XCTAssertEqual(LiteTitles.settled(.launchTrade(buy: true, symbol: "ECAT", amount: 20_000_000, quoteCode: "XLM"), results: []).title, "Bought ECAT")
         XCTAssertEqual(LiteTitles.settled(.launchCreate(symbol: "ECAT", name: "E Cat"), results: []).title, "Launched $ECAT")
         XCTAssertEqual(LiteTitles.settled(.launchGraduate(symbol: "ECAT"), results: []).title, "ECAT graduated")
-        for summary: LiteActionSummary in [.enable(code: "USDC"), .launchClaim(symbol: "ECAT"), .bridgeOut(amount: 50_000_000),
+        for summary: LiteActionSummary in [.enable(code: "USDC"), .launchClaim(symbol: "ECAT"),
                                            .disperse(total: 160_000_000, code: "USDC", count: 3, decimals: 7)] {
             XCTAssertFalse(LiteTitles.settled(summary, results: []).title.isEmpty, "\(summary)")
         }

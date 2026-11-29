@@ -9,6 +9,7 @@
 // SDEX's, after a newer Kraken quote) isn't written, and its errors say so.
 import { sql, tableExists } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
+import { errorText } from "../../_shared/http.ts";
 import type { PriceRef } from "../../_shared/networks.ts";
 import {
   Candle,
@@ -39,7 +40,7 @@ export interface RefpricesResult {
   errors?: string[];
 }
 
-const message = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 160);
+const message = (err: unknown) => errorText(err, 160);
 
 export async function refprices(now: () => number = Date.now): Promise<RefpricesResult | { skipped: string }> {
   if (!(await tableExists("lite.ref_quotes"))) return { skipped: "migration 06 isn't applied" };

@@ -762,7 +762,7 @@
       }
     },
     "A dispersal takes up to %lld recipients." : {
-      "comment" : "Disperse on Stellar: the list is full. The value is the most recipients one dispersal takes (500)",
+      "comment" : "Disperse on Stellar: the list is full. The value is the most recipients one dispersal takes (100)",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -844,6 +844,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加"
+          }
+        }
+      }
+    },
+    "Add another recipient, or pay this one with Send" : {
+      "comment" : "The Disperse screen on Stellar, under Review while the list has one recipient: a dispersal pays at least two, so one is paid with Send, the app's own action of that name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade otro destinatario o paga a este con Enviar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoutez un autre destinataire, ou payez celui-ci avec Envoyer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "받는 사람을 한 명 더 추가하거나, 이 사람에게는 보내기로 보내세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再添加一位接收方，或用“发送”付给这一位"
+          }
+        }
+      }
+    },
+    "Add at least %lld recipients" : {
+      "comment" : "The Disperse screen on Stellar, under Review while the list has fewer recipients than a dispersal pays. The value is that least number (2)",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Add at least %lld recipients"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añade al menos %lld destinatarios"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoutez au moins %lld destinataires"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "받는 사람을 %lld명 이상 추가하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "至少添加 %lld 位接收方"
           }
         }
       }
@@ -1429,7 +1493,7 @@
       }
     },
     "Disperse isn't on this network yet" : {
-      "comment" : "The Disperse tab on Stellar, when this build has no Disperse contract to sign for on the network it uses",
+      "comment" : "Disperse on Stellar, when this build has no Disperse contract to sign for on the network it uses",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -1632,7 +1696,7 @@
       }
     },
     "It opens here once its contract is live." : {
-      "comment" : "The Disperse tab on Stellar, under “Disperse isn't on this network yet”: the feature appears once its contract is deployed",
+      "comment" : "Disperse on Stellar, under “Disperse isn't on this network yet”: the feature appears once its contract is deployed",
       "localizations" : {
         "es" : {
           "stringUnit" : {

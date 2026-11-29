@@ -154,6 +154,13 @@ public struct StellarQuoteRoute: Codable, Equatable, Sendable {
     public let priceImpactBps: Int?
     public let path: [String]
     public let best: Bool
+    /// What the amount sold and the amount bought are worth in US dollars at the prices the app shows, and the total
+    /// loss between them in basis points (negative for a gain); nil where unknown, or from an older server.
+    public var valueInUsd: Double?
+    public var valueOutUsd: Double?
+    public var totalLossBps: Int?
+    /// The most this route sells (base units) at a price impact of 5% or less; nil when the amount is already within it.
+    public var maxAmountAtImpact: String?
 }
 
 /// `GET /v1/earn/history?pool=&asset=&range=`: a market's supply rate and utilization over time, oldest first.

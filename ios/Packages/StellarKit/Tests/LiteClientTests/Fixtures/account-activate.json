@@ -83,6 +83,7 @@
     "firstFunding": {
       "needsXlm": false,
       "suggestXlm": "10000000",
+      "starterSwap": "unavailable",
       "faucet": {
         "amount": "10000",
         "claimed": false

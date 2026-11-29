@@ -129,8 +129,8 @@ struct ConfirmSheet: View {
         }
     }
 
-    /// One signing run for the whole action (App Lock once when it applies, or the passkey per step), in the store's
-    /// task: the plan settles there even if this sheet closes.
+    /// One approval for the whole action (one prompt: the device owner's check, or the passkey), in the store's task:
+    /// the plan settles there even if this sheet closes.
     private func confirm() async {
         running = true
         error = nil

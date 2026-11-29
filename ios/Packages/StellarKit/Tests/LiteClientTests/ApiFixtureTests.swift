@@ -49,8 +49,8 @@ final class ApiFixtureTests: XCTestCase {
         "auth-verify": (roundTrip(AuthResult.self), []),
         "auth-verify.legacy": (roundTrip(AuthResult.self), []),
         "auth-refresh": (roundTrip(AuthResult.self), []),
-        "config": (roundTrip(LiteConfig.self), ["contracts.soroswapFactory", "contracts.aquariusRouter", "contracts.cctp"]),
-        "config.legacy": (roundTrip(LiteConfig.self), ["contracts.soroswapFactory", "contracts.aquariusRouter", "contracts.cctp"]),
+        "config": (roundTrip(LiteConfig.self), ["contracts.soroswapFactory", "contracts.aquariusRouter", "bridge", "bridge.routes"]),
+        "config.legacy": (roundTrip(LiteConfig.self), ["contracts.soroswapFactory", "contracts.aquariusRouter", "bridge", "bridge.routes"]),
         "fees": (roundTrip(StellarFees.self), []),
         "account": (roundTrip(AccountView.self), []),
         "account.legacy": (roundTrip(AccountView.self), []),
@@ -105,13 +105,6 @@ final class ApiFixtureTests: XCTestCase {
         "activity.legacy": (roundTrip(StellarActivityPage.self), []),
         "activity.onchain": (roundTrip(StellarActivityPage.self), []),
         "activity.disperse": (roundTrip(StellarActivityPage.self), []),
-        "bridge-quote": (roundTrip(StellarBridgeQuote.self), []),
-        "bridge-quote.legacy": (roundTrip(StellarBridgeQuote.self), []),
-        "bridge-start-in": (roundTrip(BridgeStart.self), []),
-        "bridge-start-out": (roundTrip(BridgeStart.self), ["plan.steps[].builtAt"]),
-        "bridge-status": (roundTrip(BridgeStatus.self), ["route"]),
-        "bridge-source": (roundTrip(AnyJSON.self), []),
-        "bridge-claimed": (roundTrip(AnyJSON.self), []),
         "error": (roundTrip(ErrorEnvelope.self), []),
         "error.legacy": (roundTrip(ErrorEnvelope.self), []),
         "error-contract": (roundTrip(ErrorEnvelope.self), []),
@@ -145,9 +138,11 @@ final class ApiFixtureTests: XCTestCase {
     func testNewFieldsDecodeAndOldPayloadsLeaveThemNil() throws {
         let config = try ApiFixtures.decode("config", as: LiteConfig.self)
         XCTAssertEqual(config.inviteRequired, false)
-        XCTAssertEqual(config.fees?.maxFee, "30000000")
+        XCTAssertEqual(config.fees?.maxFee, "6000000")
         XCTAssertEqual(config.limits?.launchSymbol, [2, 10])
-        XCTAssertEqual(config.limits?.disperseMax, 500)
+        XCTAssertEqual(config.limits?.disperseMin, 2)
+        XCTAssertEqual(config.limits?.disperseMax, 100)
+        XCTAssertEqual(config.limits?.disperseBatch, 50)
         XCTAssertEqual(config.pricing?.source, "Kraken")
         XCTAssertEqual(config.faucet?.amount, "10000")
         XCTAssertEqual(config.asset("BUSDC")?.listed, false)
@@ -175,10 +170,16 @@ final class ApiFixtureTests: XCTestCase {
         XCTAssertEqual(send.steps[0].intent?.to, send.steps[0].intent?.display?["to"]?.text)
         XCTAssertEqual(send.steps[0].intent?.memo, Intent.Memo(type: "text", value: "invoice 42"))
         let plan = try ApiFixtures.decode("plan", as: PlanView.self)
-        XCTAssertEqual(plan.fees?.newReserves, 0)
-        XCTAssertEqual(plan.steps.map(\.sponsorReason), ["network_fee", "network_fee"])
+        // The user pays: a trustline's fee and reserve, and a swap's fee (DESIGN-stellar-native §2.4).
+        XCTAssertEqual(plan.fees?.newReserves, 1)
+        XCTAssertEqual(plan.fees?.sponsored, false)
+        XCTAssertEqual(plan.steps.map(\.feePayer), ["user", "user"])
+        XCTAssertEqual(plan.steps.map(\.sponsorReason), [nil, nil])
         XCTAssertEqual(plan.steps.map(\.stepKind), ["trust", "swap_soroswap"])
-        XCTAssertEqual(plan.steps.map(\.reserveDelta), [0, 0])
+        XCTAssertEqual(plan.steps.map(\.reserveDelta), [1, 0])
+        XCTAssertEqual(config.fees?.payer, "user")
+        XCTAssertEqual(config.fees?.starterSwap, false, "testnet sponsors no starter swap")
+        XCTAssertEqual(account.firstFunding?.starterSwap, "unavailable")
         let oldPlan = try ApiFixtures.decode("plan.legacy", as: PlanView.self)
         XCTAssertNil(oldPlan.fees)
         XCTAssertNil(oldPlan.steps[0].maxFee)
@@ -189,6 +190,7 @@ final class ApiFixtureTests: XCTestCase {
 
         let quote = try ApiFixtures.decode("swap-quote", as: SwapQuote.self)
         XCTAssertEqual(quote.routes?.filter(\.best).map(\.venue), ["soroswap"])
+        XCTAssertEqual(quote.starterSwap, SwapQuote.StarterSwap(eligible: false, reason: "activation"))
         XCTAssertNil(try ApiFixtures.decode("swap-quote.legacy", as: SwapQuote.self).routes)
 
         let board = try ApiFixtures.decode("launches", as: StellarLaunchBoard.self)
@@ -244,7 +246,6 @@ final class ApiFixtureTests: XCTestCase {
         let history = try ApiFixtures.decode("market-history", as: StellarPriceHistory.self)
         XCTAssertEqual(history.range, .day)
         XCTAssertEqual(history.points.last?.usd, 0.1901)
-        XCTAssertNil(try ApiFixtures.decode("bridge-quote", as: StellarBridgeQuote.self).etaSeconds)
     }
 
     /// Sessions (refresh tokens) and the public views of the viewer routes: on-chain facts kept, DyorHQ's history nil.
@@ -467,7 +468,10 @@ final class LiteAPIRouteTests: XCTestCase {
         let swap = try await expect("POST", "/v1/swap/build", fixture: "plan") { _ = try await $0.buildSwap(quoteId: "q1", venue: "sdex") }
         XCTAssertEqual(StubServer.json(swap), ["quoteId": "q1", "venue": "sdex"])
         let best = try await expect("POST", "/v1/swap/build", fixture: "plan") { _ = try await $0.buildSwap(quoteId: "q1") }
-        XCTAssertEqual(StubServer.json(best), ["quoteId": "q1"])
+        XCTAssertEqual(StubServer.json(best), ["quoteId": "q1"], "no override unless it is on")
+        let accepted = try await expect("POST", "/v1/swap/build", fixture: "plan") { _ = try await $0.buildSwap(quoteId: "q1", acceptHighImpact: true) }
+        XCTAssertEqual(StubServer.body(accepted)?["acceptHighImpact"] as? Bool, true, "the override as JSON true, on the wire")
+        XCTAssertEqual(StubServer.body(accepted)?["quoteId"] as? String, "q1")
         try await expect("POST", "/v1/swap/quote", fixture: "swap-quote") { _ = try await $0.quoteSwap(sell: "XLM", buy: "USDC", amount: 1, slippageBps: 50) }
         try await expect("POST", "/v1/send", fixture: "plan-send") { _ = try await $0.send(asset: "USDC", to: "G", amount: 1) }
         let metadata = try await expect("POST", "/v1/launches/metadata", fixture: "launch-metadata") {
@@ -475,11 +479,6 @@ final class LiteAPIRouteTests: XCTestCase {
         }
         XCTAssertEqual(StubServer.json(metadata), ["name": "E2E Cat", "symbol": "ECAT", "website": "https://ecat.dyorhq.fun"])
         try await expect("POST", "/v1/launches/CTOKEN/quote", fixture: "launch-quote") { _ = try await $0.quoteTrade(token: "CTOKEN", buy: true, amount: 1) }
-        try await expect("POST", "/v1/bridge/quote", fixture: "bridge-quote") { _ = try await $0.bridgeQuote(toStellar: true, amount: "12500000") }
-        try await expect("POST", "/v1/bridge/start", fixture: "bridge-start-out") {
-            _ = try await $0.bridgeStart(toStellar: false, amount: "125000000", monadAddress: "0x1")
-        }
-        try await expect("GET", "/v1/bridge/b1", fixture: "bridge-status") { _ = try await $0.bridgeStatus(id: "b1") }
     }
 
     /// A contract's refusal is reported by its stable code; any other refusal by the API's. Each carries its facts.
@@ -551,6 +550,13 @@ final class StubServer: URLProtocol {
     }
 
     /// A request's JSON body as strings.
+    /// The request's JSON body as it went out, any value types.
+    static func body(_ request: URLRequest) -> [String: Any]? {
+        lock.lock(); defer { lock.unlock() }
+        guard let url = request.url, let data = bodies[url] else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
     static func json(_ request: URLRequest) -> [String: String]? {
         lock.lock(); defer { lock.unlock() }
         guard let url = request.url, let data = bodies[url] else { return nil }

@@ -5,8 +5,9 @@
 // meanwhile, nor twice), the board's and My Launchpad's reads against a Lite server (no session for the board, the
 // passkey offered for My Launchpad, failed reads kept as last read), the cards' market cap, every claim My Launchpad
 // offers and whether it is the latest read's, what a claim's plan pays and to whom, Claim All's order (each later claim
-// built again before it is sent), its set-aside claims, retries and stop, the state reads a few at a time, the fee tiles
-// (Claimable is what the claims pay), and the source rules the board keeps.
+// built again before it is sent, and with fee ceilings held to the fee its review showed), its set-aside claims, retries
+// and stop, the XLM its fees keep back, the state reads a few at a time, the fee tiles (Claimable is what the claims
+// pay), and the source rules the board keeps.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -773,8 +774,11 @@ final class StellarLaunchBoardTests: XCTestCase {
 
     private var threeClaims: [StellarLaunchClaim] { [claim("CA1", "AAA"), claim("CA2", "BBB"), claim("CA3", "CCC")] }
 
-    private func claimAll(_ script: ClaimScript, estimate: Int64? = nil) -> ClaimAll {
-        ClaimAll(claims: threeClaims, account: Self.me, build: { try script.build($0) }, estimate: { _ in estimate })
+    /// Claim All over `threeClaims`: `estimate` is each claim kind's current fee estimate, `keepBack` what its fee keeps
+    /// back of the account's XLM (none given: the estimate, or nothing).
+    private func claimAll(_ script: ClaimScript, estimate: Int64? = nil, keepBack: Int64? = nil, holdsFees: Bool = true) -> ClaimAll {
+        ClaimAll(claims: threeClaims, account: Self.me, build: { try script.build($0) }, estimate: { _ in estimate },
+                 keepBack: { _ in keepBack ?? estimate }, holdsFees: holdsFees)
     }
 
     func testClaimAllBuildsEveryClaimForTheReviewAndSetsAsideTheOnesThatCantGo() async {
@@ -796,6 +800,47 @@ final class StellarLaunchBoardTests: XCTestCase {
         XCTAssertEqual(script.log, ["build BBB", "build CCC"])
         XCTAssertEqual(model.pending.map(\.subject), ["AAA", "BBB", "CCC"])
         XCTAssertTrue(model.problems.isEmpty)
+    }
+
+    /// Without fee ceilings (testnet) nothing holds a claim built again to a fee: the review shows about what each claim
+    /// costs, under "Network fee", promises only that each claim pays the account, and a claim built again at a higher
+    /// fee is sent. With them (mainnet), each claim's most, the "checked again" promise, and a claim built above it is
+    /// set aside.
+    func testClaimAllWithoutFeeCeilingsShowsAboutWhatEachClaimCostsAndPromisesOnlyThePayee() async {
+        for holdsFees in [false, true] {
+            let script = ClaimScript()
+            script.fees["creator-CA2"] = [10_000, 90_000]
+            // What a claim's fee keeps back: the class ceiling with ceilings, twice the estimate without.
+            let model = claimAll(script, estimate: 20_000, keepBack: holdsFees ? 1_000_000 : 40_000, holdsFees: holdsFees)
+            await model.prepare()
+            let first = model.pending[0].id
+            XCTAssertEqual(model.cap(first), 20_000, "the plan's fee or its kind's estimate, whichever is higher")
+            let header = tr(StellarClaimAllWording.feeHeader(holdsFees: holdsFees))
+            let feeFooter = tr(StellarClaimAllWording.feeFooter(holdsFees: holdsFees))
+            let reviewFooter = tr(StellarClaimAllWording.reviewFooter(holdsFees: holdsFees))
+            if holdsFees {
+                XCTAssertEqual(model.feeText(first), tr("Up to \(StellarFormat.xlm(stroops: 20_000))"))
+                XCTAssertEqual(header, "Max network fee")
+                XCTAssertTrue(feeFooter.contains("refused if it's unusually high"))
+                XCTAssertTrue(reviewFooter.contains("against this review"))
+            } else {
+                XCTAssertEqual(model.feeText(first), StellarFormat.feeAbout(stroops: 10_000), "about what it costs: its plan's own fee")
+                XCTAssertEqual(header, "Network fee")
+                XCTAssertFalse(feeFooter.contains("unusually high"), "no fee check is promised")
+                XCTAssertTrue(feeFooter.contains("nothing caps it"))
+                XCTAssertTrue(reviewFooter.contains("pays you"))
+                XCTAssertTrue(reviewFooter.contains("doesn't check the network fee"))
+                XCTAssertFalse(reviewFooter.contains("against this review"))
+            }
+            script.log = []
+            await model.confirm(send: { await script.send($0, $1) })
+            if holdsFees {
+                XCTAssertNotNil(model.problems["creator-CA2"], "with ceilings, a claim built above its most is set aside")
+                XCTAssertFalse(model.settled.contains("creator-CA2"))
+            } else {
+                XCTAssertTrue(model.settled.contains("creator-CA2"), "without them, nothing refuses it for its fee")
+            }
+        }
     }
 
     func testClaimAllSendsTheFirstPlanAsBuiltAndBuildsEachLaterOneAgainJustBeforeIt() async {
@@ -860,9 +905,115 @@ final class StellarLaunchBoardTests: XCTestCase {
         let estimated = claimAll(other, estimate: 500_000)
         await estimated.prepare()
         XCTAssertEqual(estimated.cap("creator-CA2"), 500_000)
-        XCTAssertEqual(estimated.caps, [500_000, 500_000, 500_000])
+        XCTAssertEqual(estimated.keptBack, [500_000, 500_000, 500_000])
         await estimated.confirm(send: { await other.send($0, $1) })
         XCTAssertEqual(estimated.settled.count, 3)
+    }
+
+    /// Claim All builds every claim for its review and sends nothing until its own Claim All button: the sheet's tasks
+    /// only build and read, and the button's action is the only way to the sends.
+    func testClaimAllSendsNoClaimBeforeItsConfirm() async throws {
+        let script = ClaimScript()
+        let model = claimAll(script)
+        await model.prepare()
+        XCTAssertEqual(script.log, ["build AAA", "build BBB", "build CCC"], "built for the review, none sent")
+        XCTAssertTrue(model.settled.isEmpty)
+        XCTAssertFalse(model.running)
+
+        let text = try source("StellarLaunchpadProfileView.swift")
+        let sheet = try XCTUnwrap(text.range(of: "struct StellarClaimAllSheet: View {")).lowerBound
+        let body = String(text[sheet...])
+        XCTAssertTrue(body.contains(".task { await model.prepare() }"), "on open: the plans, built")
+        XCTAssertTrue(body.contains(".task { await readAccount() }"), "and the account, read")
+        XCTAssertEqual(body.components(separatedBy: "await model.confirm").count - 1, 1, "one way to the sends")
+        XCTAssertEqual(body.components(separatedBy: "await confirm()").count - 1, 1, "and only from one button")
+        let button = try XCTUnwrap(body.range(of: "PrimaryButton(title: Text(\"Claim All\")"))
+        let next = try XCTUnwrap(body.range(of: "await confirm()"))
+        XCTAssertLessThan(body.distance(from: button.lowerBound, to: next.lowerBound), 260, "Claim All's button is the one that confirms")
+        XCTAssertTrue(body.contains("Paragraph(StellarClaimAllWording.reviewFooter(holdsFees: model.holdsFees))"),
+                      "the review says what confirming sends")
+    }
+
+    /// A claim built again before it is sent must still pay the account, with fee ceilings (mainnet) or without them
+    /// (testnet): one that now pays someone else is set aside and never sent. The fee hold is the other test's.
+    func testARebuiltClaimThatPaysSomeoneElseIsNeverSentWithOrWithoutFeeCeilings() async {
+        for holdsFees in [true, false] {
+            let script = ClaimScript()
+            let model = claimAll(script, estimate: 500_000, keepBack: 1_000_000, holdsFees: holdsFees)
+            await model.prepare()
+            script.log = []
+            script.payees["creator-CA2"] = Self.someoneElse
+            await model.confirm(send: { await script.send($0, $1) })
+            XCTAssertEqual(script.log, ["send AAA#1", "build BBB", "build CCC", "send CCC#2"], "never the claim that pays someone else")
+            XCTAssertNotNil(model.problems["creator-CA2"], "a rebuilt plan that pays someone else, holdsFees \(holdsFees)")
+            XCTAssertEqual(model.settled, ["creator-CA1", "creator-CA3"])
+        }
+    }
+
+    /// With fee ceilings (mainnet) a claim built again is held to the most the review showed for it: its plan's fee, or
+    /// its kind's current estimate where that is higher, never the class ceiling the verifier allows every claim. A claim
+    /// rebuilt at three times its estimate, still under that ceiling, is set aside rather than signed. The account's XLM
+    /// is checked against what each claim's fee keeps back (`LiteStore.feeKeepBack`): the class ceiling. Without ceilings
+    /// (testnet) nothing holds a claim to a fee: it is sent, the review says about what it costs, and the XLM kept back is
+    /// twice the estimate.
+    func testWithFeeCeilingsAClaimBuiltAgainIsHeldToItsEstimateWhileItsXLMKeptBackIsTheClassCeiling() async throws {
+        let estimate: Int64 = 500_000
+        for holdsFees in [true, false] {
+            let keepBack: Int64 = holdsFees ? 2_000_000 : 2 * estimate
+            let script = ClaimScript()
+            script.fees["creator-CA2"] = [10_000, 3 * estimate]
+            let model = claimAll(script, estimate: estimate, keepBack: keepBack, holdsFees: holdsFees)
+            await model.prepare()
+            XCTAssertEqual(model.cap("creator-CA2"), estimate, "its plan's fee or its kind's estimate, whichever is higher")
+            XCTAssertEqual(model.keptBack, [keepBack, keepBack, keepBack], "what each claim's fee keeps back of the account's XLM")
+            // The sheet's not-enough-XLM check: an account that covers every claim's "Up to" but not what their fees keep
+            // back is short by the kept-back figure.
+            let coversEachUpTo = XLMReserve(balance: 10_000_000 + 3 * estimate, baseReserve: 5_000_000)
+            XCTAssertEqual(model.shortage(position: coversEachUpTo),
+                           StellarXLMShortage(fee: true, need: 3 * keepBack, spendable: 3 * estimate, minBalance: 10_000_000))
+            let short = XLMReserve(balance: 10_000_000 + 3 * keepBack - 1, baseReserve: 5_000_000)
+            XCTAssertEqual(model.shortage(position: short)?.need, 3 * keepBack)
+            XCTAssertNil(model.shortage(position: XLMReserve(balance: 10_000_000 + 3 * keepBack, baseReserve: 5_000_000)))
+            if holdsFees {
+                XCTAssertEqual(model.feeText("creator-CA2"), tr("Up to \(StellarFormat.xlm(stroops: estimate))"), "the most it may come to: the estimate")
+            } else {
+                XCTAssertEqual(model.feeText("creator-CA2"), StellarFormat.feeAbout(stroops: 10_000), "about what it costs: its plan's own fee")
+            }
+            script.log = []
+            await model.confirm(send: { await script.send($0, $1) })
+            if holdsFees {
+                XCTAssertEqual(script.log, ["send AAA#1", "build BBB", "build CCC", "send CCC#2"], "BBB, built again at three times its estimate, is never sent")
+                XCTAssertEqual(model.problems["creator-CA2"], LiteErrorText.describe(PlanRunner.Failure.feeAboveConfirmed(step: "BBB")))
+            } else {
+                XCTAssertEqual(script.log, ["send AAA#1", "build BBB", "send BBB#2", "build CCC", "send CCC#2"], "nothing holds it to a fee")
+                XCTAssertNil(model.problems["creator-CA2"])
+            }
+        }
+        // My Launchpad hands Claim All each kind's current estimate for the hold, and what its fee keeps back for the XLM;
+        // the sheet's not-enough-XLM check is the model's, and nothing else in the file counts the claims' XLM.
+        let view = try source("StellarLaunchpadProfileView.swift")
+        XCTAssertTrue(view.contains("estimate: { kind in store.fees?.estimate(kind) ?? StellarFeeDefaults.estimate(kind) },"))
+        XCTAssertTrue(view.contains("keepBack: { kind in store.feeKeepBack(stepKinds: [kind]) }, holdsFees: store.feeCeilings,"))
+        XCTAssertTrue(view.contains("return model.shortage(position: position)"), "the sheet shows the model's shortage")
+        XCTAssertEqual(view.components(separatedBy: "StellarXLMShortage.of(").count - 1, 1, "counted once, in the model, from what each claim keeps back")
+        XCTAssertTrue(view.contains("StellarXLMShortage.of(claims: keptBack, reserves: reserves, position: position)"))
+    }
+
+    /// What a claim's fee keeps back of the account's XLM is never less than the fee its review shows: without fee
+    /// ceilings (testnet) a kind keeps back twice its estimate, and a claim whose plan was built at more than that keeps
+    /// back its plan's own fee, so the not-enough-XLM check never counts less than the claim costs.
+    func testWhatAClaimKeepsBackIsNeverLessThanTheFeeItsReviewShows() async {
+        let script = ClaimScript()
+        script.fees["creator-CA2"] = [90_000]
+        let model = claimAll(script, estimate: 20_000, keepBack: 40_000, holdsFees: false)
+        await model.prepare()
+        XCTAssertEqual(model.cap("creator-CA2"), 90_000, "its plan's own fee, above its kind's estimate")
+        XCTAssertEqual(model.feeText("creator-CA2"), StellarFormat.feeAbout(stroops: 90_000))
+        XCTAssertEqual(model.keepsBack("creator-CA2"), 90_000, "its own fee, above what its kind keeps back")
+        XCTAssertEqual(model.keptBack, [40_000, 90_000, 40_000])
+        // An account that covers what each kind keeps back, but not the claim's own fee, is short.
+        XCTAssertEqual(model.shortage(position: XLMReserve(balance: 10_000_000 + 3 * 40_000, baseReserve: 5_000_000))?.need, 170_000)
+        XCTAssertNil(model.shortage(position: XLMReserve(balance: 10_000_000 + 170_000, baseReserve: 5_000_000)))
     }
 
     func testClaimAllsShortageCountsEachClaimsMostAndTheReserves() {
@@ -887,9 +1038,9 @@ final class StellarLaunchBoardTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: LiteSession.activatedKey(address))
         }
         let keys = seed.map { seed in
-            GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false }, seed: { seed })
+            GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
         }
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        let session = LiteSession(env: server.env, stellarAddress: address, keys: keys)
         // The store holds its session weakly: the test holds it until it ends.
         addTeardownBlock { withExtendedLifetime(session) {} }
         await session.resumeAtLaunch()
@@ -1143,7 +1294,6 @@ private struct FakePlan: StellarClaimPlan, Equatable {
     let claimDisplay: [String: StellarJSON]?
     let claimFee: Int64
     var claimStepKind: String? = "launch_v2_claim"
-    var claimSteps = 1
     var claimReserves = 0
 }
 

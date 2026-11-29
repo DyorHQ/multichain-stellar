@@ -13,7 +13,8 @@ const MIGRATIONS = new URL("../migrations/", import.meta.url);
 const DEFERRED = new URL("../migrations-deferred/", import.meta.url);
 const STUB = new URL("./supabase_stub.sql", import.meta.url);
 // The migrations written for the 2026-09-26 audit, and the wallet-history cache, which must be safe to re-run.
-const REAPPLY = ["24_", "25_", "26_", "27_", "28_", "29_", "32_"];
+// 34 re-creates 27's rate gate with its scope, so it is re-applied after 27.
+const REAPPLY = ["24_", "25_", "26_", "27_", "28_", "29_", "32_", "34_"];
 // Migrations that need the platform (pg_cron, pg_net, Vault): moved into migrations/ once applied to the live project,
 // they must refuse on PGlite rather than half-apply (33 is still in migrations-deferred/ until the owner applies it).
 const PLATFORM_ONLY = ["33_"];
@@ -130,9 +131,10 @@ Deno.test("migrations: apply, re-apply, and behave per role", async (t) => {
   await db.exec(await Deno.readTextFile(STUB));
   const files = await migrationFiles();
 
-  await t.step("01–32 apply in order on a fresh database", async () => {
+  await t.step("01–34 apply in order on a fresh database", async () => {
     assert(files.includes("29_waitlist.sql"), "expected migrations through 29");
     assert(files.includes("32_wallet_history.sql"), "expected migration 32");
+    assert(files.includes("34_email_account_check.sql"), "expected migration 34");
     for (const name of files) {
       if (PLATFORM_ONLY.some((p) => name.startsWith(p))) {
         await assertRejects(() => db.exec(Deno.readTextFileSync(new URL(name, MIGRATIONS))), Error, "requires pg_cron and pg_net", name);
@@ -143,7 +145,7 @@ Deno.test("migrations: apply, re-apply, and behave per role", async (t) => {
     }
   });
 
-  await t.step("24–29 and 32 re-apply without error or change", async () => {
+  await t.step("24–29, 32 and 34 re-apply without error or change", async () => {
     const count = async () => ({
       policies: (await one<{ n: number }>(db, "select count(*)::int as n from pg_policies")).n,
       triggers: (await one<{ n: number }>(db, "select count(*)::int as n from pg_trigger where tgrelid = 'storage.objects'::regclass and not tgisinternal")).n,
@@ -459,6 +461,59 @@ Deno.test("migrations: apply, re-apply, and behave per role", async (t) => {
       await assertRejects(() => as(db, role, A, "select count(*) from public.edge_rate_events"), Error, "permission denied");
       await assertRejects(() => as(db, role, A, "select count(*) from public.edge_rate_salt"), Error, "permission denied");
     }
+  });
+
+  await t.step("34: email_account_known answers only for older email accounts, by e, behind its budgets", async () => {
+    // e exactly as the app and email-pepper compute it.
+    const e = async (email: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode("dyorhq/email-pepper/v1/email:" + email))), (b) => b.toString(16).padStart(2, "0")).join("");
+    const known = (hash: string, ip: string | null) =>
+      as<{ r: { older?: boolean; retryAfter?: number; limit?: string } }>(db, "service_role", null,
+        "select public.email_account_known($1, $2) as r", [hash, ip]).then((rows) => rows[0].r);
+    await db.exec(`insert into public.email_accounts (email, wallet) values ('ada@example.com', '${A}')`);
+    assertEquals((await one<{ e: string }>(db, "select public.email_account_e('ada@example.com') as e")).e, await e("ada@example.com"));
+    assertEquals((await known(await e("ada@example.com"), "192.0.2.50")).older, true);
+    assertEquals((await known(await e("bob@example.com"), "192.0.2.50")).older, false, "no account");
+    assertEquals((await known(await e("Ada@Example.com"), "192.0.2.50")).older, false, "the app normalises before hashing");
+    await assertRejects(() => known("ada@example.com", null), Error, "64 lowercase hex");
+    const adaE = await e("ada@example.com");
+    await assertRejects(() => known(adaE.toUpperCase(), null), Error, "64 lowercase hex");
+    // The index on the stored emails' e is there (the lookup never scans every email's hash).
+    assertEquals((await one<{ n: number }>(db, "select count(*)::int as n from pg_indexes where indexname = 'email_accounts_e_idx'")).n, 1);
+    // Per e: 5 per 15 minutes, whatever the network; refusals count nothing.
+    const target = await e("carol@example.com");
+    for (let i = 0; i < 5; i++) assertEquals((await known(target, `198.51.100.${i}`)).older, false);
+    const perEmail = await known(target, "198.51.100.9");
+    assertEquals(perEmail.limit, "subject");
+    assert(perEmail.retryAfter! > 800 && perEmail.retryAfter! <= 900, `retryAfter ${perEmail.retryAfter}`);
+    // Per network (an IPv6 /48 here): 10 per 15 minutes and 30 per day, whichever addresses.
+    for (let i = 0; i < 10; i++) assertEquals(typeof (await known(await e(`n${i}@example.com`), "2001:db8:7::/48")).older, "boolean");
+    assertEquals((await known(await e("n-last@example.com"), "2001:db8:7::/48")).limit, "network");
+    assertEquals(typeof (await known(await e("n-last@example.com"), "2001:db8:8::/48")).older, "boolean");
+    await db.exec(`update public.edge_rate_events set created_at = now() - interval '16 minutes' where scope = 'email-account-check'`);
+    await db.exec(`insert into public.edge_rate_events (scope, net, created_at)
+      select 'email-account-check', encode(extensions.hmac(convert_to('dyorhq/edge-rate/v1/net:2001:db8:7::/48', 'UTF8'), s.salt, 'sha256'), 'hex'),
+             now() - interval '2 hours'
+        from public.edge_rate_salt s, generate_series(1, 20)`);
+    assertEquals((await known(await e("day@example.com"), "2001:db8:7::/48")).limit, "network", "30 a day: 10 earlier, 20 more, none left");
+    // Overall: 2,000 a day, wherever they come from; then everyone falls back to sending the code.
+    const used = (await one<{ n: number }>(db, "select count(*)::int as n from public.edge_rate_events where scope = 'email-account-check'")).n;
+    await db.exec(`insert into public.edge_rate_events (scope, subject, created_at)
+      select 'email-account-check', 'filler', now() - interval '1 hour' from generate_series(1, ${2000 - used})`);
+    const spent = await known(await e("late@example.com"), "203.0.113.200");
+    assertEquals(spent.limit, "global");
+    // Until the oldest of the 2,000 counted calls ages out: the network rows above, 2 hours old.
+    assert(spent.retryAfter! > 79_000 && spent.retryAfter! <= 79_200, `retryAfter ${spent.retryAfter}`);
+    await db.exec(`delete from public.edge_rate_events where scope = 'email-account-check'`);
+    // The earlier scopes keep their budgets.
+    assertEquals((await one<{ r: { ok?: boolean } }>(db, "select public.edge_rate_gate('aurora', 'x', null) as r")).r.ok, true);
+    // Only the service role can ask; no API role reads email_accounts' other rows.
+    for (const role of ["anon", "authenticated"] as const) {
+      await assertRejects(() => as(db, role, B, `select public.email_account_known('${adaE}', null)`), Error, "permission denied");
+      assertEquals((await as<{ n: number }>(db, "authenticated", B, "select count(*)::int as n from public.email_accounts"))[0].n, 0);
+    }
+    await db.exec(`delete from public.email_accounts where email = 'ada@example.com'`);
+    assertEquals((await known(await e("ada@example.com"), null)).older, false, "a deleted account answers no");
   });
 
   await t.step("GP-2: app_config is readable by anyone and writable by no API role", async () => {

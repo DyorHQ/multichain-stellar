@@ -1,8 +1,9 @@
 // Stellar plumbing shared by every feature: RPC + Horizon clients, ScVal helpers, building, simulating, submitting and
-// waiting. stellar-sdk 16 (LTS line) — the same major Blend's SDK uses. DyorHQ pays every network fee
-// (docs/DESIGN-stellar-native.md §2.4): a user's transaction declares a fee of 0, which is valid only inside a
-// fee-bump, and the sponsor's fee-bump carries it. The sponsor also signs an account's setup and the sponsoring half of
-// a trustline; the keeper sends protocol upkeep and logs each transaction.
+// waiting. stellar-sdk 16 (LTS line) — the same major Blend's SDK uses. Users pay their own network fees
+// (docs/DESIGN-stellar-native.md §2.4): their transactions are sent as they signed them. DyorHQ's sponsor signs an
+// account's setup (and the sponsoring half of a setup trustline), and its fee-bump carries the two steps it pays for,
+// a setup trustline and a mainnet starter swap, whose own fee is then 0 (valid only inside a fee-bump). The keeper
+// sends protocol upkeep and logs each transaction.
 import {
   Account,
   Address,
@@ -23,15 +24,28 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { sql, tableExists } from "./db.ts";
-import { env } from "./env.ts";
-import { ApiError } from "./http.ts";
+import { env, isLoopbackHost } from "./env.ts";
+import { ApiError, errorText } from "./http.ts";
 import { NetworkConfig } from "./networks.ts";
 
 let rpcClient: rpc.Server | null = null;
 let horizonClient: Horizon.Server | null = null;
 
+/** Whether the RPC client may speak plain http to `url`: only to an RPC on this machine (isLoopbackHost: a local
+ *  stack's, a test's stand-in), never to one elsewhere, whose requests and any key in its URL would cross the network
+ *  in the clear. A URL that doesn't parse is never allowed http. The SDK's client then refuses any http URL itself, so
+ *  an RPC off this machine is reached over https or not at all. Used by the API's RPC client and Blend's (earn.ts). */
+export function rpcAllowsHttp(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" && isLoopbackHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function rpcServer(net: NetworkConfig = env.network): rpc.Server {
-  if (!rpcClient) rpcClient = new rpc.Server(net.rpcUrl, { allowHttp: net.rpcUrl.startsWith("http://") });
+  if (!rpcClient) rpcClient = new rpc.Server(net.rpcUrl, { allowHttp: rpcAllowsHttp(net.rpcUrl) });
   return rpcClient;
 }
 
@@ -87,15 +101,16 @@ export function horizon(net: NetworkConfig = env.network): Horizon.Server {
 }
 
 let sponsorKp: Keypair | null = null;
-/** Pays an account's setup, the reserves of its trustlines and every step's network fee (DESIGN-stellar-native §2.3,
- *  §2.4). */
+/** DyorHQ's sponsor: it pays an account's setup (the account with 0 XLM, its reserves and its setup trustline's) and,
+ *  on mainnet, one starter swap's fee-bump; users pay every other network fee (DESIGN-stellar-native §2.3, §2.4). On
+ *  testnet its key also runs the keepers. */
 export function sponsor(): Keypair {
   if (!sponsorKp) sponsorKp = Keypair.fromSecret(env.sponsorSecret);
   return sponsorKp;
 }
 
 let keeperKp: Keypair | null = null;
-/** Signs protocol upkeep (graduation, TTL, the CCTP relay); never part of a user's transaction. Testnet falls back to
+/** Signs protocol upkeep (graduation, TTL); never part of a user's transaction. Testnet falls back to
  *  the sponsor (env.keeperSecret). */
 export function keeper(): Keypair {
   if (!keeperKp) keeperKp = Keypair.fromSecret(env.keeperSecret);
@@ -262,7 +277,7 @@ export class NeedsRestore extends ApiError {
  *  budget fails on-chain (invokeHostFunctionResourceLimitExceeded). Instructions get +25% (+100k), bytes +20% (+1k)
  *  and the resource fee withResourceMargin(), all in the transaction assembled (rpc.assembleTransaction takes the
  *  resources and the fee from the simulation it is given). The margin is part of the fee its payer signs for: the
- *  sponsor's fee-bump, for every user transaction; the keeper's, for upkeep. */
+ *  user's own fee, or the sponsor's fee-bump for a setup or starter step; the keeper's, for upkeep. */
 export async function prepare(tx: Transaction): Promise<Transaction> {
   let sim: rpc.Api.SimulateTransactionResponse;
   try {
@@ -382,11 +397,12 @@ export function signedBy(tx: Transaction, address: string): boolean {
 }
 
 /** Who pays a transaction being sent (an account outside DyorHQ, such as the faucet's temporary one, is `external`): a
- *  refusal for its fee means something else to each of them. A user never pays: the sponsor's fee-bump does. */
-export type Payer = "sponsor" | "keeper" | "external";
+ *  refusal for its fee means something else to each of them. The user pays their own steps' fees (DESIGN-stellar-native
+ *  §2.4); the sponsor pays an account's setup and a starter swap, through its fee-bump. */
+export type Payer = "user" | "sponsor" | "keeper" | "external";
 
-/** Sends a transaction already signed by every party: an activation, the sponsor's fee-bump of a user's step, the
- *  keeper's own transactions. */
+/** Sends a transaction already signed by every party, exactly as signed: the user's own step, an activation, the
+ *  sponsor's fee-bump of a setup trustline or a starter swap, the keeper's own transactions. */
 export function sendSigned(tx: Transaction | FeeBumpTransaction, payer: Payer = "sponsor"): Promise<string> {
   return send(tx, payer);
 }
@@ -508,12 +524,16 @@ export function resultCode(result: xdr.TransactionResult): string {
 }
 
 /** The refusal a send error stands for (§6.13). RPC refuses a transaction for its fee before it runs: the sponsor
- *  running short is DyorHQ's (429 sponsor_limit), and a bid the network has outgrown is worth another try. What fails
+ *  running short is DyorHQ's (429 sponsor_limit), the user's account running short is theirs (409
+ *  not_enough_xlm_for_fee), and a bid the network has outgrown is worth another try. What fails
  *  when it runs (an operation's own code) is the transaction's settled error instead. */
 function sendError(code: string, payer: Payer, detail?: string): ApiError {
   if (code === "tx_insufficient_balance" || code === "tx_insufficient_fee") {
     if (code === "tx_insufficient_fee") return new ApiError(503, "network_busy", "The network fee went up. Try again in a minute.", { code });
     if (payer === "sponsor") return new ApiError(429, "sponsor_limit", "DyorHQ can't pay network fees right now. Nothing was sent. Try again later.", { code });
+    if (payer === "user") {
+      return new ApiError(409, "not_enough_xlm_for_fee", "Your account doesn't have enough XLM for the network fee. Nothing was sent.", { code });
+    }
   }
   return new ApiError(422, "tx_rejected", txErrorMessage(code), { code, ...(detail ? { detail } : {}) });
 }
@@ -622,7 +642,7 @@ export async function keeperSend(job: KeeperJob, tx: Transaction, detail: Record
                   values (${hash}, ${job}, ${k.publicKey()}, ${tx.fee}, ${sql().json(detail as any)}) on conflict (hash) do nothing`;
     }
   } catch (err) {
-    console.warn("keeper_log: not recorded", job, hash, String((err as Error).message ?? err).slice(0, 120));
+    console.warn("keeper_log: not recorded", job, hash, errorText(err, 120));
   }
   return hash;
 }

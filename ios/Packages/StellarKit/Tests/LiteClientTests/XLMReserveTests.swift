@@ -3,18 +3,18 @@ import Foundation
 import StellarCore
 import XCTest
 
-/// The minimum balance, spendable XLM and Max (DESIGN-stellar-parity §4.5; DESIGN-stellar-native §2.4), checked to the
-/// stroop with a base reserve of 0.5 XLM. Max is everything spendable: DyorHQ pays the fee and sponsors new reserves.
+/// The minimum balance, spendable XLM and Max (DESIGN-stellar-parity §4.5), checked against the design's worked
+/// examples to the stroop, with a base reserve of 0.5 XLM.
 final class XLMReserveTests: XCTestCase {
     private let halfXLM: Int64 = 5_000_000
 
     func testAFriendbotAccountWithUSDCEnabled() throws {
-        // Balance 10,000, one subentry (the USDC trustline) of its own: 1.5 XLM kept, 9,998.5 spendable, and Max is all
-        // of that: no fee is kept back.
+        // Balance 10,000, one subentry (the USDC trustline): 1.5 XLM kept, 9,998.5 spendable, and Max of an XLM → USDC
+        // Soroswap swap whose fee is estimated at 0.05 XLM is 9,998.4375.
         let account = XLMReserve(balance: 100_000_000_000, baseReserve: halfXLM, subentries: 1)
         XCTAssertEqual(account.minBalance, 15_000_000)
         XCTAssertEqual(account.spendable, 99_985_000_000)
-        XCTAssertEqual(account.maxSend, 99_985_000_000)
+        XCTAssertEqual(account.maxSend(keeping: 625_000), 99_984_375_000)
     }
 
     func testTheAccountFixtureRecomputesToItsOwnFigures() throws {
@@ -25,31 +25,26 @@ final class XLMReserveTests: XCTestCase {
         XCTAssertEqual(String(account.spendable), position.spendable)
     }
 
-    func testADyorHQSponsoredAccount() {
-        // DyorHQ's setup: balance 0, one subentry, three reserves sponsored. Nothing kept, nothing to spend: a normal
-        // account, which acts all the same since its fees are DyorHQ's.
+    func testAMainnetSponsoredAccount() {
+        // Balance 0, one subentry, three reserves sponsored by DyorHQ: nothing kept and nothing to spend, so the starter
+        // swap is eligible.
         let account = XLMReserve(balance: 0, baseReserve: halfXLM, subentries: 1, sponsored: 3)
         XCTAssertEqual(account.minBalance, 0)
         XCTAssertEqual(account.spendable, 0)
-        XCTAssertEqual(account.maxSend, 0)
+        XCTAssertEqual(account.maxSend(keeping: 625_000), 0)
     }
 
-    func testASponsoredAccountSpendsEverythingItHolds() {
-        // After the faucet's 10,000 XLM: all of it can go, to the stroop.
-        let account = XLMReserve(balance: 100_000_000_000, baseReserve: halfXLM, subentries: 1, sponsored: 3)
+    func testAfterAStarterSwapDeliveredTwoXLM() {
+        let account = XLMReserve(balance: 20_000_000, baseReserve: halfXLM, subentries: 1, sponsored: 3)
         XCTAssertEqual(account.minBalance, 0)
-        XCTAssertEqual(account.spendable, 100_000_000_000)
-        XCTAssertEqual(account.maxSend, 100_000_000_000)
+        XCTAssertEqual(account.spendable, 20_000_000)
     }
 
-    func testEnablingAnotherAssetHoldsNothingOfTheUsersOwn() {
-        // A trustline DyorHQ sponsors adds a subentry and a sponsored reserve: the minimum balance doesn't move.
-        let before = XLMReserve(balance: 100_000_000_000, baseReserve: halfXLM, subentries: 1, sponsored: 3)
-        let after = XLMReserve(balance: 100_000_000_000, baseReserve: halfXLM, subentries: 2, sponsored: 4)
-        XCTAssertEqual(after.minBalance, before.minBalance)
-        XCTAssertEqual(after.maxSend, before.maxSend)
-        XCTAssertEqual(before.reserves(1), 5_000_000)
-        // One the account pays for itself still holds half an XLM.
+    func testEnablingAnotherAssetHoldsHalfAnXLMOfTheUsersOwn() {
+        // Enabling EURC later: the review's reserveDelta of 1 comes off Max, and once enabled the minimum is 2 XLM.
+        let account = XLMReserve(balance: 100_000_000_000, baseReserve: halfXLM, subentries: 1)
+        XCTAssertEqual(account.maxSend(keeping: 625_000, newReserves: 1), 99_984_375_000 - 5_000_000)
+        XCTAssertEqual(account.reserves(1), 5_000_000)
         XCTAssertEqual(XLMReserve(balance: 100_000_000_000, baseReserve: halfXLM, subentries: 2).minBalance, 20_000_000)
     }
 
@@ -60,7 +55,7 @@ final class XLMReserveTests: XCTestCase {
         XCTAssertEqual(sponsoring.minBalance, 20_000_000)
         let short = XLMReserve(balance: 10_000_000, baseReserve: halfXLM, subentries: 1)
         XCTAssertEqual(short.spendable, 0, "never below zero")
-        XCTAssertEqual(short.maxSend, 0)
+        XCTAssertEqual(short.maxSend(keeping: 125), 0)
         XCTAssertEqual(XLMReserve(balance: .max, baseReserve: .max, subentries: .max, sponsoring: .max).spendable, 0, "no overflow")
     }
 

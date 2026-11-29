@@ -3,17 +3,22 @@ on:
   push:
     paths: ["contracts/**", ".github/workflows/contracts.yml"]
   pull_request:
-    paths: ["contracts/**"]
+    paths: ["contracts/**", ".github/workflows/contracts.yml"]
+# The job reads the repository and nothing else; upload-artifact v4 needs no further permission.
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: contracts } }
     steps:
-      - uses: actions/checkout@v4
-      # build.sh needs rustc 1.99.0 exactly: the compiler the reviewed and deployed WASMs were built with.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      # build.sh needs rustc 1.99.0 exactly: the compiler the reviewed and deployed WASMs were built with. Pinned by
+      # commit, the action takes the toolchain from the toolchain input only, never from the ref's name.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with: { toolchain: "1.99.0", targets: wasm32v1-none }
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: "contracts -> target\ncontracts/tools/spec-shake -> target" }
       - name: binaryen 133 (build.sh runs its wasm-opt on the v2 contracts)
         working-directory: ${{ runner.temp }}
@@ -29,5 +34,5 @@ jobs:
       - name: WASM size budget (network max 128 KiB)
         run: |
           for f in dist/*.wasm; do s=$(stat -c%s "$f"); echo "$f $s"; test "$s" -lt 131072; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: wasm, path: contracts/dist/ }

@@ -1,0 +1,22 @@
+# Dependabot.
+# - GitHub Actions: one weekly pull request moving every pinned action to its latest release, the commit SHA and the
+#   version in its comment together. A change to .github/workflows needs the leak guard's review like any other.
+# - Cargo (the contracts and the spec-shake tool): security updates only. open-pull-requests-limit 0 turns version
+#   updates off, since a new crate version would move the reviewed and deployed contract builds; security update pull
+#   requests, switched on in the repository's settings, still come.
+# The functions' npm packages (backend/supabase/functions/deno.lock) are Deno's, which Dependabot doesn't read: the
+# weekly deno audit in .github/workflows/deps.yml covers them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directories: ["/contracts", "/contracts/tools/spec-shake"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

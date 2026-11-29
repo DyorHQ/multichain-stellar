@@ -11,7 +11,7 @@ begin;
 
 -- 1. anon and authenticated can neither read nor write the tables, nor call the functions; RLS is on; lite_api can.
 do $$
-declare r text; t text;
+declare r text; t text; p text;
 begin
   foreach r in array array['anon', 'authenticated'] loop
     foreach t in array array['launch_metadata', 'pool_swaps', 'creator_claims', 'token_events', 'token_balances', 'watch_groups', 'watch_contracts'] loop
@@ -48,8 +48,12 @@ begin
     if has_function_privilege('public', t, 'execute') then raise exception 'PUBLIC can execute %', t; end if;
     if not has_function_privilege('lite_api', t, 'execute') then raise exception 'lite_api cannot call %', t; end if;
   end loop;
+  -- Each privilege on its own: with a list, has_table_privilege answers true when any one is held. DELETE and TRUNCATE
+  -- are lite_api_privileges_test.sql's.
   foreach t in array array['launch_metadata', 'pool_swaps', 'creator_claims', 'token_events', 'token_balances', 'watch_groups', 'watch_contracts'] loop
-    if not has_table_privilege('lite_api', format('lite.%I', t), 'select, insert, update, delete, truncate') then raise exception 'lite_api lacks lite.%', t; end if;
+    foreach p in array array['select', 'insert', 'update'] loop
+      if not has_table_privilege('lite_api', format('lite.%I', t), p) then raise exception 'lite_api lacks % on lite.%', upper(p), t; end if;
+    end loop;
   end loop;
   if not has_function_privilege('lite_api', 'lite.token_candles(text, interval, integer)', 'execute') then raise exception 'lite_api cannot call lite.token_candles'; end if;
   if not has_sequence_privilege('lite_api', pg_get_serial_sequence('lite.watch_groups', 'id'), 'usage') then raise exception 'lite_api cannot number watch groups'; end if;

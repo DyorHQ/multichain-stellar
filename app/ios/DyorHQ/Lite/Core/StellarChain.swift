@@ -20,11 +20,32 @@ enum StellarChain {
     }
 }
 
-/// Stellar's tabs, in the tab bar's order: Home, Launch, Earn and Disperse (docs/DESIGN-stellar-native.md §3.5). The
-/// router keeps the selection (`Router.stellarTab`), and the side menu's rows open them.
+/// Stellar's tabs, in the tab bar's order: Home, Swap, Earn and Launch (docs/DESIGN-stellar-native.md §2.6). The router
+/// keeps the selection (`Router.stellarTab`), and the side menu's rows open them. Disperse opens over the tabs, full
+/// screen, from Home (`PresentedScreen.disperse`).
 enum StellarTab: String, CaseIterable, Identifiable, Hashable {
-    case home, launch, earn, disperse
+    case home, swap, earn, launch
     var id: String { rawValue }
+
+    /// The tab's name in the tab bar, in the app's language: keys every language already has.
+    var title: String {
+        switch self {
+        case .home: tr("Home")
+        case .swap: TradeMode.swap.label
+        case .earn: MenuItem.earnTitle
+        case .launch: tr("Launch")
+        }
+    }
+
+    /// The tab's glyph.
+    var symbol: String {
+        switch self {
+        case .home: "house"
+        case .swap: "arrow.left.arrow.right"
+        case .earn: "leaf"
+        case .launch: "flame"
+        }
+    }
 }
 
 extension String {

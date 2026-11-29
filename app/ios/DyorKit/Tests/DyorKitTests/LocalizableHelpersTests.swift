@@ -135,6 +135,7 @@ final class LocalizableHelpersTests: XCTestCase {
             "Perps/PerpTradeView.swift optionRow title", // the size unit's symbol: the market's asset or AUSD
             "Portfolio/AssetsModel.swift tokenRow note", // the run-time overload: a curve route's note from DyorKit
             "Profile/AccountDeletion.swift DeletionNoticeView message", // the deletion's notice, worded by the Session
+            "Lite/Wallet/StellarConfirmationSheet.swift HoldToConfirmButton title", // the review's action, already translated (tr)
         ]
         let textName = #"(title|label|subtitle|detail|caption|message|text|placeholder|note|header|side)"#
         let helper = try NSRegularExpression(pattern: #"func (\w+)(<[^>]*>)?\((.*)\) -> some View"#)

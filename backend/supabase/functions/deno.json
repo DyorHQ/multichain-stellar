@@ -5,6 +5,7 @@
     "postgres": "npm:postgres@3.4.7",
     "@noble/hashes/sha3": "npm:@noble/hashes@1.8.0/sha3"
   },
+  "nodeModulesDir": "none",
   "compilerOptions": {
     "strict": true
   },

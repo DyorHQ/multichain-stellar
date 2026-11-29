@@ -11,11 +11,15 @@ struct StellarSignedInCard: View {
     /// The ways in the card names. Each title is a whole sentence of its own (no "%@"), so every language words it its
     /// own way.
     enum Kind: Equatable {
-        case apple, google, passkey, phrase, secretKey, email
+        case apple, google, passkey, phrase, secretKey
+        /// Continue with email: a code emailed to the address (Privy holds the key, as for Apple and Google).
+        case emailCode
+        /// Email and password: an account made in an earlier version.
+        case emailPassword
 
         /// The card for a sign-in with `method`, an import's kind (`importKind`) telling a phrase from a secret key.
-        /// Nil for a way in the card doesn't name: a watched address, an import of no known kind, Privy's older
-        /// methods, or no sign-in at all.
+        /// Nil for a way in the card doesn't name: a watched address, an import of no known kind, Privy's passkey, or
+        /// no sign-in at all.
         init?(method: Session.Method?, importKind: StellarOnboardingModel.ImportKind?) {
             switch method {
             case .apple: self = .apple
@@ -27,8 +31,9 @@ struct StellarSignedInCard: View {
                 case .secretKey: self = .secretKey
                 case nil: return nil
                 }
-            case .emailPassword: self = .email
-            case .email, .passkey, .watchOnly, nil: return nil
+            case .email: self = .emailCode
+            case .emailPassword: self = .emailPassword
+            case .passkey, .watchOnly, nil: return nil
             }
         }
 
@@ -45,22 +50,24 @@ struct StellarSignedInCard: View {
                 LocalizedStringResource("Signed in with your recovery phrase", table: "StellarOnboarding", comment: "Onboarding, Setting up: the title of the small card that confirms a wallet was imported from its recovery phrase (its secret words), and VoiceOver's announcement of it")
             case .secretKey:
                 LocalizedStringResource("Signed in with your secret key", table: "StellarOnboarding", comment: "Onboarding, Setting up: the title of the small card that confirms a wallet was imported from its Stellar secret key (S…), and VoiceOver's announcement of it")
-            case .email:
-                LocalizedStringResource("Signed in with email", table: "StellarOnboarding", comment: "Onboarding, Setting up: the title of the small card that confirms the sign-in went through with an email and password (an older DyorHQ account), and VoiceOver's announcement of it")
+            case .emailCode:
+                LocalizedStringResource("Signed in with email", table: "StellarOnboarding", comment: "Onboarding, Setting up: the title of the small card that confirms the sign-in went through with a 6-digit code emailed to the person (Continue with email, no password), and VoiceOver's announcement of it")
+            case .emailPassword:
+                LocalizedStringResource("Signed in with email and password", table: "StellarOnboarding", comment: "Onboarding, Setting up: the title of the small card that confirms the sign-in went through with an email and a password (an account made in an earlier version of DyorHQ), and VoiceOver's announcement of it")
             }
         }
 
         /// The card's custody fact: who holds the account's key.
         var detail: LocalizedStringResource {
             switch self {
-            case .apple, .google:
-                LocalizedStringResource("A Stellar wallet only you control.", table: "StellarOnboarding", comment: "Onboarding, Setting up: under 'Signed in with Apple' or 'Signed in with Google' on the small sign-in card, and in VoiceOver's announcement of it: the account's wallet is the user's alone. Stellar is a network's name, never translated")
+            case .apple, .google, .emailCode:
+                LocalizedStringResource("A Stellar wallet only you control.", table: "StellarOnboarding", comment: "Onboarding, Setting up: under 'Signed in with Apple', 'Signed in with Google' or 'Signed in with email' on the small sign-in card, and in VoiceOver's announcement of it: the account's wallet is the user's alone. Stellar is a network's name, never translated")
             case .passkey:
                 LocalizedStringResource("Your key comes from your passkey, on this iPhone. It isn't stored.", table: "StellarOnboarding", comment: "Onboarding, Setting up: under 'Signed in with a passkey' on the small sign-in card, and in VoiceOver's announcement of it: the account's key is made from the passkey each time it is needed, and never saved")
             case .phrase, .secretKey:
                 LocalizedStringResource("Your key stays on this iPhone, in the Keychain.", table: "StellarOnboarding", comment: "Onboarding, Setting up: under 'Signed in with your recovery phrase' or 'Signed in with your secret key' on the small sign-in card, and in VoiceOver's announcement of it: the imported key is kept only in this iPhone's Keychain (Apple's secure storage)")
-            case .email:
-                LocalizedStringResource("DyorHQ never holds your keys.", table: "StellarOnboarding", comment: "Onboarding, Setting up: under 'Signed in with email' on the small sign-in card, and in VoiceOver's announcement of it: the email account's custody fact, DyorHQ never has the user's keys. DyorHQ is never translated")
+            case .emailPassword:
+                LocalizedStringResource("DyorHQ never holds your keys.", table: "StellarOnboarding", comment: "Onboarding, Setting up: under 'Signed in with email and password' on the small sign-in card, and in VoiceOver's announcement of it: the email-and-password account's custody fact, DyorHQ never has the user's keys. DyorHQ is never translated")
             }
         }
 

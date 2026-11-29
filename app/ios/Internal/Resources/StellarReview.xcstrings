@@ -94,6 +94,35 @@
         }
       }
     },
+    "About %@" : {
+      "comment" : "The Stellar review, on testnet: the network fee's value, about what it will cost. The value is an amount of XLM",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprox. %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Environ %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "약 %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "约 %@"
+          }
+        }
+      }
+    },
     "Add XLM" : {
       "comment" : "Button in the Stellar review when the account's XLM is short: opens Deposit to add XLM. XLM is never translated",
       "localizations" : {
@@ -119,6 +148,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加 XLM"
+          }
+        }
+      }
+    },
+    "An estimate. The network sets each fee as its transaction is built, and on testnet nothing caps it." : {
+      "comment" : "The Stellar review on testnet, under the network fee's estimate: it is an estimate, and nothing caps the fee there",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es una estimación. La red fija cada comisión al crear su transacción, y en testnet nada la limita."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "C'est une estimation. Le réseau fixe chaque frais à la création de sa transaction, et sur testnet rien ne les plafonne."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추정치입니다. 네트워크가 각 거래를 만들 때 수수료를 정하며, 테스트넷에서는 상한이 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是估算。网络在构建每笔交易时确定其费用，在测试网上没有上限。"
           }
         }
       }
@@ -270,6 +328,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "备注"
+          }
+        }
+      }
+    },
+    "Network fee" : {
+      "comment" : "The Stellar review, on testnet: the row with about what the network fees will cost",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comisión de red"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frais de réseau"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네트워크 수수료"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网络费"
           }
         }
       }
@@ -514,6 +601,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的手机会在签名前将每笔交易与此确认页核对，并拒绝任何不符的内容。"
+          }
+        }
+      }
+    },
+    "Your phone checks what every transaction spends, receives and pays against this review before it signs, and refuses anything else. On testnet it doesn't check the network fee." : {
+      "comment" : "The Stellar review sheet on testnet, under what the transaction does: what the phone checks before it signs, and that it doesn't check the network fee there",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu teléfono comprueba lo que cada transacción gasta, recibe y paga con esta revisión antes de firmarla, y rechaza cualquier otra cosa. En testnet no comprueba la comisión de red."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre téléphone vérifie ce que chaque transaction dépense, reçoit et paie par rapport à ce récapitulatif avant de la signer, et refuse tout le reste. Sur testnet, il ne vérifie pas les frais de réseau."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰은 서명하기 전에 각 거래가 쓰고, 받고, 지불하는 내용을 이 검토 내용과 대조하고, 그 밖의 것은 모두 거부합니다. 테스트넷에서는 네트워크 수수료를 확인하지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的手机会在签名前将每笔交易支出、收到和支付的内容与此确认页核对，并拒绝任何不符的内容。在测试网上，它不检查网络费。"
           }
         }
       }

@@ -40,7 +40,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>34</string>
+	<string>35</string>
 	<key>FeeEscrow</key>
 	<string>$(DYOR_DEBUG_FEE_ESCROW)</string>
 	<key>HolderFeeSharing</key>

@@ -15,6 +15,7 @@ import type { BridgeDirection, Period, Portfolio, PortfolioItem } from "./contra
 import { num, sql } from "./db.ts";
 import { flowsOf, LoggedFlow, positions } from "./earn.ts";
 import { env } from "./env.ts";
+import { errorText } from "./http.ts";
 import { priceOf, TOKEN_DECIMALS } from "./launchpad.ts";
 import { assetById, NetworkConfig, PriceRef } from "./networks.ts";
 import { pricingOf, referencePrices, RefPrice, usdOf } from "./refprices.ts";
@@ -64,7 +65,7 @@ async function suppliedNow(user: string, net: NetworkConfig, now: number): Promi
   try {
     return new Map((await positions(user, "owner", net, now)).map((p) => [`${p.pool}:${p.asset}`, BigInt(p.supplied)]));
   } catch (err) {
-    console.warn("portfolio: the pools couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    console.warn("portfolio: the pools couldn't be read", errorText(err, 200));
     return null;
   }
 }

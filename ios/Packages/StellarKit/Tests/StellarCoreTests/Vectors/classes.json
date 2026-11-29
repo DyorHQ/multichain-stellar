@@ -1,0 +1,138 @@
+{
+ "classes": [
+  "classic",
+  "token",
+  "swap",
+  "aquarius",
+  "earnDeposit",
+  "earnWithdraw",
+  "launchCreate",
+  "launchTrade",
+  "launchGraduate",
+  "launchHarvest",
+  "launchClaim",
+  "disperse",
+  "restore"
+ ],
+ "callClasses": {
+  "aquariusRouter": {
+   "swap_chained": "aquarius"
+  },
+  "blendPool": {
+   "submit": "earnDeposit"
+  },
+  "disperse": {
+   "disperse": "disperse"
+  },
+  "launchToken": {
+   "transfer": "token"
+  },
+  "launchTokenV2": {
+   "claim": "launchClaim",
+   "transfer": "token"
+  },
+  "launchpad": {
+   "buy": "launchTrade",
+   "claim_creator_fees": "launchClaim",
+   "graduate": "launchGraduate",
+   "launch": "launchCreate",
+   "sell": "launchTrade"
+  },
+  "launchpadV2": {
+   "buy": "launchTrade",
+   "cancel_recipient_change": "launchClaim",
+   "claim_creator_fees": "launchClaim",
+   "claim_owed": "launchClaim",
+   "execute_recipient_change": "launchClaim",
+   "graduate": "launchGraduate",
+   "graduate_fallback": "launchGraduate",
+   "launch": "launchCreate",
+   "mark_stuck": "launchClaim",
+   "refund": "launchTrade",
+   "rescue": "launchClaim",
+   "sell": "launchTrade",
+   "transfer_creator_fee_recipient": "launchClaim"
+  },
+  "lpLocker": {
+   "harvest": "launchHarvest"
+  },
+  "soroswapRouter": {
+   "swap_exact_tokens_for_tokens": "swap"
+  },
+  "token": {
+   "transfer": "token"
+  }
+ },
+ "v2OnlyRoles": [
+  "execAquarius",
+  "execSoroswap",
+  "launchTokenV2",
+  "launchpadV2",
+  "lpLocker"
+ ],
+ "stepKinds": {
+  "activate": "classic",
+  "blend_submit_deposit": "earnDeposit",
+  "blend_submit_withdraw": "earnWithdraw",
+  "disperse": "disperse",
+  "launch_buy": "launchTrade",
+  "launch_claim": "launchClaim",
+  "launch_create": "launchCreate",
+  "launch_graduate": "launchGraduate",
+  "launch_sell": "launchTrade",
+  "launch_v2_buy": "launchTrade",
+  "launch_v2_claim": "launchClaim",
+  "launch_v2_claim_owed": "launchClaim",
+  "launch_v2_claim_rewards": "launchClaim",
+  "launch_v2_create": "launchCreate",
+  "launch_v2_graduate": "launchGraduate",
+  "launch_v2_graduate_fallback": "launchGraduate",
+  "launch_v2_harvest": "launchHarvest",
+  "launch_v2_mark_stuck": "launchClaim",
+  "launch_v2_recipient_cancel": "launchClaim",
+  "launch_v2_recipient_execute": "launchClaim",
+  "launch_v2_recipient_transfer": "launchClaim",
+  "launch_v2_refund": "launchTrade",
+  "launch_v2_rescue": "launchClaim",
+  "launch_v2_sell": "launchTrade",
+  "payment": "classic",
+  "payment_token": "token",
+  "restore": "restore",
+  "swap_aquarius": "aquarius",
+  "swap_sdex": "classic",
+  "swap_soroswap": "swap",
+  "trust": "classic"
+ },
+ "defaultEstimates": {
+  "blend_submit_deposit": "750000",
+  "blend_submit_withdraw": "500000",
+  "disperse": "500000",
+  "launch_buy": "500000",
+  "launch_claim": "500000",
+  "launch_create": "2500000",
+  "launch_graduate": "2750000",
+  "launch_sell": "500000",
+  "launch_v2_buy": "500000",
+  "launch_v2_claim": "500000",
+  "launch_v2_claim_owed": "500000",
+  "launch_v2_claim_rewards": "500000",
+  "launch_v2_create": "2500000",
+  "launch_v2_graduate": "2750000",
+  "launch_v2_graduate_fallback": "2750000",
+  "launch_v2_harvest": "2500000",
+  "launch_v2_mark_stuck": "500000",
+  "launch_v2_recipient_cancel": "500000",
+  "launch_v2_recipient_execute": "500000",
+  "launch_v2_recipient_transfer": "500000",
+  "launch_v2_refund": "500000",
+  "launch_v2_rescue": "500000",
+  "launch_v2_sell": "500000",
+  "payment": "10000",
+  "payment_token": "300000",
+  "restore": "500000",
+  "swap_aquarius": "500000",
+  "swap_sdex": "10000",
+  "swap_soroswap": "500000",
+  "trust": "10000"
+ }
+}

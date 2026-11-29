@@ -510,10 +510,14 @@ private final class Counter: @unchecked Sendable {
 /// Answers each request through a handler (by route and token), and keeps every request it saw.
 final class SessionServer: URLProtocol {
     struct Seen: Sendable {
+        /// "GET", "POST", "DELETE", …
+        let method: String
         /// The path below the API's base, with its query: "/v1/account?address=G…".
         let route: String
         let authorization: String?
         let body: Data?
+        /// True when the request asked never to be answered from the URL cache.
+        let skipsCache: Bool
 
         var json: [String: String]? { body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } }
     }
@@ -555,8 +559,11 @@ final class SessionServer: URLProtocol {
 
     override func startLoading() {
         let url = request.url!
-        let path = url.path.replacingOccurrences(of: "/functions/v1/lite", with: "")
-        let seen = Seen(route: path + (url.query.map { "?" + $0 } ?? ""), authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request))
+        // The path as sent, escapes kept: a value escaped into one segment reads as it went out.
+        let sent = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
+        let path = sent.replacingOccurrences(of: "/functions/v1/lite", with: "")
+        let seen = Seen(method: request.httpMethod ?? "GET", route: path + (url.query.map { "?" + $0 } ?? ""), authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request),
+                        skipsCache: request.cachePolicy == .reloadIgnoringLocalCacheData)
         Self.lock.lock()
         Self.log.append(seen)
         let handler = Self.handler

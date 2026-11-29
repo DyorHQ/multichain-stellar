@@ -15,6 +15,8 @@ struct OnboardingButtonStyle: ButtonStyle {
         case apple
         /// Google's own: its fill, a 1 pt stroke and its label colour.
         case google
+        /// A sign-in of DyorHQ's own beside the brand ones (email): Surface with a ControlBorder hairline and TextPrimary.
+        case neutral
         /// Busy or not yet possible: DisabledFill with DisabledLabel.
         case disabled
     }
@@ -50,6 +52,8 @@ private struct OnboardingButtonBody: View {
             .overlay {
                 if fill == .google {
                     shape.strokeBorder(OnboardingColor.googleStroke, lineWidth: OnboardingLayout.hairlineWidth)
+                } else if fill == .neutral {
+                    shape.strokeBorder(OnboardingColor.controlBorder, lineWidth: OnboardingLayout.hairlineWidth)
                 }
             }
             .overlay {
@@ -70,6 +74,7 @@ private struct OnboardingButtonBody: View {
         case .brand: OnboardingColor.brandAct
         case .apple: OnboardingColor.appleFill
         case .google: OnboardingColor.googleFill
+        case .neutral: OnboardingColor.surface
         case .disabled: OnboardingColor.disabledFill
         }
     }
@@ -79,6 +84,7 @@ private struct OnboardingButtonBody: View {
         case .brand: OnboardingColor.onBrandAct
         case .apple: OnboardingColor.appleLabel
         case .google: OnboardingColor.googleLabel
+        case .neutral: OnboardingColor.textPrimary
         case .disabled: OnboardingColor.disabledLabel
         }
     }

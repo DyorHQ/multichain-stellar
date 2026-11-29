@@ -85,7 +85,9 @@ final class Session {
     /// sheet, which goes with the signed-in screens. Memory only.
     var passkeyDeletion: Mera.AccountDeletion.Done?
     /// What a deletion that finished on this device left to do (a Privy account that couldn't be deleted,
-    /// `AccountDeletion.run`), shown by RootView in place of onboarding until closed. Memory only.
+    /// `AccountDeletion.run`; on Stellar, a public Stellar profile that couldn't be, for any account), shown by RootView
+    /// in place of onboarding until closed, or on a passkey account's "Account deleted." screen (`passkeyDeletion`), which
+    /// clears it when closed. Memory only.
     var deletionNotice: String?
     /// App Lock's setting in memory, set as a new install has it once this device's data is erased (`eraseLocalData`).
     @ObservationIgnored weak var settings: AppSettings?
@@ -322,7 +324,7 @@ final class Session {
     /// The most recent sign-in problem, for the onboarding screens to show.
     var lastError: String?
 
-    /// The method the user just tapped (Apple / Google), while that sign-in is in flight.
+    /// The method the user just tapped (Apple, Google or Continue with email), while that sign-in is in flight.
     private var pendingMethod: Method?
 
     /// How the Privy user signed in, for the account rows: the method just tapped if it is linked, otherwise the most
@@ -339,10 +341,16 @@ final class Session {
             default: continue
             }
         }
-        if let pendingMethod, let tapped = candidates.first(where: { $0.method == pendingMethod }) {
+        return Self.chooseIdentity(candidates, pending: pendingMethod)
+    }
+
+    /// `signInIdentity`'s choice among a user's linked sign-in accounts, in Privy's order: the method just tapped
+    /// (`pending`: Apple, Google, or Continue with email) when it is linked; otherwise the newest verification, ties (or
+    /// no dates) keeping Privy's order; email with no label when there is none.
+    static func chooseIdentity(_ candidates: [(method: Method, label: String?, verified: Date?)], pending: Method?) -> (Method, String?) {
+        if let pending, let tapped = candidates.first(where: { $0.method == pending }) {
             return (tapped.method, tapped.label)
         }
-        // Newest verification wins; ties (or no dates) keep Privy's order.
         let newest = candidates.reduce(nil as (method: Method, label: String?, verified: Date?)?) { best, next in
             guard let best else { return next }
             return (next.verified ?? .distantPast) > (best.verified ?? .distantPast) ? next : best
@@ -378,8 +386,8 @@ final class Session {
     /// account is published, so RootView's rebind finds it bound and joins the sign-in in flight rather than resetting
     /// it. If the session ends first (the app left the foreground), the sign-in is skipped, never prompted; a failure
     /// doesn't block the account, and RootView retries, prompt-free, the next time a session opens.
-    func signInWithMera(create: Bool) async throws {
-        let address = create ? try await mera.create() : try await mera.signIn()
+    func signInWithMera(create: Bool, onDeviceOnly: Bool = false) async throws {
+        let address = create ? try await mera.create() : try await mera.signIn(onDeviceOnly: onDeviceOnly)
         WatchOnlyStore.clear()
         clearStellarOnlyAccount()
         ImportedWalletStore.clear()
@@ -396,12 +404,22 @@ final class Session {
         #endif
     }
 
+    /// Emails a one-time code for "Continue with email" (Privy's email login). The address is trimmed here and in
+    /// `signIn(email:code:)`, so the code is checked against exactly the address it went to.
     func sendEmailCode(to email: String) async throws {
-        try await requirePrivy().email.sendCode(to: email)
+        try await requirePrivy().email.sendCode(to: email.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// Signs in with the code `sendEmailCode` emailed, then the embedded wallet, as Apple and Google do
+    /// (`signInWithOAuth`): the method is pending as email, so a user Privy merged by email (one Google account and this
+    /// email) is labelled by the way in just used, and the adoption is awaited here, so a failure reaches the screen that
+    /// started it.
     func signIn(email: String, code: String) async throws {
-        _ = try await requirePrivy().email.loginWithCode(code, sentTo: email)
+        lastError = nil
+        pendingMethod = .email
+        defer { pendingMethod = nil }
+        let user = try await requirePrivy().email.loginWithCode(code, sentTo: email.trimmingCharacters(in: .whitespacesAndNewlines))
+        try await adoptOnce(user)
     }
 
     func signInWithApple() async throws {

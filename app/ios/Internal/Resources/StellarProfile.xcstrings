@@ -1,37 +1,292 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them." : {
-      "comment" : "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words control the account's funds on every network. Stellar, Monad and DyorHQ are never translated",
+    "Add a note (optional)" : {
+      "comment" : "Report Profile: the placeholder of the field where the user may say more about the report, up to 200 characters",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them."
-          }
-        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cualquier persona con estas palabras tiene control total de tus fondos, en Stellar, en Monad y en todas las demás cadenas. Nunca las compartas. El soporte de DyorHQ nunca te las pedirá."
+            "value" : "Añade una nota (opcional)"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quiconque possède ces mots a le contrôle total de vos fonds, sur Stellar, sur Monad et sur toutes les autres chaînes. Ne les partagez jamais — l'assistance DyorHQ ne vous les demandera jamais."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "任何人只要拥有这些单词，就能完全控制你的资金，包括在 Stellar、Monad 和其他所有链上。切勿分享。DyorHQ 客服绝不会向你索要这些单词。"
+            "value" : "Ajoutez une note (facultatif)"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 단어를 가진 사람은 누구나 Stellar, Monad와 다른 모든 체인에서 자금을 완전히 통제할 수 있어요. 절대 공유하지 마세요 — DyorHQ 고객 지원팀은 절대 이 단어를 요청하지 않아요."
+            "value" : "메모 추가(선택 사항)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加备注（可选）"
+          }
+        }
+      }
+    },
+    "All of it stays where it is, but without the passkey or the recovery phrase nothing can move it." : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey, under the What could be lost list: the funds listed stay on their blockchains after the deletion, but nothing can move them without the passkey or its recovery phrase",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo sigue donde está, pero sin la llave de acceso ni la frase de recuperación, nada puede moverlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout reste là où il se trouve, mais sans la clé d'accès ou la phrase de récupération, rien ne peut le déplacer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 자산은 그대로 남아 있지만, 패스키나 복구 구문이 없으면 어떤 방법으로도 옮길 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些资产都会原样保留，但没有通行密钥或助记词，就无法转移它们。"
+          }
+        }
+      }
+    },
+    "Anyone with these words has full control of your funds, on Stellar and on every other network. Never share them — DyorHQ support will never ask for them." : {
+      "comment" : "The recovery phrase screen on Stellar, for an account that signs in with a DyorHQ passkey: whoever has the 24 words controls the account's funds on Stellar and on any other blockchain network. Stellar and DyorHQ are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cualquier persona con estas palabras tiene control total de tus fondos, en Stellar y en todas las demás redes. Nunca las compartas. El soporte de DyorHQ nunca te las pedirá."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quiconque possède ces mots a le contrôle total de vos fonds, sur Stellar et sur tous les autres réseaux. Ne les partagez jamais — l'assistance DyorHQ ne vous les demandera jamais."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 단어를 가진 사람은 누구나 Stellar와 다른 모든 네트워크에서 자금을 완전히 통제할 수 있어요. 절대 공유하지 마세요 — DyorHQ 고객 지원팀은 절대 이 단어를 요청하지 않아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何人只要拥有这些单词，就能完全控制你的资金，包括在 Stellar 和其他所有网络上。切勿分享。DyorHQ 客服绝不会向你索要这些单词。"
+          }
+        }
+      }
+    },
+    "Anything from the Monad version of DyorHQ isn't part of this account and isn't affected." : {
+      "comment" : "Delete Account, under What is deleted, for an account made from a Stellar key (a Stellar secret key or recovery phrase): what the user has in the earlier, Monad version of DyorHQ (its profile and posts, even when the same recovery phrase was used there) is separate from this account, and deleting this account leaves it as it is. DyorHQ and Monad are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que tengas en la versión de DyorHQ para Monad no forma parte de esta cuenta y no se ve afectado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout ce qui provient de la version Monad de DyorHQ ne fait pas partie de ce compte et n'est pas concerné."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad 버전 DyorHQ에 있는 내용은 이 계정에 포함되지 않으며 영향을 받지 않아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monad 版 DyorHQ 中的任何内容都不属于此账户，也不会受到影响。"
+          }
+        }
+      }
+    },
+    "Block" : {
+      "comment" : "[tight] A menu item on another account's row (a coin's creator, a trader): hide its public handle and photo from the user everywhere in the app",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquear"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏蔽"
+          }
+        }
+      }
+    },
+    "Blocked Accounts" : {
+      "comment" : "Profile on Stellar: the row, and the title of the screen it opens, that lists the accounts the user blocked; a blocked account's public handle and photo are hidden from the user everywhere in the app",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuentas bloqueadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comptes bloqués"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단한 계정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已屏蔽的账户"
+          }
+        }
+      }
+    },
+    "Blocked. You won't see this account's handle or photo." : {
+      "comment" : "A short confirmation after the user blocked another account: its public handle and photo are hidden from the user everywhere in the app",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqueada. No verás el nombre de usuario ni la foto de esta cuenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqué. Vous ne verrez plus le pseudo ni la photo de ce compte."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단했어요. 이 계정의 사용자 이름과 사진이 보이지 않아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已屏蔽。你将不会看到此账户的用户名或照片。"
+          }
+        }
+      }
+    },
+    "Checking availability…" : {
+      "comment" : "Edit Profile on Stellar, under the @handle field while DyorHQ checks whether the handle typed is free",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprobando disponibilidad…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérification de la disponibilité…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 가능 여부 확인 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查是否可用…"
+          }
+        }
+      }
+    },
+    "Clear Handle" : {
+      "comment" : "Edit Profile on Stellar: the destructive button of the confirmation that removes the account's public @handle",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar nombre de usuario"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer le pseudo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 이름 지우기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除用户名"
+          }
+        }
+      }
+    },
+    "Clear your handle?" : {
+      "comment" : "Edit Profile on Stellar: the title of the confirmation asked when the user saves with the @handle field emptied, which removes the account's public handle",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar tu nombre de usuario?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer votre pseudo ?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 이름을 지울까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要清除你的用户名吗？"
           }
         }
       }
@@ -71,6 +326,64 @@
         }
       }
     },
+    "DyorHQ couldn't remove your public Stellar profile. Contact support at %@ to have it removed." : {
+      "comment" : "Shown once the account is deleted, on the screen the deletion ends on, when DyorHQ's Stellar service refused to delete the account's public profile (its @handle and photo): the rest of the account was deleted, but the profile stays until DyorHQ's support team removes it. %@ is the support email address, shown as it is. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ no pudo eliminar tu perfil público de Stellar. Contacta con el soporte en %@ para que lo eliminen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ n'a pas pu supprimer votre profil Stellar public. Contactez l'assistance à l'adresse %@ pour le faire supprimer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 공개 Stellar 프로필을 삭제하지 못했어요. 삭제하려면 지원팀(%@)에 문의하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 无法删除你的公开 Stellar 个人资料。请联系支持团队 %@ 将其删除。"
+          }
+        }
+      }
+    },
+    "DyorHQ has hidden your profile from other people. You still see it here." : {
+      "comment" : "Edit Profile on Stellar, when DyorHQ's moderation hid the account's handle and photo from everyone else; the account's owner still sees them. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ ha ocultado tu perfil a otras personas. Tú todavía lo ves aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ a masqué votre profil aux autres utilisateurs. Vous le voyez toujours ici."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ가 다른 사람에게 내 프로필을 숨겼어요. 나에게는 여기에 계속 보여요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 已对其他人隐藏你的个人资料。你在这里仍可看到。"
+          }
+        }
+      }
+    },
     "DyorHQ is on Stellar now. Your wallet on Monad is still yours: export its key to use it in another wallet app." : {
       "comment" : "Profile, under the Monad wallet row: the app moved to the Stellar network; the wallet the account had on Monad still belongs to the user, who can export its key into another wallet app. DyorHQ, Stellar and Monad are never translated",
       "localizations" : {
@@ -100,6 +413,122 @@
         }
       }
     },
+    "Edit" : {
+      "comment" : "[tight] Profile on Stellar: beside the account's photo and name at the top of Profile; opens the screen that changes the account's public @handle and photo",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "편집"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑"
+          }
+        }
+      }
+    },
+    "Edit Profile" : {
+      "comment" : "The title of the screen that changes the Stellar account's public @handle and photo, opened from the top of Profile",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar perfil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier le profil"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필 편집"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑个人资料"
+          }
+        }
+      }
+    },
+    "Every key stored on this iPhone, your Stellar key included" : {
+      "comment" : "Delete Account, under What is deleted, for an account made from a Stellar key (a Stellar secret key or recovery phrase): every key the app stored on this iPhone goes, the account's Stellar key with them. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas las claves guardadas en este iPhone, incluida tu clave de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toutes les clés enregistrées sur cet iPhone, y compris votre clé Stellar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에 저장된 모든 키(내 Stellar 키 포함)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 iPhone 上存储的所有密钥，包括你的 Stellar 密钥"
+          }
+        }
+      }
+    },
+    "Everything on this iPhone is deleted, and you're signed out. This cannot be undone." : {
+      "comment" : "Delete Account, under the delete button, for an account made from a Stellar key (a Stellar secret key or recovery phrase) whose public Stellar profile this iPhone can't reach: the deletion deletes everything kept on this iPhone for the account, then signs out",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se elimina todo lo que hay en este iPhone y se cierra tu sesión. Esto no se puede deshacer."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout ce qui se trouve sur cet iPhone est supprimé, et vous êtes déconnecté. Cette action est irréversible."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에 있는 모든 것을 삭제하고 로그아웃해요. 이 작업은 되돌릴 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 iPhone 上的所有内容都会被删除，并且你将退出登录。此操作无法撤销。"
+          }
+        }
+      }
+    },
     "Export Key" : {
       "comment" : "The Monad wallet screen: opens the export of the wallet's recovery phrase or private key, after Face ID",
       "localizations" : {
@@ -125,6 +554,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导出密钥"
+          }
+        }
+      }
+    },
+    "Funds the same passkey holds on other networks" : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey, under What could be lost: funds in the wallets the same passkey (its recovery phrase) opens on other blockchains, which are lost with it too",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondos que la misma llave de acceso tiene en otras redes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fonds détenus avec la même clé d'accès sur d'autres réseaux"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "같은 패스키로 다른 네트워크에 보유한 자금"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同一通行密钥在其他网络上持有的资金"
+          }
+        }
+      }
+    },
+    "Handle" : {
+      "comment" : "[tight] Edit Profile on Stellar: the header over the field of the account's public @handle, a unique user name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre de usuario"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pseudo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 이름"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用户名"
           }
         }
       }
@@ -292,6 +779,122 @@
         }
       }
     },
+    "No Blocked Accounts" : {
+      "comment" : "[tight] Profile › Blocked Accounts on Stellar, when the user hasn't blocked any account: the title of the empty screen",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay cuentas bloqueadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun compte bloqué"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단한 계정 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有已屏蔽的账户"
+          }
+        }
+      }
+    },
+    "Nothing was deleted: DyorHQ couldn't delete your Stellar profile just now. Wait a few minutes, then try again." : {
+      "comment" : "Delete Account on Stellar: the deletion stopped before anything was deleted, because DyorHQ's Stellar service couldn't delete the account's public Stellar profile (its handle and photo) just now: it is busy or briefly down. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se eliminó nada: DyorHQ no pudo eliminar tu perfil de Stellar en este momento. Espera unos minutos y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien n'a été supprimé : DyorHQ n'a pas pu supprimer votre profil Stellar pour le moment. Patientez quelques minutes, puis réessayez."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아무것도 삭제되지 않았어요. DyorHQ가 지금은 Stellar 프로필을 삭제하지 못했어요. 몇 분 기다린 다음 다시 시도하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未删除任何内容：DyorHQ 暂时无法删除你的 Stellar 个人资料。请等几分钟，然后再试一次。"
+          }
+        }
+      }
+    },
+    "Nothing was deleted: your Stellar profile couldn't be deleted because there's no connection. Check your network, then try again." : {
+      "comment" : "Delete Account on Stellar: the deletion stopped before anything was deleted, because this iPhone couldn't reach DyorHQ's Stellar service (offline, or the request timed out) to delete the account's public Stellar profile (its handle and photo) first. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se eliminó nada: no se pudo eliminar tu perfil de Stellar porque no hay conexión. Revisa tu red y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien n'a été supprimé : votre profil Stellar n'a pas pu être supprimé faute de connexion. Vérifiez votre réseau, puis réessayez."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아무것도 삭제되지 않았어요. 연결되지 않아 Stellar 프로필을 삭제하지 못했어요. 네트워크를 확인한 다음 다시 시도하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未删除任何内容：没有网络连接，无法删除你的 Stellar 个人资料。请检查网络，然后再试一次。"
+          }
+        }
+      }
+    },
+    "Offensive or abusive" : {
+      "comment" : "Report Profile: one of the reasons to report another account's public profile: its handle or photo is offensive or abusive",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ofensivo o abusivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offensant ou abusif"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "불쾌하거나 모욕적임"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冒犯或辱骂"
+          }
+        }
+      }
+    },
     "Only enter it into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest." : {
       "comment" : "The warning under a Stellar wallet's key, in Manage Wallets › Export Wallet on Stellar and on the Stellar account page: import the secret key only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated",
       "localizations" : {
@@ -327,37 +930,31 @@
         }
       }
     },
-    "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest." : {
-      "comment" : "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: enter the 24 words only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated",
+    "Only enter them into DyorHQ or a wallet you trust. A hardware wallet is safest." : {
+      "comment" : "The recovery phrase screen on Stellar, for an account that signs in with a DyorHQ passkey: type the 24 words only into the DyorHQ app or another wallet the user trusts; a hardware wallet is the safest place. DyorHQ is never translated",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest."
-          }
-        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introdúcelas solo en una billetera de confianza (Freighter, LOBSTR, xBull…). Una billetera de hardware es lo más seguro."
+            "value" : "Introdúcelas solo en DyorHQ o en una billetera de confianza. Una billetera de hardware es lo más seguro."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ne les saisissez que dans un portefeuille de confiance (Freighter, LOBSTR, xBull…). Un portefeuille matériel est le plus sûr."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只能将它们输入你信任的钱包（Freighter、LOBSTR、xBull…）。硬件钱包最安全。"
+            "value" : "Ne les saisissez que dans DyorHQ ou dans un portefeuille de confiance. Un portefeuille matériel est le plus sûr."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "신뢰할 수 있는 지갑(Freighter, LOBSTR, xBull…)에만 입력하세요. 하드웨어 지갑이 가장 안전해요."
+            "value" : "DyorHQ나 신뢰할 수 있는 지갑에만 입력하세요. 하드웨어 지갑이 가장 안전해요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能将它们输入 DyorHQ 或你信任的钱包。硬件钱包最安全。"
           }
         }
       }
@@ -393,6 +990,296 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "StellarExpert에서 전체 내역 열기"
+          }
+        }
+      }
+    },
+    "Photo removed." : {
+      "comment" : "Edit Profile on Stellar, after Remove Photo: the account's public photo is gone",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto eliminada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo supprimée."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진을 삭제했어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已移除。"
+          }
+        }
+      }
+    },
+    "Pretending to be someone else" : {
+      "comment" : "Report Profile: one of the reasons to report another account's public profile: it impersonates a person, a project or DyorHQ",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se hace pasar por otra persona"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se fait passer pour quelqu'un d'autre"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 사람을 사칭함"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冒充他人"
+          }
+        }
+      }
+    },
+    "Profile saved." : {
+      "comment" : "Edit Profile on Stellar, after Save Profile: the account's public @handle is saved (or cleared)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perfil guardado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil enregistré."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필을 저장했어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "个人资料已保存。"
+          }
+        }
+      }
+    },
+    "Profile, %@" : {
+      "comment" : "VoiceOver: the button that opens Profile (Home's photo at the top right, the side menu's first row), read with the account's public name. The value is its @handle (@walker_one), else its shortened Stellar address (GABC…WXYZ), never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perfil, %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil, %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필, %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "个人资料，%@"
+          }
+        }
+      }
+    },
+    "Profiles aren't available on DyorHQ right now, so these blocks can't change. Try again later." : {
+      "comment" : "Profile › Blocked Accounts on Stellar, when DyorHQ's server doesn't offer profiles (yet, or for now): the accounts the user blocked can't be unblocked until it does. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los perfiles no están disponibles en DyorHQ en este momento, así que estos bloqueos no se pueden cambiar. Vuelve a intentarlo más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les profils ne sont pas disponibles sur DyorHQ pour le moment : ces blocages ne peuvent donc pas être modifiés. Réessayez plus tard."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 DyorHQ에서 프로필을 사용할 수 없어 이 차단을 변경할 수 없어요. 나중에 다시 시도하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 目前无法使用个人资料，因此无法更改这些屏蔽。请稍后再试。"
+          }
+        }
+      }
+    },
+    "Profiles aren't available on DyorHQ yet, so your handle and photo can't be saved for now. Your short Stellar address shows in their place." : {
+      "comment" : "Edit Profile on Stellar, at the top while DyorHQ's server doesn't offer profiles yet: why Save Profile and the photo buttons are off (nothing can be saved until profiles are there), and that the account's shortened Stellar address (GABC…WXYZ) shows wherever a handle would. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los perfiles aún no están disponibles en DyorHQ, así que por ahora no se pueden guardar tu nombre de usuario ni tu foto. En su lugar se muestra tu dirección corta de Stellar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les profils ne sont pas encore disponibles sur DyorHQ : votre pseudo et votre photo ne peuvent donc pas être enregistrés pour l'instant. Votre adresse Stellar abrégée s'affiche à leur place."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ에서 아직 프로필을 사용할 수 없어 지금은 사용자 이름과 사진을 저장할 수 없어요. 대신 짧은 Stellar 주소가 표시돼요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 暂不支持个人资料，因此目前无法保存你的用户名和照片。会改为显示你的 Stellar 短地址。"
+          }
+        }
+      }
+    },
+    "Remove Photo" : {
+      "comment" : "Edit Profile on Stellar: removes the account's public photo (its handle stays)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar foto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la photo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진 삭제"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除照片"
+          }
+        }
+      }
+    },
+    "Report" : {
+      "comment" : "[tight] A menu item on another account's row (a coin's creator, a trader): report its public profile (its handle and photo) to DyorHQ",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denunciar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signaler"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신고"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报"
+          }
+        }
+      }
+    },
+    "Report Profile" : {
+      "comment" : "The title of the sheet that reports another account's public profile (its handle and photo) to DyorHQ",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denunciar perfil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signaler le profil"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필 신고"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报个人资料"
+          }
+        }
+      }
+    },
+    "Report or block this account" : {
+      "comment" : "VoiceOver: the ••• button beside another account's name (a coin's creator), which offers Report and Block",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denunciar o bloquear esta cuenta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signaler ou bloquer ce compte"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 계정 신고 또는 차단"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报或屏蔽此账户"
           }
         }
       }
@@ -498,6 +1385,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "보안 방식"
+          }
+        }
+      }
+    },
+    "Send Report" : {
+      "comment" : "The report sheet's button: sends the report of another account's public profile to DyorHQ",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar denuncia"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer le signalement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신고 보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提交举报"
           }
         }
       }
@@ -677,6 +1593,64 @@
         }
       }
     },
+    "Something else" : {
+      "comment" : "Report Profile: the reason for any other problem with another account's public profile; the note can say more",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otro motivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autre chose"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기타"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他原因"
+          }
+        }
+      }
+    },
+    "Spam or scam" : {
+      "comment" : "Report Profile: one of the reasons to report another account's public profile (its handle and photo)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spam o estafa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spam ou arnaque"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스팸 또는 사기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "垃圾信息或诈骗"
+          }
+        }
+      }
+    },
     "Stellar address" : {
       "comment" : "The Stellar account page in Profile: the row of the account's Stellar address (G…), which copies it. Stellar is never translated",
       "localizations" : {
@@ -747,60 +1721,118 @@
         }
       }
     },
-    "Testnet balances have no value. DyorHQ pays every network fee." : {
-      "comment" : "Profile › Network's footer on Stellar's test network: test balances are worth nothing, and DyorHQ pays the network fee of every transaction. DyorHQ is never translated",
+    "Testnet balances have no value. Network fees come out of your test XLM; DyorHQ pays only your account's setup." : {
+      "comment" : "Profile › Network's footer on Stellar's test network: test balances are worth nothing; the user pays each transaction's network fee from their test XLM, and DyorHQ pays only the account's setup. DyorHQ and XLM are never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los saldos de testnet no tienen valor. DyorHQ paga todas las comisiones de red."
+            "value" : "Los saldos de testnet no tienen valor. Las comisiones de red salen de tu XLM de prueba; DyorHQ solo paga la configuración de tu cuenta."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les soldes du testnet n’ont aucune valeur. DyorHQ paie tous les frais de réseau."
+            "value" : "Les soldes du testnet n’ont aucune valeur. Les frais de réseau sont prélevés sur vos XLM de test ; DyorHQ ne paie que la configuration de votre compte."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "테스트넷 잔액은 가치가 없습니다. 모든 네트워크 수수료는 DyorHQ가 냅니다."
+            "value" : "테스트넷 잔액은 가치가 없습니다. 네트워크 수수료는 테스트 XLM에서 나가며, DyorHQ는 계정 설정 비용만 냅니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "测试网余额没有价值。DyorHQ 支付所有网络手续费。"
+            "value" : "测试网余额没有价值。网络手续费从你的测试 XLM 中扣除；DyorHQ 仅支付账户设置费用。"
           }
         }
       }
     },
-    "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first: the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet." : {
-      "comment" : "Profile › Sign Out's confirmation for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key: the Stellar one from Manage Wallets › Export Wallet, the Monad one from Profile's Monad wallet row (translated as that row is). Stellar, Monad and DyorHQ are never translated",
+    "Thanks. DyorHQ will review this profile." : {
+      "comment" : "A short confirmation after the user reported another account's public profile. DyorHQ is never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto quita de este iPhone la clave importada y la billetera de Stellar que proviene de ella. Solo la frase de recuperación o la clave privada que importaste recupera ambas en DyorHQ. Si no la has guardado, exporta primero la clave de cada billetera: la clave secreta de Stellar desde Gestionar billeteras → Exportar billetera y la clave privada de Monad desde Perfil → Billetera de Monad."
+            "value" : "Gracias. DyorHQ revisará este perfil."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette action supprime de cet iPhone la clé importée, ainsi que le portefeuille Stellar qui en provient. Seule la phrase de récupération ou la clé privée que vous avez importée permet de les retrouver tous les deux dans DyorHQ. Si vous ne l'avez pas sauvegardée, exportez d'abord la clé de chaque portefeuille : la clé secrète Stellar depuis Gérer les portefeuilles → Exporter le portefeuille, la clé privée Monad depuis Profil → Portefeuille Monad."
+            "value" : "Merci. DyorHQ va examiner ce profil."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 iPhone에서 가져온 키와 그 키에서 나온 Stellar 지갑이 제거돼요. DyorHQ에서 두 지갑을 모두 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요. 저장해 두지 않았다면 먼저 각 지갑의 키를 내보내세요. Stellar 비밀 키는 지갑 관리 → 지갑 내보내기에서, Monad 개인 키는 프로필 → Monad 지갑에서 내보낼 수 있어요."
+            "value" : "감사해요. DyorHQ가 이 프로필을 검토할게요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这会从此 iPhone 移除导入的密钥，以及由它派生的 Stellar 钱包。只有你导入的助记词或私钥才能在 DyorHQ 中恢复这两个钱包。如果你还没保存，请先导出每个钱包的密钥：在“管理钱包”→“导出钱包”中导出 Stellar 私钥，在“个人资料”→“Monad 钱包”中导出 Monad 私钥。"
+            "value" : "谢谢。DyorHQ 会审核此个人资料。"
+          }
+        }
+      }
+    },
+    "The recovery phrase opens this account's Stellar wallet again in DyorHQ through Import a wallet." : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey whose Stellar address this iPhone doesn't know yet, under the button that exports the recovery phrase: the 24-word recovery phrase opens this account's Stellar wallet again in the DyorHQ app, on its Import a wallet screen (named as that screen's title is translated); it brings back the Stellar wallet, not the passkey account itself. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La frase de recuperación vuelve a abrir en DyorHQ la billetera de Stellar de esta cuenta con Importar una billetera."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La phrase de récupération rouvre dans DyorHQ le portefeuille Stellar de ce compte avec Importer un portefeuille."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 구문으로 DyorHQ의 ‘지갑 가져오기’에서 이 계정의 Stellar 지갑을 다시 열 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "助记词可以在 DyorHQ 中通过“导入钱包”重新打开此账户的 Stellar 钱包。"
+          }
+        }
+      }
+    },
+    "The recovery phrase opens this account's Stellar wallet again in DyorHQ through Import a wallet. Or send what it holds to a wallet you keep." : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey, under its two buttons (export the recovery phrase, send funds out): the 24-word recovery phrase opens this account's Stellar wallet again in the DyorHQ app, on its Import a wallet screen (named as that screen's title is translated); it brings back the Stellar wallet, not the passkey account itself. Or the user can send what that Stellar wallet holds to another wallet they control. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La frase de recuperación vuelve a abrir en DyorHQ la billetera de Stellar de esta cuenta con Importar una billetera. O envía lo que contiene a una billetera que conserves."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La phrase de récupération rouvre dans DyorHQ le portefeuille Stellar de ce compte avec Importer un portefeuille. Ou envoyez ce qu'il contient vers un portefeuille que vous conservez."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 구문으로 DyorHQ의 ‘지갑 가져오기’에서 이 계정의 Stellar 지갑을 다시 열 수 있어요. 또는 그 지갑의 보유 자산을 직접 관리하는 지갑으로 보내세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "助记词可以在 DyorHQ 中通过“导入钱包”重新打开此账户的 Stellar 钱包。或者，将其中的资产发送到你保留的钱包。"
           }
         }
       }
@@ -875,6 +1907,93 @@
         }
       }
     },
+    "This handle is available." : {
+      "comment" : "Edit Profile on Stellar, under the @handle field: no other account has the handle typed and it is allowed, so it can be saved",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este nombre de usuario está disponible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce pseudo est disponible."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 있는 사용자 이름이에요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此用户名可以使用。"
+          }
+        }
+      }
+    },
+    "This iPhone can't reach your public Stellar profile (its handle and photo), so it isn't deleted with your account. DyorHQ support can remove it: contact %@." : {
+      "comment" : "Delete Account on Stellar, under What is deleted, when this iPhone can't reach the account's public profile on DyorHQ's Stellar service (Stellar isn't set up or signed in for the account on this iPhone): the profile (its @handle and photo) stays after the deletion, and DyorHQ's support team can remove it on request. %@ is the support email address, shown as it is. DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este iPhone no puede acceder a tu perfil público de Stellar (su nombre de usuario y su foto), así que no se elimina con tu cuenta. El soporte de DyorHQ puede eliminarlo: contacta con %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet iPhone ne peut pas accéder à votre profil Stellar public (son pseudo et sa photo) : il n'est donc pas supprimé avec votre compte. L'assistance DyorHQ peut le supprimer : contactez %@."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에서는 공개 Stellar 프로필(사용자 이름과 사진)에 접근할 수 없어 계정과 함께 삭제되지 않아요. DyorHQ 지원팀이 삭제해 드릴 수 있으니 %@에 문의하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 iPhone 无法访问你的公开 Stellar 个人资料（用户名和照片），因此它不会随你的账户一起删除。DyorHQ 支持团队可以将其删除：请联系 %@。"
+          }
+        }
+      }
+    },
+    "This iPhone doesn't have this account's Stellar address yet, so nothing can be sent from here." : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey, where its address would show, when this iPhone doesn't know the account's Stellar address yet: no transfer can be made from this screen, so the button that sends funds out isn't shown. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este iPhone aún no tiene la dirección de Stellar de esta cuenta, así que no se puede enviar nada desde aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet iPhone n'a pas encore l'adresse Stellar de ce compte, donc rien ne peut être envoyé depuis ici."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에는 아직 이 계정의 Stellar 주소가 없어서 여기서는 아무것도 보낼 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 iPhone 还没有此账户的 Stellar 地址，所以无法从这里发送任何内容。"
+          }
+        }
+      }
+    },
     "This is a Privy wallet on Stellar, secured by your %@ sign-in. The same sign-in opens it on any device. DyorHQ never holds your keys." : {
       "comment" : "Profile › Manage Wallets on Stellar, under This Wallet, for an account whose keys Privy holds. %@ is the sign-in method (Apple, Google, Email, Passkey (Privy)). Privy, Stellar and DyorHQ are never translated",
       "localizations" : {
@@ -906,6 +2025,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 로그인으로 보호되는 Stellar의 Privy 지갑이에요. 같은 로그인으로 어느 기기에서든 열 수 있어요. DyorHQ는 키를 절대 보관하지 않아요."
+          }
+        }
+      }
+    },
+    "This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first: the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet." : {
+      "comment" : "Profile › Sign Out's confirmation for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key: the Stellar one from Manage Wallets › Export Wallet, the Monad one from Profile's Monad wallet row (translated as that row is). Stellar, Monad and DyorHQ are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto quita de este iPhone la clave importada y la billetera de Stellar que proviene de ella. Solo la frase de recuperación o la clave privada que importaste recupera ambas en DyorHQ. Si no la has guardado, exporta primero la clave de cada billetera: la clave secreta de Stellar desde Gestionar billeteras → Exportar billetera y la clave privada de Monad desde Perfil → Billetera de Monad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette action supprime de cet iPhone la clé importée, ainsi que le portefeuille Stellar qui en provient. Seule la phrase de récupération ou la clé privée que vous avez importée permet de les retrouver tous les deux dans DyorHQ. Si vous ne l'avez pas sauvegardée, exportez d'abord la clé de chaque portefeuille : la clé secrète Stellar depuis Gérer les portefeuilles → Exporter le portefeuille, la clé privée Monad depuis Profil → Portefeuille Monad."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에서 가져온 키와 그 키에서 나온 Stellar 지갑이 제거돼요. DyorHQ에서 두 지갑을 모두 되찾을 수 있는 건 가져온 복구 구문이나 개인 키뿐이에요. 저장해 두지 않았다면 먼저 각 지갑의 키를 내보내세요. Stellar 비밀 키는 지갑 관리 → 지갑 내보내기에서, Monad 개인 키는 프로필 → Monad 지갑에서 내보낼 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这会从此 iPhone 移除导入的密钥，以及由它派生的 Stellar 钱包。只有你导入的助记词或私钥才能在 DyorHQ 中恢复这两个钱包。如果你还没保存，请先导出每个钱包的密钥：在“管理钱包”→“导出钱包”中导出 Stellar 私钥，在“个人资料”→“Monad 钱包”中导出 Monad 私钥。"
           }
         }
       }
@@ -968,6 +2116,35 @@
         }
       }
     },
+    "Transactions you made and coins you launched stay on the Stellar network — nothing can remove them — and images you published for those coins stay online because the coins point to them." : {
+      "comment" : "Delete Account, under What is deleted, for every account (whatever it signs in with, and a watched address): the transactions it made and the coins it launched are on the Stellar network, which nothing can change, so they stay after the account is deleted; and the image chosen for each coin it launched stays online, because the coin links to it. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las transacciones que hiciste y las monedas que lanzaste permanecen en la red Stellar (nada puede eliminarlas), y las imágenes que publicaste para esas monedas siguen en línea porque las monedas apuntan a ellas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les transactions que vous avez effectuées et les jetons que vous avez lancés restent sur le réseau Stellar — rien ne peut les supprimer — et les images que vous avez publiées pour ces jetons restent en ligne, car ces jetons y renvoient."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내가 한 거래와 런칭한 코인은 Stellar 네트워크에 남으며, 무엇으로도 삭제할 수 없어요. 그 코인용으로 게시한 이미지도 해당 코인이 가리키고 있으므로 온라인에 남아요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你进行的交易和你发射的代币会保留在 Stellar 网络上，任何方式都无法移除；你为这些代币发布的图片也会保持在线，因为这些代币指向它们。"
+          }
+        }
+      }
+    },
     "Transfers" : {
       "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: moves between the wallet (Spot) and Earn, as Home's Transfer makes them",
       "localizations" : {
@@ -1003,6 +2180,122 @@
         }
       }
     },
+    "Unblock" : {
+      "comment" : "[tight] A menu item on the row of an account the user blocked: show its public handle and photo again",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Débloquer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단 해제"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消屏蔽"
+          }
+        }
+      }
+    },
+    "Unblocked." : {
+      "comment" : "A short confirmation after the user unblocked an account: its public handle and photo show again",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloqueada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Débloqué."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단을 해제했어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消屏蔽。"
+          }
+        }
+      }
+    },
+    "When you block an account from its menu, its handle and photo stay hidden from you, and it shows here so you can unblock it." : {
+      "comment" : "Profile › Blocked Accounts on Stellar, under No Blocked Accounts: an account is blocked from the ••• or long-press menu on its row (a coin's creator, a trade, an activity row); its public handle and photo are then hidden from the user, and it is listed here, where it can be unblocked",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando bloqueas una cuenta desde su menú, su nombre de usuario y su foto quedan ocultos para ti, y aparece aquí para que puedas desbloquearla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quand vous bloquez un compte depuis son menu, son pseudo et sa photo vous sont masqués, et il apparaît ici pour que vous puissiez le débloquer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴에서 계정을 차단하면 그 계정의 사용자 이름과 사진이 보이지 않고, 여기에 표시되어 차단을 해제할 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从账户的菜单中屏蔽它后，你将看不到它的用户名和照片，它会显示在这里，方便你取消屏蔽。"
+          }
+        }
+      }
+    },
+    "Why are you reporting this profile?" : {
+      "comment" : "Report Profile: the header over the four reasons to choose from",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Por qué denuncias este perfil?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pourquoi signalez-vous ce profil ?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필을 신고하는 이유가 무엇인가요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你为什么要举报此个人资料？"
+          }
+        }
+      }
+    },
     "Withdrawals" : {
       "comment" : "[tight] A filter of Recent Activity on Stellar, in Profile: assets sent from the wallet to another account, as Home's Withdraw sends them",
       "localizations" : {
@@ -1034,6 +2327,151 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提取"
+          }
+        }
+      }
+    },
+    "XLM and tokens in your Stellar wallet" : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey, under What could be lost: the XLM and tokens in the account's Stellar wallet, whose only key is the passkey the deletion removes (unless its recovery phrase was exported first). Stellar and XLM are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "XLM y tokens en tu billetera de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "XLM et jetons de votre portefeuille Stellar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 지갑의 XLM 및 토큰"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Stellar 钱包中的 XLM 和代币"
+          }
+        }
+      }
+    },
+    "You can change your handle again after %@." : {
+      "comment" : "Edit Profile on Stellar, under the @handle field: the handle changes once a day, and this is when it may change next. The value is a date and time (Nov 23, 2026, 9:41 AM)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás volver a cambiar tu nombre de usuario después de %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pourrez de nouveau changer de pseudo après le %@."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 이후에 사용자 이름을 다시 바꿀 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你可以在 %@ 之后再次更改用户名。"
+          }
+        }
+      }
+    },
+    "You can change your handle once a day." : {
+      "comment" : "Edit Profile on Stellar, under the @handle field once the handle typed can be saved: after a change (a clear included), the handle can't change again for 24 hours",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puedes cambiar tu nombre de usuario una vez al día."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pouvez changer de pseudo une fois par jour."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 이름은 하루에 한 번 바꿀 수 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用户名每天只能更改一次。"
+          }
+        }
+      }
+    },
+    "You don't see these accounts' handles or photos anywhere in DyorHQ. Unblock an account to see them again." : {
+      "comment" : "Profile › Blocked Accounts on Stellar, under the list of blocked accounts (each shown by its shortened Stellar address): their public handles and photos are hidden from the user throughout the app; unblocking one shows them again. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No ves los nombres de usuario ni las fotos de estas cuentas en ningún lugar de DyorHQ. Desbloquea una cuenta para volver a verlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous ne voyez les pseudos et les photos de ces comptes nulle part dans DyorHQ. Débloquez un compte pour les revoir."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 어디에서도 이 계정들의 사용자 이름과 사진이 보이지 않아요. 다시 보려면 계정의 차단을 해제하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在 DyorHQ 中任何地方都看不到这些账户的用户名和照片。取消屏蔽某个账户即可再次看到。"
+          }
+        }
+      }
+    },
+    "Your Earn positions" : {
+      "comment" : "Delete Account on Stellar, for an account that signs in with a DyorHQ passkey, under What could be lost: what the account supplied on the Earn tab (lending on Blend), which only the passkey or its recovery phrase can withdraw",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus posiciones de rendimiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos positions de rendement"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예치 포지션"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的理财仓位"
           }
         }
       }
@@ -1143,37 +2581,234 @@
         }
       }
     },
-    "Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for %@, and they hide after a minute unless you keep them showing." : {
-      "comment" : "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words restore the account's Stellar wallet in another Stellar wallet app without the passkey. %@ is what showing them asks for (your passkey). Stellar, Freighter, LOBSTR and xBull are never translated",
+    "Your handle and photo are public: people see them beside your launches and trades on DyorHQ." : {
+      "comment" : "Edit Profile on Stellar, under Save Profile: who sees the account's handle and photo. DyorHQ is never translated",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for %@, and they hide after a minute unless you keep them showing."
-          }
-        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu llave de acceso es la llave de esta billetera. Estas 24 palabras son una segunda forma de entrar: restauran la misma billetera de Stellar en Freighter, LOBSTR, xBull o cualquier billetera de Stellar que acepte una frase de recuperación, incluso sin tu llave de acceso. Mostrarlas siempre pide %@, y se ocultan al cabo de un minuto a menos que sigas mostrándolas."
+            "value" : "Tu nombre de usuario y tu foto son públicos: la gente los ve junto a tus lanzamientos y operaciones en DyorHQ."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre clé d'accès est la clé de ce portefeuille. Ces 24 mots sont un second moyen d'accès : ils restaurent le même portefeuille Stellar dans Freighter, LOBSTR, xBull ou tout portefeuille Stellar acceptant une phrase de récupération, même sans votre clé d'accès. Les afficher demande toujours %@, et ils se masquent au bout d'une minute, sauf si vous les gardez affichés."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的通行密钥就是此钱包的密钥。这 24 个单词是第二种进入方式：即使没有你的通行密钥，它们也能在 Freighter、LOBSTR、xBull 或任何支持助记词的 Stellar 钱包中恢复同一个 Stellar 钱包。显示它们时始终需要 %@，并且除非你选择继续显示，否则一分钟后会自动隐藏。"
+            "value" : "Votre pseudo et votre photo sont publics : tout le monde les voit à côté de vos lancements et de vos échanges sur DyorHQ."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "패스키가 이 지갑의 키예요. 이 24개 단어는 지갑에 들어가는 두 번째 방법으로, 패스키 없이도 Freighter, LOBSTR, xBull 또는 복구 구문을 지원하는 모든 Stellar 지갑에서 같은 Stellar 지갑을 복원해요. 단어를 표시할 때는 항상 %@를 요청하며, 계속 표시하지 않으면 1분 후 숨겨져요."
+            "value" : "사용자 이름과 사진은 공개돼요. DyorHQ에서 내 런칭과 거래 옆에 표시돼요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的用户名和照片是公开的：大家会在 DyorHQ 上你的发币和交易旁看到它们。"
+          }
+        }
+      }
+    },
+    "Your handle and photo can be changed once Stellar is set up for your account on this iPhone. If you signed out of Stellar here, sign in again first." : {
+      "comment" : "Edit Profile on Stellar, at the top when the account isn't set up on Stellar on this iPhone, or was signed out of Stellar on it: why Save Profile and the photo buttons are off, and what to do (set up Stellar, or sign in to it again, on this iPhone). Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás cambiar tu nombre de usuario y tu foto cuando Stellar esté configurado para tu cuenta en este iPhone. Si cerraste sesión en Stellar aquí, vuelve a iniciar sesión primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pourrez changer votre pseudo et votre photo une fois Stellar configuré pour votre compte sur cet iPhone. Si vous vous êtes déconnecté de Stellar ici, reconnectez-vous d'abord."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에서 계정에 Stellar를 설정하면 사용자 이름과 사진을 바꿀 수 있어요. 여기서 Stellar에서 로그아웃했다면 먼저 다시 로그인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此 iPhone 上为你的账户设置 Stellar 后，即可更改用户名和照片。如果你在这里退出了 Stellar，请先重新登录。"
+          }
+        }
+      }
+    },
+    "Your passkey is this wallet's key. These 24 words are a second way in: they open this account's Stellar wallet (its address and what it holds) again in DyorHQ through Import a wallet, even without your passkey. Showing them always asks for %@, and they hide after a minute unless you keep them showing." : {
+      "comment" : "The recovery phrase screen on Stellar, for an account that signs in with a DyorHQ passkey, above the button that shows the phrase: even without the passkey, the 24 words open this account's Stellar wallet (its address and the funds in it) again in the DyorHQ app, on its Import a wallet screen (named as that screen's title is translated). They bring back the Stellar wallet, not the passkey account itself. %@ is what showing them asks for (your passkey). DyorHQ and Stellar are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu llave de acceso es la llave de esta billetera. Estas 24 palabras son una segunda forma de entrar: vuelven a abrir en DyorHQ la billetera de Stellar de esta cuenta (su dirección y lo que contiene) con Importar una billetera, incluso sin tu llave de acceso. Mostrarlas siempre pide %@, y se ocultan al cabo de un minuto a menos que sigas mostrándolas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre clé d'accès est la clé de ce portefeuille. Ces 24 mots sont un second moyen d'accès : ils rouvrent dans DyorHQ le portefeuille Stellar de ce compte (son adresse et ce qu'il contient) avec Importer un portefeuille, même sans votre clé d'accès. Les afficher demande toujours %@, et ils se masquent au bout d'une minute, sauf si vous les gardez affichés."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패스키가 이 지갑의 키예요. 이 24개 단어는 지갑에 들어가는 두 번째 방법이에요. 패스키가 없어도 DyorHQ의 ‘지갑 가져오기’에서 이 단어로 이 계정의 Stellar 지갑(주소와 보유 자산)을 다시 열 수 있어요. 단어를 표시할 때는 항상 %@를 요청하고, 계속 표시하지 않으면 1분 후 숨겨져요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的通行密钥就是此钱包的密钥。这 24 个单词是第二种进入方式：即使没有你的通行密钥，也能在 DyorHQ 中通过“导入钱包”用它们重新打开此账户的 Stellar 钱包（它的地址和其中的资产）。显示它们时始终需要 %@，并且除非你选择继续显示，否则一分钟后会自动隐藏。"
+          }
+        }
+      }
+    },
+    "Your public Stellar profile is deleted first, then everything on this iPhone, and you're signed out. This cannot be undone." : {
+      "comment" : "Delete Account, under the delete button, for an account made from a Stellar key (a Stellar secret key or recovery phrase): the deletion first deletes the account's public profile on DyorHQ's Stellar service (its @handle and photo), then everything kept on this iPhone for the account, then signs out. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero se elimina tu perfil público de Stellar, luego todo lo que hay en este iPhone, y se cierra tu sesión. Esto no se puede deshacer."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre profil Stellar public est supprimé en premier, puis tout ce qui se trouve sur cet iPhone, et vous êtes déconnecté. Cette action est irréversible."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공개 Stellar 프로필을 먼저 삭제한 다음 이 iPhone에 있는 모든 것을 삭제하고 로그아웃해요. 이 작업은 되돌릴 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统会先删除你的公开 Stellar 个人资料，再删除此 iPhone 上的所有内容，然后让你退出登录。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "Your public Stellar profile: its handle and photo, and the reports and blocks you made" : {
+      "comment" : "Delete Account on Stellar, under What is deleted: the account's public profile on DyorHQ's Stellar service (its @handle and photo), with the reports it sent and the accounts it blocked. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu perfil público de Stellar: su nombre de usuario y su foto, y las denuncias y bloqueos que hiciste"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre profil Stellar public : son pseudo et sa photo, ainsi que vos signalements et blocages"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공개 Stellar 프로필: 사용자 이름과 사진, 내가 한 신고와 차단"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的公开 Stellar 个人资料：用户名、照片，以及你提交的举报和屏蔽"
+          }
+        }
+      }
+    },
+    "Your saved session, and the balances, settings and caches kept on this iPhone" : {
+      "comment" : "Delete Account, under What is deleted, for an account made from a Stellar key (a Stellar secret key or recovery phrase): the sign-in this iPhone saved for the account, and what it kept for it (saved balances, settings, caches)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu sesión guardada, y los saldos, ajustes y datos en caché guardados en este iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre session enregistrée, ainsi que les soldes, réglages et caches conservés sur cet iPhone"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장된 세션, 그리고 이 iPhone에 보관된 잔액, 설정, 캐시"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你保存的会话，以及此 iPhone 上保存的余额、设置和缓存"
+          }
+        }
+      }
+    },
+    "Your short Stellar address will show in its place, and you can't set a handle again for a day." : {
+      "comment" : "Edit Profile on Stellar, in the confirmation before the account's public @handle is cleared: its shortened Stellar address (GABC…WXYZ) shows wherever the handle did, and no new handle can be set for 24 hours. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En su lugar se mostrará tu dirección corta de Stellar, y no podrás volver a poner un nombre de usuario hasta dentro de un día."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre adresse Stellar abrégée s'affichera à sa place, et vous ne pourrez pas redéfinir de pseudo avant un jour."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대신 짧은 Stellar 주소가 표시되고, 하루 동안 사용자 이름을 다시 설정할 수 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "届时会改为显示你的 Stellar 短地址，并且一天内无法再次设置用户名。"
+          }
+        }
+      }
+    },
+    "Your sign-in on this iPhone: you're signed out" : {
+      "comment" : "Delete Account, under What is deleted, for an account made from a Stellar key (a Stellar secret key or recovery phrase): the deletion ends by signing the account out on this iPhone",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu inicio de sesión en este iPhone: se cierra tu sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre connexion sur cet iPhone : vous êtes déconnecté"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone의 로그인: 로그아웃돼요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在此 iPhone 上的登录：你将退出登录"
           }
         }
       }

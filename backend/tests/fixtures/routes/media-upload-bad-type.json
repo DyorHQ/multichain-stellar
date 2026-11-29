@@ -17,7 +17,7 @@
     "body": {
       "error": {
         "code": "bad_type",
-        "message": "Use a JPEG, PNG, WebP or GIF image, or an MP4/MOV video.",
+        "message": "Use a JPEG, PNG, WebP or GIF image.",
         "detail": null
       }
     }

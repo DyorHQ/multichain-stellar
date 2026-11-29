@@ -245,6 +245,13 @@ paths = [
 ]
 
 [[allowlists]]
+description = "The same published DyorKit test vectors at the paths git subtree's squash commits give them: a \"Squashed 'app/' …\" commit (the first import, and the snapshot each scripts/app-subtree-pull.sh run writes) holds app/'s tree at the repository root, as ios/DyorKit/…. This repository has no DyorKit of its own at the root. The root-relative @allow lines of .leakguard name the same files."
+targetRules = ["generic-api-key", "dyorhq-eth-private-key", "dyorhq-eth-key-assignment", "dyorhq-eth-key-literal", "dyorhq-eth-key-call", "dyorhq-eth-key-array"]
+paths = [
+  '''^ios/DyorKit/Tests/DyorKitTests/(?:EmailWalletTests|MeraTests|PerplEnrollmentTests|WalletAuthClientTests|WalletImportTests)\.swift$''',
+]
+
+[[allowlists]]
 description = "The verifier test vectors' launch-token WASM hash: a public hash of the deployed code, under its field name."
 targetRules = ["generic-api-key"]
 condition = "AND"

@@ -8,7 +8,8 @@
 #   - the `lite` API and `lite-indexer` (Deno; DENO_SERVE_ADDRESS sets the address, since a bare Deno.serve() listens
 #     on 0.0.0.0:8000). The API also serves the local stand-in for media storage (/v1/local-media/*, §6.9): uploads are
 #     kept in the stack's media directory (LITE_LOCAL_STORAGE_DIR) and served under LITE_PUBLIC_BASE, the API's URL
-#   - a loop that POSTs to the indexer every 60 s, standing in for the pg_cron job (migration 2)
+#   - a loop that POSTs to the indexer every 60 s, standing in for the pg_cron job (migration 2), each call signed with
+#     the stack's cron secret as the cron job signs it (supabase/functions/_shared/cron.ts)
 #
 # Ports and state. Without PORT_BASE, the default stack: API 8000, indexer 8001, Postgres 54329 (scripts/agent/lock.sh's
 # `stack` lock guards them). With PORT_BASE=<n>, a stack of its own: API n, indexer n+1, Postgres n+2, and n+3 kept
@@ -17,12 +18,16 @@
 # others. So several worktrees, and several stacks in one worktree, run side by side.
 #
 # Secrets reach the processes only through the stack's env file (<state>/functions.env, mode 600), which
-# make-local-env.ts derives from .secrets/testnet-functions.env WITHOUT that file's hosted LITE_DB_URL. Every process
-# starts from `env -i`, so nothing exported in your shell (LITE_DB_URL, SUPABASE_*, PG*) reaches it. This script holds
-# no secret and prints none. A stack with PORT_BASE only reads .secrets (every worktree's .secrets links to the same
-# directory): its env file and its invites stay in its state directory. Without .secrets/testnet-functions.env, a stack
-# that has started before starts again from its env file as it is, with the same options; a new stack, or other
-# options, need the file back (docs/DEVELOPMENT.md).
+# make-local-env.ts writes. The stack has session and cron secrets of its own (LITE_JWT_SECRET, LITE_CRON_SECRET),
+# made at its first start and kept in that file from then on, so a token or an indexer call signed by one stack is
+# valid on no other and never on the hosted backend; delete the file after a stop to get new ones. The sponsor's and
+# keeper's keys come from .secrets/testnet-functions.env, without that file's hosted LITE_DB_URL: the app pins the
+# testnet sponsor. Every process starts from `env -i`, so nothing exported in your shell (LITE_DB_URL, SUPABASE_*, PG*)
+# reaches it. This script holds no secret and prints none. A stack with PORT_BASE only reads .secrets (every
+# worktree's .secrets links to the same directory): its env file and its invites stay in its state directory. Without
+# .secrets/testnet-functions.env, a stack that has started before starts again from its env file as it is, with the
+# same options, when that file's session and cron secrets are its own; a new stack, other options, or an env file
+# written while those secrets were copies of the hosted ones need the file back (docs/DEVELOPMENT.md).
 #
 #   local-stack.sh start [options]   idempotent: initdb once, the new migrations, then whatever isn't running
 #     --no-loop                    no indexer loop, and LITE_KEEPER=off: a package's stack never races the shared
@@ -31,6 +36,9 @@
 #     --activation <mode>          sponsored (the default: DyorHQ sets an account up with 0 XLM) or friendbot
 #     --short-sessions             access tokens last 120 s and refresh tokens 600 s, so renewal QA runs in minutes
 #     --invite-required            a first sign-in needs an invite, as on mainnet (LITE_INVITE_REQUIRED=1)
+#     --starter-swap               rehearses mainnet's one starter swap into XLM on testnet (LITE_STARTER_SWAP=1)
+#     --starter-fallback           --starter-swap with the starter's cap at 50,000 stroops (LITE_STARTER_INNER_FEE_MAX), so
+#                                  a Soroswap starter's fee-bump doesn't fit and the build takes its SDEX route
 #   local-stack.sh stop              the loop, both functions, then Postgres
 #   local-stack.sh status            what runs, the fee mode, the sponsor's and keeper's XLM, reference prices, watch groups
 #   local-stack.sh migrate           the migrations this database hasn't had, and nothing else (starts Postgres if needed)
@@ -52,9 +60,12 @@ DENO_CONFIG="$ROOT/backend/supabase/functions/deno.json"
 DENO="$(command -v deno || echo /opt/homebrew/bin/deno)"
 MIGRATIONS_TABLE="public.local_stack_migrations"
 # What make-local-env.ts may read from its environment: the stack's settings, none of them a secret.
-SETTING_NAMES="LITE_DB_URL,LITE_DEPLOYMENT,LITE_ACTIVATION,LITE_KEEPER,LITE_JWT_TTL_S,LITE_REFRESH_TTL_S,LITE_INVITE_REQUIRED,LITE_LOCAL_STORAGE_DIR,LITE_PUBLIC_BASE,LITE_SPONSOR_PER_IP_PER_DAY,LITE_SPONSOR_FEE_PER_IP_PER_DAY"
-# Every request to a local stack comes from 127.0.0.1, so the sponsor's daily caps per IP (5 setups, 500 fees) would
-# refuse the simulator's and the e2e's repeated runs: a local stack sets them out of the way. The hosted defaults stay.
+SETTING_NAMES="LITE_DB_URL,LITE_DEPLOYMENT,LITE_ACTIVATION,LITE_KEEPER,LITE_JWT_TTL_S,LITE_REFRESH_TTL_S,LITE_INVITE_REQUIRED,LITE_LOCAL_STORAGE_DIR,LITE_PUBLIC_BASE,LITE_SPONSOR_PER_IP_PER_DAY,LITE_STARTER_SWAP,LITE_STARTER_INNER_FEE_MAX"
+# The line make-local-env.ts writes into every env file it makes (its OWN_SECRETS_LINE): that file's session and cron
+# secrets are the stack's own. An env file without it was written while those secrets were copies of the hosted ones.
+OWN_SECRETS_LINE="# LITE_JWT_SECRET and LITE_CRON_SECRET are this stack's own: made here, kept across starts."
+# Every request to a local stack comes from 127.0.0.1, so the sponsor's daily cap per IP (5 setups) would refuse the
+# simulator's and the e2e's repeated runs: a local stack sets it out of the way. The hosted default stays.
 LOCAL_PER_IP=100000
 
 say() { printf '%s\n' "$*"; }
@@ -249,10 +260,12 @@ DEPLOYMENT=testnet
 ACTIVATION=
 SHORT_SESSIONS=
 INVITE_REQUIRED=
+STARTER_SWAP=
+STARTER_FALLBACK=
 
 usage() {
   say "usage: [PORT_BASE=<port>] $0 start [--no-loop] [--deployment testnet|testnet-qa] [--activation friendbot|sponsored]"
-  say "         [--short-sessions] [--invite-required]"
+  say "         [--short-sessions] [--invite-required] [--starter-swap] [--starter-fallback]"
   say "       | stop | status | migrate | e2e [phases...] | logs [lite|indexer|loop|postgres|all] [lines] | invite <label>"
   exit 2
 }
@@ -273,6 +286,11 @@ start_options() {
         ;;
       --short-sessions) SHORT_SESSIONS=1 ;;
       --invite-required) INVITE_REQUIRED=1 ;;
+      --starter-swap) STARTER_SWAP=1 ;;
+      --starter-fallback)
+        STARTER_SWAP=1
+        STARTER_FALLBACK=1
+        ;;
       *) usage ;;
     esac
     shift
@@ -295,19 +313,28 @@ start_options() {
 # This stack's settings, none of them a secret: what status reports, and what make_env compares.
 write_settings() {
   printf '# backend/scripts/local-stack.sh: the settings this stack was started with (no secret)\n'
-  printf 'loop=%s\nkeeper=%s\ndeployment=%s\nactivation=%s\nsessions=%s\ninvites=%s\n' "$LOOP" "$KEEPER" "$DEPLOYMENT" \
+  printf 'loop=%s\nkeeper=%s\ndeployment=%s\nactivation=%s\nsessions=%s\ninvites=%s\nstarter=%s\n' "$LOOP" "$KEEPER" "$DEPLOYMENT" \
     "${ACTIVATION:-default}" "$([ -n "$SHORT_SESSIONS" ] && echo short || echo default)" \
-    "$([ -n "$INVITE_REQUIRED" ] && echo required || echo default)"
+    "$([ -n "$INVITE_REQUIRED" ] && echo required || echo default)" "$([ -n "$STARTER_SWAP" ] && echo rehearsed || echo off)"
 }
 
-# The stack's env file, from .secrets/testnet-functions.env and this start's settings. A running stack keeps the env
-# its processes started with: other settings or secrets need a stop first. Without the source file, a stack that
-# started before with the same settings keeps its env file as it is.
+# The stack's env file, from .secrets/testnet-functions.env, this start's settings and the stack's own session and cron
+# secrets, which make-local-env.ts keeps from the current env file (--keep) or makes when there is none. A running stack
+# keeps the env its processes started with: other settings or secrets need a stop first. Without the source file, a
+# stack that started before with the same settings keeps its env file as it is, as long as that file's session and
+# cron secrets are its own. One written while they were copies of the hosted ones is refused instead: only
+# make-local-env.ts, which needs the source, makes new ones, and the stack never starts again on the hosted secrets.
 make_env() {
   local next="$LOCAL_ENV.next" vars
   write_settings >"$SETTINGS.next"
   if [ ! -f "$SOURCE_ENV" ]; then
     if [ -f "$LOCAL_ENV" ] && [ -f "$SETTINGS" ] && cmp -s "$SETTINGS.next" "$SETTINGS"; then
+      # grep -q prints nothing: neither the file's lines nor any value in them.
+      if ! grep -qxF "$OWN_SECRETS_LINE" "$LOCAL_ENV"; then
+        rm -f "$SETTINGS.next"
+        die "$LOCAL_ENV holds session and cron secrets copied from the hosted ones; restore $SOURCE_ENV from the" \
+          "password manager (the maintainers keep it) and start again, so the stack makes its own"
+      fi
       rm -f "$SETTINGS.next"
       chmod 600 "$LOCAL_ENV"
       say "env: $LOCAL_ENV as it was ($SOURCE_ENV isn't here)"
@@ -318,12 +345,15 @@ make_env() {
       "(the maintainers keep it). Don't run new-testnet-secrets.ts for it: its new sponsor isn't the one the app pins"
   fi
   vars=(LITE_DB_URL="$LOCAL_DB_URL" LITE_DEPLOYMENT="$DEPLOYMENT" LITE_KEEPER="$KEEPER" LITE_LOCAL_STORAGE_DIR="$MEDIA"
-    LITE_PUBLIC_BASE="$API_URL" LITE_SPONSOR_PER_IP_PER_DAY="$LOCAL_PER_IP" LITE_SPONSOR_FEE_PER_IP_PER_DAY="$LOCAL_PER_IP")
+    LITE_PUBLIC_BASE="$API_URL" LITE_SPONSOR_PER_IP_PER_DAY="$LOCAL_PER_IP")
   if [ -n "$ACTIVATION" ]; then vars+=(LITE_ACTIVATION="$ACTIVATION"); fi
   if [ -n "$SHORT_SESSIONS" ]; then vars+=(LITE_JWT_TTL_S=120 LITE_REFRESH_TTL_S=600); fi
   if [ -n "$INVITE_REQUIRED" ]; then vars+=(LITE_INVITE_REQUIRED=1); fi
-  if ! clean "${vars[@]}" "$DENO" run --no-config --allow-read="$SOURCE_ENV" --allow-write="$next" \
-    --allow-env="$SETTING_NAMES" "$ROOT/backend/scripts/local/make-local-env.ts" --from "$SOURCE_ENV" --to "$next" >/dev/null; then
+  if [ -n "$STARTER_SWAP" ]; then vars+=(LITE_STARTER_SWAP=1); fi
+  if [ -n "$STARTER_FALLBACK" ]; then vars+=(LITE_STARTER_INNER_FEE_MAX=50000); fi
+  if ! clean "${vars[@]}" "$DENO" run --no-config --allow-read="$SOURCE_ENV,$LOCAL_ENV" --allow-write="$next" \
+    --allow-env="$SETTING_NAMES" "$ROOT/backend/scripts/local/make-local-env.ts" --from "$SOURCE_ENV" --to "$next" \
+    --keep "$LOCAL_ENV" >/dev/null; then
     rm -f "$next" "$SETTINGS.next"
     die "make-local-env.ts wrote nothing (see above)"
   fi
@@ -337,7 +367,7 @@ make_env() {
   fi
   mv -f "$next" "$LOCAL_ENV"
   mv -f "$SETTINGS.next" "$SETTINGS"
-  say "env: $LOCAL_ENV (mode 600), secrets from $SOURCE_ENV"
+  say "env: $LOCAL_ENV (mode 600): the sponsor's and keeper's keys from $SOURCE_ENV, session and cron secrets of its own"
 }
 
 start_function() { # name port entry [NAME=value...]
@@ -381,7 +411,7 @@ cmd_start() {
   start_function lite "$API_PORT" "$ROOT/backend/supabase/functions/lite/index.ts" SUPABASE_URL=https://local.invalid
   start_function indexer "$INDEXER_PORT" "$ROOT/backend/supabase/functions/lite-indexer/index.ts"
   wait_for "$API_URL/v1/config" 200 90 || die "the lite API doesn't answer GET /v1/config; see: $0 logs lite"
-  # Without the cron secret the indexer answers 403, which shows it is up.
+  # Without a signed call the indexer answers 403, which shows it is up.
   wait_for "http://127.0.0.1:$INDEXER_PORT/" 403 90 || die "lite-indexer doesn't answer; see: $0 logs indexer"
   if [ "$LOOP" = off ]; then
     say "loop: off (--no-loop; keeper jobs off too)"
@@ -436,7 +466,7 @@ config_lines() {
     console.log(`config    network ${c.network}, deployment ${c.deployment?.id ?? "?"}, ${pinned} pinned contracts, sponsor ${sponsor}, ${invites}`);
     const f = c.fees ?? {};
     const cap = f.maxFee ? `, at most ${Number(f.maxFee) / 1e7} XLM a transaction` : "";
-    console.log(`fees      payer ${f.payer ?? "?"}${cap}; activation ${c.activation}`);' ||
+    console.log(`fees      payer ${f.payer ?? "?"}${cap}; activation ${c.activation}; starter swap ${f.starterSwap ? "offered" : "off"}`);' ||
     say "config    GET $API_URL/v1/config answered something else than the config"
 }
 

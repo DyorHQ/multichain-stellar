@@ -49,7 +49,11 @@ private enum ReadyText {
 enum StellarReadyRouting {
     /// How the account gets back in on a new iPhone, by how it signed in.
     enum BackIn: Equatable {
-        case apple, google, passkey, phrase, secretKey, email
+        case apple, google, passkey, phrase, secretKey
+        /// Continue with email (a code emailed to the address).
+        case emailCode
+        /// Email and password (an account made in an earlier version).
+        case emailPassword
 
         /// Ready's info line for it.
         var line: LocalizedStringResource {
@@ -64,13 +68,15 @@ enum StellarReadyRouting {
                 LocalizedStringResource("On a new iPhone, import your recovery phrase again.", table: "StellarOnboarding", comment: "Onboarding's last step, an info line for a wallet imported from its recovery phrase: how to get back in on another iPhone")
             case .secretKey:
                 LocalizedStringResource("On a new iPhone, import your secret key again.", table: "StellarOnboarding", comment: "Onboarding's last step, an info line for a wallet imported from its Stellar secret key: how to get back in on another iPhone")
-            case .email:
+            case .emailCode:
+                LocalizedStringResource("On a new iPhone, continue with the same email.", table: "StellarOnboarding", comment: "Onboarding's last step, an info line for an account that signed in with a 6-digit code emailed to it (Continue with email): how to get back in on another iPhone, with the same email address")
+            case .emailPassword:
                 LocalizedStringResource("On a new iPhone, sign in with your email and password.", table: "StellarOnboarding", comment: "Onboarding's last step, an info line for an account that signs in with email and password: how to get back in on another iPhone")
             }
         }
     }
 
-    /// What choosing `feature` opens. Swap opens the Earn tab's Swap side, set to XLM to USDC only when the account
+    /// What choosing `feature` opens. Swap opens the Swap tab, set to XLM to USDC only when the account
     /// holds XLM (`xlmBalance`, stroops), with no amount; the others open their tab.
     static func destination(for feature: OnboardingFeature, xlmBalance: Int64) -> StellarDestination {
         switch feature {
@@ -100,8 +106,9 @@ enum StellarReadyRouting {
             case .secretKey: return .secretKey
             case nil: return nil
             }
-        case .emailPassword: return .email
-        case .email, .passkey, .watchOnly, nil: return nil
+        case .email: return .emailCode
+        case .emailPassword: return .emailPassword
+        case .passkey, .watchOnly, nil: return nil
         }
     }
 

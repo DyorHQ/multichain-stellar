@@ -7,9 +7,10 @@ import StellarKit
 /// the list's problems without asking anyone, and the list the user confirms is exactly the one the plan is held to
 /// (`PlanBindings.Destination.confirmedList`).
 public struct DisperseList: Equatable, Sendable {
-    /// The most recipients one dispersal takes, and how many are paid in one transaction: the server's limits
-    /// (`LiteConfig.Limits`) when it states them.
-    public static let maxRecipients = 500
+    /// The fewest and the most recipients one dispersal takes, and how many are paid in one transaction: the server's
+    /// limits (`LiteConfig.Limits`) when it states them.
+    public static let minRecipients = 2
+    public static let maxRecipients = 100
     public static let batchSize = 50
     /// What a Stellar account needs to exist: 1 XLM, in stroops. XLM sent to an account that doesn't exist yet creates
     /// it, and must be at least this.
@@ -31,11 +32,14 @@ public struct DisperseList: Equatable, Sendable {
     public private(set) var decimals: Int
     /// The most recipients this list takes.
     public let limit: Int
+    /// The fewest it can be sent to.
+    public let minimum: Int
     private var nextID = 1
 
-    public init(decimals: Int = 7, limit: Int = DisperseList.maxRecipients) {
+    public init(decimals: Int = 7, limit: Int = DisperseList.maxRecipients, minimum: Int = DisperseList.minRecipients) {
         self.decimals = decimals
         self.limit = limit
+        self.minimum = minimum
     }
 
     public var isEmpty: Bool { recipients.isEmpty }
@@ -391,10 +395,10 @@ public struct DisperseList: Equatable, Sendable {
         return blocking + notes
     }
 
-    /// Whether the list can go to review: someone to pay, every amount entered, and no issue that blocks.
+    /// Whether the list can go to review: at least `minimum` to pay, every amount entered, and no issue that blocks.
     public func canReview(available: Int64? = nil, checks: [String: StellarDisperseCheck.Recipient] = [:], xlm: Bool = false, own: String? = nil,
                           lost: Set<String> = []) -> Bool {
-        !recipients.isEmpty && !issues(available: available, checks: checks, xlm: xlm, own: own, lost: lost).contains(where: \.blocks)
+        recipients.count >= max(1, minimum) && !issues(available: available, checks: checks, xlm: xlm, own: own, lost: lost).contains(where: \.blocks)
     }
 }
 

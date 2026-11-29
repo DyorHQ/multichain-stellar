@@ -84,7 +84,7 @@ final class StellarOnboardingImportTests: XCTestCase {
         for (pasted, typedByHand) in [(true, false), (false, false), (false, true)] {
             let outcome = StellarWatchInput.apply(text, pasted: pasted, typedByHand: typedByHand)
             XCTAssertTrue(outcome.warn, "\(what), pasted: \(pasted), typed by hand: \(typedByHand)", file: file, line: line)
-            XCTAssertEqual(outcome.kept, "", "\(what), pasted: \(pasted), typed by hand: \(typedByHand)", file: file, line: line)
+            XCTAssertTrue(outcome.kept.isEmpty, "\(what), pasted: \(pasted), typed by hand: \(typedByHand)", file: file, line: line)
         }
     }
 
@@ -418,6 +418,18 @@ final class StellarOnboardingImportTests: XCTestCase {
         }
     }
 
+    /// A key in groups joined by the hyphenation point (U+2027), which no address holds: it neither counts nor ends the
+    /// run, so the key is wiped as if the groups were joined by nothing.
+    func testWatchCatchesAKeyGroupedByHyphenationPoints() {
+        let key = randomSecretKey()
+        for separator in ["\u{2027}", " \u{2027} ", "\u{2027}\n"] {
+            let name = separator.debugDescription
+            assertWatchWipes(groups(key, separator: separator), "in groups joined by \(name)")
+            assertWatchWipes(groups(String(key.dropFirst()), of: 5, separator: separator), "without its S, joined by \(name)")
+            assertWatchWipes(groups(String(key.dropLast(3)), separator: separator), "without the checksum, joined by \(name)")
+        }
+    }
+
     /// The new rule leaves every valid address alone when it arrives whole: pasted alone, in groups (blanks, hyphens,
     /// stops), with an invisible character in it, in a note, after a label. An account address typed one character at a
     /// time, alone or after a label with a colon, is never wiped either. A contract or muxed address typed by hand is
@@ -699,6 +711,26 @@ final class StellarOnboardingImportTests: XCTestCase {
             }
             XCTAssertEqual(throughTheField(typing(address)).text, address, "typed through the field: kept")
             XCTAssertEqual(StellarWatchCheck.check(address, final: false, typedByHand: true), .valid(try XCTUnwrap(StellarAccountID(address))))
+        }
+    }
+
+    /// The typed-by-hand exception spares a run only when its second character is A to D, as an account address's always
+    /// is. "G" followed by any other ASCII letter or digit (A to D in either case aside) and a key without its S is wiped at
+    /// 53 characters, typed one at a time: "G5" (the key's S written as 5), and "GE", "G2" and "GZ" (a letter or digit no
+    /// address has there).
+    func testWatchSparesARunTypedByHandOnlyWhenItsSecondCharacterIsAToD() {
+        for _ in 0..<8 {
+            let withoutS = String(randomSecretKey().dropFirst())
+            XCTAssertTrue("ABCD".contains(withoutS.first ?? "S"), "a key's second character is A to D")
+            for start in ["G5", "GE", "G2", "GZ"] {
+                let text = start + withoutS
+                let wipedAt = (1...text.count).first {
+                    StellarWatchInput.apply(String(text.prefix($0)), pasted: false, typedByHand: true).warn
+                }
+                XCTAssertEqual(wipedAt, StellarWatchCheck.secretKeyCore, "\(start) and a key without its S, typed by hand")
+                XCTAssertTrue(throughTheField(typing(text.prefix(StellarWatchCheck.secretKeyCore))).wiped,
+                              "\(start) and a key without its S, typed through the field to 53")
+            }
         }
     }
 

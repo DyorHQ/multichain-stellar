@@ -8,7 +8,7 @@
 // contracts and functions, each bound by its call rule; Soroban auth only through the source account, of the call itself
 // only, with nothing beneath it but spends of the user's own tokens; a positive minimum wherever a trade encodes one;
 // restores only as their own intent, of allowlisted data; and the user's total outflow per asset (classic payments +
-// every token transfer/burn/approve in the authorized invocation tree) never above what the intent declares.
+// every token transfer and burn in the authorized invocation tree) never above what the intent declares.
 //
 // Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §20.4): the live generation's contracts are pinned by role, and
 // the launch tokens it creates at runtime are allowed only by their pinned WASM hash. A call to launchpad-v2 or the
@@ -27,7 +27,9 @@
 import { Address, Asset, scValToNative, Transaction, xdr } from "@stellar/stellar-sdk";
 import { DeploymentV2, LAUNCH_DURATION_KEYS, LaunchDurationsV2 } from "./deployments/index.ts";
 import { env } from "./env.ts";
-import type { NetworkConfig } from "./networks.ts";
+import { CALL_CLASSES, contractAllowlist, type FeeCap, type FeeClass, type NetworkConfig, V2_ONLY_ROLES } from "./networks.ts";
+export { CALL_CLASSES, FEE_CLASSES } from "./networks.ts";
+export type { FeeCap, FeeClass } from "./networks.ts";
 
 export interface Intent {
   kind: string;
@@ -45,8 +47,8 @@ export interface Intent {
   trust?: string[];
   /** Extra structured facts for display (amounts, tickers, venue). */
   display?: Record<string, string | number | boolean | null>;
-  /** The destination the user typed or confirmed: a G… or C… address, or for `bridge_out` the Monad address as
-   *  0x-hex. Payments, new accounts, token transfers and the CCTP mint recipient must go there. */
+  /** The destination the user typed or confirmed: a G… or C… address. Payments, new accounts and token transfers must
+   *  go there. */
   to?: string;
   /** The memo the user typed or confirmed; the transaction carries exactly this one, or none when it is absent. */
   memo?: { type: "text" | "id" | "hash"; value: string };
@@ -55,10 +57,78 @@ export interface Intent {
   payouts?: { to: string; amount: string }[];
 }
 
-/** The network's fee caps, in stroops (networks.ts FeePolicy; the app pins the same two values). */
+/** The network's fee caps, in stroops (networks.ts FeePolicy; the app pins the same values). */
 export interface FeeCaps {
   maxFee: bigint;
   maxInclusionPerOp: bigint;
+  /** A user-paid transaction's ceilings by what it calls; without them (undefined), maxFee alone bounds it. Null: the
+   *  network has no user fee ceilings (testnet), so a user-paid transaction is checked for what it calls only: no
+   *  maxFee, class ceiling or inclusion cap on it (TxVerifier, FeePolicy.userCeilings false). */
+  userCaps?: Record<FeeClass, FeeCap> | null;
+  /** The most the sponsor's own account activation may declare (networks.ts activationMaxFee); maxFee when absent. */
+  activationMaxFee?: bigint;
+}
+
+/** What `tx` calls (FeeClass): a classic transaction, a restore, or its one call's class (CALL_CLASSES), by the called
+ *  contract's pinned role in `roles` and the function, the roles in name order. A contract no role pins (a launch token,
+ *  a contract v2 made at runtime) is classed as a launch token's call: `claim` a claim, `transfer` a token call. A
+ *  Blend `submit` whose every request withdraws is a withdrawal. A call no role takes is refused by the call rules
+ *  (verifyTransaction); it is classed as a token call here. TxVerifier.feeClass is the same rule. */
+export function feeClassOf(tx: Transaction, roles: Record<string, string[]>): FeeClass {
+  const op = (tx.operations as any[]).find((o) => SOROBAN_OPS.has(o.type));
+  if (!op) return "classic";
+  if (op.type === "restoreFootprint") return "restore";
+  if (op.type !== "invokeHostFunction" || op.func.switch() !== xdr.HostFunctionType.hostFunctionTypeInvokeContract()) return "token";
+  const ic = op.func.invokeContract() as xdr.InvokeContractArgs;
+  const contract = Address.fromScAddress(ic.contractAddress()).toString();
+  const fn = ic.functionName().toString();
+  const own = Object.entries(roles).filter(([, ids]) => ids.includes(contract)).map(([role]) => role).sort();
+  for (const role of own.length ? own : ["launchTokenV2"]) {
+    const cls = Object.hasOwn(CALL_CLASSES, role) && Object.hasOwn(CALL_CLASSES[role], fn) ? CALL_CLASSES[role][fn] : null;
+    if (cls === "earnDeposit" && withdrawsOnly(ic.args())) return "earnWithdraw";
+    if (cls) return cls;
+  }
+  return "token";
+}
+
+/** Blend's RequestType (pool v2) for what the app offers: a deposit (Supply) and a withdrawal. */
+const BLEND_SUPPLY = 0;
+const BLEND_WITHDRAW = 1;
+
+/** One request of a Blend `submit`, as read: the asset it names (null when that isn't a G… or C… address), its amount
+ *  (null when it isn't an integer within i64) and its type. */
+interface BlendRequest {
+  asset: string | null;
+  amount: bigint | null;
+  type: number;
+}
+
+/** A Blend `submit`'s requests (its fourth argument: Request { address, amount, request_type }, keys in order), or null
+ *  when the argument isn't a list of exactly such structs. TxVerifier.blendSubmitRequests reads them the same way. */
+function blendRequests(v: xdr.ScVal | undefined): BlendRequest[] | null {
+  if (!v || v.switch() !== xdr.ScValType.scvVec() || !v.vec()) return null;
+  const requests: BlendRequest[] = [];
+  for (const item of v.vec()!) {
+    if (item.switch() !== xdr.ScValType.scvMap() || !item.map()) return null;
+    const entries = item.map()!;
+    const keys = entries.map((e) => (e.key().switch() === xdr.ScValType.scvSymbol() ? e.key().sym().toString() : null));
+    if (keys.length !== 3 || keys[0] !== "address" || keys[1] !== "amount" || keys[2] !== "request_type") return null;
+    const type = entries[2].val();
+    if (type.switch() !== xdr.ScValType.scvU32()) return null;
+    requests.push({ asset: addrOf(entries[0].val()), amount: intOf(entries[1].val()), type: type.u32() });
+  }
+  return requests;
+}
+
+/** A Blend `submit`'s request types, or null when its requests aren't a list of exactly Blend's Request structs. */
+function blendRequestTypes(v: xdr.ScVal | undefined): number[] | null {
+  return blendRequests(v)?.map((r) => r.type) ?? null;
+}
+
+/** A Blend `submit` whose every request is a withdrawal. */
+function withdrawsOnly(args: xdr.ScVal[]): boolean {
+  const types = args.length === 4 ? blendRequestTypes(args[3]) : null;
+  return types !== null && types.length > 0 && types.every((t) => t === BLEND_WITHDRAW);
 }
 
 /** v2's pins (DESIGN-stellar-contracts-v2 §20.1): the live generation's singletons, the WASM hash of the launch tokens
@@ -109,8 +179,6 @@ export interface VerifyContext {
   feePolicy?: FeeCaps;
   /** The launch-token WASM hash (hex) a restore may bring back; the deployment's when absent. */
   launchTokenWasmHash?: string;
-  /** Circle's CCTP domain the bridge burns to (Monad); the network's when absent. */
-  monadDomain?: number | null;
   /** v2's pins; the network's (v2PinsOf(env.network)) when absent. */
   v2?: V2Pins | null;
   /** Contracts v2 created at runtime, each with the WASM hash (hex) the chain says it runs. One counts as allowlisted
@@ -119,15 +187,26 @@ export interface VerifyContext {
   /** The pinned Disperse contract; the network's (env.network.contracts.disperse) when absent, null where there is
    *  none. A call to it is judged by Disperse's own rule. */
   disperse?: string | null;
+  /** The pinned contracts by role (contractAllowlist), which decide what each contract may be called with and a
+   *  transaction's fee class; the network's when absent. */
+  roles?: Record<string, string[]>;
+  /** The v1 launch tokens the app has verified by their WASM (TxVerifier.verifiedLaunchTokens), which may be called
+   *  as launch tokens. When absent (the server's own check), an allowed contract no role pins is a launch token of
+   *  either generation: the server adds the launch tokens its indexer saw the launchpads create to allowedContracts. */
+  launchTokens?: Set<string>;
+  /** The assets a changeTrust may enable, by contract id, as the phone's own form implies them (PlanBindings.enables):
+   *  a swap's bought token, an Earn withdrawal's asset, the token the user chose to enable; none for a send. A trustline
+   *  holds the user's reserve and costs a fee, so a step may not enable one the action doesn't need. Absent or null
+   *  binds nothing (the server's own check of what it built from the request). */
+  enables?: Set<string> | null;
 }
 
 /** The token-spend functions (SEP-41 and the SAC), with the position of the account the tokens leave, of the amount,
- *  and their arity: transfer(from, to, amount) · burn(from, amount) · approve(from, spender, amount, live_until) ·
- *  transfer_from(spender, from, to, amount) · burn_from(spender, from, amount). */
+ *  and their arity: transfer(from, to, amount) · burn(from, amount) · transfer_from(spender, from, to, amount) ·
+ *  burn_from(spender, from, amount). An approval is none of them: the app signs no allowance, at any depth. */
 const TOKEN_SPENDS: Record<string, { from: number; amount: number; arity: number }> = {
   transfer: { from: 0, amount: 2, arity: 3 },
   burn: { from: 0, amount: 1, arity: 2 },
-  approve: { from: 0, amount: 2, arity: 4 },
   transfer_from: { from: 1, amount: 3, arity: 4 },
   burn_from: { from: 1, amount: 2, arity: 3 },
 };
@@ -138,6 +217,8 @@ const MIN_I64 = -(2n ** 63n);
 const DESTINATION = "the destination is not the one you confirmed";
 const FOR_ANOTHER = "the call acts for another account";
 const ARGUMENTS = "the call's arguments are not as expected";
+/** A restore that brings back nothing, or names data it only reads (TxVerifier.restoreShape). */
+const RESTORE_SHAPE = "a restore must bring back archived data and nothing else";
 const MINIMUM = "the minimum received is lower than quoted";
 const AMOUNT = "amount out of range";
 const ANYONE = "a call anyone may make carries your authorization";
@@ -170,6 +251,19 @@ const PAYOUT_LOST = "a payout goes to the token or to Disperse itself, where it 
 const SOROBAN_ALONE = "a contract call must be the transaction's only operation";
 /** A restore step that does anything but bring archived data back (a trustline would hold the user's reserve). */
 const RESTORE_ONLY = "a restore may only bring back archived data";
+/** A Blend request the app never makes (a borrow, a repayment, collateral): only deposits and withdrawals are signed. */
+const BLEND_REQUESTS = "a Blend request other than a deposit or a withdrawal";
+/** A Blend withdrawal request of an asset the intent doesn't show the user receiving (withdrawsAsShown). */
+const BLEND_WITHDRAW_ASSET = "the withdrawal asks for another asset than the one you confirmed";
+/** A trustline the user's action doesn't need (`enables`): it would hold the user's reserve and fee. */
+const TRUST_NOT_NEEDED = "the transaction enables a token this action doesn't need";
+/** A trustline added or changed at any limit but the maximum, the only one the server builds: a lower limit would cap
+ *  what the account can hold, and the app has no way to raise it again. TxVerifier.trustLimit is the same. */
+const TRUST_LIMIT = "a trustline's limit must be the maximum";
+/** The largest limit a trustline can have (an int64), as changeTrust sets it when no limit is given. */
+const MAX_TRUST_LIMIT = 9_223_372_036_854_775_807n;
+/** A fee of 0 on a trustline that isn't exactly the sponsor's sandwich around one changeTrust (verifyFeePayer). */
+const SETUP_SHAPE = "a setup trustline must be the sponsor's sandwich around one changeTrust";
 const SOROBAN_OPS = new Set(["invokeHostFunction", "restoreFootprint", "extendFootprintTtl"]);
 
 // Contract structs as their ScVal maps name their fields (contracts/launchpad-v2/src/storage.rs,
@@ -291,12 +385,6 @@ function boolOf(v: xdr.ScVal | undefined): boolean | null {
   return v && v.switch() === xdr.ScValType.scvBool() ? v.b() : null;
 }
 
-/** A Monad address (0x + 40 hex) as the 32 bytes CCTP mints to; null for anything else. */
-function evmBytes32(address: string | undefined): Buffer | null {
-  if (!address || !/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
-  return Buffer.concat([Buffer.alloc(12), Buffer.from(address.slice(2), "hex")]);
-}
-
 /** A contract struct (a map with symbol keys) that has exactly the fields `keys`, by name; null for anything else. */
 function structOf(v: xdr.ScVal | undefined, keys: readonly string[]): Map<string, xdr.ScVal> | null {
   if (!v || v.switch() !== xdr.ScValType.scvMap()) return null;
@@ -341,7 +429,6 @@ interface RuleContext {
   allowedContracts: Set<string>;
   /** Whether a contract is on the allowlist: pinned, a launch token, or a v2 runtime contract with a pinned WASM. */
   listed: (contract: string) => boolean;
-  monadDomain: number | null;
   /** The XLM Stellar Asset Contract: a v2 launch pays its fee in it. */
   xlm: string;
   v2: V2Pins | null;
@@ -353,8 +440,8 @@ interface RuleContext {
 
 /** A call rule: what the call's arguments must say for this action (§5.2). Each was written from the contract's own
  *  signature: contracts/launchpad (the deployed v1 WASM), contracts/launchpad-v2, contracts/launch-token-v2 and
- *  contracts/lp-locker (v2), contracts/disperse, the Soroswap and Aquarius routers' published ABIs, Blend's pool,
- *  Circle's TokenMessengerMinter and SEP-41. A function without a rule is not signed. */
+ *  contracts/lp-locker (v2), contracts/disperse, the Soroswap and Aquarius routers' published ABIs, Blend's pool and
+ *  SEP-41. A function without a rule is not signed. */
 type CallRule = (args: xdr.ScVal[], rc: RuleContext) => void;
 
 function arity(args: xdr.ScVal[], n: number) {
@@ -412,19 +499,36 @@ function ownTransfers(rc: RuleContext): { token: string | null; to: string | nul
   return out;
 }
 
+/** A Blend withdrawal asks for what the review shows (TxVerifier's withdrawsAsShown is the same rule): every withdrawal
+ *  request names an asset the intent receives, for an amount above 0, and the withdrawal requests of each asset the
+ *  intent receives ask, together, for at least the minimum it shows for that asset. Blend takes no minimum of its own:
+ *  it pays a withdrawal request in full, or the whole supply when the request is larger, so the request is what binds
+ *  the review's minimum. A request of 1 stroop, or of another asset in the user's position, under a review that shows
+ *  the amount, is refused; so is an intent that shows a receive no request asks for. A deposit's intent receives
+ *  nothing, and its requests ask for nothing here (what it spends is the outflow its authorization holds). */
+function withdrawsAsShown(rc: RuleContext, requests: BlendRequest[]) {
+  const receive = rc.intent.receive ?? {};
+  const asked = new Map<string, bigint>();
+  for (const r of requests) {
+    if (r.type !== BLEND_WITHDRAW) continue;
+    if (r.asset === null || r.amount === null || r.amount <= 0n) fail(ARGUMENTS);
+    if (!Object.hasOwn(receive, r.asset)) fail(BLEND_WITHDRAW_ASSET);
+    const sum = (asked.get(r.asset) ?? 0n) + r.amount;
+    if (sum > MAX_I64) fail(AMOUNT);
+    asked.set(r.asset, sum);
+  }
+  for (const asset of Object.keys(receive)) {
+    const min = minimumFor(rc.intent, asset);
+    if (min === null || (asked.get(asset) ?? 0n) < min) fail(MINIMUM);
+  }
+}
+
 const CALL_RULES: Record<string, CallRule> = {
   // SEP-41 / SAC transfer(from, to, amount): a send, to the address the user confirmed.
   transfer: (args, rc) => {
     arity(args, 3);
     actsFor(rc, args[0]);
     if (!isConfirmed(args[1], rc.intent)) fail(DESTINATION);
-  },
-  // approve(from, spender, amount, live_until_ledger): an allowance for a pinned contract (the CCTP messenger).
-  approve: (args, rc) => {
-    arity(args, 4);
-    actsFor(rc, args[0]);
-    const spender = addrOf(args[1]);
-    if (spender === null || !rc.allowedContracts.has(spender)) fail("the allowance is for a contract outside the allowlist");
   },
   // Soroswap router swap_exact_tokens_for_tokens(amount_in, amount_out_min, path, to, deadline).
   swap_exact_tokens_for_tokens: (args, rc) => {
@@ -494,17 +598,10 @@ const CALL_RULES: Record<string, CallRule> = {
   submit: (args, rc) => {
     arity(args, 4);
     actsFor(rc, args[0], args[1], args[2]);
-  },
-  // CCTP TokenMessengerMinter deposit_for_burn(from, amount, destination_domain, mint_recipient, burn_token,
-  // destination_caller, max_fee, min_finality_threshold).
-  deposit_for_burn: (args, rc) => {
-    arity(args, 8);
-    actsFor(rc, args[0]);
-    if (args[2].switch() !== xdr.ScValType.scvU32()) fail(ARGUMENTS);
-    if (rc.monadDomain === null || args[2].u32() !== rc.monadDomain) fail("the bridge sends to another network");
-    if (args[3].switch() !== xdr.ScValType.scvBytes() || args[3].bytes().length !== 32) fail(ARGUMENTS);
-    const recipient = evmBytes32(rc.intent.to);
-    if (recipient === null || !recipient.equals(args[3].bytes())) fail(DESTINATION);
+    // Only what the app offers: deposits and withdrawals, never a borrow (a debt in the user's name) or anything else.
+    const requests = blendRequests(args[3]);
+    if (!requests || requests.length === 0 || requests.some((r) => r.type !== BLEND_SUPPLY && r.type !== BLEND_WITHDRAW)) fail(BLEND_REQUESTS);
+    withdrawsAsShown(rc, requests);
   },
   // Launch token v2 claim(holder): the holder's rewards in the quote and the token, paid to the holder.
   claim: (args, rc) => {
@@ -667,19 +764,21 @@ const DISPERSE_RULES: Record<string, CallRule> = {
   },
 };
 
-/** The rules a call to `contract` is judged by: the pinned Disperse and v2's singletons have their own, every other
- *  contract v1's. */
-function rulesFor(contract: string, v2: V2Pins | null, disperse: string | null): Record<string, CallRule> {
-  if (disperse && contract === disperse) return DISPERSE_RULES;
-  if (v2 && contract === v2.launchpad) return LAUNCHPAD_V2_RULES;
-  if (v2 && contract === v2.locker) return LOCKER_RULES;
-  return CALL_RULES;
-}
+/** The rule tables of the roles with rules of their own; every other role's functions are in CALL_RULES. Which functions
+ *  a role may be called with is CALL_CLASSES's. */
+const RULES_BY_ROLE: Record<string, Record<string, CallRule>> = {
+  disperse: DISPERSE_RULES,
+  launchpadV2: LAUNCHPAD_V2_RULES,
+  lpLocker: LOCKER_RULES,
+};
 
-/** The fee caps (§4.4): the whole fee, then the resource fee's range and the inclusion bid per operation. A fee of 0
- *  is a step DyorHQ pays (DESIGN-stellar-native §2.4): the network takes it only inside a fee-bump, whose source pays,
- *  so it can't cost its signer anything; the resource fee its payer is asked for still fits the cap. */
-function checkFees(tx: Transaction, soroban: xdr.SorobanTransactionData | null, policy: FeeCaps) {
+/** The fee checks: a step DyorHQ's fee-bump pays (fee 0) asks its payer for a resource fee within maxFee; the sponsor's
+ *  own account activation (`activation`) declares at most activationMaxFee, and nothing else binds it. A user-paid step,
+ *  with user fee ceilings (mainnet), declares at most its fee class's ceiling (`cls`), its resource fee at most that
+ *  class's, and an inclusion bid of at most maxInclusionPerOp per operation; without them (testnet, `userCaps` null),
+ *  it is checked for what it calls only, with a resource fee within its own fee. TxVerifier.checkFees is the same
+ *  rule. */
+function checkFees(tx: Transaction, soroban: xdr.SorobanTransactionData | null, policy: FeeCaps, cls: FeeClass, activation = false) {
   const fee = BigInt(tx.fee);
   const ops = BigInt(tx.operations.length);
   if (fee === 0n) {
@@ -687,10 +786,25 @@ function checkFees(tx: Transaction, soroban: xdr.SorobanTransactionData | null, 
     if (resourceFee < 0n || resourceFee > policy.maxFee) fail("the resource fee is out of range");
     return;
   }
-  if (fee > policy.maxFee) fail("the network fee is above the limit");
+  // The sponsor's activation: DyorHQ's own transaction of four operations, held to activationMaxFee alone (its bid per
+  // operation is DyorHQ's to pay, so the inclusion cap, which protects the user's XLM, doesn't apply).
+  if (activation) {
+    if (fee > policy.maxFee || fee > (policy.activationMaxFee ?? policy.maxFee) || soroban) fail("the network fee is above the limit");
+    return;
+  }
+  // No user fee ceilings: a resource fee within the transaction's own fee, and nothing else.
+  if (policy.userCaps === null) {
+    if (soroban) {
+      const resourceFee = BigInt(soroban.resourceFee().toString());
+      if (resourceFee < 0n || resourceFee > fee) fail("the resource fee is out of range");
+    }
+    return;
+  }
+  const cap = policy.userCaps?.[cls];
+  if (fee > policy.maxFee || (cap && fee > cap.maxFee)) fail("the network fee is above the limit");
   if (soroban) {
     const resourceFee = BigInt(soroban.resourceFee().toString());
-    if (resourceFee < 0n || resourceFee > fee) fail("the resource fee is out of range");
+    if (resourceFee < 0n || resourceFee > fee || (cap && resourceFee > cap.maxResourceFee)) fail("the resource fee is out of range");
     if (fee - resourceFee > policy.maxInclusionPerOp * ops) fail("the inclusion fee is above the limit");
   } else if (fee > policy.maxInclusionPerOp * ops) {
     fail("the inclusion fee is above the limit");
@@ -752,15 +866,15 @@ function ownSpend(c: xdr.InvokeContractArgs, user: string): xdr.ScVal | null {
  *  user's authorization moves their tokens, but it also lets a contract act for them in any other way (a Blend
  *  withdrawal to a third party, a creator-fee recipient change), which no outflow shows. So the entry's root must be
  *  the call being judged, byte for byte, which its own rule binds, and every node beneath it, at any depth, a spend
- *  of the user's own tokens (transfer, burn, approve, transfer_from or burn_from from the user), counted toward the
- *  outflow the intent declares. An approval counts in full: the spender may take it later. */
+ *  of the user's own tokens (transfer, burn, transfer_from or burn_from from the user), counted toward the
+ *  outflow the intent declares. */
 function walkAuth(entry: xdr.SorobanAuthorizationEntry, call: string, user: string, add: (id: string, n: bigint) => void) {
   const root = entry.rootInvocation();
   const f = root.function();
   if (f.switch() !== xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn()) fail(CREATION);
   const c = f.contractFn();
   if (c.toXDR("base64") !== call) fail(EXTRA_AUTH);
-  // The call itself may be a spend (a send, an approval); its rule has checked its arguments.
+  // The call itself may be a spend (a token send); its rule has checked its arguments.
   const fn = c.functionName().toString();
   if (Object.hasOwn(TOKEN_SPENDS, fn)) {
     const { from, amount } = TOKEN_SPENDS[fn];
@@ -799,7 +913,8 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
   if (tx.operations.length === 0 || tx.operations.length > 8) fail("unexpected number of operations");
   if (tx.operations.length > 1 && tx.operations.some((op: any) => SOROBAN_OPS.has(op.type))) fail(SOROBAN_ALONE);
   const soroban = sorobanDataOf(tx);
-  checkFees(tx, soroban, policy);
+  const roleMap = ctx.roles ?? contractAllowlist(env.network);
+  checkFees(tx, soroban, policy, feeClassOf(tx, roleMap), intent.kind === "activate" && tx.source === ctx.sponsor);
   if (!memoMatches(tx, intent.memo)) fail("the memo is not the one you confirmed");
 
   const outflow = new Map<string, bigint>();
@@ -817,11 +932,30 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
   const runtime = ctx.runtimeContracts ?? {};
   const allowed = (contract: string) =>
     ctx.allowedContracts.has(contract) || (Object.hasOwn(runtime, contract) && runtimeHashes.has(runtime[contract]));
+  // A contract's roles, which decide what it may be called with (CALL_CLASSES): its pinned ones (v2's only once v2 is
+  // pinned), Disperse and v2's singletons only as the pins name them, v2's runtime contracts by their pinned WASM, and a
+  // verified v1 launch token. TxVerifier.roles(of:) is the same.
+  const rolesOf = (contract: string): string[] => {
+    const own = Object.entries(roleMap)
+      .filter(([role, ids]) => ids.includes(contract) && !["disperse", "launchpadV2", "lpLocker"].includes(role) && (v2 || !V2_ONLY_ROLES.has(role)))
+      .map(([role]) => role);
+    if (disperse && contract === disperse) own.push("disperse");
+    if (v2 && contract === v2.launchpad) own.push("launchpadV2");
+    if (v2 && contract === v2.locker) own.push("lpLocker");
+    for (const [role, hash] of Object.entries(v2?.runtimeWasmHashes ?? {})) {
+      if (hash && Object.hasOwn(runtime, contract) && runtime[contract] === hash) own.push(role);
+    }
+    if (ctx.launchTokens) {
+      if (ctx.launchTokens.has(contract)) own.push("launchToken");
+    } else if (own.length === 0 && ctx.allowedContracts.has(contract)) {
+      own.push("launchToken", ...(v2 ? ["launchTokenV2"] : []));
+    }
+    return own.sort();
+  };
   const base = {
     user: ctx.user,
     intent,
     allowedContracts: ctx.allowedContracts,
-    monadDomain: ctx.monadDomain !== undefined ? ctx.monadDomain : env.network.bridge.monad?.domain ?? null,
     xlm: Asset.native().contractId(ctx.passphrase),
     v2,
   };
@@ -830,8 +964,8 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
     const opSource: string = op.source ?? tx.source;
     if (opSource !== ctx.user && opSource !== ctx.sponsor) fail("an operation runs from a third account");
     if (opSource === ctx.sponsor) {
-      // The sponsor acts in an account's setup (it creates the account and sponsors its reserves) and in a trustline
-      // (it sponsors the reserve); anywhere else, the sponsor in a transaction is refused.
+      // The sponsor acts in an account's setup (it creates the account and sponsors its reserves) and in a setup
+      // trustline (it sponsors the reserve); anywhere else, the sponsor in a transaction is refused.
       if (intent.kind !== "activate" && intent.kind !== "trust") fail("the sponsor appears outside an account setup or a trustline");
       const sponsorOps = intent.kind === "activate" ? ["beginSponsoringFutureReserves", "createAccount"] : ["beginSponsoringFutureReserves"];
       if (!sponsorOps.includes(op.type)) fail("the sponsor account runs an unexpected operation");
@@ -858,8 +992,11 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
         const line = op.line as Asset;
         const spec = line.isNative() ? "native" : `${line.getCode()}:${line.getIssuer()}`;
         if (!(intent.trust ?? []).includes(spec)) fail(`unexpected trustline ${spec}`);
-        // A limit of 0 removes the trustline; a negative one is malformed. Swift refuses both alike (limit > 0).
+        if (ctx.enables && !ctx.enables.has(assetId(line, ctx.passphrase))) fail(TRUST_NOT_NEEDED);
+        // A limit of 0 removes the trustline; a negative one is malformed. Swift refuses both alike (limit > 0). Any
+        // other limit but the maximum caps the account's balance (TxVerifier.checkTrustline is the same).
         if (stroops(op.limit) <= 0n) fail("the transaction removes a trustline");
+        if (stroops(op.limit) !== MAX_TRUST_LIMIT) fail(TRUST_LIMIT);
         break;
       }
       case "beginSponsoringFutureReserves":
@@ -887,8 +1024,11 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
         const name = ic.functionName().toString();
         if (!allowed(contract)) fail(`contract ${contract} is not on the allowlist`);
         if (!allowedCalls.some((c) => c.contract === contract && c.fn === name)) fail(`call ${name} is not part of this action`);
-        const rules = rulesFor(contract, v2, disperse);
-        if (!Object.hasOwn(rules, name)) fail(`function ${name} is not on the allowlist`);
+        // The rule of the contract's role that takes this function, or none: each rule applies only to the role it
+        // was written for, and the executors are never called directly.
+        const role = rolesOf(contract).find((r) => Object.hasOwn(CALL_CLASSES, r) && Object.hasOwn(CALL_CLASSES[r], name));
+        if (!role) fail(`function ${name} is not on the allowlist`);
+        const rules = Object.hasOwn(RULES_BY_ROLE, role!) ? RULES_BY_ROLE[role!] : CALL_RULES;
         const auth = (op.auth ?? []) as xdr.SorobanAuthorizationEntry[];
         const rc: RuleContext = { ...base, listed: allowed, contract, call: ic, auth };
         rules[name](ic.args(), rc);
@@ -906,7 +1046,10 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
         // Archived entries come back only as their own step, and only the app's own data (§4.9).
         if (intent.kind !== "restore") fail("restoring archived data is only allowed as its own action");
         const footprint = soroban?.resources().footprint();
-        const keys = footprint ? [...footprint.readOnly(), ...footprint.readWrite()] : [];
+        // Only data to bring back, all of it written: none at all would restore nothing, and data read only can't be
+        // restored (stellar-core's own rule), so neither serves a step.
+        if (!footprint || footprint.readWrite().length === 0 || footprint.readOnly().length > 0) fail(RESTORE_SHAPE);
+        const keys = [...footprint.readOnly(), ...footprint.readWrite()];
         const wasm = ctx.launchTokenWasmHash ?? env.network.deployment?.launchTokenWasmHash ?? "";
         const code = new Set([...(wasm ? [wasm] : []), ...runtimeHashes]);
         for (const key of keys) {
@@ -957,19 +1100,45 @@ export function runtimeWasmHashOf(entry: xdr.LedgerEntryData, contract: string, 
   return by !== null && v2!.launchpad !== "" && by === v2!.launchpad ? hash : null;
 }
 
+/** A setup trustline exactly (DESIGN-stellar-native §2.3): the pinned sponsor's beginSponsoringFutureReserves for the
+ *  transaction's own account, that account's changeTrust of the one asset the intent names, and its
+ *  endSponsoringFutureReserves, in that order and nothing else. Any other shape could hold the user's reserve while the
+ *  review says DyorHQ pays. TxVerifier.isSetupTrustline is the same rule. */
+function isSetupTrustline(tx: Transaction, intent: Intent, sponsor: string): boolean {
+  const ops = tx.operations as any[];
+  const trust = intent.trust ?? [];
+  if (ops.length !== 3 || trust.length !== 1) return false;
+  const own = tx.source;
+  const [begin, change, end] = ops;
+  if (begin.type !== "beginSponsoringFutureReserves" || begin.source !== sponsor || begin.sponsoredId !== own) return false;
+  if (change.type !== "changeTrust" || (change.source ?? own) !== own) return false;
+  const line = change.line as Asset;
+  const spec = line.isNative() ? "native" : `${line.getCode()}:${line.getIssuer()}`;
+  if (spec !== trust[0]) return false;
+  return end.type === "endSponsoringFutureReserves" && (end.source ?? own) === own;
+}
+
 /** Who pays a step's network fee, read from the transaction itself, never from the server's word
- *  (DESIGN-stellar-native §2.4): DyorHQ for an activation whose source is the sponsor ("setup"), and for a transaction
- *  whose own fee is 0 ("network_fee"), which the network takes only inside a fee-bump that pays for it; the user
- *  otherwise. A step the server marks as sponsored must be one of the two: a server that claims to pay and doesn't is
- *  refused. */
+ *  (DESIGN-stellar-native §2.4). DyorHQ pays an activation whose source is the sponsor ("setup"), and a transaction
+ *  whose own fee is 0, which the network takes only inside a fee-bump that pays for it: only a setup trustline (the
+ *  sponsor's sandwich around the user's changeTrust: "setup") or a starter swap ("starter_swap"). The user pays every
+ *  other step, at the fee it declares (checkFees caps it). A fee of 0 on any other step is refused (DyorHQ pays for
+ *  nothing else), and so is a step the server marks as sponsored that declares a fee of the user's own. */
 export function verifyFeePayer(
   tx: Transaction,
   intent: Intent | undefined,
   step: { feePayer?: string | null; sponsorReason?: string | null },
   ctx: Pick<VerifyContext, "sponsor">,
-): "user" | "setup" | "network_fee" {
+): "user" | "setup" | "starter_swap" {
   if (tx.source === ctx.sponsor && intent?.kind === "activate") return "setup";
-  if (BigInt(tx.fee) === 0n) return "network_fee";
-  if (step.feePayer === "sponsor") fail("the sponsored step's network fee is not zero");
+  if (BigInt(tx.fee) === 0n) {
+    if (intent?.kind === "trust") {
+      if (!isSetupTrustline(tx, intent, ctx.sponsor)) fail(SETUP_SHAPE);
+      return "setup";
+    }
+    if (intent?.kind === "swap") return "starter_swap";
+    fail("DyorHQ pays the network fee only of an account's setup and a starter swap");
+  }
+  if (step.feePayer === "sponsor") fail("the sponsored step's own network fee is not zero");
   return "user";
 }

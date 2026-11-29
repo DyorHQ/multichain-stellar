@@ -54,14 +54,16 @@ step() { # label command...
 say "S = $S"
 say "logs in $LOGS"
 
-# The globs expand in S, as the commands in §12.3 do after `cd $S`.
+# The globs expand in S, as the commands in §12.3 do after `cd $S`. Every deno line runs with --frozen, as CI's do: a
+# deno.json or package.json change that wasn't relocked fails here instead of Deno quietly rewriting deno.lock (and a
+# rewrite in place doesn't apply a changed override; the relock is in backend/tests/unit/dependencies.test.ts).
 cd "$S"
-step "deno check" "$DENO" check --config "$C" backend/supabase/functions/lite/index.ts \
+step "deno check" "$DENO" check --frozen --config "$C" backend/supabase/functions/lite/index.ts \
   backend/supabase/functions/lite-indexer/index.ts backend/supabase/functions/_shared/contract.ts \
   backend/scripts/*.ts backend/scripts/local/*.ts backend/tests/e2e/lite_e2e.ts backend/tests/e2e/phases/*.ts \
   backend/tests/vectors/gen-vectors.ts
-step "deno test" "$DENO" test -A --config "$C" backend/tests/unit/
-step "deno test (fixtures)" "$DENO" test --allow-read --allow-run --config "$C" backend/tests/fixtures/
+step "deno test" "$DENO" test -A --frozen --config "$C" backend/tests/unit/
+step "deno test (fixtures)" "$DENO" test --allow-read --allow-run --frozen --config "$C" backend/tests/fixtures/
 step "fixtures sync.sh --check" backend/tests/fixtures/sync.sh --check
 step "schema-test.sh 55$NN" backend/scripts/schema-test.sh "55$NN"
 

@@ -4,8 +4,9 @@ import DyorKit
 import DyorLite
 import SwiftUI
 
-/// The app's tab bar: Home · Launch · Earn · Disperse. The router keeps the selection (`Router.stellarTab`), so the side
-/// menu and a notification open a tab. `StellarAppRoot` shows it once the account is set up, with the covers above it.
+/// The app's tab bar: Home · Swap · Earn · Launch (`StellarTab`, in its order). The router keeps the selection
+/// (`Router.stellarTab`), so the side menu and a notification open a tab. Disperse opens over the tabs
+/// (`StellarDisperseCover`), from Home. `StellarAppRoot` shows it once the account is set up, with the covers above it.
 ///
 /// Home shows at once. The other tabs need the account's figures: until the session is ready they rest
 /// (`StellarRestingTab`). Nothing on Stellar locks (decision 6): an account set up on this iPhone is ready at once, with
@@ -18,10 +19,9 @@ struct StellarRootView: View {
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.stellarTab) {
-            Tab("Home", systemImage: "house", value: StellarTab.home) { StellarHomeView() }
-            Tab("Launch", systemImage: "flame", value: StellarTab.launch) { resting { StellarLaunchpadView() } }
-            Tab(MenuItem.earnTitle, systemImage: "leaf", value: StellarTab.earn) { resting { StellarTradeView() } }
-            Tab(StellarDisperseText.title, systemImage: "arrow.triangle.branch", value: StellarTab.disperse) { resting { StellarDisperseView() } }
+            ForEach(StellarTab.allCases) { tab in
+                Tab(tab.title, systemImage: tab.symbol, value: tab) { content(tab) }
+            }
         }
         .sensoryFeedback(.selection, trigger: router.stellarTab)
         .task {
@@ -30,10 +30,21 @@ struct StellarRootView: View {
         }
     }
 
+    /// Each tab's screen: Home at once, the others once the account's figures are in.
+    @ViewBuilder
+    private func content(_ tab: StellarTab) -> some View {
+        switch tab {
+        case .home: StellarHomeView()
+        case .swap: resting { StellarSwapView() }
+        case .earn: resting { StellarEarnView() }
+        case .launch: resting { StellarLaunchpadView() }
+        }
+    }
+
     /// A tab that needs the account's figures: itself once the session is ready, else what it rests on.
     @ViewBuilder
     private func resting<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        if session.home == .ready, session.store != nil {
+        if session.figuresReady {
             content()
         } else {
             StellarRestingTab(session: session)
@@ -41,7 +52,13 @@ struct StellarRootView: View {
     }
 }
 
-/// Launch, Earn or Disperse while the session is paused or still opening: why it is paused, with Try again, or a
+extension LiteSession {
+    /// The account's figures are in: the session is ready, with its store. Until then Swap, Earn, Launch and Disperse
+    /// rest (`StellarRestingTab`).
+    var figuresReady: Bool { home == .ready && store != nil }
+}
+
+/// Swap, Earn, Launch or Disperse while the session is paused or still opening: why it is paused, with Try again, or a
 /// spinner. There is no locked state (decision 6).
 struct StellarRestingTab: View {
     let session: LiteSession

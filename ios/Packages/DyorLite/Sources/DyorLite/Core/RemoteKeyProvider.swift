@@ -5,9 +5,9 @@ import StellarKit
 /// accounts that sign in with Apple, Google, an email code or a Privy passkey (DyorHQ/internal
 /// ios-app/stellar-v2/privy-stellar-wallets.md §5.2; the signer is StellarKit's `PrivyStellarSigner`). It works as a seed
 /// account's does: the sign-in is signed with no prompt (the only thing signed without the user, and `LiteAPI.signIn`
-/// checks it is exactly the expected challenge first), and each confirmed action asks the device owner once, as Monad's
-/// Confirm does, only while App Lock applies (`ownerCheck`). Every signature is checked against `address` before it is
-/// used. Nothing can be exported: the key stays with Privy.
+/// checks it is exactly the expected challenge first), and each confirmed action asks the device owner once, whatever App
+/// Lock says (`LiteOwnerCheck`; docs/DESIGN-stellar-native.md §2.4). Every signature is checked against `address` before
+/// it is used. Nothing can be exported: the key stays with Privy.
 public struct RemoteKeyProvider: LiteKeyProvider {
     public let address: String
     public let methodLabel: String
@@ -15,26 +15,27 @@ public struct RemoteKeyProvider: LiteKeyProvider {
     public let canExportSecret = false
     public let signsInSilently = true
     private let signer: any StellarHashSigner
-    private let ownerCheck: @Sendable (String) async throws -> Void
+    private let owner: LiteOwnerCheck
 
     /// - Parameters:
     ///   - signer: the account's signer; its address is the account's.
-    ///   - ownerCheck: run as each action starts, with its reason in the current language: Face ID or the passcode while
-    ///     App Lock applies, nothing otherwise. It throws `LiteSession.Failure.cancelled` for a cancelled prompt, and
-    ///     nothing is signed.
-    public init(signer: any StellarHashSigner, methodLabel: String, ownerCheck: @escaping @Sendable (String) async throws -> Void) {
+    ///   - owner: the device owner's check, asked as each action starts (Face ID or the passcode where the iPhone can);
+    ///     a cancelled prompt throws `LiteSession.Failure.cancelled`, and nothing is signed.
+    public init(signer: any StellarHashSigner, methodLabel: String, owner: LiteOwnerCheck = .device) {
         address = signer.address
         self.methodLabel = methodLabel
         self.signer = signer
-        self.ownerCheck = ownerCheck
+        self.owner = owner
     }
+
+    @MainActor public var approvalAuthenticates: Bool { owner.canAuthenticate() }
 
     public func signInSignature(for message: String) async throws -> String {
         try await signer.sep53Signature(for: message)
     }
 
     public func beginSigning(reason: String) async throws -> LiteSigningRun {
-        try await ownerCheck(reason)
+        try await owner.approve(reason: reason)
         return RemoteSigningRun(signer: signer)
     }
 

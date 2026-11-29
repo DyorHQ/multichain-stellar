@@ -18,7 +18,8 @@ final class AuthorizationTreeTests: XCTestCase {
 
     private func verifier() -> TxVerifier {
         let pinned = PinnedContracts(network: .testnet, sponsor: "GCLISPGBIWUJWHLGA2A55XYURSDSKH26HQNVBAOFPHXMB3ITONIAWZVS", launchTokenWasmHash: "",
-                                     roles: ["all": [router, xlm, usdc, blend, pad]])
+                                     roles: ["soroswapRouter": [router], "token": [xlm, usdc], "blendPool": [blend], "launchpad": [pad]], setupAsset: "",
+                                     feePolicy: .standard)
         return TxVerifier(user: user, pinned: pinned, now: { Date(timeIntervalSince1970: 1_800_000_000) })
     }
 
@@ -98,7 +99,7 @@ final class RuntimeProvenanceTests: XCTestCase {
         for v in vectors {
             let pinned = PinnedContracts(
                 network: .testnet, sponsor: "GCLISPGBIWUJWHLGA2A55XYURSDSKH26HQNVBAOFPHXMB3ITONIAWZVS", launchTokenWasmHash: v.pins.launchTokenWasmHash,
-                roles: ["launchpadV2": [v.pins.launchpadV2]], runtimeWasmHashes: v.pins.runtimeWasmHashes
+                roles: ["launchpadV2": [v.pins.launchpadV2]], setupAsset: "", feePolicy: .standard, runtimeWasmHashes: v.pins.runtimeWasmHashes
             )
             let bytes = try XCTUnwrap(Data(base64Encoded: v.entry), v.name)
             XCTAssertEqual(try RuntimeProvenance.wasmHash(ofInstance: [UInt8](bytes), contract: v.contract, pinned: pinned), v.expect, v.name)

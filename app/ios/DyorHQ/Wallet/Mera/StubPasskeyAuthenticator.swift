@@ -93,6 +93,14 @@ final class StubPasskeyAuthenticator: PasskeyAuthenticator, PasskeySignaling {
         return response(credential, salts: salts, prfSupported: nil)
     }
 
+    /// On-device only: the newest stub passkey stands for the one the person picks; with none, nothing is shown and the
+    /// ceremony hears `.noCredential`, as a phone with no DyorHQ passkey does.
+    func assertOnDevice(rpId: String, salts: (Data, Data)) async throws -> PasskeyResponse {
+        try check(rpId)
+        guard !credentials().isEmpty else { throw PasskeyCeremony.Failure.noCredential }
+        return try await assert(rpId: rpId, salts: salts, credentialID: nil)
+    }
+
     /// The stub's provider honours the signal at once: the credential is gone.
     @discardableResult
     func reportUnknown(relyingParty: String, credentialID: Data) async -> PasskeySignalOutcome {

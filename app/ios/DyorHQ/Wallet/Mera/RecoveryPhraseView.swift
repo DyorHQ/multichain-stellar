@@ -16,9 +16,11 @@ struct RecoveryPhraseView: View {
     /// Called once the words are confirmed.
     var onConfirmed: (() -> Void)? = nil
     #if STELLAR_LITE
-    /// Stellar's Manage Wallets › Export Recovery Phrase: the account's Stellar wallet, which the words restore too (their
-    /// SEP-5 account). The page then speaks of that wallet, its address and Stellar's wallet apps, and the words must
-    /// restore it before they show. Nil on Monad.
+    /// The account's Stellar wallet, which the words restore too (their SEP-5 account), when the page is opened for it
+    /// (Stellar's Manage Wallets › Export Recovery Phrase, Delete Account): its footer names that wallet's address, and the
+    /// words must restore it before they show. Nil otherwise. Either way the Stellar build's page says the words open this
+    /// account's Stellar wallet again in DyorHQ through Import a wallet, never Monad or EVM wallet apps
+    /// (`StellarRecoveryPhraseWarning`).
     var stellarWallet: StellarAccountID? = nil
     #endif
 
@@ -58,7 +60,8 @@ struct RecoveryPhraseView: View {
             case .confirming(let quiz): confirmSections(quiz)
             }
             #if STELLAR_LITE
-            if let stellarWallet { StellarRecoveryPhraseWarning(wallet: stellarWallet) } else { warningSection }
+            // Stellar's warning, with or without the Stellar wallet the page is for: never Monad's.
+            StellarRecoveryPhraseWarning(wallet: stellarWallet)
             #else
             warningSection
             #endif
@@ -106,14 +109,20 @@ struct RecoveryPhraseView: View {
             Text("Recovery Phrase")
         } footer: {
             #if STELLAR_LITE
+            // What the words open on Stellar: this account's Stellar wallet, with or without a Stellar wallet given.
             if let error { InlineError(message: error) }
-            else if stellarWallet != nil { Paragraph(StellarRecoveryPhraseWarning.about(promptName: BiometricGate.promptName)) }
-            else { Paragraph("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(BiometricGate.promptName), and they hide after a minute unless you keep them showing.") }
+            else { Paragraph(StellarRecoveryPhraseWarning.about(promptName: BiometricGate.promptName)) }
             #else
             if let error { InlineError(message: error) }
-            else { Paragraph("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(BiometricGate.promptName), and they hide after a minute unless you keep them showing.") }
+            else { monadAbout }
             #endif
         }
+    }
+
+    /// What the words restore, in a build without Stellar: the same wallet in EVM wallet apps. Written outside
+    /// `#if STELLAR_LITE`, so its catalog key stays in use; the Stellar build says `StellarRecoveryPhraseWarning.about`.
+    private var monadAbout: some View {
+        Paragraph("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(BiometricGate.promptName), and they hide after a minute unless you keep them showing.")
     }
 
     // MARK: Shown
@@ -210,6 +219,8 @@ struct RecoveryPhraseView: View {
 
     // MARK: Shared
 
+    /// The warning under the page in a build without Stellar: Monad and EVM wallet apps. Written outside
+    /// `#if STELLAR_LITE`, so its catalog keys stay in use; the Stellar build shows `StellarRecoveryPhraseWarning`.
     private var warningSection: some View {
         Section {
             Label("Anyone with these words has full control of your funds, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them.", systemImage: "exclamationmark.triangle.fill")

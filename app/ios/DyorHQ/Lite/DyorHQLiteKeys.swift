@@ -48,49 +48,53 @@ enum DyorHQLiteKeys {
     static var network: String { LiteGate.pinned.network.name }
 
     /// The provider for the signed-in account, made without a prompt; nil while its Stellar address isn't known (a passkey
-    /// account before its setup ceremony, a Privy account before its first switch). A seed account signs its sign-in with no prompt and asks for Face ID or the
-    /// passcode once per confirmed action while App Lock applies, as `settings` say at that moment; a passkey account asks
-    /// for its passkey once per confirmed action, never App Lock; a watched address signs nothing.
+    /// account before its setup ceremony, a Privy account before its first switch). A seed or Privy account signs its
+    /// sign-in with no prompt and asks for Face ID or the passcode once per confirmed action, whatever App Lock says (App
+    /// Lock governs opening the app; docs/DESIGN-stellar-native.md §2.4); a passkey account asks for its passkey once per
+    /// confirmed action; a watched address signs nothing.
     @MainActor
     static func provider(session: Session, settings: AppSettings) -> LiteKeyProvider? {
-        guard let account = session.account, let stellar = stellarAddress(for: account.address) else { return nil }
+        guard let account = session.account else { return nil }
+        return provider(for: account, session: session)
+    }
+
+    /// `account`'s provider, as `provider(session:settings:)` makes it for the signed-in one; `owner` is the device
+    /// owner's check its actions ask (the app's is `BiometricGate`; tests count theirs).
+    @MainActor
+    static func provider(for account: Session.Account, session: Session, owner: StellarOwnerCheck = .biometricGate) -> LiteKeyProvider? {
+        guard let stellar = stellarAddress(for: account.address) else { return nil }
         let evm = account.address
         if isPrivy(account.method) {
             // A Privy account: its wallet, as this iPhone checked and kept it (`resolvePrivy`), confirmed at Privy again
             // before the session's first signature.
             guard let wallet = keptPrivyWallet(for: evm), wallet.address == stellar else { return nil }
-            return privyProvider(session: session, settings: settings, method: account.method, evm: evm, wallet: wallet, recheck: true)
+            return privyProvider(session: session, method: account.method, evm: evm, wallet: wallet, recheck: true, owner: owner)
         }
         let mera = session.mera
-        return make(method: account.method, stellar: stellar,
-                    appLockApplies: { [session, settings] in settings.appLockApplies(to: session.account) },
-                    phrase: { _ in try await passkeyPhrase(mera, evm: evm) })
+        return make(method: account.method, stellar: stellar, owner: owner, phrase: { _ in try await passkeyPhrase(mera, evm: evm) })
     }
 
-    /// The provider as hosts asked for it before decision 6. App Lock is read from the saved setting at each Confirm, as
-    /// `provider(session:settings:)` reads it from the app's settings.
-    @available(*, deprecated, message: "Pass the app's settings: App Lock is read from them at each Confirm.")
+    /// The provider as hosts asked for it before decision 6.
+    @available(*, deprecated, message: "Pass the app's settings.")
     @MainActor
     static func provider(session: Session) -> LiteKeyProvider? {
         guard let account = session.account, let stellar = stellarAddress(for: account.address) else { return nil }
         let evm = account.address
         let mera = session.mera
-        return make(method: account.method, stellar: stellar,
-                    appLockApplies: { [session] in AppSettings().appLockApplies(to: session.account) },
-                    phrase: { _ in try await passkeyPhrase(mera, evm: evm) })
+        return make(method: account.method, stellar: stellar, phrase: { _ in try await passkeyPhrase(mera, evm: evm) })
     }
 
     /// The provider for an account signed in with `method` whose Stellar address is `stellar`: the Keychain's seed for an
-    /// email & password or imported account, which consults `appLockApplies` when an action starts; the passkey for a
-    /// passkey account (`phrase` runs one ceremony and returns the words), which never consults App Lock. Nil for the
-    /// methods whose keys DyorHQ doesn't hold.
-    static func make(method: Session.Method, stellar: String, appLockApplies: @escaping @MainActor @Sendable () -> Bool,
+    /// email & password or imported account, which asks the device owner once per action; the passkey for a passkey
+    /// account (`phrase` runs one ceremony and returns the words). Nil for the methods whose keys DyorHQ doesn't hold.
+    /// `owner` is the device owner's check a seed account's actions ask (the app's is `BiometricGate`).
+    static func make(method: Session.Method, stellar: String, owner: StellarOwnerCheck = .biometricGate,
                      phrase: @escaping @Sendable (String) async throws -> String) -> LiteKeyProvider? {
         switch method {
         case .meraPasskey:
             return PhraseKeyProvider(address: stellar, methodLabel: method.title, phrase: phrase)
         case .emailPassword, .imported:
-            return GatedSeedKeyProvider(address: stellar, methodLabel: method.title, network: network, appLockApplies: appLockApplies)
+            return GatedSeedKeyProvider(address: stellar, methodLabel: method.title, network: network, ownerCheck: owner)
         case .watchOnly:
             // A watched address: every screen reads it in the public view, and nothing signs.
             return WatchOnlyKeyProvider(address: stellar)
@@ -144,9 +148,10 @@ enum DyorHQLiteKeys {
 
     /// Sign-out and erase (`LiteKeyBootstrap.forget`): the session's refresh token family is revoked (in the background,
     /// best effort), then the Stellar seed, session and account kept for `evm` go, with DyorHQLite's notes about the account (set up,
-    /// signed out of Stellar, the transfers it was told about), the Stellar figures saved for it (`StellarSaved`), the
-    /// remembered address, and what the network switch of earlier builds remembered for it. Call before
-    /// UserDefaults is wiped: it holds the Stellar address the Keychain items are filed under.
+    /// signed out of Stellar, the transfers it was told about, its own public profile and the accounts it blocked as
+    /// `ProfileStore` saved them), the Stellar figures saved for it (`StellarSaved`), the remembered address, and what the
+    /// network switch of earlier builds remembered for it. Call before UserDefaults is wiped: it holds the Stellar address
+    /// the Keychain items are filed under.
     static func forget(evm: Address) {
         let defaults = UserDefaults.standard
         // A Privy wallet lookup under way keeps nothing now.
@@ -154,7 +159,8 @@ enum DyorHQLiteKeys {
         if let stellar = stellarAddress(for: evm) {
             revokeSession(of: stellar)
             StellarKeychain.erase(account: stellar)
-            for note in [LiteSession.activatedKey(stellar), LiteSession.signedOutKey(stellar), "lite.notified.\(stellar)"] {
+            for note in [LiteSession.activatedKey(stellar), LiteSession.signedOutKey(stellar), "lite.notified.\(stellar)",
+                         ProfileStore.savedKey(stellar)] {
                 defaults.removeObject(forKey: note)
             }
         }
@@ -178,10 +184,11 @@ enum DyorHQLiteKeys {
 }
 
 /// The Stellar seed of an email & password or imported account, kept in this iPhone's Keychain (`StellarKeychain`).
-/// Signing follows Monad's Confirm (decision 6): the sign-in challenge is signed with no prompt, as a SEP-53 message
-/// signature that can't stand for a transaction's (§5.8); an action asks for Face ID or the passcode once, as it starts,
-/// and only while App Lock applies, through `BiometricGate` so the privacy cover stays off behind the prompt (RootView);
-/// showing the secret key always asks, as Monad's key export does. The seed is read for each signature and dropped with
+/// The sign-in challenge is signed with no prompt, as a SEP-53 message signature that can't stand for a transaction's
+/// (§5.8); an action asks for Face ID or the passcode once, as it starts, whatever App Lock says
+/// (docs/DESIGN-stellar-native.md §2.4), through `BiometricGate` so the privacy cover stays off behind the prompt
+/// (RootView); a phone with no passcode can't check its owner, and its actions sign on the user's own Confirm
+/// (`approvalAuthenticates`). Showing the secret key always asks. The seed is read for each signature and dropped with
 /// its signer, so nothing secret outlives one signature.
 struct GatedSeedKeyProvider: LiteKeyProvider {
     let address: String
@@ -190,20 +197,16 @@ struct GatedSeedKeyProvider: LiteKeyProvider {
     let canSign = true
     let canExportSecret = true
     let signsInSilently = true
-    /// Whether App Lock applies to the account (`AppSettings.appLockApplies(to:)`), read as each action starts, so a
-    /// change in Profile › Security applies to the next Confirm.
-    let appLockApplies: @MainActor @Sendable () -> Bool
     /// The account's seed, read from the Keychain for each signature.
     let seed: @Sendable () -> [UInt8]?
-    /// Tests only: the device owner's check, counted. Nil in the app, which asks `BiometricGate`.
-    let ownerCheck: StellarOwnerCheck?
+    /// The device owner's check: `BiometricGate` in the app; tests count theirs.
+    let ownerCheck: StellarOwnerCheck
 
-    init(address: String, methodLabel: String, network: String, appLockApplies: @escaping @MainActor @Sendable () -> Bool,
-         seed: (@Sendable () -> [UInt8]?)? = nil, ownerCheck: StellarOwnerCheck? = nil) {
+    init(address: String, methodLabel: String, network: String, seed: (@Sendable () -> [UInt8]?)? = nil,
+         ownerCheck: StellarOwnerCheck = .biometricGate) {
         self.address = address
         self.methodLabel = methodLabel
         self.network = network
-        self.appLockApplies = appLockApplies
         self.seed = seed ?? { StellarKeychain.seed(account: address, network: network) }
         self.ownerCheck = ownerCheck
     }
@@ -214,35 +217,28 @@ struct GatedSeedKeyProvider: LiteKeyProvider {
         try StellarSeedSigningRun.signer(seed: seed, address: address).signMessage(message)
     }
 
-    /// One confirmed action: Face ID or the passcode once, only while App Lock applies; with App Lock on and no device
-    /// passcode, nothing can confirm the owner and nothing is signed (App Lock fails closed). A cancelled prompt throws
-    /// `.cancelled`: nothing was signed.
+    /// Whether an action asks for Face ID or the passcode: wherever this iPhone can check its owner (a passcode is set).
+    @MainActor var approvalAuthenticates: Bool { ownerCheck.canAuthenticate() }
+
+    /// One confirmed action: Face ID or the passcode once, whatever App Lock says; a phone with no passcode asks nothing,
+    /// and the action signs on the user's own Confirm (the screens wait for it: `approvalAuthenticates`). A cancelled
+    /// prompt throws `.cancelled`: nothing was signed.
     func beginSigning(reason: String) async throws -> LiteSigningRun {
-        if await appLockApplies() {
-            if let ownerCheck {
-                guard await ownerCheck.canAuthenticate() else { throw StellarSigningFailure.noDevicePasscode }
-                guard await ownerCheck.authenticate(reason) else { throw LiteSession.Failure.cancelled }
-            } else {
-                guard BiometricGate.canAuthenticateOwner else { throw StellarSigningFailure.noDevicePasscode }
-                guard await BiometricGate.authenticate(reason: reason) else { throw LiteSession.Failure.cancelled }
-            }
+        if await ownerCheck.canAuthenticate() {
+            guard await ownerCheck.authenticate(reason) else { throw LiteSession.Failure.cancelled }
         }
         return StellarSeedSigningRun(address: address, seed: seed)
     }
 
     /// The Stellar secret key (S…): always the device owner's check first, whatever App Lock says.
     func revealSecret(reason: String) async throws -> String {
-        if let ownerCheck {
-            guard await ownerCheck.authenticate(reason) else { throw LiteSession.Failure.cancelled }
-        } else {
-            guard await BiometricGate.authenticate(reason: reason) else { throw LiteSession.Failure.cancelled }
-        }
+        guard await ownerCheck.authenticate(reason) else { throw LiteSession.Failure.cancelled }
         return try StellarSeedSigningRun.signer(seed: seed, address: address).secret
     }
 }
 
 /// One confirmed action's signing for a seed account: each signer reads the Keychain, with no prompt (the action's one
-/// check, when App Lock applies, came before it), for one signature. After `end()` it gives none.
+/// owner's check, where the iPhone can make it, came before it), for one signature. After `end()` it gives none.
 final class StellarSeedSigningRun: LiteSigningRun, @unchecked Sendable {
     private let address: String
     private let seed: @Sendable () -> [UInt8]?
@@ -270,24 +266,23 @@ final class StellarSeedSigningRun: LiteSigningRun, @unchecked Sendable {
     }
 }
 
-/// The device owner's check as `GatedSeedKeyProvider` asks it, for tests to count. The app leaves it out, and the provider
-/// asks `BiometricGate`.
+/// The device owner's check an account's actions ask: `biometricGate` in the app, a counted one in tests.
 struct StellarOwnerCheck: Sendable {
     /// Whether the device can verify its owner at all (a passcode is set).
     let canAuthenticate: @MainActor @Sendable () -> Bool
     /// The prompt, with its reason; false when it was cancelled or failed.
     let authenticate: @MainActor @Sendable (String) async -> Bool
-}
 
-/// What the app's key provider adds to the session's own failures.
-enum StellarSigningFailure: Error, Equatable, LocalizedError {
-    /// App Lock is on and the device has no passcode: nothing can confirm its owner, so nothing is signed.
-    case noDevicePasscode
+    /// Face ID or the passcode through `BiometricGate`, so the privacy cover stays off behind the prompt.
+    static let biometricGate = StellarOwnerCheck(canAuthenticate: { BiometricGate.canAuthenticateOwner },
+                                                 authenticate: { reason in await BiometricGate.authenticate(reason: reason) })
 
-    var errorDescription: String? {
-        switch self {
-        case .noDevicePasscode: tr("App Lock needs a device passcode. Set one in iOS Settings, then try again.")
-        }
+    /// The same check as DyorLite's providers take it (a Privy account's `RemoteKeyProvider`): a cancelled or failed
+    /// prompt throws `.cancelled`.
+    var lite: LiteOwnerCheck {
+        LiteOwnerCheck(canAuthenticate: canAuthenticate, authenticate: { [authenticate] reason in
+            guard await authenticate(reason) else { throw LiteSession.Failure.cancelled }
+        })
     }
 }
 

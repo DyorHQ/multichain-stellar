@@ -51,6 +51,8 @@ every run since.
 
 ## Bridge, beyond the journey
 
+> **Removed from the Stellar app for now** (testnet): commit 4df139ef ("Bridge: remove the Stellar USDC bridge") removed its server routes, indexer job, phone code and signing rules, so the bridge's code is in that commit's parent (4df139ef^). For mainnet it comes back by hand, never by reverting 4df139ef. Only the files that commit deleted, which held the bridge alone, come back whole from 4df139ef^: `_shared/bridge.ts`, `lite/routes/bridge.ts`, `lite-indexer/jobs/bridges.ts`, the bridge's unit tests, e2e phase and fixtures, and the phone's `Cash/Bridge.swift` and bridge fixtures. Its hunks in shared files (`verify.ts`, `TxVerifier.swift`, `networks.ts`, `plans.ts`, `contract.ts`, `PlanRunner.swift`, `measure-fees.ts` and the others it edited) are re-applied by hand onto the current code: a shared file is never checked out whole from the parent, since those files have changed since and the parent's copy would undo every verifier rule added after it. A restored allowance is a top-level call rule for the pinned messenger only and never rejoins the token spends a nested authorization may hold, so an approve nested in an authorization stays refused. The same commit also regenerated an unrelated fixture (`backend/tests/fixtures/routes/launches.json`) and dropped a plan-runner test (`testTheAccountsOwnEntryGivesItsSpendableXLM`) that a later commit restored. The `lite.bridge_transfers` table and its migration stay, and past transfers still show in Activity as plain history. What follows describes it as it was.
+
 - **Stellar → Monad.**
   - The burn above was attested by Circle Iris, and the indexer moved the transfer to "ready to claim".
   - The generated claim, `receiveMessage(message, attestation)`, was run with `eth_call` against Monad testnet's
@@ -117,7 +119,12 @@ iPhone 17 simulator (iOS 26, Xcode 26.6), against the local stack on Stellar tes
 - **On a device**, and in TestFlight. The internal project has no Xcode Cloud workflow yet.
 - **A passkey (Mera) or email account through the switch.** The run used imported phrase wallets.
 - **The Supabase-hosted runtime.** Everything ran on Deno 2.9 with Postgres 16 locally. Storage uploads, `pg_cron` and
-  `pg_net` run only in the real project.
+  `pg_net` run only in the real project. Nor is it known whether the hosted deploy (`supabase functions deploy
+  --use-api`, `backend/scripts/hosted-deploy.sh functions`) bundles from `deno.lock` with `package.json`'s overrides and
+  `"nodeModulesDir": "none"`, as every local and CI run does. If it resolves afresh, the hosted bundle can hold Blend's
+  own Stellar SDK (16.3.0) and the axios that one pins, beside ours; a package.json beside the functions could also
+  change how the deploy bundles them. The check: a functions deploy, then `GET /v1/earn/markets` answering with Blend's
+  reserves, and the deploy's output showing which npm packages it bundled.
 - **Mainnet anything.** The values are described and typed but not enabled. The Aquarius mainnet router id must be
   checked before mainnet.
 - **An independent audit of the contracts.** Required before real money (same rule as Moments on Monad).

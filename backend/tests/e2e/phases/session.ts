@@ -1,7 +1,8 @@
 // session: sessions without gating (docs/DESIGN-stellar-parity.md §5.9, §6.18, §12.6). A first sign-in needs an invite
 // only where config.inviteRequired, and registers the tester otherwise; verify hands out a refresh token, stored only as
-// its SHA-256; a refresh rotates it; presenting a spent one ends its family, successor included; sign-out ends a family
-// and answers 204 for any token or body; a revoked tester's refresh gets 403. On a stack with short sessions
+// its SHA-256, and an access token that names its family (sid); a refresh rotates it; presenting a spent one ends its
+// family, successor included; sign-out ends a family and answers 204 for any token or body; either way the family's
+// access tokens get 401 at once; a revoked tester's refresh gets 403. On a stack with short sessions
 // (LITE_JWT_TTL_S, local-stack.sh --short-sessions), a request after the access token expired gets 401 and succeeds
 // after one refresh. The viewer routes whose handlers already serve the public view answer it for ?address= with no
 // token. The phase signs in throwaway accounts of its own, so it runs with or without the auth phase.
@@ -82,6 +83,7 @@ export default async function session(t: E2E): Promise<string> {
   const stored = await db`select * from lite.auth_refresh where address = ${address}`;
   if (stored.length !== 1 || stored[0].token_hash !== hex(await sha256(v.refreshToken))) throw new Error("the refresh token isn't stored as its SHA-256");
   if (JSON.stringify(stored).includes(v.refreshToken.slice(4))) throw new Error("the refresh token itself reached the database");
+  if (claims.sid !== stored[0].family) throw new Error("the access token doesn't name its session (sid) as the stored family");
   expect(await history(v.token), 200, null, "a session route with the new token");
 
   // 3. A refresh rotates the token within its family.
@@ -97,12 +99,15 @@ export default async function session(t: E2E): Promise<string> {
   // 4. Presenting the spent token again ends the family: it is refused, and so is its successor.
   expect(await refresh(kp, v.refreshToken), 401, "refresh_reused", "the spent token again");
   expect(await refresh(kp, r1.body.refreshToken), 401, "refresh_invalid", "the successor of a reused token");
+  // The family's access tokens end with it, well before they expire.
+  expect(await history(r1.body.token), 401, "unauthorized", "the access token of a family ended by reuse");
 
   // 5. Sign-out ends a family, and answers 204 for tokens it doesn't know.
   const s = (await signIn(kp)).body;
   const out = await signout(s.refreshToken);
   if (out.status !== 204 || out.body !== null) throw new Error(`sign-out: expected 204 and no body, got ${out.status}`);
   expect(await refresh(kp, s.refreshToken), 401, "refresh_invalid", "a refresh after sign-out");
+  expect(await history(s.token), 401, "unauthorized", "the access token after sign-out");
   for (const unknown of [`lrt_${"A".repeat(43)}`, "not-a-token", undefined]) {
     const a = await signout(unknown);
     if (a.status !== 204) throw new Error(`sign-out of ${String(unknown)}: expected 204, got ${a.status}`);
@@ -159,7 +164,7 @@ export default async function session(t: E2E): Promise<string> {
 
   return [
     `invites: ${invites}`,
-    "refresh rotates, a reused token ends its family, sign-out ends one (204 for any token or body), a revoked tester gets 403",
+    "refresh rotates, a reused token ends its family, sign-out ends one (204 for any token or body), either ends the family's access tokens at once, a revoked tester gets 403",
     expiry,
     `public views: ${served.length ? served.join(", ") : "none served yet"}`,
     ...(waiting.length ? [`still asking for a session: ${waiting.join(", ")}`] : []),

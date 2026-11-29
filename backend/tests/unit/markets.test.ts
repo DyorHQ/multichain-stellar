@@ -392,6 +392,28 @@ Deno.test("the directory looks up 5 misses a call; the others are empty, with no
   assert(assets.every((a) => again.get(a)!.homeDomain === "aqua.network"));
 });
 
+Deno.test("the directory's count (the asset search's live count): called once there is a miss to look up, before Horizon or a toml is read, never for an answer the table kept; its refusal ends the call with nothing looked up", async () => {
+  const answers = { [HORIZON_AQUA]: () => new Response(readRef("horizon-assets-aqua.json")), [AQUA_TOML]: () => new Response(readRef("aqua.network-stellar.toml")) };
+  const order: string[] = [];
+  const count = () => (order.push(`count, after ${asked.length} reads`), Promise.resolve());
+  // Kept: no count, nothing read.
+  database({ directory: [{ asset: AQUA, home_domain: "aqua.network", name: "AQUA", image: null }] });
+  let asked = web(answers);
+  assertEquals((await dir.directory([AQUA], MAINNET, { count })).get(AQUA)?.name, "AQUA");
+  assertEquals([order, asked], [[], []]);
+  // A miss: counted first, then looked up.
+  database();
+  asked = web(answers);
+  assertEquals((await dir.directory([AQUA], MAINNET, { count })).get(AQUA)?.name, "AQUA");
+  assertEquals([order, asked], [["count, after 0 reads"], [HORIZON_AQUA, AQUA_TOML]]);
+  // A refusal: thrown as it is, with nothing looked up or kept.
+  const db = database();
+  asked = web(answers);
+  const refusal = new Error("429 rate_limited");
+  const thrown = await dir.directory([AQUA], MAINNET, { count: () => Promise.reject(refusal) }).catch((e) => e);
+  assertEquals([thrown, asked, db.saved], [refusal, [], []]);
+});
+
 Deno.test("USDC's page on testnet: the home domain testnet Horizon links, whose toml lists mainnet's USDC only", async () => {
   const db = database({ quotes: routeQuotes() });
   const horizon = "https://horizon-testnet.stellar.org/assets";

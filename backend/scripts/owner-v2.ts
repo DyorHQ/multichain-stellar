@@ -72,6 +72,10 @@ import { checkReviewed, REVIEWED_FILE, sha256Hex } from "./lib/reviewed-hashes.t
 import { WASMS, type WasmKey } from "./lib/v2-constructors.ts";
 import { roleRuleErrors, ROLE_NAMES, type V2Roles } from "./lib/v2-profile.ts";
 
+/** The most an owner's call may declare: 3 XLM. admin-v2.ts prepares each call from a simulation, so this bounds a
+ *  mistake in an owner's own transaction; it is not the users' fee policy, whose figures differ. */
+const OWNER_MAX_FEE = 30_000_000n;
+
 export const USAGE = [
   "usage: owner-v2.ts keys",
   "       owner-v2.ts trust",
@@ -574,7 +578,7 @@ export function inspectEnvelope(env: UnsignedEnvelope, known: Known, now: number
   }
   if (!soroban) refuse("the transaction isn't prepared (no Soroban data); build it with admin-v2.ts");
   const fee = BigInt(tx.fee);
-  if (fee > TESTNET.feePolicy.maxFee) refuse(`the max fee ${fmtXlm(fee)} is above the ${fmtXlm(TESTNET.feePolicy.maxFee)} cap`);
+  if (fee > OWNER_MAX_FEE) refuse(`the max fee ${fmtXlm(fee)} is above the ${fmtXlm(OWNER_MAX_FEE)} cap`);
   if (!fn!.roles.includes(env.role as SigningRole)) {
     refuse(`the file says --as ${safe(String(env.role))}, but admin-v2.ts writes ${target} ${fnName} for --as ${fn!.roles.join(" or ")}`);
   }

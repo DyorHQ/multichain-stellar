@@ -25,6 +25,8 @@ import {
 } from "../../supabase/functions/_shared/deployments/index.ts";
 import {
   contractAllowlist,
+  FEE_CLASSES,
+  type FeeClass,
   MAINNET,
   TESTNET,
   withDeployment,
@@ -300,7 +302,6 @@ const V1_ROLES = [
   "soroswapRouter",
   "aquariusRouter",
   "blendPool",
-  "cctpTokenMessenger",
   "token",
 ];
 const ownerFile = exists("backend/supabase/functions/_shared/deployments/testnet-v2.json");
@@ -310,6 +311,112 @@ Deno.test("PinnedContracts+Testnet.swift is what gen-pinned.ts generates for tes
     renderPins(withDeployment(TESTNET, "testnet"), "testnet", SPONSOR),
     Deno.readTextFileSync(`${ROOT}${PINS}`),
   );
+});
+
+/** The text of `source` from `start` up to `end`, which must both be in it. */
+function between(source: string, start: string, end: string): string {
+  const from = source.indexOf(start);
+  assert(from >= 0, `missing ${start}`);
+  const to = source.indexOf(end, from + start.length);
+  assert(to >= 0, `missing the end of ${start}`);
+  return source.slice(from, to);
+}
+
+/** The figures a Swift `FeePolicy(…)` literal writes, as numbers: each fee class's FeeCap, and every other argument given
+ *  as a whole number (one read from another value, like `t.activationMaxFee`, is left out). */
+function swiftFeePolicy(source: string) {
+  const n = (digits: string) => BigInt(digits.replaceAll("_", ""));
+  const caps: Record<string, { maxFee: bigint; maxResourceFee: bigint }> = {};
+  const rest = source.replace(/\.(\w+): FeeCap\(maxFee: ([\d_]+), maxResourceFee: ([\d_]+)\)/g, (_, c, fee, resource) => {
+    caps[c] = { maxFee: n(fee), maxResourceFee: n(resource) };
+    return "";
+  });
+  const figures: Record<string, bigint> = {};
+  for (const [, name, digits] of rest.matchAll(/\b(\w+): ([\d_]+)\b/g)) figures[name] = n(digits);
+  return { caps, figures };
+}
+
+Deno.test("a network with user fee ceilings pins each fee class's ceiling and the plan total, and never that it has none", () => {
+  const want = MAINNET.feePolicy;
+  const pins = renderPins({ ...withDeployment(TESTNET, "testnet"), feePolicy: want }, "testnet", SPONSOR);
+  const policy = swiftFeePolicy(between(pins, "        feePolicy: FeePolicy(", "\n        ),"));
+  assertEquals(Object.keys(policy.caps), [...FEE_CLASSES], "every class, in the table's order");
+  for (const c of FEE_CLASSES) assertEquals(policy.caps[c], want.userCaps![c], c);
+  assertEquals(policy.figures, {
+    maxFee: want.maxFee,
+    maxInclusionFeePerOp: want.maxInclusionPerOp,
+    planMaxFee: want.planMaxFee!,
+    activationMaxFee: want.activationMaxFee,
+    starterThreshold: want.starterThreshold,
+    baseReserve: want.baseReserve,
+  });
+  // FeePolicy's own default holds the ceilings: only a network without them says so, and the policy's last argument
+  // closes it (Swift takes no comma before the parenthesis).
+  assertFalse(pins.includes("userCeilings"), "no userCeilings: false");
+  assert(/\n {12}baseReserve: [\d_]+\n {8}\),\n/.test(pins), "baseReserve is the policy's last argument");
+  // Testnet's own pins are the other branch: no ceilings, said once, last.
+  const testnet = renderPins(withDeployment(TESTNET, "testnet"), "testnet", SPONSOR);
+  assertEquals(swiftFeePolicy(between(testnet, "        feePolicy: FeePolicy(", "\n        ),")).caps, {});
+  assert(/\n {12}baseReserve: [\d_]+,\n {12}userCeilings: false\n {8}\),\n/.test(testnet));
+});
+
+Deno.test("the phone's mainnet fee fixtures carry networks.ts's mainnet ceilings, plan total and caps", () => {
+  const want = MAINNET.feePolicy;
+  const read = (path: string) => Deno.readTextFileSync(`${ROOT}${path}`);
+  // StellarKit's (FeePolicy.mainnetCeilings): every class's ceiling, the plan total, the whole-fee and inclusion caps.
+  const kit = swiftFeePolicy(
+    between(read("ios/Packages/StellarKit/Tests/LiteClientTests/MainnetCeilings.swift"), "static var mainnetCeilings: FeePolicy {", "\n    }"),
+  );
+  assertEquals(kit.caps, Object.fromEntries(FEE_CLASSES.map((c) => [c, want.userCaps![c]])));
+  assertEquals(kit.figures, { maxFee: want.maxFee, maxInclusionFeePerOp: want.maxInclusionPerOp, planMaxFee: want.planMaxFee! });
+  // DyorLite's (LiteStoreTests.mainnetPolicy): the classes its tests use, each at networks.ts's figure, and the rest.
+  const lite = swiftFeePolicy(
+    between(read("ios/Packages/DyorLite/Tests/DyorLiteTests/LiteStoreTests.swift"), "static var mainnetPolicy: FeePolicy {", "\n    }"),
+  );
+  assert(Object.keys(lite.caps).length > 0, "DyorLite's fixture names classes");
+  for (const [c, cap] of Object.entries(lite.caps)) assertEquals(cap, want.userCaps![c as FeeClass], c);
+  assertEquals(lite.figures, {
+    maxFee: want.maxFee,
+    maxInclusionFeePerOp: want.maxInclusionPerOp,
+    planMaxFee: want.planMaxFee!,
+    activationMaxFee: want.activationMaxFee,
+  });
+});
+
+// The compiler is what refuses pins built without a policy, so no Swift test can see a default come back: one
+// written in would let such pins build on testnet's policy, which has no user fee ceilings, and every Swift test
+// that names a policy would still pass. This reads the declaration instead.
+Deno.test("PinnedContracts takes its fee policy by name: its one initializer gives feePolicy no default", () => {
+  const source = Deno.readTextFileSync(`${ROOT}ios/Packages/StellarKit/Sources/StellarCore/Network/Network.swift`);
+  const pins = between(source, "public struct PinnedContracts:", "\n}\n");
+  const inits = [...pins.matchAll(/\n {4}(?:public |internal |fileprivate |private )?(?:convenience )?init\??\(([\s\S]*?)\n {4}\)/g)];
+  assertEquals(inits.length, 1, "PinnedContracts has one initializer");
+  assert(/\n {8}feePolicy: FeePolicy,\n/.test(inits[0][1]), "feePolicy is declared as `feePolicy: FeePolicy,`, with no default");
+  assertFalse(/feePolicy: FeePolicy\s*=/.test(pins), "no default for feePolicy anywhere in PinnedContracts");
+  // Nor anywhere else in StellarKit's sources: an initializer added in an extension would bring the default back.
+  for (const path of walkSwift(`${ROOT}ios/Packages/StellarKit/Sources/`)) {
+    assertFalse(/\bfeePolicy: FeePolicy\s*=/.test(Deno.readTextFileSync(path)), `${path} gives feePolicy a default`);
+  }
+});
+
+/** Every .swift file under `dir`. */
+function walkSwift(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of Deno.readDirSync(dir)) {
+    const path = `${dir}${e.name}`;
+    if (e.isDirectory) out.push(...walkSwift(`${path}/`));
+    else if (e.name.endsWith(".swift")) out.push(path);
+  }
+  return out;
+}
+
+Deno.test("gen-pinned.ts refuses a setup asset whose contract isn't the SAC of its classic asset", () => {
+  const net = withDeployment(TESTNET, "testnet");
+  const other = net.assets.find((a) => a.id !== "USDC" && a.contract && a.classic !== "native")!.contract;
+  const wrong = { ...net, assets: net.assets.map((a) => a.id === "USDC" ? { ...a, contract: other } : a) };
+  assertThrows(() => renderPins(wrong, "testnet", SPONSOR), Error, "isn't the SAC of its classic asset");
+  const unbacked = { ...net, assets: net.assets.map((a) => a.id === "USDC" ? { ...a, classic: null } : a) };
+  assertThrows(() => renderPins(unbacked, "testnet", SPONSOR), Error, "isn't the SAC of its classic asset");
 });
 
 Deno.test({

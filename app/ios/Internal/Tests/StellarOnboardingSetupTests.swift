@@ -25,6 +25,7 @@ final class StellarOnboardingSetupTests: XCTestCase {
         let canClaimTestXLM = false
         let testXLMAmount: String? = nil
         let address: String? = nil
+        let ledgerStart: LiteSession.LedgerStart = .unknown
 
         init(_ state: LiteSession.State) {
             self.state = state
@@ -57,6 +58,8 @@ final class StellarOnboardingSetupTests: XCTestCase {
         private(set) var calls: [String] = []
 
         /// A session in `state` whose last read found the account set up, or not (`setUp`).
+        var ledgerStart: LiteSession.LedgerStart = .unknown
+
         init(_ state: LiteSession.State, setUp: Bool = false) {
             self.state = state
             accountExists = setUp
@@ -93,8 +96,8 @@ final class StellarOnboardingSetupTests: XCTestCase {
         XCTAssertEqual(Kind(method: .imported, importKind: .phrase), .phrase)
         XCTAssertEqual(Kind(method: .imported, importKind: .secretKey), .secretKey)
         XCTAssertNil(Kind(method: .imported, importKind: nil), "an import of no known kind names nothing rather than guess")
-        XCTAssertEqual(Kind(method: .emailPassword, importKind: nil), .email)
-        XCTAssertNil(Kind(method: .email, importKind: nil))
+        XCTAssertEqual(Kind(method: .emailPassword, importKind: nil), .emailPassword)
+        XCTAssertEqual(Kind(method: .email, importKind: nil), .emailCode, "Continue with email has a card of its own")
         XCTAssertNil(Kind(method: .passkey, importKind: nil), "Privy's passkey isn't a way in on Stellar")
         XCTAssertNil(Kind(method: .watchOnly, importKind: nil), "a watched address never signs in")
         XCTAssertNil(Kind(method: nil, importKind: nil))
@@ -107,13 +110,14 @@ final class StellarOnboardingSetupTests: XCTestCase {
     func testEachCardSaysItsOwnWholeSentenceAndWhoHoldsTheKey() {
         let titles: [Kind: String] = [
             .apple: "Signed in with Apple", .google: "Signed in with Google", .passkey: "Signed in with a passkey",
-            .phrase: "Signed in with your recovery phrase", .secretKey: "Signed in with your secret key", .email: "Signed in with email",
+            .phrase: "Signed in with your recovery phrase", .secretKey: "Signed in with your secret key",
+            .emailCode: "Signed in with email", .emailPassword: "Signed in with email and password",
         ]
         let details: [Kind: String] = [
             .apple: "A Stellar wallet only you control.", .google: "A Stellar wallet only you control.",
             .passkey: "Your key comes from your passkey, on this iPhone. It isn't stored.",
             .phrase: "Your key stays on this iPhone, in the Keychain.", .secretKey: "Your key stays on this iPhone, in the Keychain.",
-            .email: "DyorHQ never holds your keys.",
+            .emailCode: "A Stellar wallet only you control.", .emailPassword: "DyorHQ never holds your keys.",
         ]
         for (kind, title) in titles {
             XCTAssertEqual(kind.title.key, title)
@@ -122,13 +126,13 @@ final class StellarOnboardingSetupTests: XCTestCase {
             XCTAssertEqual(kind.detail.key, details[kind])
             XCTAssertEqual(kind.detail.table, "StellarOnboarding")
         }
-        XCTAssertEqual(Set(titles.values).count, 6, "each way in has its own title")
+        XCTAssertEqual(Set(titles.values).count, 7, "each way in has its own title")
     }
 
     func testTheCardIsSaidAsItsTitleThenItsFactBothQueued() {
         let saved = L10n.locale
         defer { L10n.locale = saved }
-        let kinds: [Kind] = [.apple, .google, .passkey, .phrase, .secretKey, .email]
+        let kinds: [Kind] = [.apple, .google, .passkey, .phrase, .secretKey, .emailCode, .emailPassword]
         for language in ["en", "fr", "ko"] {
             L10n.locale = Locale(identifier: language)
             for kind in kinds {
@@ -382,7 +386,7 @@ final class StellarOnboardingSetupTests: XCTestCase {
         let steps = Self.squeezed(try Self.source("DyorHQ/Lite/Onboarding/Steps/StellarOnboardingSteps.swift"))
         XCTAssertTrue(steps.contains("isRunning: { Self.stillWorking(step: liveStep, session: lite, method: method) }"))
         XCTAssertTrue(steps.contains("StallKey(epoch: setup.runEpoch, readingAccount: Self.readingAccount(lite, method: method))"))
-        XCTAssertTrue(steps.contains("model.setUpFinished(canClaim: Self.offersFirstTask(lite))"))
+        XCTAssertTrue(steps.contains("model.setUpFinished(canClaim: Self.offersFirstTask(lite), returning: Self.wasOnTheLedger(lite))"))
     }
 
     // MARK: - The next step

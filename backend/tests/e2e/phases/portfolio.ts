@@ -31,8 +31,7 @@ export default async function portfolio(t: E2E): Promise<string> {
       select 1 from lite.pool_swaps where trader = ${me} and ts > now() - interval '1 day') as f`;
   if (logged.n > 0 && !(fills.n > 0)) throw new Error(`launch: ${logged.n} trade(s) logged today, none indexed`);
   if (fills.n > 0 && !(sections.launch.volume > 0 && sections.launch.trades === fills.n)) throw new Error(`launch: ${JSON.stringify(sections.launch)} for ${fills.n} trades`);
-  // DyorHQ pays every network fee: the account's own are whatever it paid before, which for a new account is nothing.
-  if (BigInt(totals.networkFeesXlm) < 0n || totals.networkFeesUsd < 0) throw new Error(`network fees: ${totals.networkFeesXlm} (${totals.networkFeesUsd})`);
+  if (!(BigInt(totals.networkFeesXlm) > 0n) || !(totals.networkFeesUsd > 0)) throw new Error(`network fees: ${totals.networkFeesXlm} (${totals.networkFeesUsd})`);
   const [paid] = await t.db`
     select coalesce(sum(fee_charged), 0)::text as fees from lite.tx_log
      where address = ${me} and fee_payer = 'user' and section = any(${SECTIONS}::text[]) and created_at > ${new Date(p.since)}`;

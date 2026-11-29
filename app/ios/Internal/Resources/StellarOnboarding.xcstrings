@@ -119,8 +119,37 @@
         }
       }
     },
+    "A 6-digit code goes to your email. No password." : {
+      "comment" : "Onboarding, Continue with email: under the title. The address typed gets a 6-digit code (from DyorHQ's sign-in service) that signs up or signs in; there is no password to make or remember",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te llegará un código de 6 dígitos al correo. Sin contraseña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un code à 6 chiffres est envoyé à votre adresse e-mail. Aucun mot de passe."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일로 6자리 코드가 와요. 비밀번호는 필요 없어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "6 位验证码将发送到你的邮箱，无需密码。"
+          }
+        }
+      }
+    },
     "A Stellar wallet only you control." : {
-      "comment" : "Onboarding, Setting up: under 'Signed in with Apple' or 'Signed in with Google' on the small sign-in card, and in VoiceOver's announcement of it: the account's wallet is the user's alone. Stellar is a network's name, never translated",
+      "comment" : "Onboarding, Setting up: under 'Signed in with Apple', 'Signed in with Google' or 'Signed in with email' on the small sign-in card, and in VoiceOver's announcement of it: the account's wallet is the user's alone. Stellar is a network's name, never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -322,6 +351,35 @@
         }
       }
     },
+    "Check the email address and try again." : {
+      "comment" : "Onboarding, Continue with email: the address typed was refused when the 6-digit code was asked for (it isn't a working email address)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa la dirección de correo y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez l’adresse e-mail, puis réessayez."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일 주소를 확인한 다음 다시 시도하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查邮箱地址后重试。"
+          }
+        }
+      }
+    },
     "Check this is the address you expect." : {
       "comment" : "Import a wallet: on the Wallet found card, under the address the recovery phrase or secret key opens, before anything is kept",
       "localizations" : {
@@ -352,7 +410,7 @@
       }
     },
     "Check your email" : {
-      "comment" : "Onboarding, Sign in with email: the title while the screen waits for the 6-digit code it emailed",
+      "comment" : "Onboarding, the email screens: the title while the screen waits for the 6-digit code it emailed",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -642,7 +700,7 @@
       }
     },
     "Continue with a passkey" : {
-      "comment" : "Onboarding's first screen: the main sign-in button, which makes a DyorHQ account protected by a new passkey (Face ID or Touch ID), with no recovery phrase to write down. The label wraps onto more lines, never cut. DyorHQ, Face ID and Touch ID are never translated",
+      "comment" : "Onboarding's first screen: the main sign-in button, which signs in with a DyorHQ passkey already on this iPhone or, with none, makes a new passkey account (Face ID or Touch ID, no recovery phrase to write down); also the title of the choice shown after its passkey sheet was closed. The label wraps onto more lines, never cut. DyorHQ, Face ID and Touch ID are never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -666,6 +724,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用通行密钥继续"
+          }
+        }
+      }
+    },
+    "Continue with email" : {
+      "comment" : "Onboarding: the first screen's button that signs up or signs in with an email address and a 6-digit code emailed to it (no password), and the title of the screen it opens. The label wraps onto more lines, never cut",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar con correo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer avec un e-mail"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일로 계속하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过邮箱继续"
           }
         }
       }
@@ -786,6 +873,35 @@
         }
       }
     },
+    "Couldn't sign in with email. Try again, or choose another way." : {
+      "comment" : "Onboarding, Continue with email: the code was right but the account couldn't be set up. Another way means the first screen's other sign-in buttons",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo iniciar sesión con correo. Vuelve a intentarlo o elige otra forma de entrar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de se connecter par e-mail. Réessayez ou choisissez un autre moyen de connexion."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일로 로그인하지 못했어요. 다시 시도하거나 다른 방법을 선택하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法通过邮箱登录。请重试，或选择其他方式。"
+          }
+        }
+      }
+    },
     "Couldn't use your passkey. Nothing was sent. Try again, or choose another way." : {
       "comment" : "Onboarding's first screen, above the sign-in buttons: making or using the user's passkey failed (the user didn't cancel it). Nothing was sent anywhere; the user can try again or pick another way in",
       "localizations" : {
@@ -811,6 +927,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法使用你的通行密钥。未发送任何内容。请重试，或选择其他方式。"
+          }
+        }
+      }
+    },
+    "Create a new account" : {
+      "comment" : "Onboarding's first screen, the choice after the passkey sheet was closed: makes a new DyorHQ account with a new passkey. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crear una cuenta nueva"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Créer un nouveau compte"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 계정 만들기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建新账户"
           }
         }
       }
@@ -961,7 +1106,7 @@
       }
     },
     "DyorHQ never holds your keys." : {
-      "comment" : "Onboarding, Setting up: under 'Signed in with email' on the small sign-in card, and in VoiceOver's announcement of it: the email account's custody fact, DyorHQ never has the user's keys. DyorHQ is never translated",
+      "comment" : "Onboarding, Setting up: under 'Signed in with email and password' on the small sign-in card, and in VoiceOver's announcement of it: the email-and-password account's custody fact, DyorHQ never has the user's keys. DyorHQ is never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -1018,6 +1163,35 @@
         }
       }
     },
+    "Earn yield on the assets you deposit. Rates change." : {
+      "comment" : "Onboarding's first screen, under the picture while its moving dot rests on Earn (shown under the word Earn): what Earn does. Deposited assets are lent on Blend and earn interest (the yield), at rates that change: no promise of a return. 'Rates change' as in 'Lend on Blend to earn interest. Rates change.' Up to 2 lines",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gana rendimientos con los activos que depositas. Las tasas varían."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gagnez un rendement sur les actifs que vous déposez. Les taux varient."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자산을 예치하고 수익을 얻으세요. 이율은 변동돼요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你存入的资产赚取收益。利率会变动。"
+          }
+        }
+      }
+    },
     "Email and password" : {
       "comment" : "Onboarding, More options: a row of the sheet that signs in to an account made with an email and a password in an earlier version of DyorHQ",
       "localizations" : {
@@ -1043,6 +1217,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "邮箱和密码"
+          }
+        }
+      }
+    },
+    "Email sign-in isn't available right now. Try again later, or choose another way." : {
+      "comment" : "Onboarding, Continue with email: the email sign-in service couldn't be reached or failed (not the person's fault). Another way means the first screen's other sign-in buttons",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El inicio de sesión con correo no está disponible ahora mismo. Vuelve a intentarlo más tarde o elige otra forma de entrar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion par e-mail n’est pas disponible pour le moment. Réessayez plus tard ou choisissez un autre moyen de connexion."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 이메일로 로그인할 수 없어요. 나중에 다시 시도하거나 다른 방법을 선택하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "邮箱登录暂时不可用。请稍后重试，或选择其他方式。"
           }
         }
       }
@@ -1135,7 +1338,7 @@
       }
     },
     "Enter the 6-digit code sent to %@." : {
-      "comment" : "Onboarding, Sign in with email: under Check your email. %@ is the email the code went to, partly hidden: its first letter, •••, then @ and the domain",
+      "comment" : "Onboarding, the email screens: under Check your email. %@ is the email the code went to, partly hidden: its first letter, •••, then @ and the domain",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -1188,6 +1391,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请先输入你的邮箱和密码。"
+          }
+        }
+      }
+    },
+    "Enter your email first." : {
+      "comment" : "Onboarding, Continue with email, VoiceOver: why Send code can't be used yet",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero introduce tu correo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez d’abord votre e-mail."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 이메일을 입력하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先输入你的邮箱。"
           }
         }
       }
@@ -1598,6 +1830,35 @@
         }
       }
     },
+    "Launch your own coin on Stellar." : {
+      "comment" : "Onboarding's first screen, under the picture while its moving dot rests on Launch (shown under the word Launch): what Launch does, create a new coin. Coin and launch as in 'Launch a coin on Stellar.' Stellar is a network's name, never translated. Up to 2 lines",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lanza tu propia moneda en Stellar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lancez votre propre jeton sur Stellar."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar에서 나만의 코인을 런칭하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Stellar 上发射你自己的代币。"
+          }
+        }
+      }
+    },
     "Lend on Blend to earn interest. Rates change." : {
       "comment" : "Onboarding's last step, under Earn in the list of what to try first: lending on Blend earns interest at rates that change (no promise of a return). Blend is a lending protocol's name, never translated",
       "localizations" : {
@@ -1656,31 +1917,31 @@
         }
       }
     },
-    "Makes a new passkey for DyorHQ." : {
-      "comment" : "Onboarding's first screen, VoiceOver: the hint of Continue with a passkey, which makes a new passkey for this app. It names no passkey app, because iOS may save the passkey in another one. DyorHQ is never translated",
+    "Made an account with an email and a password before? It won't open here: use Email and password in More options." : {
+      "comment" : "Onboarding, Continue with email: under the email field, for someone whose account was made with an email and a password in an earlier version: that account opens from the first screen's More options, row Email and password (its title as that row shows it). That account doesn't open on this screen; going on here makes a different account. Quote the screen names as the language quotes interface names",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crea una llave de acceso nueva para DyorHQ."
+            "value" : "¿Creaste antes una cuenta con correo y contraseña? No se abre aquí: usa Correo y contraseña en Más opciones."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crée une nouvelle clé d’accès pour DyorHQ."
+            "value" : "Vous avez déjà créé un compte avec un e-mail et un mot de passe ? Il ne s’ouvre pas ici : utilisez « E-mail et mot de passe » dans « Plus d’options »."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DyorHQ용 새 패스키를 만들어요."
+            "value" : "예전에 이메일과 비밀번호로 계정을 만들었나요? 그 계정은 여기서 열리지 않아요. ‘더 많은 옵션’에서 ‘이메일 및 비밀번호’를 사용하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "为 DyorHQ 创建新的通行密钥。"
+            "value" : "以前用邮箱和密码创建过账户？该账户无法在此打开，请在“更多选项”中使用“邮箱和密码”。"
           }
         }
       }
@@ -1715,7 +1976,7 @@
       }
     },
     "New code sent." : {
-      "comment" : "Onboarding, Sign in with email: shown under the code for a few seconds, and spoken, once a new code was emailed",
+      "comment" : "Onboarding, the email screens: shown under the code for a few seconds, and spoken, once a new code was emailed",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -1773,7 +2034,7 @@
       }
     },
     "Next: DyorHQ gets your account ready." : {
-      "comment" : "Onboarding, Sign in with email: the line above Sign in, saying what comes after it (the account's setup). DyorHQ is never translated",
+      "comment" : "Onboarding, the email screens: the line above the bottom button, saying what comes after it (the account's setup). DyorHQ is never translated",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -1917,6 +2178,35 @@
         }
       }
     },
+    "On a new iPhone, continue with the same email." : {
+      "comment" : "Onboarding's last step, an info line for an account that signed in with a 6-digit code emailed to it (Continue with email): how to get back in on another iPhone, with the same email address",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En un iPhone nuevo, continúa con el mismo correo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur un nouvel iPhone, continuez avec le même e-mail."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 iPhone에서는 같은 이메일로 계속하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在新 iPhone 上，通过同一个邮箱继续。"
+          }
+        }
+      }
+    },
     "On a new iPhone, import your recovery phrase again." : {
       "comment" : "Onboarding's last step, an info line for a wallet imported from its recovery phrase: how to get back in on another iPhone",
       "localizations" : {
@@ -2034,7 +2324,7 @@
       }
     },
     "Only for accounts made with an email before." : {
-      "comment" : "Onboarding, More options: under Email and password, a row of the sheet. Keeps new users away from email: it is only for accounts made with an email in an earlier version of DyorHQ",
+      "comment" : "Onboarding, More options: under Email and password, a row of the sheet. It is only for accounts made with an email and a password in an earlier version of DyorHQ; new accounts by email use Continue with email, a door of the first screen, with a code",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -2469,7 +2759,7 @@
       }
     },
     "Send a new code in %@" : {
-      "comment" : "Onboarding, Sign in with email: in place of Send a new code until another code can be sent. %@ is the time left, in minutes and seconds (0:24)",
+      "comment" : "Onboarding, the email screens: in place of Send a new code until another code can be sent. %@ is the time left, in minutes and seconds (0:24)",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -2493,6 +2783,93 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 后可发送新验证码"
+          }
+        }
+      }
+    },
+    "Send code" : {
+      "comment" : "Onboarding, Continue with email: the bottom button, which emails a 6-digit code to the address typed (a verb)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar código"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer le code"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드 보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送验证码"
+          }
+        }
+      }
+    },
+    "Send to many addresses in one go." : {
+      "comment" : "Onboarding's first screen, under the picture while its moving dot rests on Disperse (shown under the word Disperse): what Disperse does, pay many addresses at once. 'In one go' means one confirmation: a long list goes out as several transactions, so never say one transaction. Up to 2 lines",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envía a muchas direcciones de una sola vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyez à plusieurs adresses en une seule fois."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여러 주소에 한 번에 보내세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一次发送到多个地址。"
+          }
+        }
+      }
+    },
+    "Sending…" : {
+      "comment" : "Onboarding, Continue with email: the bottom button while the 6-digit code is being emailed",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoi…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보내는 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在发送…"
           }
         }
       }
@@ -3049,7 +3426,7 @@
       }
     },
     "Signed in with email" : {
-      "comment" : "Onboarding, Setting up: the title of the small card that confirms the sign-in went through with an email and password (an older DyorHQ account), and VoiceOver's announcement of it",
+      "comment" : "Onboarding, Setting up: the title of the small card that confirms the sign-in went through with a 6-digit code emailed to the person (Continue with email, no password), and VoiceOver's announcement of it",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -3073,6 +3450,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已使用邮箱登录"
+          }
+        }
+      }
+    },
+    "Signed in with email and password" : {
+      "comment" : "Onboarding, Setting up: the title of the small card that confirms the sign-in went through with an email and a password (an account made in an earlier version of DyorHQ), and VoiceOver's announcement of it",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesión iniciada con correo y contraseña"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté par e-mail et mot de passe"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일과 비밀번호로 로그인됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已使用邮箱和密码登录"
           }
         }
       }
@@ -3512,6 +3918,35 @@
         }
       }
     },
+    "Swap assets easily, with prices compared across Stellar venues." : {
+      "comment" : "Onboarding's first screen, under the picture while its moving dot rests on Swap (shown under the word Swap): what Swap does. DyorHQ compares the quotes of Stellar's trading venues (the Stellar DEX and Soroswap) for the swap; call them by the word used in 'Compares Stellar venues for your swap.' (es plataformas, fr plateformes, ko 거래소, zh-Hans 交易场所). The prices are those venues' quotes for the swap, not the price of Stellar or XLM; never promise the best price. Stellar is a network's name, never translated. Up to 2 lines",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intercambia activos fácilmente, comparando precios entre plataformas de Stellar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échangez des actifs facilement, en comparant les prix des plateformes Stellar."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 거래소별 가격을 비교해 자산을 쉽게 스왑하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比较 Stellar 各交易场所的价格，轻松兑换资产。"
+          }
+        }
+      }
+    },
     "Swap, earn, launch coins and pay many addresses at once." : {
       "comment" : "Onboarding's first screen, under DyorHQ's tagline: what the app does, in the order of the picture above it (swap tokens, earn interest, launch coins, send to many addresses in one go). Up to 3 lines",
       "localizations" : {
@@ -3861,7 +4296,7 @@
       }
     },
     "That code didn't work. Check it, or send a new one." : {
-      "comment" : "Onboarding, Sign in with email: the 6-digit code was wrong or has expired",
+      "comment" : "Onboarding, the email screens: the 6-digit code was wrong or has expired",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -4179,6 +4614,35 @@
         }
       }
     },
+    "This email has an account with a password." : {
+      "comment" : "Onboarding, Continue with email: shown under the email field instead of sending a code, when the address belongs to an account made with an email and a password in an earlier version of DyorHQ. The button under it opens that sign-in. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este correo tiene una cuenta con contraseña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette adresse e-mail a un compte avec mot de passe."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 이메일에는 비밀번호로 만든 계정이 있어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该邮箱已有一个设置了密码的账户。"
+          }
+        }
+      }
+    },
     "This iPhone can't sign for this account yet. Sign out, then sign in again the same way." : {
       "comment" : "Onboarding, Setting up: an error when the account's signing key isn't on this iPhone; the button under it is Sign out",
       "localizations" : {
@@ -4411,8 +4875,37 @@
         }
       }
     },
+    "Use Email and password" : {
+      "comment" : "Onboarding, Continue with email: the button under 'This email has an account with a password.' It opens the Email and password sign-in (the More options row of that name, its title as that row shows it) with the address filled in",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar Correo y contraseña"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser E-mail et mot de passe"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이메일 및 비밀번호 사용하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用邮箱和密码"
+          }
+        }
+      }
+    },
     "Use a different email" : {
-      "comment" : "Onboarding, Sign in with email: the link under the code that goes back to the email and password",
+      "comment" : "Onboarding, the email screens: the link under the 6-digit code that goes back to the email field (and the password, on Sign in with email)",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -4436,6 +4929,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用其他邮箱"
+          }
+        }
+      }
+    },
+    "Use a passkey from another device" : {
+      "comment" : "Onboarding's first screen, the choice after the passkey sheet was closed: signs in with a DyorHQ passkey kept on another phone, tablet or computer (the system's sheet shows a QR code to scan with it)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar una llave de acceso de otro dispositivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser une clé d’accès d’un autre appareil"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기의 패스키 사용하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用其他设备上的通行密钥"
           }
         }
       }
@@ -4465,6 +4987,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用你已有的方式"
+          }
+        }
+      }
+    },
+    "Uses your DyorHQ passkey on this iPhone, or makes a new one." : {
+      "comment" : "Onboarding's first screen, VoiceOver: the hint of Continue with a passkey, which signs in with a DyorHQ passkey already on this iPhone or, with none, makes a new passkey account. It names no passkey app, because the passkey may be kept in another one. DyorHQ is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa tu llave de acceso de DyorHQ en este iPhone o crea una nueva."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilise votre clé d’accès DyorHQ sur cet iPhone, ou en crée une nouvelle."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone의 DyorHQ 패스키를 사용하거나 새 패스키를 만들어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用此 iPhone 上的 DyorHQ 通行密钥，或创建新的通行密钥。"
           }
         }
       }

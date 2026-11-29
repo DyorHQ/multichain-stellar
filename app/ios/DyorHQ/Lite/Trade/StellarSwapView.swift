@@ -7,15 +7,17 @@ import DyorLite
 import StellarKit
 import SwiftUI
 
-/// Spot swaps on Stellar, laid out as Monad's Swap under the Earn tab's Swap | Earn switch: what you pay and receive,
-/// the flip between them, the action, every venue's quote with the best preselected (the person can pick another), and
-/// Swap History. It opens the pair a Swap entry asked for (`Router.openStellarSwap`): Home's search and add-funds card, a
+/// Spot swaps on Stellar, the Swap tab, laid out as Monad's Swap: what you pay and receive,
+/// the flip between them, the action, the best price across the venues ("via" the one it goes through, with no venue to
+/// pick), and Swap History. It opens the pair a Swap entry asked for (`Router.openStellarSwap`): Home's search and add-funds card, a
 /// token page, a graduated coin's Swap, the side menu's Spot. The review builds the venue on screen, and binds the
 /// minimum the quotes footer shows.
 struct StellarSwapView: View {
     @Environment(\.stellarSession) private var session
     @Environment(Router.self) private var router
     @State private var model = StellarSwapModel()
+    /// The override (Trading Preferences), watched here so a change reaches the model and the screen at once.
+    @AppStorage(StellarSwapImpact.overrideKey) private var allowHighImpact = false
     @State private var picking: StellarSwapModel.Side?
     /// The quote under review, frozen when the sheet opens. Quotes refresh every 15 s, and the sheet builds its plan once,
     /// so reading the live quote would let the details drift from what's signed.
@@ -43,9 +45,8 @@ struct StellarSwapView: View {
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(MenuItem.earnTitle)
+            .navigationTitle(TradeMode.swap.label)
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) { StellarTradeModeSwitcher() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Haptics.selection(); showSlippage = true } label: {
@@ -65,6 +66,7 @@ struct StellarSwapView: View {
             // Monad's sheet, within what a Stellar swap takes: a custom value outside it is capped, and the sheet says so.
             .sheet(isPresented: $showSlippage) { SlippageSheet(slippageBps: $model.slippageBps, range: StellarSwapModel.slippageRange) }
             .onChange(of: model.slippageBps) { _, _ in model.saveSlippage() }
+            .onChange(of: allowHighImpact, initial: true) { _, _ in model.readSettings() }
             // The account's figures as Swap opens: its balances and XLM position, its holdings (a coin bought on a pool is
             // listed there, not in the account's balances), the fee estimates Max keeps back, and Top Tokens for the sides'
             // names, logos and prices, read again every 30 s while Swap is on screen (as Home polls) with the rows looked up
@@ -211,7 +213,7 @@ struct StellarSwapView: View {
     private var actionSection: some View {
         Section {
             // Disabled while the amount can't be swapped: the title says why (UI-4).
-            PrimaryButton(title: model.actionTitle, isBusy: false, isDisabled: model.review == nil) { reviewing = model.review }
+            PrimaryButton(title: StellarSwapWords.action(model), isBusy: false, isDisabled: model.review == nil) { reviewing = model.review }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
         }
@@ -243,8 +245,12 @@ struct StellarSwapView: View {
                         Text("Balance: \(StellarFormat.units(balance, decimals: model.tokenOut.decimals)) \(model.tokenOut.code)")
                     }
                     Spacer()
-                    if let usd = model.receiveUSD { Text(PriceFormat.usdValue(usd)) }
+                    if let usd = model.receiveUSD {
+                        // What it brings in dollars, and how that compares with what it costs: "$167.86 (−83.2%)".
+                        Text(verbatim: StellarSwapWords.valueLine(usd, lossBps: model.shownRoute?.totalLossBps))
+                    }
                 }
+                StellarSwapImpactNote(model: model)
                 // Receiving an asset the account hasn't enabled adds its trustline to this review, which holds one base
                 // reserve of the account's own XLM.
                 if model.needsEnable, let reserve = model.baseReserve {
@@ -273,46 +279,30 @@ struct StellarSwapView: View {
         }
     }
 
+    /// The best price (§8.6.1): every venue is asked at once, and the route that brings the most is the one shown above
+    /// and the one Review builds. Here, where it goes ("via Aquarius"), its path and price impact, and the least it may
+    /// bring. A requote that finds another venue better moves the line with it; there is no venue to pick.
     @ViewBuilder private var quotesSection: some View {
-        if model.curveToken == nil, model.amountIn > 0, !model.routes.isEmpty {
+        if model.curveToken == nil, model.amountIn > 0, let route = model.shownRoute {
             Section {
-                ForEach(model.routes) { route in
-                    Button { Haptics.selection(); model.pick(route.venue) } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(verbatim: StellarSwapRoute.name(route.venue)).font(.headline)
-                                    if route.best {
-                                        Text("Best").font(.caption.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2).background(Color.positive.opacity(0.15), in: Capsule()).foregroundStyle(Color.positive)
-                                    }
-                                }
-                                Text(verbatim: model.pathText(route)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(verbatim: StellarFormat.amount(route.amountOut, code: model.tokenOut.code, decimals: model.tokenOut.decimals))
-                                    .font(.body.weight(.medium))
-                                    .monospacedDigit()
-                                if let impact = route.priceImpactBps {
-                                    Text("Impact \(NumberStyle.basisPoints(abs(impact)))").font(.footnote).foregroundStyle(abs(impact) > 100 ? Color.attention : .secondary)
-                                }
-                            }
-                            Image(systemName: model.shownRoute?.venue == route.venue ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(model.shownRoute?.venue == route.venue ? Color.accentColor : Color(.tertiaryLabel))
-                        }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("via \(StellarSwapRoute.name(route.venue))", tableName: "StellarSwap", comment: "Swap on Stellar, under what the swap brings: the venue the best price was found on, which the swap goes through. The value is its name (Aquarius, Soroswap, Stellar DEX), never translated")
+                            .font(.headline)
+                        Text(verbatim: model.pathText(route)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
-                    .foregroundStyle(.primary)
-                }
-            } header: {
-                HStack {
-                    Text("Quotes")
                     Spacer()
+                    // Already its size, at most 100% (`StellarSwapModel.impactMagnitude`); never read as 0 when unknown. The
+                    // route's own figure, coloured by its own tier: a starter's fallback is the note's to name.
+                    let own = StellarSwapImpact.of(impactBps: route.priceImpactBps, isBuy: model.isBuy, override: model.allowsHighImpact)
+                    Text(verbatim: StellarSwapWords.impact(route.priceImpactBps))
+                        .font(.footnote.weight(own == .low ? .regular : .semibold))
+                        .foregroundStyle(own == .low ? Color.secondary : Color.attention)
                     if model.quoting { ProgressView().controlSize(.mini) }
                 }
+                .accessibilityElement(children: .combine)
             } footer: {
-                if let route = model.shownRoute {
-                    Paragraph("Minimum received \(StellarFormat.units(route.minimum, decimals: model.tokenOut.decimals)) \(model.tokenOut.code) at \(NumberStyle.basisPoints(model.currentResult?.slippageBps ?? model.slippageBps)) slippage. Quotes refresh every 15 seconds.")
-                }
+                Paragraph("Minimum received \(StellarFormat.units(route.minimum, decimals: model.tokenOut.decimals)) \(model.tokenOut.code) at \(NumberStyle.basisPoints(model.currentResult?.slippageBps ?? model.slippageBps)) slippage. Quotes refresh every 15 seconds.")
             }
         } else if model.curveToken == nil, let error = model.currentError {
             Section { InlineError(message: error) }.listRowBackground(Color.clear)
@@ -324,8 +314,6 @@ struct StellarSwapView: View {
                     Text("Checking…").font(.footnote).foregroundStyle(.tertiary)
                     Spacer()
                 }
-            } header: {
-                Text("Quotes")
             }
         }
     }
@@ -351,7 +339,7 @@ struct StellarSwapView: View {
     }
 
     private func confirmation(_ review: StellarSwapReview) -> some View {
-        StellarSwapConfirmation(review: review, build: { try await model.plan(for: review) }, pathText: model.pathText(review.route),
+        StellarSwapConfirmation(review: review, build: { try await model.plan(for: review) }, pathText: { model.pathText($0) },
                                 onDone: { model.amountText = "" }, onCompleted: {
                                     // Swap History reads again, and a coin's price follows the pool the swap just moved. The
                                     // store reads the balances again itself (`LiteStore.run`).
@@ -384,23 +372,162 @@ extension StellarSwapReview {
 /// Monad's rows in Monad's order (§8.6.1): You pay, You receive, Minimum received, Venue, Route, Slippage. What the
 /// account pays and the least it receives are the plan's own rows (`StellarConfirmationSheet`'s `receives`), checked
 /// against the review before anything is signed; any asset the swap enables and who pays the network fee (DyorHQ, as
-/// the phone read it from the transaction) come from the plan too.
+/// the phone read it from the transaction) come from the plan too. Venue, Route and You receive follow the plan once
+/// it is built: a starter swap that goes out through the quote's Stellar DEX route names that route
+/// (`StellarSwapReview.shown`).
 private struct StellarSwapConfirmation: View {
     let review: StellarSwapReview
     let build: () async throws -> PreparedAction
-    /// The route's assets by code ("XLM → USDC").
-    let pathText: String
+    /// A route's assets by code ("XLM → USDC").
+    let pathText: (StellarSwapRoute) -> String
     let onDone: () -> Void
     let onCompleted: () -> Void
+    /// The plan, once built.
+    @State private var built: PlanView?
 
     var body: some View {
-        let route = review.route
-        StellarConfirmationSheet(title: "Review Swap", confirmTitle: "Swap", build: build, onDone: onDone, onCompleted: { _ in onCompleted() },
-                                 receives: StellarFormat.amount(route.amountOut, code: review.buy.code, decimals: review.buy.decimals),
-                                 named: review.named) {
-            DetailRow("Venue", verbatim: StellarSwapRoute.name(route.venue))
-            DetailRow("Route", verbatim: pathText)
+        let shown = review.shown(built: built, pinned: LiteGate.pinned)
+        let valued = shown.route ?? review.route
+        // One figure for the row, the hold and its question: the stricter of the routes the plan may take until its swap
+        // step is built, then the route it takes (`reviewImpactBps`).
+        let impactBps = review.reviewImpactBps(builtVenue: StellarSwapReview.builtVenue(built, pinned: LiteGate.pinned))
+        let tier = StellarSwapImpact.of(impactBps: impactBps, isBuy: StellarSwapImpact.isBuy(sell: review.sell.id),
+                                        override: review.acceptHighImpact)
+        // A route past the block here is one the server built all the same: it is held, never sent on a tap.
+        let holds = tier.holdsToConfirm || tier == .blocked
+        StellarConfirmationSheet(title: "Review Swap", confirmTitle: "Swap", build: { @MainActor in
+                                     let action = try await build()
+                                     built = action.plan
+                                     return action
+                                 }, onDone: onDone, onCompleted: { _ in onCompleted() },
+                                 receives: shown.route.map { StellarFormat.amount($0.amountOut, code: review.buy.code, decimals: review.buy.decimals) } ?? "—",
+                                 named: review.named,
+                                 holdToConfirm: holds ? StellarSwapWords.holdQuestion(impactBps) : nil) {
+            DetailRow("Venue", verbatim: StellarSwapRoute.name(shown.venue))
+            DetailRow("Route", verbatim: shown.route.map(pathText) ?? "—")
             DetailRow("Slippage", NumberStyle.basisPoints(review.slippageBps))
+            // From the quote reviewed, never a requote: the stricter of the routes the plan may take until its swap step is
+            // built, then the built route's (`reviewImpactBps`).
+            DetailRow(Text(verbatim: StellarSwapWords.impactLabel), Text(verbatim: StellarSwapWords.impactFigure(impactBps)))
+            if impactBps == nil {
+                // Unknown: a warning here too, and Confirm is held (`holdsToConfirm`).
+                Label {
+                    Paragraph(StellarSwapWords.unknownWarning).font(.footnote)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.attention)
+                }
+            }
+            // The route that goes out: the built one once built (a starter's fallback), as You receive is.
+            if let valueIn = valued.valueInUsd, let valueOut = valued.valueOutUsd {
+                DetailRow("Value", verbatim: StellarSwapWords.valueRow(valueIn, valueOut, lossBps: valued.totalLossBps))
+            }
+            if StellarChain.isTestnet {
+                Paragraph(StellarSwapWords.testnetNote).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+/// Swap's words for its price impact and dollar values (table StellarSwap), each where a figure goes so the screen and
+/// the review say the same.
+enum StellarSwapWords {
+    static func impact(_ bps: Int?) -> String {
+        guard let bps else {
+            return liteTr(LocalizedStringResource("Price impact unknown", table: "StellarSwap", comment: "Swap on Stellar: the price impact couldn't be read for this amount; it is never shown as zero"))
+        }
+        return liteTr(LocalizedStringResource("Price impact \(NumberStyle.basisPoints(bps))", table: "StellarSwap", comment: "Swap on Stellar, beside the best route: how much the swap moves the pool's price. The value is a percentage (11.69%)"))
+    }
+
+    static var impactLabel: String {
+        liteTr(LocalizedStringResource("Price impact", table: "StellarSwap", comment: "[tight] The Stellar swap review: the label of the row with how much the swap moves the pool's price"))
+    }
+
+    /// The review row's figure: the percentage, or "Unknown".
+    static func impactFigure(_ bps: Int?) -> String {
+        bps.map { NumberStyle.basisPoints($0) }
+            ?? liteTr(LocalizedStringResource("Unknown", table: "StellarSwap", comment: "[tight] The Stellar swap review's Price impact row, when the impact couldn't be read"))
+    }
+
+    /// "$167.86 (−83.2%)": what the swap brings in dollars, and its change from what it sells.
+    static func valueLine(_ usd: Double, lossBps: Int?) -> String {
+        guard let lossBps, lossBps != 0 else { return PriceFormat.usdValue(usd) }
+        return "\(PriceFormat.usdValue(usd)) (\(lossBps > 0 ? "−" : "+")\(NumberStyle.basisPoints(abs(lossBps))))"
+    }
+
+    /// "$999.80 → $167.86 (−83.2%)", the review's Value row.
+    static func valueRow(_ valueIn: Double, _ valueOut: Double, lossBps: Int?) -> String {
+        "\(PriceFormat.usdValue(valueIn)) → \(valueLine(valueOut, lossBps: lossBps))"
+    }
+
+    /// Under You Receive and on the review when the impact couldn't be read: a warning, with the review's Confirm held.
+    static var unknownWarning: LocalizedStringResource {
+        LocalizedStringResource("We couldn't read this swap's price impact. Check what you receive before you swap.", table: "StellarSwap", comment: "Swap on Stellar, under what the swap brings and on its review, when the swap's price impact couldn't be read: a warning")
+    }
+
+    static var testnetNote: LocalizedStringResource {
+        LocalizedStringResource("Testnet pool prices are illustrative. Dollar values use mainnet prices.", table: "StellarSwap", comment: "Swap on Stellar testnet, under what the swap brings and on its review: testnet pools aren't priced like mainnet markets, and the dollar figures use mainnet prices")
+    }
+
+    /// The button under the amounts: "Swap Anyway" once the impact warns or is unknown, "Price Impact Too High" when a buy is blocked.
+    @MainActor
+    static func action(_ model: StellarSwapModel) -> String {
+        guard model.amountIn > 0, !model.insufficient, model.shownRoute != nil else { return model.actionTitle }
+        switch model.impact {
+        case .blocked:
+            return liteTr(LocalizedStringResource("Price Impact Too High", table: "StellarSwap", comment: "[tight] Swap on Stellar, the button when a buy would move the price more than the app allows: it is off"))
+        case .warning, .confirm, .unknown:
+            return liteTr(LocalizedStringResource("Swap Anyway", table: "StellarSwap", comment: "[tight] Swap on Stellar, the button that opens the review when the swap moves the price a lot (5% or more) or its price impact couldn't be read"))
+        case .low, .notable:
+            return model.actionTitle
+        }
+    }
+
+    /// What the review asks before a hold-to-confirm swap is sent through VoiceOver's action.
+    static func holdQuestion(_ bps: Int?) -> String {
+        guard let bps else {
+            return liteTr(LocalizedStringResource("This swap's price impact couldn't be read. Swap anyway?", table: "StellarSwap", comment: "The Stellar swap review, asked before a swap whose price impact couldn't be read is sent"))
+        }
+        return liteTr(LocalizedStringResource("This swap moves the price \(NumberStyle.basisPoints(bps)). Swap anyway?", table: "StellarSwap", comment: "The Stellar swap review, asked before a swap with a large price impact (10% or more) is sent. The value is a percentage"))
+    }
+}
+
+/// Under You Receive: the warning once the impact reaches 5%, the block for a buy above 15% with the most that stays
+/// under 5%, and on testnet, that its pool prices are illustrative.
+private struct StellarSwapImpactNote: View {
+    let model: StellarSwapModel
+
+    var body: some View {
+        if let route = model.shownRoute, model.amountIn > 0 {
+            switch model.impact {
+            case .blocked:
+                VStack(alignment: .leading, spacing: 4) {
+                    InlineError(message: liteTr(LocalizedStringResource("This buy would move the price \(NumberStyle.basisPoints(route.priceImpactBps ?? 0)), more than \(NumberStyle.basisPoints(StellarSwapImpact.blockBps)). Swap a smaller amount.", table: "StellarSwap", comment: "Swap on Stellar, when a buy is blocked for its price impact. The values are percentages: this swap's impact, then the most the app allows")))
+                    if let max = route.maxAmountAtImpact {
+                        Paragraph(LocalizedStringResource("Up to \(StellarFormat.amount(max, code: model.tokenIn.code, decimals: model.tokenIn.decimals)) moves it under \(NumberStyle.basisPoints(StellarSwapImpact.warningBps)).", table: "StellarSwap", comment: "Swap on Stellar, under a blocked buy: the most that can be swapped with a small price impact. The values are an amount with its code (427 USDC) and a percentage (5%)"))
+                    }
+                }
+            case .warning, .confirm:
+                Label {
+                    if model.impactBps != route.priceImpactBps {
+                        // The warning is a starter's fallback's, not the route shown.
+                        Paragraph(LocalizedStringResource("If it goes out through the Stellar DEX instead, you get about \(NumberStyle.basisPoints(model.impactBps ?? 0)) less than its price for a small amount.", table: "StellarSwap", comment: "Swap on Stellar, under what the swap brings, for a free first swap that may go out through the Stellar DEX instead of the venue shown, when that route's price impact is 5% or more. The value is a percentage"))
+                    } else {
+                        Paragraph(LocalizedStringResource("This pool is thin: you get about \(NumberStyle.basisPoints(model.impactBps ?? 0)) less than its price for a small amount.", table: "StellarSwap", comment: "Swap on Stellar, under what the swap brings, when its price impact is 5% or more. The value is a percentage"))
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.attention)
+                }
+            case .unknown:
+                Label {
+                    Paragraph(StellarSwapWords.unknownWarning)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.attention)
+                }
+            case .low, .notable:
+                EmptyView()
+            }
+            if StellarChain.isTestnet {
+                Paragraph(StellarSwapWords.testnetNote)
+            }
         }
     }
 }

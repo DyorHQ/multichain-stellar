@@ -1,7 +1,11 @@
 // Friendbot's test XLM is one claim per Stellar address, ever (docs/DESIGN-stellar-parity.md §1.1 decision 7, §4.1,
 // §6.4): the truth table. A new account's activation by Friendbot is its claim, logged as a faucet row; a second
 // activate call funds nothing; an account that existed before claims once through POST /v1/account/faucet, then 429
-// faucet_used; two claims at once claim once; a merge the network refused leaves the claim to make. GET /v1/account
+// faucet_used; two claims at once claim once; a merge the network refused leaves the claim to make. A Friendbot round,
+// which holds the address's lock, ends within FRIENDBOT_ROUND_MS (about half of lite_api's 60 s statement_timeout,
+// which a second tap's wait on that lock would otherwise run into): Friendbot's request and Horizon's reads carry a
+// time limit, the RPC's account reads and the account checks stop at the round's end, and a round cut off, or Friendbot
+// unreachable, answers 504 friendbot_slow or 502 friendbot_failed, never a 500, with nothing claimed. GET /v1/account
 // answers firstFunding.faucet {amount, claimed} to the owner, and claimed null in the public view. Friendbot, Horizon,
 // RPC and the database are stand-ins that keep their own ledger.
 import { Keypair, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
@@ -16,6 +20,8 @@ const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { signJwt } = await import("../../supabase/functions/_shared/auth.ts");
 const { handle } = await import("../../supabase/functions/lite/index.ts");
 const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
+const { FRIENDBOT_ROUND_MS, friendbotFund, testnetFaucet } = await import("../../supabase/functions/_shared/account.ts");
+const { ApiError } = await import("../../supabase/functions/_shared/http.ts");
 
 const PASS = TESTNET.passphrase;
 const GRANT = 100_000_000_000n; // Friendbot's 10,000 XLM, in stroops
@@ -32,6 +38,29 @@ let friendbotAsked: string[] = [];
 let friendbotAnswers: "record" | "hash" | "text" = "record";
 /** Friendbot down: it answers every funding with a 502 and funds nothing. */
 let friendbotDown = false;
+/** Friendbot unreachable: "hangs" never answers (until the request's own time limit cuts it off), "timeout" fails as
+ *  a request cut off by its time limit does, "network" as one that never connected. */
+let friendbotFails: "hangs" | "timeout" | "network" | null = null;
+/** Horizon never answers a read of a transaction (until the request's own time limit cuts it off). */
+let horizonHangs = false;
+/** Whether each request to Friendbot and to Horizon's transactions carried a time limit (an AbortSignal). */
+let limited: { host: string; signal: boolean }[] = [];
+/** Which reads of an account on RPC never answer, by the account and how many times RPC has been asked for it (this
+ *  read included): such a read waits until the test ends it (endHangs). */
+let rpcAccountHangs: ((address: string, nth: number) => boolean) | null = null;
+/** RPC doesn't list an account Friendbot funded: the ledger it reads is behind. */
+let rpcLags = false;
+/** How many times RPC was asked for each account. */
+const accountReads = new Map<string, number>();
+/** The reads left waiting, each ended by endHangs: a read nothing ended answers "no such account" after 5 s, so a
+ *  round that doesn't stop at its limit still ends, late. */
+const hanging: { timer: ReturnType<typeof setTimeout> | undefined; answer: () => void }[] = [];
+function endHangs() {
+  for (const h of hanging.splice(0)) {
+    clearTimeout(h.timer);
+    h.answer();
+  }
+}
 /** How many more times Horizon answers an account's transactions without them: it lists a ledger's transactions a
  *  few seconds after RPC shows what they did. */
 let horizonLag = 0;
@@ -58,6 +87,13 @@ function reset() {
   friendbotAsked = [];
   friendbotAnswers = "record";
   friendbotDown = false;
+  friendbotFails = null;
+  horizonHangs = false;
+  limited = [];
+  endHangs();
+  rpcAccountHangs = null;
+  rpcLags = false;
+  accountReads.clear();
   horizonLag = 0;
   sendAnswer = "PENDING";
   sent.length = 0;
@@ -78,12 +114,19 @@ const horizonAccount = (address: string) => ({
 /** Horizon's record of a transaction, as Friendbot answers it and Horizon lists an account's. */
 const txRecord = (hash: string) => ({ id: hash, hash, successful: true, ledger: 5_400_000, max_fee: "100000", fee_charged: "100", envelope_xdr: "AAAA" });
 
+/** The accounts a getLedgerEntries call asks for. */
+const accountsAsked = (keys: string[]) =>
+  keys.flatMap((k) => {
+    const key = xdr.LedgerKey.fromXDR(k, "base64");
+    return key.switch().name === "account" ? [StrKey.encodeEd25519PublicKey(key.account().accountId().ed25519())] : [];
+  });
+
 function accountEntries(keys: string[]) {
   const entries = keys.flatMap((k) => {
     const key = xdr.LedgerKey.fromXDR(k, "base64");
     if (key.switch().name !== "account") return [];
     const address = StrKey.encodeEd25519PublicKey(key.account().accountId().ed25519());
-    const balance = ledger.get(address);
+    const balance = rpcLags ? undefined : ledger.get(address);
     if (balance === undefined) return [];
     const val = xdr.LedgerEntryData.account(new xdr.AccountEntry({
       accountId: key.account().accountId(),
@@ -136,12 +179,23 @@ function rpc(method: string, params: any) {
   throw new Error(`unexpected RPC ${method}`);
 }
 
+/** A request that never answers: it fails only when its AbortSignal fires, with the signal's reason, as fetch does. */
+function hang(signal: AbortSignal | null | undefined): Promise<Response> {
+  return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+}
+
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const req = input instanceof Request ? input : new Request(String(input), init);
   const url = new URL(req.url);
+  if (url.host === "friendbot.stellar.org" || (url.host === "horizon-testnet.stellar.org" && url.pathname.includes("transactions"))) {
+    limited.push({ host: url.host, signal: init?.signal instanceof AbortSignal });
+  }
   if (url.host === "friendbot.stellar.org") {
     const address = url.searchParams.get("addr")!;
     friendbotAsked.push(address);
+    if (friendbotFails === "hangs") return await hang(init?.signal);
+    if (friendbotFails === "timeout") throw new DOMException("Signal timed out.", "TimeoutError");
+    if (friendbotFails === "network") throw new TypeError("error sending request: connection refused");
     if (friendbotDown) return new Response("Bad Gateway", { status: 502 });
     if (ledger.has(address)) return Response.json({ detail: "createAccountAlreadyExist" }, { status: 400 });
     ledger.set(address, GRANT);
@@ -150,6 +204,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.host === "horizon-testnet.stellar.org") {
     const [, root, address, sub] = url.pathname.split("/");
+    if (horizonHangs && (root === "transactions" || sub === "transactions")) return await hang(init?.signal);
     if (root === "accounts" && sub === "transactions") {
       const listed = ledger.has(address) && horizonLag-- <= 0;
       return Response.json({ _embedded: { records: listed ? [txRecord(CREATION_HASH)] : [] }, _links: {} });
@@ -162,6 +217,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.host === "soroban-testnet.stellar.org") {
     const body = await req.json();
+    if (body.method === "getLedgerEntries") {
+      const asked = accountsAsked(body.params.keys);
+      for (const a of asked) accountReads.set(a, (accountReads.get(a) ?? 0) + 1);
+      if (asked.some((a) => rpcAccountHangs?.(a, accountReads.get(a)!))) {
+        const none = () => Response.json({ jsonrpc: "2.0", id: body.id, result: { entries: [], latestLedger: 5_400_000 } });
+        return await new Promise<Response>((resolve) => {
+          const h: (typeof hanging)[number] = { timer: undefined, answer: () => resolve(none()) };
+          h.timer = setTimeout(() => {
+            hanging.splice(hanging.indexOf(h), 1);
+            h.answer();
+          }, 5_000);
+          hanging.push(h);
+        });
+      }
+    }
     return Response.json({ jsonrpc: "2.0", id: body.id, result: rpc(body.method, body.params) });
   }
   return new Response("offline", { status: 503 });
@@ -402,6 +472,104 @@ Deno.test("a faucet tap racing a Friendbot activation: the activation's claim is
   assertEquals(ledger.get(me), GRANT, "one Friendbot grant");
   assertEquals(claimRows(me).length, 1);
   assertEquals(friendbotAsked, [me], "no temporary account funded for the tap");
+});
+
+Deno.test("a Friendbot round holds the address's lock for well under lite_api's statement_timeout: 30 s at most, half of migration 21's 60 s", async () => {
+  const migration = await Deno.readTextFile(new URL("../../supabase/migrations/20261121000021_lite_api_least_privilege.sql", import.meta.url));
+  const timeout = /alter role lite_api set statement_timeout = '(\d+)s';/.exec(migration);
+  assert(timeout, "migration 21 sets lite_api's statement_timeout");
+  assertEquals(FRIENDBOT_ROUND_MS, 30_000);
+  assert(FRIENDBOT_ROUND_MS * 2 <= Number(timeout[1]) * 1000, `${FRIENDBOT_ROUND_MS} ms against ${timeout[1]} s`);
+});
+
+Deno.test("a Friendbot that never answers, or a Horizon that never lists its transaction, ends the round at its time limit: 504 friendbot_slow, and every request carried that limit", async () => {
+  // Friendbot hangs: its request is cut off when the round ends.
+  reset();
+  friendbotFails = "hangs";
+  const started = Date.now();
+  const slow = await friendbotFund(Keypair.random().publicKey(), Date.now() + 150).catch((e) => e);
+  assert(slow instanceof ApiError, String(slow));
+  assertEquals([slow.status, slow.code], [504, "friendbot_slow"]);
+  assert(Date.now() - started < 2_000, `ended after ${Date.now() - started} ms`);
+  assertEquals(limited, [{ host: "friendbot.stellar.org", signal: true }]);
+  // Friendbot funds the account but names no transaction, and Horizon never answers a read of it: each read is cut off
+  // within the round, and the round ends at its limit rather than after six slow reads.
+  reset();
+  friendbotAnswers = "text";
+  horizonHangs = true;
+  const again = Date.now();
+  const unnamed = await friendbotFund(Keypair.random().publicKey(), Date.now() + 1_500).catch((e) => e);
+  assert(unnamed instanceof ApiError, String(unnamed));
+  assertEquals([unnamed.status, unnamed.code], [504, "friendbot_slow"]);
+  assert(Date.now() - again < 4_000, `ended after ${Date.now() - again} ms`);
+  assert(limited.length >= 2 && limited.every((l) => l.signal), JSON.stringify(limited));
+});
+
+Deno.test("an RPC account read that never answers ends the round at its time limit: in friendbotFund's account checks, and in the faucet's read of its temporary account after Friendbot funded it, with nothing claimed", async () => {
+  // friendbotFund's account check hangs: 504 friendbot_slow once the round ends, not when the read would have.
+  reset();
+  rpcAccountHangs = () => true;
+  try {
+    const started = Date.now();
+    const slow = await friendbotFund(Keypair.random().publicKey(), Date.now() + 300).catch((e) => e);
+    assert(slow instanceof ApiError, String(slow));
+    assertEquals([slow.status, slow.code], [504, "friendbot_slow"]);
+    assert(Date.now() - started < 1_500, `ended after ${Date.now() - started} ms`);
+  } finally {
+    endHangs();
+  }
+  // The faucet: Friendbot funds the temporary account and friendbotFund sees it, then the faucet's own read of it
+  // hangs. The round ends at its limit, before anything is claimed or sent.
+  reset();
+  const me = Keypair.random().publicKey();
+  ledger.set(me, 50_000_000n);
+  rpcAccountHangs = (address, nth) => address !== me && nth >= 2;
+  try {
+    const started = Date.now();
+    const slow = await testnetFaucet(me, 600).catch((e) => e);
+    assert(slow instanceof ApiError, String(slow));
+    assertEquals([slow.status, slow.code], [504, "friendbot_slow"]);
+    assert(Date.now() - started < 2_000, `ended after ${Date.now() - started} ms`);
+    const temp = friendbotAsked[0];
+    assertEquals([friendbotAsked.length, accountReads.get(temp)], [1, 2], "funded, seen once, then read again by the faucet");
+    assertEquals([claimRows(me).length, sent.length], [0, 0], "nothing claimed, nothing sent");
+  } finally {
+    endHangs();
+  }
+  // The next tap goes through.
+  rpcAccountHangs = null;
+  assertEquals((await ask("POST", "/account/faucet", await tokenFor(me))).status, 200);
+});
+
+Deno.test("Friendbot answers but RPC never lists the account: the account checks stop when less than a second of the round is left, not after their 20 tries", async () => {
+  reset();
+  rpcLags = true;
+  const address = Keypair.random().publicKey();
+  const started = Date.now();
+  const slow = await friendbotFund(address, Date.now() + 1_500).catch((e) => e);
+  assert(slow instanceof ApiError, String(slow));
+  assertEquals([slow.status, slow.code], [504, "friendbot_slow"]);
+  assert(Date.now() - started < 2_500, `ended after ${Date.now() - started} ms`);
+  assertEquals([friendbotAsked, accountReads.get(address)], [[address], 2], "checked at once and a second later, then stopped");
+});
+
+Deno.test("Friendbot cut off by the round's time limit, or unreachable, is the route's own refusal (504 friendbot_slow, 502 friendbot_failed), never a 500, with nothing claimed", async () => {
+  for (const [fails, status, code] of [["timeout", 504, "friendbot_slow"], ["network", 502, "friendbot_failed"]] as const) {
+    reset();
+    const me = Keypair.random().publicKey();
+    ledger.set(me, 50_000_000n);
+    const token = await tokenFor(me);
+    friendbotFails = fails;
+    const tap = await ask("POST", "/account/faucet", token);
+    assertEquals([tap.status, tap.body.error.code], [status, code], `the faucet, Friendbot ${fails}`);
+    const newcomer = Keypair.random().publicKey();
+    const act = await ask("POST", "/account/activate", await tokenFor(newcomer));
+    assertEquals([act.status, act.body.error.code], [status, code], `a Friendbot activation, Friendbot ${fails}`);
+    assertEquals([claimRows(me).length, claimRows(newcomer).length, sent.length], [0, 0, 0], "nothing claimed, nothing sent");
+    // Friendbot back: the claim goes through.
+    friendbotFails = null;
+    assertEquals((await ask("POST", "/account/faucet", token)).status, 200);
+  }
 });
 
 Deno.test("activation and the faucet are rate-limited per address", async () => {

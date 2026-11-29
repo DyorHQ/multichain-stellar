@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "overrides": {
+    "@stellar/stellar-sdk": "16.4.1",
+    "follow-redirects": "1.16.3"
+  }
+}

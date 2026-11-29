@@ -499,6 +499,13 @@ struct StellarCreateLaunchView: View {
 
     // MARK: Review (§8.10.5 L)
 
+    /// What the review names the new coin by: the developer buy's "Minimum", bound for whatever the create brings
+    /// (`PlanBindings.anyAsset`, as the coin has no contract until it is launched), reads in the ticker this form
+    /// launches, at a launch coin's 7 decimals, as "You receive" does.
+    static func reviewNames(ticker: String) -> [String: StellarBoundRows.Name] {
+        [PlanBindings.anyAsset: StellarBoundRows.Name(code: ticker)]
+    }
+
     @ViewBuilder private var confirmation: some View {
         if let launches, let terms, let ticker {
             // The quote as the build pins it, which the plan's cap is keyed by: the plan is refused unless it is the one
@@ -526,7 +533,10 @@ struct StellarCreateLaunchView: View {
                     } else if let page = StellarExplorer.transaction(hash, network: LiteGate.pinned.network) {
                         UIApplication.shared.open(page)
                     }
-                }
+                },
+                // The developer buy's minimum is bound for whatever the create brings (the coin has no contract until it
+                // is launched): its row names the coin this form launches, never an asset a step's intent names.
+                named: Self.reviewNames(ticker: ticker)
             ) {
                 DetailRow("Coin", verbatim: "\(trimmedName) ($\(ticker))")
                 DetailRow("Paired with", verbatim: pinnedCode)

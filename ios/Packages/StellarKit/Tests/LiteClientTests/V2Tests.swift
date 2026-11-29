@@ -409,11 +409,12 @@ final class V2RuntimeContractTests: XCTestCase {
         XCTAssertEqual(read, [token], "read once, by the pinned RPC")
         let upper = try await run(claim, ChainCode([token: hash.uppercased()]))
         XCTAssertEqual(upper.count, 1, "hashes compare as hex, whatever the case")
-        // A restore of a launch token's data with the code it runs.
+        // A restore of a launch token's data with the code it runs, before the step it serves.
         let restore = try V2Vector.named("v2 restore of a launch token's data and code ok")
+        let served = try V2Vector.named("v2 claim rewards that uses the restored data ok")
         let restored = try XCTUnwrap(restore.runtime?.keys.first)
-        let restoredToken = try await run(restore, ChainCode([restored: hash]))
-        XCTAssertEqual(restoredToken.count, 1)
+        let restoredToken = try await run(restore, ChainCode([restored: hash]), served: served)
+        XCTAssertEqual(restoredToken.count, 2)
     }
 
     func testRejectsAnyOtherWasm() async throws {
@@ -427,7 +428,8 @@ final class V2RuntimeContractTests: XCTestCase {
         }
         let restore = try V2Vector.named("v2 restore of a launch token's data and code ok")
         let restored = try XCTUnwrap(restore.runtime?.keys.first)
-        try await refused(restore, ChainCode([restored: String(repeating: "ee", count: 32)]), .refused(step: restore.name, reason: "The restore touches data outside the allowlist."))
+        try await refused(restore, ChainCode([restored: String(repeating: "ee", count: 32)]), .refused(step: restore.name, reason: "The restore touches data outside the allowlist."),
+                          served: try V2Vector.named("v2 claim rewards that uses the restored data ok"))
     }
 
     /// v1's launch tokens still count by v1's hash, and inspectors that only know v1 keep working.
@@ -443,14 +445,15 @@ final class V2RuntimeContractTests: XCTestCase {
 
     func testTheCheckSplitsV1AndV2AndDropsTheRest() throws {
         let pinned = PinnedContracts(
-            network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: [:],
+            network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: [:], setupAsset: "", feePolicy: .standard,
             runtimeWasmHashes: ["launchTokenV2": Self.hash(0xa1)]
         )
         let read = ["CV1": Self.hash(0xc7), "CTOKEN": Self.hash(0xa1), "CUPPER": Self.hash(0xa1).uppercased(), "COTHER": Self.hash(0xee)]
         let split = PlanRunner.runtimeContracts(read, pinned: pinned)
         XCTAssertEqual(split.launchTokens, ["CV1"])
         XCTAssertEqual(split.v2, ["CTOKEN": Self.hash(0xa1), "CUPPER": Self.hash(0xa1)])
-        let v1Only = PinnedContracts(network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: [:])
+        let v1Only = PinnedContracts(network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: [:], setupAsset: "",
+                                     feePolicy: .standard)
         XCTAssertEqual(PlanRunner.runtimeContracts(read, pinned: v1Only).v2, [:])
     }
 
@@ -462,7 +465,7 @@ final class V2RuntimeContractTests: XCTestCase {
         let (pad, v1, other, sac, missing) = (Self.contract(1), Self.contract(2), Self.contract(5), Self.contract(6), Self.contract(7))
         let (token, forged, elsewhere) = (Self.contract(10), Self.contract(11), Self.contract(12))
         let pinned = PinnedContracts(
-            network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: ["launchpadV2": [pad]],
+            network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: Self.hash(0xc7), roles: ["launchpadV2": [pad]], setupAsset: "", feePolicy: .standard,
             runtimeWasmHashes: ["launchTokenV2": Self.hash(0xa1)]
         )
         let code: [String: [UInt8]?] = [v1: Self.bytes(0xc7), other: Self.bytes(0xee), sac: nil, pad: Self.bytes(0x01)]
@@ -485,7 +488,8 @@ final class V2RuntimeContractTests: XCTestCase {
         XCTAssertEqual(launchTokens, [v1])
 
         V2Stub.rpc(entries)
-        let nothingPinned = PinnedContracts(network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: "", roles: [:])
+        let nothingPinned = PinnedContracts(network: .testnet, sponsor: Self.account(9), launchTokenWasmHash: "", roles: [:], setupAsset: "",
+                                            feePolicy: .standard)
         let unpinned = try await inspector.wasmHashes(among: [v1, token], pinned: nothingPinned)
         XCTAssertEqual(unpinned, [:])
         XCTAssertEqual(V2Stub.requests().count, 0)
@@ -495,24 +499,34 @@ final class V2RuntimeContractTests: XCTestCase {
 
     /// Runs `vector` as a one-step plan, built for the review, on the vector's clock and pins, with the chain's code.
     @discardableResult
-    private func run(_ vector: V2Vector, _ chain: ChainCode, backend: FakePlanBackend? = nil) async throws -> [TxStatus] {
-        let plan = TestPlan.view([TestPlan.step("s1", vector.name, xdr: vector.envelope, intent: vector.intent)])
+    /// `vector` as a plan of its own, or, with `served`, before the step it serves (a restore serves the step right after
+    /// it, which must use what it brings back).
+    private func plan(_ vector: V2Vector, served: V2Vector?) -> PlanView {
+        TestPlan.view([TestPlan.step("s1", vector.name, xdr: vector.envelope, intent: vector.intent)]
+            + (served.map { [TestPlan.step("s2", $0.name, xdr: $0.envelope, intent: $0.intent)] } ?? []))
+    }
+
+    private func run(_ vector: V2Vector, _ chain: ChainCode, served: V2Vector? = nil, backend: FakePlanBackend? = nil) async throws -> [TxStatus] {
+        let plan = plan(vector, served: served)
         let pinned = try vector.pinned()
         var runner = PlanRunner(api: backend ?? FakePlanBackend(plan: plan), user: vector.user, pinned: pinned, inspector: chain)
         let now = vector.now
         runner.now = { Date(timeIntervalSince1970: now) }
         let key = try SharedVectors.user()
-        let limits = vector.intent.spend.compactMapValues(TxVerifier.units)
-        return try await runner.run(plan, limits: limits, bindings: PlanBindings.typed(vector.intent, user: vector.user),
+        let last = served ?? vector
+        let limits = ([vector] + (served.map { [$0] } ?? [])).reduce(into: [String: Int64]()) { sum, v in
+            for (asset, amount) in v.intent.spend.compactMapValues(TxVerifier.units) { sum[asset, default: 0] += amount }
+        }
+        return try await runner.run(plan, limits: limits, bindings: PlanBindings.typed(last.intent, user: vector.user).everyClass(),
                                     fees: try PlanFees(plan: plan, pinned: pinned), signer: { key })
     }
 
     @discardableResult
-    private func refused(_ vector: V2Vector, _ chain: ChainCode, _ expected: PlanRunner.Failure, file: StaticString = #filePath, line: UInt = #line) async throws -> FakePlanBackend {
-        let plan = TestPlan.view([TestPlan.step("s1", vector.name, xdr: vector.envelope, intent: vector.intent)])
-        let backend = FakePlanBackend(plan: plan)
+    private func refused(_ vector: V2Vector, _ chain: ChainCode, _ expected: PlanRunner.Failure, served: V2Vector? = nil, file: StaticString = #filePath,
+                         line: UInt = #line) async throws -> FakePlanBackend {
+        let backend = FakePlanBackend(plan: plan(vector, served: served))
         do {
-            try await run(vector, chain, backend: backend)
+            try await run(vector, chain, served: served, backend: backend)
             XCTFail("\(vector.name): signed", file: file, line: line)
         } catch let failure as PlanRunner.Failure {
             XCTAssertEqual(failure, expected, file: file, line: line)
@@ -590,7 +604,7 @@ final class V2MidRunSettingsTests: XCTestCase {
         runner.now = { Date(timeIntervalSince1970: now) }
         let key = try SharedVectors.user()
         do {
-            try await runner.run(plan, limits: built.spend.compactMapValues(TxVerifier.units), bindings: bindings,
+            try await runner.run(plan, limits: built.spend.compactMapValues(TxVerifier.units), bindings: bindings.everyClass(),
                                  fees: try PlanFees(plan: plan, pinned: pinned), signer: { key })
             return (backend, nil)
         } catch {
@@ -623,7 +637,7 @@ final class V2MidRunSettingsTests: XCTestCase {
     }
 
     func testALaunchCreateBuiltDuringTheRunGoesOutOnlyWithTheFormsSettings() async throws {
-        let create = try V2Vector.named("v2 launch create ok")
+        let create = try V2Vector.named("v2 launch create that uses the restored data ok")
         let fields: [String: StellarJSON] = ["recipient": .string(create.user), "snipeExempt": .string(""), "creatorFeeBps": .number(100),
                                              "holderSharing": .bool(true)]
         let ok = try await runBehindRestore(create, bindings: PlanBindings(shown: ["launch_create": fields, "launch": fields]))
@@ -764,8 +778,9 @@ struct V2Vector: Decodable {
     let user: String
     let sponsor: String
     let allowed: [String]
+    /// The pinned contracts by role, which decide what each may be called with.
+    let roles: [String: [String]]
     let launchTokenWasmHash: String
-    let monadDomain: UInt32
     let feePolicy: Fees
     let v2: V2?
     let runtime: [String: String]?
@@ -783,7 +798,13 @@ struct V2Vector: Decodable {
         let fees = FeePolicy(maxFee: Int64(feePolicy.maxFee)!, maxInclusionFeePerOp: Int64(feePolicy.maxInclusionPerOp)!)
         let v2 = try XCTUnwrap(self.v2, name)
         let c = v2.contracts
-        var roles = ["all": allowed, "launchpadV2": [c.launchpadV2], "lpLocker": [c.lpLocker], "execSoroswap": [c.execSoroswap]]
+        // The vector's roles, which decide what each contract may be called with, its contracts all listed.
+        let pinnedHere = Set(allowed)
+        var roles = self.roles.mapValues { $0.filter(pinnedHere.contains) }
+        roles["all"] = allowed
+        roles["launchpadV2"] = [c.launchpadV2]
+        roles["lpLocker"] = [c.lpLocker]
+        roles["execSoroswap"] = [c.execSoroswap]
         if let aquarius = c.execAquarius { roles["execAquarius"] = [aquarius] }
         func secs(_ set: [String: UInt64], _ key: String) throws -> UInt64 { try XCTUnwrap(set[key], "\(name): durations.\(key)") }
         let l = v2.durations.launch
@@ -796,7 +817,7 @@ struct V2Vector: Decodable {
             )
         )
         return PinnedContracts(
-            network: .testnet, sponsor: sponsor, launchTokenWasmHash: launchTokenWasmHash, roles: roles, feePolicy: fees, monadDomain: monadDomain,
+            network: .testnet, sponsor: sponsor, launchTokenWasmHash: launchTokenWasmHash, roles: roles, setupAsset: "", feePolicy: fees,
             runtimeWasmHashes: v2.runtimeWasmHashes, durations: durations, maxLaunchFeeStroops: try XCTUnwrap(Int64(v2.maxLaunchFeeStroops))
         )
     }
@@ -1670,4 +1691,70 @@ enum V2Fixtures {
           "fees": {"userMax": "4650100", "sponsored": false, "newReserves": 0}
         }
         """#
+}
+
+/// A fee recipient change is bound by function and by token (`PlanBindings.calls`), each call at most once: the change
+/// of the launch the user is on, and at most one collection of that launch's pool fees. Any other call (another
+/// launch's change, a claim, a graduation, a second harvest) is refused before it is signed, under `.unchecked` too.
+final class V2RecipientBindingTests: XCTestCase {
+    /// The vector's transaction and the addresses its one call names, by position.
+    private func call(_ name: String) throws -> (tx: Transaction, args: [String?], pinned: PinnedContracts) {
+        let vector = try V2Vector.named(name)
+        let tx = try TransactionEnvelope(base64: vector.envelope).transaction
+        guard case let .invokeHostFunction(fn, _)? = tx.operations.first?.body, case let .invokeContract(call) = fn else {
+            throw XCTSkip("\(name) makes no call")
+        }
+        return (tx, call.args.map(\.addressString), try vector.pinned())
+    }
+
+    func testARecipientChangeSignsOnlyItsOwnLaunchsCallsOnce() throws {
+        let transfer = try call("v2 recipient transfer ok")
+        let execute = try call("v2 execute recipient change ok")
+        let cancel = try call("v2 recipient cancel ok")
+        let harvest = try call("v2 harvest ok")
+        let claim = try call("v2 claim creator fees ok")
+        let token = try XCTUnwrap(transfer.args[0])
+        let to = try XCTUnwrap(transfer.args[1])
+        let pool = try XCTUnwrap(harvest.args[0])
+        let pinned = transfer.pinned
+        let collect = PlanBindings.Call(role: "lpLocker", fn: "harvest", args: [0: pool])
+        func check(_ calls: [PlanBindings.Call], _ steps: [(tx: Transaction, args: [String?], pinned: PinnedContracts)], destination: PlanBindings.Destination = .own) throws {
+            var check = PlanBindings.Check(PlanBindings(destination: destination, classes: Set(FeeClass.allCases), calls: calls), user: "", pinned: pinned)
+            for step in steps { try check.transaction(step.tx, feeClass: TxVerifier(user: "", pinned: pinned).feeClass(step.tx)) }
+        }
+        let transferring = [PlanBindings.Call(role: "launchpadV2", fn: "transfer_creator_fee_recipient", args: [0: token, 1: to]), collect]
+        XCTAssertNoThrow(try check(transferring, [harvest, transfer]))
+        XCTAssertThrowsError(try check(transferring, [harvest, harvest, transfer]), "a second harvest")
+        XCTAssertThrowsError(try check(transferring, [claim]), "a claim")
+        XCTAssertThrowsError(try check(transferring, [execute]), "another change than the one confirmed")
+        let elsewhere = [PlanBindings.Call(role: "launchpadV2", fn: "transfer_creator_fee_recipient", args: [0: token, 1: pool]), collect]
+        XCTAssertThrowsError(try check(elsewhere, [transfer]), "to another address than the typed one")
+        let otherLaunch = [PlanBindings.Call(role: "launchpadV2", fn: "transfer_creator_fee_recipient", args: [0: pool, 1: to])]
+        XCTAssertThrowsError(try check(otherLaunch, [transfer]), "another launch's role")
+        let otherPool = [PlanBindings.Call(role: "lpLocker", fn: "harvest", args: [0: token])]
+        XCTAssertThrowsError(try check(otherPool, [harvest]), "another pool's fees")
+
+        // An apply, by anyone, of the launch's pending change: under `.unchecked`, only that call and the harvest.
+        let executeToken = try XCTUnwrap(execute.args[0])
+        let applying = [PlanBindings.Call(role: "launchpadV2", fn: "execute_recipient_change", args: [0: executeToken]), collect]
+        XCTAssertNoThrow(try check(applying, [harvest, execute], destination: .unchecked))
+        XCTAssertThrowsError(try check(applying, [transfer], destination: .unchecked), "a transfer handing the role away")
+        XCTAssertThrowsError(try check(applying, [claim], destination: .unchecked))
+        // A veto: the launch's cancel as the user, and nothing else.
+        let cancelToken = try XCTUnwrap(cancel.args[0])
+        let caller = try XCTUnwrap(cancel.args[1])
+        let vetoing = [PlanBindings.Call(role: "launchpadV2", fn: "cancel_recipient_change", args: [0: cancelToken, 1: caller])]
+        XCTAssertNoThrow(try check(vetoing, [cancel]))
+        XCTAssertThrowsError(try check(vetoing, [harvest]))
+        XCTAssertThrowsError(try check(vetoing, [cancel, cancel]), "once")
+    }
+
+    /// A pool fee collection is its own fee class, not a graduation's: a recipient change can't carry graduations at
+    /// their ceiling.
+    func testAHarvestIsItsOwnClass() throws {
+        let harvest = try call("v2 harvest ok")
+        XCTAssertEqual(TxVerifier(user: "", pinned: harvest.pinned).feeClass(harvest.tx), .launchHarvest)
+        XCTAssertEqual(FeeClass.of(stepKind: "launch_v2_harvest"), .launchHarvest)
+        XCTAssertLessThan(FeePolicy.mainnetCeilings.cap(.launchHarvest).maxFee, FeePolicy.mainnetCeilings.cap(.launchGraduate).maxFee)
+    }
 }

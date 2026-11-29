@@ -51,7 +51,7 @@ enum StellarDisperseText {
     }
 
     static func full(_ limit: Int) -> String {
-        liteTr(LocalizedStringResource("A dispersal takes up to \(limit) recipients.", table: "StellarDisperse", comment: "Disperse on Stellar: the list is full. The value is the most recipients one dispersal takes (500)"))
+        liteTr(LocalizedStringResource("A dispersal takes up to \(limit) recipients.", table: "StellarDisperse", comment: "Disperse on Stellar: the list is full. The value is the most recipients one dispersal takes (100)"))
     }
 
     /// One of the list's issues, as its card says it. `code`: the token's.

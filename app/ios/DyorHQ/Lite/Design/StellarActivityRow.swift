@@ -11,10 +11,15 @@ import SwiftUI
 /// network fee the account paid, and how long ago; it opens the transaction on StellarExpert, as its context menu's
 /// "View on StellarExpert" does, so the user can verify it on chain. A transaction not seen confirmed yet, or one that
 /// failed, says so as Monad's pending rows do. A payment on the ledger that DyorHQ didn't make (a deposit from another
-/// wallet) reads as DyorHQ's own of its kind.
+/// wallet) reads as DyorHQ's own of its kind. The account a send went to, or a deposit came from, is named by its public
+/// @handle, with its photo, when it has a profile, else by its short address (`StellarIdentity`); when it is someone
+/// else's, the row's context menu offers Report, and Block or Unblock, for it (`StellarModerationItems`, inside a screen
+/// that offers moderation: `stellarModeration()`), since anyone can send a payment to any address and so put their
+/// handle and photo in its activity.
 struct StellarActivityRow: View {
     let item: StellarActivityItem
     @Environment(\.openURL) private var openURL
+    @Environment(\.stellarSession) private var session
 
     private var presentation: StellarActivityPresentation { StellarActivityPresenter.present(item) }
 
@@ -35,12 +40,27 @@ struct StellarActivityRow: View {
                                 Image(systemName: "safari")
                             }
                         }
+                        // Report, and Block or Unblock, for the other account the row names, when it is someone else's.
+                        if let named { StellarModerationItems(address: named) }
                     }
                     .accessibilityHint(Text("View on StellarExpert", tableName: "StellarCommon", comment: "A menu item and a link: opens this address, contract or transaction on StellarExpert, a Stellar block explorer. StellarExpert is never translated"))
+            } else if let named {
+                content.stellarModerationMenu(for: named)
             } else {
                 content
             }
         }
+    }
+
+    /// The other account the row names by its handle and photo (`named(status:subtitle:)`).
+    private var named: String? { Self.named(status: item.status, subtitle: presentation.subtitle) }
+
+    /// The other account a row shows by its handle and photo, which its context menu offers to report or block: a send's
+    /// recipient, a deposit's sender; nil when the row names no account, or its status line (pending, failed) stands in
+    /// place of the subtitle that would.
+    static func named(status: String, subtitle: StellarActivityPresentation.Subtitle?) -> String? {
+        guard statusText(status) == nil, let subtitle else { return nil }
+        return counterparty(subtitle)
     }
 
     private var content: some View {
@@ -56,7 +76,7 @@ struct StellarActivityRow: View {
                 if let status = Self.statusText(item.status) {
                     status.font(.caption).foregroundStyle(.secondary)
                 } else if let subtitle = presentation.subtitle {
-                    Self.subtitle(subtitle).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    subtitleLine(subtitle)
                 }
                 if let fee = Self.fee(presentation) {
                     fee.font(.caption2).foregroundStyle(.tertiary).monospacedDigit()
@@ -71,6 +91,27 @@ struct StellarActivityRow: View {
             }
         }
         .contentShape(Rectangle())
+    }
+
+    /// The subtitle; the account it names (a send's recipient, a deposit's sender) by its public profile, its photo no
+    /// taller than the line.
+    @ViewBuilder private func subtitleLine(_ subtitle: StellarActivityPresentation.Subtitle) -> some View {
+        let identity = Self.counterparty(subtitle).map { StellarIdentity(address: $0, profiles: session?.profiles) }
+        HStack(spacing: 4) {
+            if let identity, StellarAvatar.shows(identity.avatar, size: 12) {
+                StellarAvatar(uri: identity.avatar, size: 12)
+            }
+            Self.subtitle(subtitle, name: { identity?.name ?? StellarIdentity.short($0) })
+                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
+
+    /// The other account a subtitle names: a send's recipient, a deposit's sender; nil for any other.
+    static func counterparty(_ subtitle: StellarActivityPresentation.Subtitle) -> String? {
+        switch subtitle {
+        case .to(let address, _), .from(let address, _): address
+        default: nil
+        }
     }
 
     /// Monad's pending rows' symbols: sent and not seen confirmed yet, or failed.
@@ -121,7 +162,8 @@ struct StellarActivityRow: View {
         }
     }
 
-    static func subtitle(_ subtitle: StellarActivityPresentation.Subtitle) -> Text {
+    /// The subtitle's words; `name` names an account it mentions (its short address unless the row knows its handle).
+    static func subtitle(_ subtitle: StellarActivityPresentation.Subtitle, name: (String) -> String = { StellarAccountID($0)?.short ?? $0 }) -> Text {
         switch subtitle {
         case .name(let name), .venue(let name): Text(verbatim: name)
         case .trade(let got, let paid):
@@ -130,14 +172,14 @@ struct StellarActivityRow: View {
         case .amounts(let values): Text(verbatim: values.map(written).joined(separator: " + "))
         case .swap(let paid, let got): Text(verbatim: "\(written(paid)) → \(written(got))")
         case .to(let address, let value?):
-            Text("\(written(value)) to \(StellarAccountID(address)?.short ?? address)", tableName: "StellarCommon", comment: "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the short address it went to (GBQ4…7ZKD)")
-        case .to(let address, nil): Text(verbatim: StellarAccountID(address)?.short ?? address)
+            Text("\(written(value)) to \(name(address))", tableName: "StellarCommon", comment: "A row of Stellar activity, under a send: the amount with its code (12.5 XLM), then the account it went to: its short address (GBQ4…7ZKD), or its public @handle when it has one")
+        case .to(let address, nil): Text(verbatim: name(address))
         // As Earn's chip names it: the pool's own name ("Blend TestnetV2") says Blend once. Not localized: proper names.
         case .pool(let pool): Text(verbatim: StellarEarnModel.poolLabel(pool))
         case .route(let from, let to): Text(verbatim: "\(from) → \(to)") // not localized: two networks' names
         case .from(let address, let value?):
-            Text("\(written(value)) from \(StellarAccountID(address)?.short ?? address)", tableName: "StellarCommon", comment: "A row of Stellar activity, under a deposit from another wallet: the amount with its code (25 XLM), then the short address it came from (GBQ4…7ZKD)")
-        case .from(let address, nil): Text(verbatim: StellarAccountID(address)?.short ?? address)
+            Text("\(written(value)) from \(name(address))", tableName: "StellarCommon", comment: "A row of Stellar activity, under a deposit from another wallet: the amount with its code (25 XLM), then the account it came from: its short address (GBQ4…7ZKD), or its public @handle when it has one")
+        case .from(let address, nil): Text(verbatim: name(address))
         case .words(let words): Text(verbatim: words)
         }
     }

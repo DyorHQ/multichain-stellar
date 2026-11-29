@@ -2,8 +2,8 @@
 -- authenticated can't reach the new tables, RLS is on, PUBLIC executes no lite function, lite_api reads and writes them;
 -- v1 Moments (contract, id) and v2 Moments (NFT address) coexist, and so do v1 and v2 launches; v1's ON CONFLICT (id)
 -- still has its arbiter; the keys and checks keep out what the indexer never writes; keeper_skip takes only the six
--- jobs; keeper_log takes the v2 keeper's jobs; the testnet reset's truncate clears the tables together. One
--- transaction, rolled back.
+-- jobs; keeper_log takes the v2 keeper's jobs; the testnet reset's truncates clear the indexed tables, as lite_api,
+-- which may not truncate the Moments tables. One transaction, rolled back.
 begin;
 
 -- 1. anon and authenticated can neither read nor write the new tables; RLS is on; PUBLIC executes no lite function.
@@ -90,8 +90,11 @@ begin
   values ('c2', null, v_nft, v_creator, 2, 1, 2, 2, now());
   insert into lite.moment_editions (contract, token_id, moment_id, owner, owner_event, updated_ledger)
   values (v_old, 1, v_id, v_creator, 'c1', 1), (v_nft, 1, null, v_creator, 'c2', 2), (v_nft, 2, null, v_creator, 'c2', 2);
-  -- A v1 Moment's rows still go with it; a v2 Moment's stay.
+  -- A v1 Moment's rows still go with it; a v2 Moment's stay. No function removes a Moment any more, so lite_api may not
+  -- (migration 20261121000021): the cascade is checked as the migrations' role.
+  execute 'reset role';
   delete from lite.moments where id = v_id;
+  execute 'set local role lite_api';
   select count(*) into n from lite.moment_collects where moment_id = v_id;
   if n <> 0 then raise exception 'a v1 collect outlived its Moment'; end if;
   select count(*) into n from lite.moment_collects where nft = v_nft;
@@ -190,23 +193,31 @@ begin
   raise notice 'ok: the keys and checks refuse what the indexer never writes; keeper_log takes the v2 jobs';
 end $$;
 
--- 4. The testnet reset's truncate (lite-indexer/jobs/reset.ts, then v2_events.ts V2_INDEXED_TABLES) clears them, as
---    lite_api: no foreign key from a v2 table holds up launches or moments.
+-- 4. The testnet reset's two truncates, as lite_api: lite-indexer/jobs/reset.ts INDEXED_TABLES, then v2_events.ts
+--    V2_INDEXED_TABLES, as clearAll sends them (no foreign key from a table outside the first holds up launches). The
+--    Moments tables are no longer cleared, and lite_api may not truncate them.
 do $$
-declare n int;
+declare
+  n int;
+  t text;
 begin
-  truncate lite.launch_trades, lite.launches, lite.moment_collects, lite.moments, lite.pool_swaps, lite.creator_claims,
-    lite.token_events, lite.token_balances, lite.watch_contracts, lite.watch_groups, lite.moment_editions, lite.indexer_cursors;
+  truncate lite.launch_trades, lite.launches, lite.pool_swaps, lite.creator_claims, lite.token_events, lite.token_balances,
+    lite.watch_contracts, lite.watch_groups, lite.indexer_cursors;
   truncate lite.v2_events, lite.launch_rewards, lite.reward_releases, lite.locker_positions, lite.harvests, lite.refunds,
-    lite.creator_owed, lite.moment_positions, lite.moment_withdrawals, lite.vesting_claims, lite.moment_coin_balances,
-    lite.pool_candidates, lite.keeper_alerts, lite.watch_v2_contracts, lite.watch_v2_groups;
-  select (select count(*) from lite.moments) + (select count(*) from lite.launches) + (select count(*) from lite.launch_rewards)
-    into n;
+    lite.creator_owed, lite.pool_candidates, lite.keeper_alerts, lite.watch_v2_contracts, lite.watch_v2_groups;
+  select (select count(*) from lite.launches) + (select count(*) from lite.launch_rewards) into n;
   if n <> 0 then raise exception 'the reset left % rows', n; end if;
+  foreach t in array array['lite.moments', 'lite.moment_collects', 'lite.moment_editions'] loop
+    begin
+      execute format('truncate %s', t);
+      raise exception 'lite_api could truncate %', t;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
   -- keeper_skip is the e2e's, not indexed: the reset keeps it.
   select count(*) into n from lite.keeper_skip where note in ('rescue journey', 'held pending');
   if n <> 2 then raise exception 'keeper_skip has % rows', n; end if;
-  raise notice 'ok: the testnet reset clears the v1 and v2 tables, as lite_api';
+  raise notice 'ok: the testnet reset clears the indexed v1 and v2 tables, as lite_api, and never the Moments tables';
 end $$;
 reset role;
 

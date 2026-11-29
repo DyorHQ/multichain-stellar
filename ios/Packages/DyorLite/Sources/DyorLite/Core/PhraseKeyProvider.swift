@@ -14,6 +14,8 @@ public struct PhraseKeyProvider: LiteKeyProvider {
     public let canSign = true
     public let canExportSecret = false
     public let signsInSilently = false
+    /// The passkey asks at each action's first signature (a passkey needs a device passcode to exist at all).
+    public let approvalAuthenticates = true
     private let phrase: @Sendable (String) async throws -> String
 
     /// `phrase` runs the ceremony and returns the words; `reason` is in the current language.
@@ -79,9 +81,9 @@ final class PhraseSigningRun: LiteSigningRun, @unchecked Sendable {
 }
 
 /// A key provider for accounts whose Stellar seed is kept in this iPhone's Keychain (email & password, an imported phrase
-/// or key). It signs the sign-in with no prompt (the seed is read for that one signature), and asks for Face ID or the
-/// passcode once per confirmed action, only when `appLock` says App Lock applies, as Monad's Confirm does. LiteHarness
-/// uses it with App Lock always on; the app has its own, which asks through its privacy cover.
+/// or key). It signs the sign-in with no prompt (the seed is read for that one signature), and asks the device owner
+/// once per confirmed action, whatever App Lock says (`LiteOwnerCheck`; docs/DESIGN-stellar-native.md §2.4). LiteHarness
+/// uses it; the app has its own, which asks through its privacy cover.
 public struct StoredSeedKeyProvider: LiteKeyProvider {
     public let address: String
     public let methodLabel: String
@@ -89,39 +91,43 @@ public struct StoredSeedKeyProvider: LiteKeyProvider {
     public let canSign = true
     public let canExportSecret = true
     public let signsInSilently = true
-    private let appLock: @Sendable () -> Bool
     private let seed: @Sendable () -> [UInt8]?
-    private let authenticate: @Sendable (String) async throws -> Void
+    private let owner: LiteOwnerCheck
 
-    /// `appLock` is read when an action starts, so a change of the setting applies to the next one.
-    public init(address: String, methodLabel: String, network: String, appLock: @escaping @Sendable () -> Bool = { true }) {
-        self.init(address: address, methodLabel: methodLabel, network: network, appLock: appLock,
-                  seed: { StellarKeychain.seed(account: address, network: network) },
-                  authenticate: { reason in try await DeviceOwner.authenticate(reason: reason) })
+    public init(address: String, methodLabel: String, network: String) {
+        self.init(address: address, methodLabel: methodLabel, network: network,
+                  seed: { StellarKeychain.seed(account: address, network: network) }, owner: .device)
+    }
+
+    /// The provider as hosts made it while App Lock gated signing: `appLock` is no longer read.
+    @available(*, deprecated, message: "App Lock governs opening the app, not signing: each action asks the device owner once (docs/DESIGN-stellar-native.md §2.4).")
+    public init(address: String, methodLabel: String, network: String, appLock: @escaping @Sendable () -> Bool) {
+        self.init(address: address, methodLabel: methodLabel, network: network)
     }
 
     /// The Keychain and the owner's check as given (tests).
-    init(address: String, methodLabel: String, network: String, appLock: @escaping @Sendable () -> Bool,
-         seed: @escaping @Sendable () -> [UInt8]?, authenticate: @escaping @Sendable (String) async throws -> Void) {
+    init(address: String, methodLabel: String, network: String, seed: @escaping @Sendable () -> [UInt8]?, owner: LiteOwnerCheck) {
         self.address = address
         self.methodLabel = methodLabel
         self.network = network
-        self.appLock = appLock
         self.seed = seed
-        self.authenticate = authenticate
+        self.owner = owner
     }
+
+    @MainActor public var approvalAuthenticates: Bool { owner.canAuthenticate() }
 
     public func signInSignature(for message: String) async throws -> String {
         try SeedSigningRun.signer(seed: seed, address: address).signMessage(message)
     }
 
     public func beginSigning(reason: String) async throws -> LiteSigningRun {
-        if appLock() { try await authenticate(reason) }
+        try await owner.approve(reason: reason)
         return SeedSigningRun(address: address, seed: seed)
     }
 
+    /// Always the owner's check, and none at all can show nothing.
     public func revealSecret(reason: String) async throws -> String {
-        try await authenticate(reason)
+        try await owner.authenticate(reason)
         return try SeedSigningRun.signer(seed: seed, address: address).secret
     }
 }
@@ -143,6 +149,9 @@ final class SeedSigningRun: LiteSigningRun {
     }
 
     func end() { ended.end() }
+
+    /// Whether the run has ended (tests).
+    var hasEnded: Bool { ended.hasEnded }
 
     /// The account's signer from its seed; another account's seed, or none, is no key on this iPhone.
     static func signer(seed: () -> [UInt8]?, address: String) throws -> StellarSigner {
@@ -175,6 +184,8 @@ final class SigningRunEnd: @unchecked Sendable {
 
     func end() { lock.withLock { isEnded = true } }
 
+    var hasEnded: Bool { lock.withLock { isEnded } }
+
     func check() throws {
         if lock.withLock({ isEnded }) { throw LiteSession.Failure.cancelled }
     }
@@ -182,6 +193,15 @@ final class SigningRunEnd: @unchecked Sendable {
 
 /// The device owner's check (Face ID, Touch ID or the passcode), with `reason` in the system prompt.
 enum DeviceOwner {
+    /// Whether this device can check its owner at all: a passcode is set.
+    static var canAuthenticate: Bool {
+        #if canImport(LocalAuthentication)
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+        #else
+        false
+        #endif
+    }
+
     static func authenticate(reason: String) async throws {
         #if canImport(LocalAuthentication)
         _ = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)

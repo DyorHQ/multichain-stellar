@@ -375,7 +375,7 @@ final class StellarHomeTests: XCTestCase {
 
     // MARK: - The add-funds card
 
-    private func account(xlm: String = "0", usdc: String = "0", needsXlm: Bool = true, claimed: Bool? = false) throws -> AccountView {
+    private func account(xlm: String = "0", usdc: String = "0", needsXlm: Bool = true, claimed: Bool? = false, starterSwap: String = "unavailable") throws -> AccountView {
         try decode(AccountView.self, """
             {"address": "\(stellar)", "exists": true, "network": "testnet", "activation": "friendbot", "sponsor": "\(stellar)",
              "balances": [
@@ -383,7 +383,7 @@ final class StellarHomeTests: XCTestCase {
                 "balance": "\(xlm)", "enabled": true, "note": null, "kind": "native", "verified": true, "logo": "XLM"},
                {"asset": "USDC", "code": "USDC", "name": "USD Coin", "contract": "\(usdcContract)", "classic": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
                 "decimals": 7, "balance": "\(usdc)", "enabled": true, "note": null, "kind": "classic", "verified": true, "logo": "USDC"}],
-             "firstFunding": {"needsXlm": \(needsXlm), "suggestXlm": "10000000",
+             "firstFunding": {"needsXlm": \(needsXlm), "suggestXlm": "10000000", "starterSwap": "\(starterSwap)",
                               "faucet": {"amount": "10000", "claimed": \(claimed.map { "\($0)" } ?? "null")}}}
             """)
     }
@@ -409,14 +409,62 @@ final class StellarHomeTests: XCTestCase {
         XCTAssertEqual(StellarFunding.grant("x"), "x", "an amount it can't read is shown as sent")
     }
 
-    /// DyorHQ covers every network fee, so an account with funds in another asset needs no XLM to use them: no card. Dust
+    /// An account with funds in another asset and no XLM, where no free swap into XLM is offered (testnet): no card. Dust
     /// is no funds.
-    func testOtherFundsWithoutXLMNeedNoXLMAndDustIsNoFunds() throws {
+    func testOtherFundsWithoutXLMAndNoStarterSwapShowNoCardAndDustIsNoFunds() throws {
         let funded = try reading(try account(usdc: "52300000"))
         XCTAssertEqual(StellarFunding.next(after: .checking, reading: funded, previous: nil, now: Date()), .done, "$5.23 of USDC and no XLM: it has funds")
         guard case .addFunds = StellarFunding.next(after: .checking, reading: try reading(try account(usdc: "5000")), previous: nil, now: Date()) else {
             return XCTFail("$0.0005 of USDC: Add funds")
         }
+    }
+
+    /// The user pays network fees from XLM (DESIGN-stellar-native §2.4): an account holding USDC and no XLM, while its one
+    /// free swap into XLM is offered (mainnet), is offered that swap; once it has XLM, or the offer is gone, the card
+    /// settles again.
+    func testAUSDCOnlyAccountIsOfferedItsFreeSwapIntoXLM() throws {
+        let usdcOnly = try reading(try account(usdc: "52300000", starterSwap: "available"), testnet: false)
+        let offered = StellarFunding.next(after: .checking, reading: usdcOnly, previous: nil, now: Date())
+        XCTAssertEqual(offered, .starterSwap(StellarFunding.Trade(sell: "USDC", buy: "XLM")))
+        XCTAssertTrue(offered.isVisible)
+        // Used: nothing more to offer.
+        let used = try reading(try account(usdc: "40000000", starterSwap: "used"), testnet: false)
+        XCTAssertEqual(StellarFunding.next(after: offered, reading: used, previous: usdcOnly, now: Date()), .done)
+        // Taken, with XLM to spend now and no trade counted yet: the first trade.
+        let funded = try reading(try account(xlm: "50000000", usdc: "40000000", needsXlm: false, starterSwap: "used"), testnet: false, traded: false)
+        XCTAssertEqual(StellarFunding.next(after: offered, reading: funded, previous: usdcOnly, now: Date()), .firstTrade(StellarFunding.firstTrade))
+        // Nothing worth $1: Add funds, whatever the offer.
+        guard case .addFunds = StellarFunding.next(after: .checking, reading: try reading(try account(usdc: "5000", starterSwap: "available"), testnet: false), previous: nil, now: Date()) else {
+            return XCTFail("dust: Add funds")
+        }
+    }
+
+    /// The free swap sells the registry's USDC, the only asset the server makes a starter from, even when another asset
+    /// held is worth more: an account holding only that other asset is offered no free swap it would refuse.
+    func testTheFreeSwapSellsUSDCEvenWhenAnotherAssetIsWorthMore() throws {
+        let eurc = "EURC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+        func holding(usdc: String, eurc units: String) throws -> AccountView {
+            try decode(AccountView.self, """
+                {"address": "\(stellar)", "exists": true, "network": "mainnet", "activation": "sponsored", "sponsor": "\(stellar)",
+                 "balances": [
+                   {"asset": "XLM", "code": "XLM", "name": "Stellar Lumens", "contract": "\(xlmContract)", "classic": "native", "decimals": 7,
+                    "balance": "0", "enabled": true, "note": null, "kind": "native", "verified": true, "logo": "XLM"},
+                   {"asset": "USDC", "code": "USDC", "name": "USD Coin", "contract": "\(usdcContract)", "classic": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+                    "decimals": 7, "balance": "\(usdc)", "enabled": true, "note": null, "kind": "classic", "verified": true, "logo": "USDC"},
+                   {"asset": "\(eurc)", "code": "EURC", "name": "EURC", "contract": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV", "classic": "\(eurc)",
+                    "decimals": 7, "balance": "\(units)", "enabled": true, "note": null, "kind": "classic", "verified": true, "logo": null}],
+                 "firstFunding": {"needsXlm": true, "suggestXlm": "10000000", "starterSwap": "available", "faucet": null}}
+                """)
+        }
+        let prices = ["XLM": 0.19, "USDC": 1.0, eurc: 1.1]
+        // $2 of USDC and $55 of EURC: the swap sells the USDC.
+        let both = try XCTUnwrap(StellarFunding.reading(try holding(usdc: "20000000", eurc: "500000000"), prices: prices, isTestnet: false, traded: false))
+        XCTAssertEqual(both.starterSell, "USDC")
+        XCTAssertEqual(StellarFunding.next(after: .checking, reading: both, previous: nil, now: Date()), .starterSwap(StellarFunding.Trade(sell: "USDC", buy: "XLM")))
+        // EURC alone: no free swap.
+        let other = try XCTUnwrap(StellarFunding.reading(try holding(usdc: "0", eurc: "500000000"), prices: prices, isTestnet: false, traded: false))
+        XCTAssertNil(other.starterSell)
+        XCTAssertNotEqual(StellarFunding.next(after: .checking, reading: other, previous: nil, now: Date()), .starterSwap(StellarFunding.Trade(sell: eurc, buy: "XLM")))
     }
 
     func testADepositArrivesThenTheFirstTradeIsOfferedUntilTheAccountTrades() throws {
@@ -483,6 +531,120 @@ final class StellarHomeTests: XCTestCase {
             for gone in ["StellarCashSheet", "Add cash", "Cash out", "unlock", "Unlock", "StellarActivityRow", "env.history"] {
                 XCTAssertFalse(text.contains(gone), "\(name): \(gone)")
             }
+        }
+    }
+
+    /// The add-funds card's Copy and Share labels never wrap ("Cop / y" on an iPhone SE): side by side at their own width
+    /// when both fit, else one under the other; only at the largest text sizes may a label wrap. Copy is as wide as
+    /// Copied, so the row doesn't change when it flips.
+    func testAddFundsCopyAndShareLabelsNeverWrap() throws {
+        let card = try XCTUnwrap(Dictionary(uniqueKeysWithValues: try homeSources().map { ($0.name, $0.text) })["StellarAddFundsCard.swift"])
+        let start = try XCTUnwrap(card.range(of: "private func addFunds(_ offer: StellarFunding.Offer) -> some View {"))
+        let end = try XCTUnwrap(card.range(of: "Watching for your deposit", range: start.upperBound..<card.endIndex))
+        let section = String(card[start.upperBound..<end.lowerBound])
+        let fits = try XCTUnwrap(section.range(of: "ViewThatFits(in: .horizontal) {"), "the buttons choose a layout that fits")
+        let choices = String(section[fits.upperBound...])
+        let row = try XCTUnwrap(choices.range(of: "HStack(spacing: 8) { copyButton.fixedSize(); shareButton.fixedSize() }"), "first: side by side, unwrapped")
+        let stacked = try XCTUnwrap(choices.range(of: "VStack(alignment: .leading, spacing: 8) { copyButton.fixedSize(); shareButton.fixedSize() }"), "then: one under the other, unwrapped")
+        let last = try XCTUnwrap(choices.range(of: "VStack(alignment: .leading, spacing: 8) { copyButton; shareButton }"), "last: may wrap rather than leave the card")
+        XCTAssertTrue(row.upperBound <= stacked.lowerBound && stacked.upperBound <= last.lowerBound, "in that order")
+        XCTAssertFalse(card.contains("copyButton(\""), "one Copy button, no title argument")
+        let copy = try XCTUnwrap(card.range(of: "private var copyButton: some View {"))
+        let body = String(card[copy.upperBound...].prefix(600))
+        XCTAssertTrue(body.contains(#"Label("Copy", systemImage: "doc.on.doc").hidden()"#), "Copy reserves its own width")
+        XCTAssertTrue(body.contains(#"Label("Copied", systemImage: "checkmark").hidden()"#), "and Copied's")
+    }
+
+    /// A catalog's translations of `key` in the shipped languages, read from this checkout. `catalog` is relative to ios/
+    /// (app/ios), or to the repository for DyorLite's (`../../ios/Packages/…`).
+    private func translations(_ catalog: String, _ key: String) throws -> [String: String] {
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarHomeTests.swift → Tests → Internal → ios
+        let data = try Data(contentsOf: ios.appending(path: catalog).standardized)
+        let strings = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["strings"] as? [String: Any])
+        let entry = try XCTUnwrap(strings[key] as? [String: Any], "\(catalog): \(key)")
+        let localizations = try XCTUnwrap(entry["localizations"] as? [String: [String: Any]], key)
+        var values: [String: String] = [:]
+        for language in ["es", "fr", "ko", "zh-Hans"] {
+            let unit = try XCTUnwrap(localizations[language]?["stringUnit"] as? [String: Any], "\(key) \(language)")
+            values[language] = try XCTUnwrap(unit["value"] as? String)
+        }
+        return values
+    }
+
+    /// Home names Earn and Launch with the tab bar's own words in every language: My Holdings' switch, the balance card's
+    /// split and the allocation ring's legend alike (in Spanish and French they read "Earn", "Launch" and "Launchpad"
+    /// in English). The legend takes the switch's labels, so the three never part.
+    func testHomesCategoriesSayTheTabsWordsInEveryLanguage() throws {
+        XCTAssertEqual(try translations("Internal/Resources/StellarHome.xcstrings", "homeCategory.earn"),
+                       try translations("Internal/Resources/Lite.xcstrings", "stellarTab.earn"), "Earn, as its tab")
+        XCTAssertEqual(try translations("DyorHQ/Resources/Localizable.xcstrings", "homeCategory.launch"),
+                       try translations("DyorHQ/Resources/Localizable.xcstrings", "Launch"), "Launch, as its tab")
+        let view = try XCTUnwrap(Dictionary(uniqueKeysWithValues: try homeSources().map { ($0.name, $0.text) })["StellarHomeView.swift"])
+        let start = try XCTUnwrap(view.range(of: "private func allocationCard("))
+        let legend = String(view[start.upperBound...].prefix(900))
+        for category in ["spot", "earn", "launch"] {
+            XCTAssertTrue(legend.contains(".init(label: StellarHoldingCategory.\(category).label, value: split.\(category), "), category)
+        }
+        XCTAssertFalse(view.contains(#"tr("Launchpad")"#), "the legend no longer says Launchpad")
+    }
+
+    /// My Holdings' switch keeps each category's whole name on the narrowest iPhone (the SE: 375 pt, the card's 16 pt
+    /// margin and padding on each side) in every language, the tab bar's long Spanish words included.
+    func testMyHoldingsSwitchKeepsEveryNameWholeOnAnIPhoneSE() throws {
+        let spot = try translations("DyorHQ/Resources/Localizable.xcstrings", "homeCategory.spot")
+        let earn = try translations("Internal/Resources/StellarHome.xcstrings", "homeCategory.earn")
+        let launch = try translations("DyorHQ/Resources/Localizable.xcstrings", "homeCategory.launch")
+        for language in ["es", "fr", "ko", "zh-Hans"] {
+            let names = try [spot, earn, launch].map { try XCTUnwrap($0[language]) }
+            let control = UISegmentedControl(items: names)
+            control.frame = CGRect(x: 0, y: 0, width: 375 - 64, height: 32)
+            for index in names.indices {
+                control.selectedSegmentIndex = index // the selected segment's bolder text, for each in turn
+                control.setNeedsLayout()
+                control.layoutIfNeeded()
+                func labels(_ view: UIView) -> [UILabel] { view.subviews.flatMap { ($0 as? UILabel).map { [$0] } ?? labels($0) } }
+                let shown = labels(control).filter { names.contains($0.text ?? "") }
+                XCTAssertEqual(Set(shown.compactMap(\.text)), Set(names), "\(language): every segment has its label")
+                for label in shown {
+                    XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, label.intrinsicContentSize.width,
+                                                "\(language): “\(label.text ?? "")” is whole with segment \(index) selected")
+                }
+            }
+        }
+    }
+
+    /// A watched address never signs in, so nothing offers it a sign-in: where DyorHQ's history would be, a line says
+    /// it isn't shown for a watched address, with no button, and Home's Total Volume is a dash, never a placeholder
+    /// waiting for ever. A passkey account whose session is gone keeps its sign-in.
+    func testAWatchedAddressIsNeverOfferedASignIn() throws {
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() } // StellarHomeTests.swift → Tests → Internal → ios
+        let row = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Design/StellarSignInRow.swift"), encoding: .utf8)
+        let body = try XCTUnwrap(row.range(of: "var body: some View {"))
+        let prompt = try XCTUnwrap(row.range(of: "private var signInPrompt: some View {"))
+        let watched = String(row[body.upperBound..<prompt.lowerBound])
+        XCTAssertTrue(watched.contains("if watching {"))
+        XCTAssertTrue(watched.contains(#"LocalizedStringResource("History isn't shown for a watched address.", table: "StellarCommon""#))
+        XCTAssertFalse(watched.contains("Button"), "no button for a watched address")
+        XCTAssertTrue(row.contains("private var watching: Bool { account?.account?.method == .watchOnly }"))
+        XCTAssertTrue(String(row[prompt.upperBound...]).contains(#"Text("Sign in with your passkey""#), "a passkey account keeps its sign-in")
+        let view = try XCTUnwrap(Dictionary(uniqueKeysWithValues: try homeSources().map { ($0.name, $0.text) })["StellarHomeView.swift"])
+        XCTAssertTrue(view.contains("private var watchedWithoutHistory: Bool { needsSignIn && account.account?.method == .watchOnly }"))
+        XCTAssertTrue(view.contains(#"if watchedWithoutHistory {"# + "\n" + #"                        Text(verbatim: "—")"#), "Total Volume: a dash")
+        let line = try translations("Internal/Resources/StellarCommon.xcstrings", "History isn't shown for a watched address.")
+        XCTAssertEqual(line.count, 4)
+    }
+
+    /// Korean speaks in the friendly 해요 tone, as the rest of the app does: Swap's "Sign in with your passkey to
+    /// continue." and the line a watched address reads under Disperse, which used the formal 하십시오.
+    func testKoreanUsesTheFriendlyToneOnSwapAndDisperse() throws {
+        let passkey = try translations("../../ios/Packages/DyorLite/Sources/DyorLite/Resources/Localizable.xcstrings", "Sign in with your passkey to continue.")
+        let watching = try translations("DyorHQ/Resources/Localizable.xcstrings", "You are watching this address. Sign in to trade.")
+        let line = try translations("Internal/Resources/StellarCommon.xcstrings", "History isn't shown for a watched address.")
+        for ko in [passkey["ko"], watching["ko"], line["ko"]].compactMap({ $0 }) {
+            XCTAssertFalse(ko.contains("십시오") || ko.contains("습니다") || ko.contains("입니다"), ko)
+            XCTAssertTrue(ko.hasSuffix("요."), ko)
         }
     }
 

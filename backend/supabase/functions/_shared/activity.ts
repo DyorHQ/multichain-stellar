@@ -17,7 +17,7 @@ import { CHAIN_KINDS, CHAIN_PAGE, chainItem, horizonPayments } from "./activity_
 import type { ActivityItem, BridgeDirection, DisplayValue, FeePayer, Payout, Period, Section, Usd } from "./contract.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
-import { bad } from "./http.ts";
+import { bad, errorText } from "./http.ts";
 import { amountText, launchV2Words, priceOf, TOKEN_DECIMALS } from "./launchpad.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { referencePrices, RefPrice, usdOf } from "./refprices.ts";
@@ -658,7 +658,7 @@ export async function activityPage(user: string, q: ActivityQuery, now: number =
       logged(user, q, since, cursor.logged, want, prices, net, chainOn || cursor.ledger === true),
       chainOn
         ? prices.then((refs) => chainRead(user, q, cursor.chain as string | null, since, newest, refs, net)).catch((err) => {
-          console.warn("activity: the account's payments on Horizon unavailable", String((err as Error)?.message ?? err).slice(0, 200));
+          console.warn("activity: the account's payments on Horizon unavailable", errorText(err, 200));
           return null;
         })
         : NOTHING_READ,

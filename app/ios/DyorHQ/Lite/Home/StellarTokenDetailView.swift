@@ -173,6 +173,8 @@ struct StellarTokenDetailView: View {
             actionsSection
         }
         .listStyle(.insetGrouped)
+        // A launch's creator (`StellarProfileRow`): Report, and Block or Unblock, on someone else's.
+        .stellarModeration()
         .navigationTitle(Text(verbatim: code))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -317,14 +319,17 @@ struct StellarTokenDetailView: View {
 
     /// Where a DyorHQ launch's coin was made, in place of the Unverified card, as Monad's token page says it
     /// (`launchedOnDyorHQ`): the launchpad (the retired v1 one or Stellar's live one, once known), the coin's phase, its
-    /// creator, and the way to its launch page.
+    /// creator (by its public profile, with Report and Block on someone else's: `StellarProfileRow`), and the way to its
+    /// launch page.
     private var launchSection: some View {
         Section {
             if let retired = launch.retired {
                 LabeledContent("Made on", value: retired ? tr("A retired DyorHQ launchpad") : liteTr(LocalizedStringResource("The DyorHQ launchpad on Stellar", table: "StellarToken", comment: "A Stellar launch coin's page, “Made on” in “Launched on DyorHQ”: the coin was launched on DyorHQ's live launchpad on the Stellar network. DyorHQ and Stellar are never translated")))
             }
             if let phase = launch.phase.flatMap(Self.phaseTitle) { LabeledContent("Phase", value: phase) }
-            if let creator = launch.creator.flatMap(StellarAccountID.init) { StellarAddressRow(title: "Creator", address: creator) }
+            // The creator by its public @handle and photo, else its short address; on someone else's coin, Report, and
+            // Block or Unblock, as on the launch page.
+            if let creator = launch.creator.flatMap(StellarAccountID.init) { StellarProfileRow(title: "Creator", address: creator) }
             Button("Open the Launch Page", systemImage: "arrow.up.right.circle") { openLaunchPage() }
         } header: {
             Text("Launched on DyorHQ")
@@ -443,7 +448,7 @@ struct StellarTokenDetailView: View {
             } else {
                 Button("Swap \(code)", systemImage: "arrow.left.arrow.right") {
                     let pair = Self.swapPair(id)
-                    // Off this page, onto the Earn tab's Swap side with the pair set.
+                    // Off this page, onto the Swap tab with the pair set.
                     dismiss()
                     router.openStellarSwap(sell: pair.sell, buy: pair.buy)
                 }

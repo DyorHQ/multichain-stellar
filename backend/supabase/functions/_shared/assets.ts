@@ -7,6 +7,7 @@ import { sql } from "./db.ts";
 import { env } from "./env.ts";
 import { ApiError } from "./http.ts";
 import { AssetInfo, assetById, contractAllowlist } from "./networks.ts";
+import type { LiveCount } from "./ratelimit.ts";
 import { isContractId, view } from "./stellar.ts";
 
 export interface ResolvedAsset extends AssetInfo {
@@ -50,8 +51,10 @@ export function classicAssetInfo(spec: string): ResolvedAsset {
 const CACHE_MAX = 500;
 const onChain = new Map<string, ResolvedAsset>();
 
-/** The asset `id` names, or 400 unsupported_asset. */
-export async function resolveAsset(id: string): Promise<ResolvedAsset> {
+/** The asset `id` names, or 400 unsupported_asset. `opts.count` (the asset search's: ratelimit.ts liveCount) is called
+ *  just before the token contract's own reads over RPC, and only then: never for the registry, a launch the index
+ *  holds, or a contract this isolate kept; what it throws (429 rate_limited) ends the call with nothing read. */
+export async function resolveAsset(id: string, opts: { count?: LiveCount } = {}): Promise<ResolvedAsset> {
   const known = assetById(env.network, id);
   if (known) return registryAsset(known);
   if (isContractId(id)) {
@@ -60,7 +63,7 @@ export async function resolveAsset(id: string): Promise<ResolvedAsset> {
       const l = launch[0];
       return { id, code: String(l.symbol), name: String(l.name), decimals: 7, contract: id, classic: null, kind: "launch", verified: true, logo: null };
     }
-    return await tokenContract(id);
+    return await tokenContract(id, opts.count);
   }
   if (classicSpec(id)) return classicAssetInfo(id);
   throw unsupported(id);
@@ -68,10 +71,11 @@ export async function resolveAsset(id: string): Promise<ResolvedAsset> {
 
 /** Any other token contract, named by itself: a classic asset's SAC (its name() is "CODE:ISSUER" and it is that
  *  asset's contract) resolves as the classic asset; a SEP-41 token by its own symbol() and name(), unverified. Kept
- *  per isolate. */
-async function tokenContract(id: string): Promise<ResolvedAsset> {
+ *  per isolate (answers only). `count` is called once the isolate has nothing kept for it, before the three reads. */
+async function tokenContract(id: string, count?: LiveCount): Promise<ResolvedAsset> {
   const cached = onChain.get(id);
   if (cached) return cached;
+  await count?.();
   let symbol: unknown, name: unknown, decimals: unknown;
   try {
     [symbol, name, decimals] = await Promise.all([view(id, "symbol"), view(id, "name"), view(id, "decimals")]);

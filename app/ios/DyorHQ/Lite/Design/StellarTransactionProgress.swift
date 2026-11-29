@@ -51,8 +51,8 @@ struct StellarPlanProgress: Equatable {
     var reachedNetwork: Bool { rows.values.contains(where: \.reachedNetwork) }
 
     /// `event` of the run applied to its step's row. `title` is the step's; `passkey` whether its signing waits on a
-    /// passkey prompt. A seed account's row doesn't change when its step is signed: its one App Lock prompt, if any, came
-    /// at Confirm.
+    /// passkey prompt. A seed account's row doesn't change when its step is signed: its one Face ID or passcode prompt, if
+    /// any, came at Confirm.
     mutating func apply(_ event: PlanRunner.Event, title: String, passkey: Bool) {
         let id: String
         let row: StellarStepProgress

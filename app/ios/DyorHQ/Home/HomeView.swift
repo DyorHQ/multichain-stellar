@@ -1522,6 +1522,10 @@ struct HomeHeader: View {
     @Environment(Router.self) private var router
     @Environment(Session.self) private var session
     @Environment(SocialSession.self) private var social
+    #if STELLAR_LITE
+    /// The account's Stellar session: the avatar is its public profile's photo (`StellarIdentity`).
+    @Environment(\.stellarSession) private var stellar
+    #endif
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1580,17 +1584,30 @@ struct HomeHeader: View {
                         Image(systemName: "eye").foregroundStyle(.secondary)
                     }
                 } else {
+                    #if STELLAR_LITE
+                    // The account's public photo, else the letters of its handle or its Stellar address: never its email's.
+                    let identity = StellarIdentity.signedIn(session.account, session: stellar)
+                    StellarAvatar(uri: identity.avatar, initials: identity.initials, size: 44)
+                    #else
                     Avatar(url: avatarURL, initials: initials, size: 44)
+                    #endif
                 }
             }
             .buttonStyle(.plain)
+            #if STELLAR_LITE
+            // "Profile, @handle", else "Profile, GABC…WXYZ": the account's public name, never its email.
+            .accessibilityLabel(Text(verbatim: StellarIdentity.signedIn(session.account, session: stellar).profileButtonLabel))
+            #else
             .accessibilityLabel("Profile")
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
         .background(Color(.systemGroupedBackground))
     }
+    #if STELLAR_LITE
+    #else
 
     private var avatarURL: URL? {
         guard let raw = social.profile?.avatar_url, !raw.isEmpty else { return nil }
@@ -1602,6 +1619,7 @@ struct HomeHeader: View {
         let letters = source.split(whereSeparator: { $0 == " " || $0 == "@" }).prefix(2).compactMap { $0.first }
         return letters.isEmpty ? "" : String(letters).uppercased()
     }
+    #endif
 }
 
 /// A Moments stake row for the holdings list: media, name, editions and coins, then the value at the price Home counts

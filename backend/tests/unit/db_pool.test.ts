@@ -12,7 +12,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import { setTestEnv } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
-const { closeDb, POOL_OPTIONS, replaceSql, sql: apiPool } = await import("../../supabase/functions/_shared/db.ts");
+const { closeDb, POOL_OPTIONS, replaceSql, sql: apiPool, tlsOption } = await import("../../supabase/functions/_shared/db.ts");
 
 /** The API's own pool (db.ts sql()), opened on `url`. */
 function apiPoolOn(url: string): postgres.Sql {
@@ -304,4 +304,161 @@ Deno.test({
       pool.close();
     }
   },
+});
+
+/** A made-up pooler URL off this machine. postgres.js connects on a pool's first query, so nothing here reaches it. */
+const HOSTED = "postgresql://lite_api.abcdefghijklmnopqrst:made-up@aws-0-eu-west-1.pooler.supabase.com:6543/postgres";
+/** Two made-up URLs whose hostname reads as localhost to `new URL`, while postgres.js's host list holds db.example.com
+ *  (first in LISTED, second in FRAGMENT). */
+const LISTED = "postgresql://lite_api:made-up@db.example.com,x@localhost:6543/postgres?sslmode=disable";
+const FRAGMENT = "postgresql://lite_api:made-up@localhost#,db.example.com:6543/postgres";
+
+Deno.test({
+  name: "the API's pool requires TLS for a database off this machine, whatever its URL says; this machine's keeps its URL's",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    assertEquals(tlsOption(HOSTED), { ssl: "require" });
+    assertEquals(tlsOption(`${HOSTED}?sslmode=require`), { ssl: "require" });
+    assertEquals(tlsOption(`${HOSTED}?sslmode=disable`), { ssl: "require" }, "the code's TLS, not the URL's");
+    assertEquals(tlsOption(`${HOSTED}?ssl=false`), { ssl: "require" });
+    assertEquals(tlsOption(`${HOSTED}?sslmode=verify-full`), { ssl: "verify-full" });
+    assertEquals(tlsOption(`${HOSTED}?sslmode=verify-ca`), { ssl: "verify-full" });
+    assertEquals(tlsOption(`${HOSTED}?ssl=verify-full`), { ssl: "verify-full" });
+    assertEquals(tlsOption(`${HOSTED}?sslrootcert=system`), { ssl: "verify-full" });
+    assertEquals(tlsOption("postgresql://lite_api@aws-0-eu-west-1.pooler.supabase.com,127.0.0.1:6543/postgres"), { ssl: "require" });
+    // `new URL` reads localhost as these two's hostname; postgres.js dials db.example.com among their hosts (env.ts
+    // databaseOnThisMachine), so they get TLS.
+    assertEquals(tlsOption(LISTED), { ssl: "require" });
+    assertEquals(tlsOption(FRAGMENT), { ssl: "require" });
+    assertEquals(tlsOption("not a url"), { ssl: "require" }, "a URL that doesn't parse gets TLS, never less");
+    for (const local of ["postgres://lite_api@127.0.0.1:5432/lite", "postgres://lite_api@localhost:5432/lite?sslmode=require", "postgresql://lite_api@[::1]:5432/lite"]) {
+      assertEquals(tlsOption(local), {}, `this machine's database: its URL decides (${local})`);
+    }
+
+    // The API's own pool (db.ts sql()) takes it: postgres.js's own default would be no TLS at all.
+    const bare = postgres(HOSTED, POOL_OPTIONS);
+    try {
+      assertEquals(bare.options.ssl, false, "postgres.js alone: plain text");
+      assertEquals(apiPoolOn(HOSTED).options.ssl, "require");
+      await closeApiPool();
+      assertEquals(apiPoolOn(`${HOSTED}?sslmode=verify-full`).options.ssl, "verify-full");
+      await closeApiPool();
+      assertEquals(apiPoolOn("postgres://lite_api@127.0.0.1:5432/lite").options.ssl, false, "this machine's, as its URL says");
+      await closeApiPool();
+      assertEquals(apiPoolOn("postgres://lite_api@127.0.0.1:5432/lite?sslmode=require").options.ssl, "require");
+      await closeApiPool();
+      assertEquals(apiPoolOn(FRAGMENT).options.ssl, "require", "a host list that reaches off this machine gets TLS");
+    } finally {
+      await closeApiPool();
+      await bare.end({ timeout: 0 }).catch(() => {});
+    }
+  },
+});
+
+Deno.test({
+  name: "TLS required: a server that declines TLS never gets the startup message, so the role's name never goes in plain text",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    // A stand-in on this machine that records every byte, answers the first message (8 bytes: the SSLRequest) with
+    // N (no TLS here), and closes on whatever comes next. postgres.js (3.4.7) with `require` goes on to TLS anyway and
+    // fails; were it to fall back to plain text, as it does with `prefer`, its StartupMessage (the user, lite_api)
+    // would arrive here.
+    const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+    const received: number[] = [];
+    const conns: Deno.Conn[] = [];
+    (async () => {
+      for await (const conn of listener) {
+        conns.push(conn);
+        (async () => {
+          const chunk = new Uint8Array(4096);
+          let answered = false;
+          while (true) {
+            const n = await conn.read(chunk).catch(() => null);
+            if (n === null) break;
+            received.push(...chunk.subarray(0, n));
+            if (!answered && received.length >= 8) {
+              answered = true;
+              await conn.write(encoder.encode("N")).catch(() => 0);
+              if (received.length === 8) continue;
+            }
+            break;
+          }
+          try {
+            conn.close();
+          } catch {
+            // already closed by the client
+          }
+        })().catch(() => {});
+      }
+    })().catch(() => {});
+    const url = `postgres://lite_api@127.0.0.1:${(listener.addr as Deno.NetAddr).port}/lite`;
+    const sql = postgres(url, { ...POOL_OPTIONS, max: 1, ssl: "require", connect_timeout: 2 });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Bounded: a postgres.js that sent its StartupMessage without asking for TLS gets N back as an answer it can't
+      // read and tries again on a new connection, over and over, so its query would never settle.
+      const outcome = await Promise.race([
+        sql`select 1`.then(() => "answered", () => "refused"),
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve("no answer"), 5000);
+        }),
+      ]);
+      assertEquals(received.slice(0, 8), [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f], "the first message is the SSLRequest");
+      const text = new TextDecoder("latin1").decode(new Uint8Array(received));
+      assert(!text.includes("lite_api"), "no StartupMessage in plain text");
+      assertEquals(outcome, "refused");
+    } finally {
+      clearTimeout(timer);
+      await sql.end({ timeout: 0 }).catch(() => {});
+      listener.close();
+      for (const c of conns) {
+        try {
+          c.close();
+        } catch {
+          // already closed
+        }
+      }
+    }
+  },
+});
+
+Deno.test("every script and e2e pool asks for TLS the way the API's pool does", async () => {
+  // The owner's scripts, the e2e runs and the vector generator open pools of their own with postgres.js; each call's
+  // options spread db.ts tlsOption, so a database off this machine is reached over TLS from them too. Read as text:
+  // running them would reach a database.
+  const root = new URL("../../", import.meta.url);
+  const pools = new Map<string, string[]>();
+  for (const dir of ["scripts", "tests/e2e", "tests/vectors"]) {
+    const walk = async (at: URL, rel: string): Promise<void> => {
+      for await (const entry of Deno.readDir(at)) {
+        if (entry.name.startsWith(".")) continue; // never a hidden folder or file (local secrets live in those)
+        if (entry.isDirectory) await walk(new URL(`${entry.name}/`, at), `${rel}${entry.name}/`);
+        else if (entry.name.endsWith(".ts")) {
+          const text = await Deno.readTextFile(new URL(entry.name, at));
+          // A call: `postgres(` with nothing word-like or a regex anchor before it (invite-tester.ts checks the URL's
+          // scheme with /^postgres(ql)?:/, which opens nothing). Each call's text runs to its closing parenthesis.
+          const calls: string[] = [];
+          for (const m of text.matchAll(/(?<![\w^.])postgres\(/g)) {
+            let depth = 0;
+            let end = m.index;
+            for (; end < text.length; end++) {
+              if (text[end] === "(") depth++;
+              else if (text[end] === ")" && --depth === 0) break;
+            }
+            calls.push(text.slice(m.index, end + 1));
+          }
+          if (calls.length) pools.set(`${rel}${entry.name}`, calls);
+        }
+      }
+    };
+    await walk(new URL(`${dir}/`, root), `${dir}/`);
+  }
+  for (const file of ["scripts/invite-tester.ts", "tests/e2e/lite_e2e.ts", "tests/e2e/lite_e2e_v2.ts", "tests/vectors/gen-vectors.ts"]) {
+    assert(pools.has(file), `${file} opens a pool`);
+  }
+  for (const [file, calls] of pools) {
+    for (const call of calls) assert(/\{[^]*\.\.\.tlsOption\(/.test(call), `${file}: ${call} asks for TLS (...tlsOption(url))`);
+  }
 });

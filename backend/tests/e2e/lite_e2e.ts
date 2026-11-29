@@ -8,12 +8,13 @@
 // those (default: all). A phase with no checks yet is reported as skipped.
 import { Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import postgres from "postgres";
-import { verifyTransaction } from "../../supabase/functions/_shared/verify.ts";
+import { tlsOption } from "../../supabase/functions/_shared/db.ts";
+import { verifyFeePayer, verifyTransaction } from "../../supabase/functions/_shared/verify.ts";
 import activity from "./phases/activity.ts";
-import auth, { expectSponsored } from "./phases/auth.ts";
-import bridge from "./phases/bridge.ts";
+import auth from "./phases/auth.ts";
 import disperse from "./phases/disperse.ts";
 import earn from "./phases/earn.ts";
+import edge from "./phases/edge.ts";
 import fees from "./phases/fees.ts";
 import holdings from "./phases/holdings.ts";
 import launch from "./phases/launch.ts";
@@ -21,6 +22,7 @@ import markets from "./phases/markets.ts";
 import portfolio from "./phases/portfolio.ts";
 import prices from "./phases/prices.ts";
 import send from "./phases/send.ts";
+import starter from "./phases/starter.ts";
 import session from "./phases/session.ts";
 import swap from "./phases/swap.ts";
 
@@ -47,17 +49,19 @@ export const PHASES: [string, Phase][] = [
   ["auth", auth],
   ["session", session],
   ["fees", fees],
+  ["starter", starter],
   ["send", send],
   ["disperse", disperse],
   ["swap", swap],
   ["earn", earn],
   ["launch", launch],
-  ["bridge", bridge],
   ["markets", markets],
   ["prices", prices],
   ["holdings", holdings],
   ["portfolio", portfolio],
   ["activity", activity],
+  // Last: against a hosted API it uses up this machine's sign-ins for the minute.
+  ["edge", edge],
 ];
 
 const API = Deno.env.get("LITE_API") ?? "http://127.0.0.1:8000/lite";
@@ -83,9 +87,12 @@ if (unknown.length) {
   Deno.exit(2);
 }
 
+// Over TLS unless the database is on this machine, as the functions' own pool (db.ts tlsOption).
+const DB_URL = dbUrl();
+
 const t: E2E = {
   API,
-  db: postgres(dbUrl(), { onnotice: () => {} }),
+  db: postgres(DB_URL, { onnotice: () => {}, ...tlsOption(DB_URL) }),
   user: Keypair.random(),
   ONE: 10_000_000n,
   token: "",
@@ -102,8 +109,7 @@ const t: E2E = {
     return json;
   },
 
-  /** The phone's loop: for each step, build if needed, verify against the pinned allowlist and that nothing is the
-   *  user's to pay, sign, submit, wait. */
+  /** The phone's loop: for each step, build if needed, verify against the pinned allowlist, sign, submit, wait. */
   async runPlan(plan: any, extraContracts: string[] = []): Promise<any[]> {
     const outs: any[] = [];
     for (let i = 0; i < plan.steps.length; i++) {
@@ -114,15 +120,18 @@ const t: E2E = {
       }
       const tx = TransactionBuilder.fromXDR(step.xdr, t.config.passphrase) as Transaction;
       const allowed = new Set<string>([...Object.values(t.config.allowlist as Record<string, string[]>).flat(), ...extraContracts]);
-      verifyTransaction(tx, step.intent, {
+      const ctx = {
         user: t.user.publicKey(),
         sponsor: t.config.sponsor,
         passphrase: t.config.passphrase,
         allowedContracts: allowed,
         disperse: t.config.contracts?.disperse ?? null,
-      });
-      // DyorHQ pays every step, as the phone reads it from the transaction (a fee of 0, or the sponsor's own setup).
-      expectSponsored(tx, step, t.config.sponsor);
+      };
+      verifyTransaction(tx, step.intent, ctx);
+      // Who pays, read from the transaction as the phone reads it: DyorHQ for the setup (and a starter swap), the user
+      // for everything else (DESIGN-stellar-native §2.4).
+      const payer = verifyFeePayer(tx, step.intent, step, ctx);
+      if (payer !== (step.feePayer === "sponsor" ? step.sponsorReason : "user")) throw new Error(`${step.label}: the server says ${step.feePayer}/${step.sponsorReason}, the transaction says ${payer}`);
       tx.sign(t.user);
       const sent = await t.api("POST", "/tx/submit", { planId: plan.planId, stepId: step.id, signedXdr: tx.toEnvelope().toXDR("base64") });
       let status = sent;

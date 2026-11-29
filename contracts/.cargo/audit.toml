@@ -1,0 +1,9 @@
+# cargo audit (RustSec) reads this file when it runs from contracts/, as .github/workflows/deps.yml does for both
+# lockfiles. Each ignored advisory names why and when the line goes.
+[advisories]
+ignore = [
+  # crypto-bigint 0.5.5 comes in through soroban-sdk's host crates (soroban-env-host, k256, elliptic-curve). It moves
+  # only with the contracts' soroban-sdk upgrade, which is planned separately because it changes the contracts' WASM
+  # and their reviewed hashes. Remove this line with that upgrade; cargo audit then checks the new version as usual.
+  "RUSTSEC-2026-0387",
+]

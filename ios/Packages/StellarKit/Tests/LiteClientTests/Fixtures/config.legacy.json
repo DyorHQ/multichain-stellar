@@ -44,13 +44,7 @@
         "id": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
         "name": "Blend TestnetV2"
       }
-    ],
-    "cctp": {
-      "tokenMessengerMinter": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
-      "messageTransmitter": "CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHCRBCQAVVJY",
-      "forwarder": "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ",
-      "domain": 27
-    }
+    ]
   },
   "allowlist": {
     "launchpad": [
@@ -65,9 +59,6 @@
     "blendPool": [
       "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF"
     ],
-    "cctpTokenMessenger": [
-      "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"
-    ],
     "token": [
       "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
       "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
@@ -75,13 +66,8 @@
     ]
   },
   "bridge": {
-    "routes": [
-      "cctp"
-    ],
-    "monad": {
-      "chainId": 10143,
-      "usdc": "0x534b2f3A21130d7a60830c2Df862319e593943A3"
-    }
+    "routes": [],
+    "monad": null
   },
   "flags": {
     "enabled": true

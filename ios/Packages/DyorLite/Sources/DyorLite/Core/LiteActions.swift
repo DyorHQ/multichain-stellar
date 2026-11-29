@@ -210,7 +210,6 @@ enum LiteActionSummary: Equatable, Sendable {
     case launchTrade(buy: Bool, symbol: String, amount: Int64, quoteCode: String)
     case launchGraduate(symbol: String)
     case launchClaim(symbol: String)
-    case bridgeOut(amount: Int64)
     /// A launchpad v2 action no case above words (a refund, a rewards claim, a recipient change, …): its main step's kind
     /// and its notification, in the current language (`LaunchV2Store`).
     case launchV2(kind: String, title: String, body: String)
@@ -227,7 +226,6 @@ enum LiteActionSummary: Equatable, Sendable {
         case .launchTrade(let buy, _, _, _): buy ? "launch_buy" : "launch_sell"
         case .launchGraduate: "launch_graduate"
         case .launchClaim: "launch_claim"
-        case .bridgeOut: "bridge_out"
         case .launchV2(let kind, _, _): kind
         }
     }

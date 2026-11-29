@@ -33,7 +33,7 @@ final class StellarDisperseTests: XCTestCase {
         XCTAssertEqual(model.add(address: account(3), amount: "0.00000001"), .amount(.tooManyDecimals(max: 7)))
         XCTAssertEqual(model.list.count, 2, "a refused row adds nothing")
         for problem in [DisperseList.AddProblem.address(.notAnAddress), .address(.secretKey), .address(.muxed), .amount(.notANumber), .amount(.zero),
-                        .amount(.tooManyDecimals(max: 7)), .amount(.tooLarge), .full(limit: 500)] {
+                        .amount(.tooManyDecimals(max: 7)), .amount(.tooLarge), .full(limit: 100)] {
             XCTAssertFalse(StellarDisperseText.describe(problem).isEmpty, "\(problem)")
         }
     }
@@ -100,6 +100,9 @@ final class StellarDisperseTests: XCTestCase {
         XCTAssertEqual(model.list.count, 2, "never cut short by a limit that came late")
         model.adopt(limit: nil)
         XCTAssertEqual(model.list.count, 2)
+        XCTAssertEqual(model.list.minimum, DisperseList.minRecipients)
+        model.adopt(limit: nil, minimum: 3)
+        XCTAssertEqual([model.list.minimum, model.list.limit, model.list.count], [3, 2, 2], "the server's least, with the limit and the list kept")
     }
 
     func testTheCheckIsForTheTokenAndEachAddressOnce() {
@@ -220,7 +223,39 @@ final class StellarDisperseTests: XCTestCase {
         XCTAssertEqual(none.unsent.count, 5)
     }
 
-    func testAfterARunTheListKeepsOnlyWhoWasntPaid() {
+    /// A full list at the default limit, 100, goes as two transactions of 50, as the review counts them and the store
+    /// titles them (`batches(of:)` at the config's batch, 50 by default); the 101st recipient, typed or pasted, is refused.
+    func testAHundredRecipientsGoAsTwoBatchesOfFiftyAndTheHundredAndFirstIsRefused() {
+        let model = StellarDisperseModel()
+        XCTAssertEqual([model.list.limit, DisperseList.maxRecipients, DisperseList.batchSize], [100, 100, 50])
+        for n in 1...100 { XCTAssertNil(model.add(address: account(UInt8(n)), amount: "1")) }
+        XCTAssertEqual(model.list.count, 100)
+        XCTAssertTrue(model.list.canReview())
+        XCTAssertEqual(model.list.batches().map(\.count), [50, 50])
+        XCTAssertEqual(model.list.batches(of: DisperseList.batchSize).map(\.count), [50, 50])
+        XCTAssertNotNil(model.add(address: account(101), amount: "1"), "the 101st")
+        XCTAssertEqual(model.list.count, 100)
+        let pasted = DisperseImport(text: "\(account(102)),1\n", into: model.list)
+        XCTAssertEqual(pasted.over(model.list), 1, "a paste past the limit says by how much")
+        var list = model.list
+        XCTAssertFalse(pasted.apply(to: &list))
+        XCTAssertEqual(list.count, 100)
+    }
+
+    /// Split's Max keeps back a fee for every batch the list goes as: one transaction per 50, at least one.
+    func testSplitsMaxKeepsAFeeForEveryBatch() throws {
+        XCTAssertEqual([1, 2, 50, 51, 100].map { StellarDisperseModel.transactions(count: $0, batch: nil) }, [1, 1, 1, 2, 2])
+        XCTAssertEqual(StellarDisperseModel.transactions(count: 0, batch: 50), 1)
+        XCTAssertEqual(StellarDisperseModel.transactions(count: 100, batch: 30), 4, "the server's own batch")
+        XCTAssertEqual(StellarDisperseModel.transactions(count: 100, batch: 0), 2, "a batch of 0 is no batch: 50")
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let view = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Disperse/StellarDisperseView.swift"), encoding: .utf8)
+        XCTAssertTrue(view.contains("store?.maxAmount(asset: choice.sendID, stepKind: \"disperse\", transactions: batches)"))
+        XCTAssertFalse(view.contains("store?.maxAmount(asset: choice.sendID, stepKind: \"disperse\") ??"), "never one fee for the whole list")
+    }
+
+    func testAfterARunTheListKeepsOnlyWhoWasntPaid() throws {
         let model = model([(1, "1"), (2, "2"), (3, "3")])
         model.result = StellarDisperseResult.of(planID: "p", code: "XLM", list: model.list, steps: [
             Step(progress: .confirmed("a", hash: "h1"), payouts: 2), Step(progress: nil, payouts: nil),
@@ -229,6 +264,12 @@ final class StellarDisperseTests: XCTestCase {
         XCTAssertNil(model.result)
         XCTAssertEqual(model.list.recipients.map(\.address), [account(3)], "sending again pays no one twice")
         XCTAssertEqual(model.list.recipients.map(\.amount), [30_000_000])
+        // One left, fewer than a dispersal pays: Review waits, and the screen points that one to Send.
+        XCTAssertFalse(model.list.canReview())
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let view = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Disperse/StellarDisperseView.swift"), encoding: .utf8)
+        XCTAssertTrue(view.contains("if model.list.count == 1, model.list.minimum == 2 {\n                                Text(\"Add another recipient, or pay this one with Send\""))
 
         model.result = StellarDisperseResult.of(planID: "q", code: "XLM", list: model.list, steps: [Step(progress: .confirmed("a", hash: "h2"), payouts: 1)])
         model.leaveResult()
@@ -337,9 +378,8 @@ final class StellarDisperseTests: XCTestCase {
 
     // MARK: - Routing
 
-    func testDisperseIsATabAndHomeOffersItWhereTheBuildSignsForIt() throws {
-        XCTAssertEqual(StellarTab.allCases.last, .disperse)
-        XCTAssertEqual(StellarDestination.disperse.tab, .disperse)
+    func testDisperseOpensOverTheTabsAndHomeOffersItWhereTheBuildSignsForIt() throws {
+        XCTAssertNil(StellarDestination.disperse.tab, "not a tab: a window over them")
         XCTAssertEqual(StellarDisperseView.isAvailable, !LiteGate.pinned.contracts("disperse").isEmpty)
         XCTAssertFalse(StellarDisperseText.title.isEmpty)
         var lite = URL(fileURLWithPath: #filePath)

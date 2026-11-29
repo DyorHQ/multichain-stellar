@@ -8,12 +8,13 @@ import DyorLite
 import StellarKit
 import SwiftUI
 
-/// The rules behind Stellar Home's add-funds card. DyorHQ pays every network fee (docs/DESIGN-stellar-native.md §2.4),
-/// so an account needs no XLM to act: the card asks for funds only of an account with nothing to use, next to no XLM
-/// (`firstFunding.needsXlm`, from `/v1/account`) and no other asset worth $1: "Add funds to start trading". When a
-/// balance rises the card says "Funds arrived", then offers the first trade, until the account has traded
-/// (`/v1/activity`) or the card is closed. On testnet an address that never had Friendbot's test XLM gets "Fund with
-/// Friendbot", once (decision 7); nothing offers cash.
+/// The rules behind Stellar Home's add-funds card. The user pays network fees from their XLM (docs/DESIGN-stellar-native.md
+/// §2.4): the card asks for funds of an account with nothing to use, next to no XLM (`firstFunding.needsXlm`, from
+/// `/v1/account`) and no other asset worth $1: "Add funds to start trading". An account that holds another asset but no
+/// XLM is offered its one free swap into XLM while DyorHQ offers it (`firstFunding.starterSwap` "available", mainnet):
+/// "Your first swap into XLM is on DyorHQ". When a balance rises the card says "Funds arrived", then offers the first
+/// trade, until the account has traded (`/v1/activity`) or the card is closed. On testnet an address that never had
+/// Friendbot's test XLM gets "Fund with Friendbot", once (decision 7); nothing offers cash.
 enum StellarFunding {
     /// Another asset worth this many dollars or more is funds the account can use.
     static let fundsFloorUsd = 1.0
@@ -45,12 +46,19 @@ enum StellarFunding {
         /// Whether the account has traded (anything past its setup in `/v1/activity`); nil when unknown (not read, or a
         /// passkey account reading in the public view).
         var traded: Bool?
+        /// Whether its one free swap into XLM is there to take (`firstFunding.starterSwap` "available").
+        var starterSwap: Bool = false
 
         /// Another asset worth $1 or more.
         var hasOtherFunds: Bool { balances.contains { !$0.isXLM && ($0.valueUsd ?? 0) >= StellarFunding.fundsFloorUsd } }
 
         /// Nothing to use: next to no XLM, and no other asset worth $1.
         var isEmpty: Bool { needsXlm && !hasOtherFunds }
+        /// The asset the free swap into XLM sells: the registry's USDC, while the account holds some. The server makes a
+        /// starter swap only from a registry asset, so the card never offers one it would refuse.
+        var starterSell: String? {
+            balances.first { $0.id == "USDC" && $0.units > 0 }?.id
+        }
 
         func balance(_ id: String) -> Balance? { balances.first { $0.id == id } }
     }
@@ -85,12 +93,15 @@ enum StellarFunding {
         case arrived(Arrival, since: Date)
         /// "Make your first trade".
         case firstTrade(Trade)
+        /// "Your first swap into XLM is on DyorHQ": an account with another asset and no XLM, while its starter swap is
+        /// there to take.
+        case starterSwap(Trade)
         /// The account has traded, or the card was closed. Nothing shows or polls.
         case done
 
         var isVisible: Bool {
             switch self {
-            case .addFunds, .arrived, .firstTrade: return true
+            case .addFunds, .arrived, .firstTrade, .starterSwap: return true
             case .checking, .done: return false
             }
         }
@@ -121,7 +132,8 @@ enum StellarFunding {
         }
         // An account not open yet claims through the setup's account step (decision 7): the faucet refuses it.
         let friendbot = isTestnet && account.exists && funding.faucet?.claimed == false ? funding.faucet?.amount : nil
-        return Reading(needsXlm: funding.needsXlm, suggestXlm: Int64(funding.suggestXlm) ?? 0, friendbot: friendbot, balances: balances, traded: traded)
+        return Reading(needsXlm: funding.needsXlm, suggestXlm: Int64(funding.suggestXlm) ?? 0, friendbot: friendbot, balances: balances, traded: traded,
+                       starterSwap: funding.starterSwap == "available")
     }
 
     /// Whether `activity` shows a trade: anything the account did past its setup and funding (a past bridge in from Monad
@@ -137,13 +149,19 @@ enum StellarFunding {
     /// The first trade: the XLM it has, for USDC.
     static let firstTrade = Trade(sell: "XLM", buy: "USDC")
 
-    /// Where a read of the account leaves the card: "Add funds" with nothing to use; the first trade with XLM to sell
-    /// and no trade yet; nothing for an account that holds another asset and no XLM (it has funds, and needs no XLM for
-    /// its fees).
+    /// Where a read of the account leaves the card: "Add funds" with nothing to use; the free swap into XLM for an account
+    /// that holds another asset and no XLM, while it is offered; the first trade with XLM to sell and no trade yet;
+    /// otherwise nothing.
     static func settled(_ reading: Reading) -> Phase {
         if reading.isEmpty { return .addFunds(offer(reading)) }
-        if reading.needsXlm { return .done }
+        if reading.needsXlm { return starter(reading) ?? .done }
         return reading.traded == false ? .firstTrade(firstTrade) : .done
+    }
+
+    /// The free swap into XLM, while the account may take it.
+    static func starter(_ reading: Reading) -> Phase? {
+        guard reading.starterSwap, let sell = reading.starterSell else { return nil }
+        return .starterSwap(Trade(sell: sell, buy: "XLM"))
     }
 
     /// What rose since `previous`: XLM first, then the first other asset whose rise isn't dust.
@@ -175,14 +193,18 @@ enum StellarFunding {
             guard let reading else { return phase }
             if let previous, let arrived = arrival(from: previous, to: reading) { return .arrived(arrived, since: now) }
             if reading.isEmpty { return .addFunds(offer(reading)) }
-            return reading.needsXlm ? .done : .firstTrade(firstTrade)
+            return reading.needsXlm ? starter(reading) ?? .done : .firstTrade(firstTrade)
         case .arrived(let arrived, let since):
             guard now.timeIntervalSince(since) >= FirstFunding.arrivalPause else { return phase }
             guard let latest = reading ?? previous else { return .arrived(arrived, since: since) }
             if latest.isEmpty { return .addFunds(offer(latest)) }
-            return latest.needsXlm ? .done : .firstTrade(firstTrade)
+            return latest.needsXlm ? starter(latest) ?? .done : .firstTrade(firstTrade)
         case .firstTrade:
             return phase
+        case .starterSwap:
+            // Taken (XLM to spend now), or no longer offered: the card settles again.
+            guard let reading else { return phase }
+            return reading.needsXlm && reading.starterSwap ? phase : settled(reading)
         case .done:
             return .done
         }
@@ -221,6 +243,7 @@ struct StellarAddFundsCard: View {
             switch phase {
             case .arrived(let arrival, _): arrived(arrival)
             case .firstTrade(let trade): firstTrade(trade)
+            case .starterSwap(let trade): starterSwap(trade)
             case .addFunds(let offer): addFunds(offer)
             case .checking, .done: EmptyView()
             }
@@ -245,9 +268,13 @@ struct StellarAddFundsCard: View {
                 qrCode
                 VStack(alignment: .leading, spacing: 10) {
                     addressButton
-                    HStack(spacing: 8) {
-                        copyButton("Copy")
-                        ShareLink(item: address.checksummed) { Label("Share", systemImage: "square.and.arrow.up") }
+                    // Copy and Share side by side when both labels fit on one line, else one under the other, so a
+                    // label never wraps (an iPhone SE, the longer translations). At the largest text sizes, where
+                    // neither fits, a label may wrap rather than run past the card.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { copyButton.fixedSize(); shareButton.fixedSize() }
+                        VStack(alignment: .leading, spacing: 8) { copyButton.fixedSize(); shareButton.fixedSize() }
+                        VStack(alignment: .leading, spacing: 8) { copyButton; shareButton }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -360,11 +387,23 @@ struct StellarAddFundsCard: View {
         .accessibilityHint(revealed ? "Shows the short address" : "Shows the full address")
     }
 
-    private func copyButton(_ title: LocalizedStringKey) -> some View {
-        Button(copied ? "Copied" : title, systemImage: copied ? "checkmark" : "doc.on.doc") {
+    /// Copy, which reads Copied for two seconds. It is as wide as the wider of the two, so the row never changes when it
+    /// flips.
+    private var copyButton: some View {
+        Button {
             UIPasteboard.general.string = address.checksummed
             copied = true
+        } label: {
+            ZStack {
+                Label("Copy", systemImage: "doc.on.doc").hidden().accessibilityHidden(true)
+                Label("Copied", systemImage: "checkmark").hidden().accessibilityHidden(true)
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
         }
+    }
+
+    private var shareButton: some View {
+        ShareLink(item: address.checksummed) { Label("Share", systemImage: "square.and.arrow.up") }
     }
 
     // MARK: Funds arrived
@@ -382,6 +421,31 @@ struct StellarAddFundsCard: View {
             HStack(alignment: .top, spacing: 8) {
                 header("arrow.left.arrow.right", tint: .positive, title: "Make your first trade",
                        detail: LocalizedStringResource("Swap \(trade.sell) for \(trade.buy) at the best price across Stellar's venues.", table: "StellarHome", comment: "Stellar Home, the add-funds card once the account is funded: its first trade. The values are asset codes (XLM, then USDC), never translated; Stellar's venues are the exchanges a swap is routed through"))
+                Spacer(minLength: 0)
+                Button { Haptics.tap(); onClose() } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Color(.tertiarySystemFill), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hide")
+            }
+            PrimaryButton(title: "Swap \(trade.sell) for \(trade.buy)", systemImage: "arrow.left.arrow.right") {
+                onSwap(trade.sell, trade.buy)
+            }
+        }
+    }
+
+    // MARK: The free swap into XLM
+
+    private func starterSwap(_ trade: StellarFunding.Trade) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 8) {
+                header("gift", tint: .positive,
+                       title: LocalizedStringResource("Your first swap into XLM is on DyorHQ", table: "StellarHome", comment: "Stellar Home, the add-funds card on mainnet for an account that holds another asset but no XLM: DyorHQ pays the network fee of its one first swap into XLM; after that the user pays network fees from their XLM. DyorHQ and XLM are never translated"),
+                       detail: LocalizedStringResource("Swap some \(trade.sell) for XLM to pay your network fees from then on. DyorHQ pays this first swap\u{2019}s fee.", table: "StellarHome", comment: "Under the add-funds card's starter offer on Stellar Home: why and what. %@ is an asset code the account holds (USDC), never translated; XLM and DyorHQ are never translated"))
                 Spacer(minLength: 0)
                 Button { Haptics.tap(); onClose() } label: {
                     Image(systemName: "xmark")

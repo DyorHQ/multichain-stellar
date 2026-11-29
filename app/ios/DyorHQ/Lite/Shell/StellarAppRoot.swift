@@ -41,6 +41,13 @@ struct StellarAppRoot: View {
                     StellarShellView(lite: lite)
                         .transition(shellTransition)
                         .zIndex(Self.screenLayer)
+                        // Once per launch: an account set up on this iPhone that the ledger no longer has (a testnet
+                        // reset) goes back to onboarding for its setup. Only a definite "not on the ledger" does this,
+                        // and never for a watched address, which has no setup.
+                        .task {
+                            guard Self.checksLedgerAtLaunch(session.account) else { return }
+                            if await lite.forgetSetUpIfGone() { onboarding.setUpGone() }
+                        }
                 }
             case .blocked(let blocked):
                 StellarBlockedView(blocked: blocked)
@@ -50,11 +57,15 @@ struct StellarAppRoot: View {
                 // A passkey account just deleted: what's left to do about the passkey, then onboarding (RootView's rule).
                 // The deletion screens keep the system's grouped background: they draw their List inside a
                 // NavigationStack of their own, through which the canvas never shows (hiding the List's background
-                // would only leave its rows on a plain white or black page).
+                // would only leave its rows on a plain white or black page). What else the deletion left (a public
+                // Stellar profile that couldn't be deleted) shows on it, and closes with it.
                 if let done = session.passkeyDeletion {
-                    AccountDeletedView(done: done) { session.passkeyDeletion = nil }
-                        .transition(.opacity)
-                        .zIndex(Self.screenLayer)
+                    AccountDeletedView(done: done, notice: session.deletionNotice) {
+                        session.passkeyDeletion = nil
+                        session.deletionNotice = nil
+                    }
+                    .transition(.opacity)
+                    .zIndex(Self.screenLayer)
                 }
             case .deletionNotice:
                 if let notice = session.deletionNotice {
@@ -184,6 +195,13 @@ struct StellarAppRoot: View {
         return !onboarding.shows(for: account)
     }
 
+    /// Whether the tabs check at launch that `account` is still on the ledger: every account that can be set up; never a
+    /// watched address (nothing to set up, and one not funded yet isn't on the ledger at all).
+    static func checksLedgerAtLaunch(_ account: Session.Account?) -> Bool {
+        guard let account else { return false }
+        return StellarSessions.signInKind(account.method) != .watch
+    }
+
     /// Onboarding comes on from leading after the Blocked screen's Sign out, as going back; otherwise it fades in.
     private var onboardingTransition: AnyTransition {
         shownKind == .blocked ? .onboardingEnter(fromLeading: true, reduceMotion: reduceMotion) : .opacity
@@ -256,10 +274,39 @@ struct StellarAppRoot: View {
     }
 }
 
-/// The signed-in app: the Stellar tabs, the covers above them (the side menu, Profile, Portfolio, Get Help, the
+/// Disperse over the tabs, opened from Home, the side menu, a stellar:disperse link or onboarding: itself once the
+/// account's figures are in, else what Swap, Earn and Launch rest on (`StellarRestingTab`: why the session is paused,
+/// with Try again, or a spinner while it opens), with its Close either way.
+struct StellarDisperseCover: View {
+    let session: LiteSession
+    let model: StellarDisperseModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if session.figuresReady {
+            StellarDisperseView(model: model, closes: true)
+        } else {
+            NavigationStack {
+                StellarRestingTab(session: session)
+                    .navigationTitle(StellarDisperseText.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { Haptics.tap(); dismiss() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
+                                .accessibilityLabel(Text("Close"))
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// The signed-in app: the Stellar tabs, the covers above them (the side menu, Profile, Portfolio, Disperse, Get Help, the
 /// notification center) and what the shared Stellar pieces can ask of the screens around them (`StellarActions`).
 struct StellarShellView: View {
     let lite: LiteSession
+    /// Disperse's list, kept while the shell is up, per account.
+    @State private var disperseLists = StellarDisperseLists()
     @Environment(Session.self) private var session
     @Environment(AppEnvironment.self) private var env
     @Environment(AppSettings.self) private var settings
@@ -275,6 +322,7 @@ struct StellarShellView: View {
                 case .news, .help: GetHelpView()
                 case .profile: ProfileView(presented: true)
                 case .notifications: NotificationCenterView()
+                case .disperse: StellarDisperseCover(session: lite, model: disperseLists.model(for: lite.address ?? ""))
                 }
             }
             .environment(\.stellarSession, lite)
@@ -326,6 +374,13 @@ enum StellarLiveSession {
     /// Keeps `session` for `owner`, signed out with `signOut` (`LiteSession.signOut()` in the app, a test's own in tests).
     static func hold(_ session: AnyObject, owner: Address, signOut: @escaping () async -> Void) {
         held = (owner, session, signOut)
+    }
+
+    /// The Stellar session kept for `owner`, as the app made it, for account deletion
+    /// (`AccountDeletion.deleteStellarProfile`); nil for another account's, a test's stand-in, or none.
+    static func session(owner: Address) -> LiteSession? {
+        guard let held, held.owner == owner else { return nil }
+        return held.session as? LiteSession
     }
 
     /// Whether `session` is the one kept: false once the app's sign-out has taken it (`signOut(owner:)`).

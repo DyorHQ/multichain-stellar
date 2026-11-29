@@ -10,10 +10,15 @@ final class LiteL10nTests: XCTestCase {
     /// Names that are never translated.
     private static let names = ["Monad", "Stellar", "DyorHQ", "Blend", "Soroswap", "Circle", "USDC", "XLM", "Freighter", "LOBSTR", "xBull"]
 
-    private static func catalog() throws -> [String: [String: Any]] {
+    /// The package's sources, `Sources/DyorLite`.
+    private static var sources: URL {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<3 { url.deleteLastPathComponent() } // LiteL10nTests.swift → DyorLiteTests → Tests → DyorLite
-        url.appendPathComponent("Sources/DyorLite/Resources/Localizable.xcstrings")
+        return url.appendingPathComponent("Sources/DyorLite")
+    }
+
+    private static func catalog() throws -> [String: [String: Any]] {
+        let url = sources.appendingPathComponent("Resources/Localizable.xcstrings")
         guard let data = try? Data(contentsOf: url) else { throw XCTSkip("the package's sources aren't readable from here") }
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(json["sourceLanguage"] as? String, "en")
@@ -59,6 +64,63 @@ final class LiteL10nTests: XCTestCase {
                     }
                 }
             }
+        }
+    }
+
+    /// A Swift string literal's text: its escapes (`\"`, `\\`, `\n`, `\u{…}`, …) read as the characters they stand for.
+    private static func unescaped(_ literal: String) -> String {
+        var text = ""
+        var characters = literal.makeIterator()
+        while let character = characters.next() {
+            guard character == "\\", let escaped = characters.next() else { text.append(character); continue }
+            switch escaped {
+            case "n": text.append("\n")
+            case "t": text.append("\t")
+            case "r": text.append("\r")
+            case "0": text.append("\0")
+            case "u":
+                _ = characters.next() // {
+                var hex = ""
+                while let digit = characters.next(), digit != "}" { hex.append(digit) }
+                if let value = UInt32(hex, radix: 16), let scalar = Unicode.Scalar(value) { text.unicodeScalars.append(scalar) }
+            default: text.append(escaped) // \" \' \\
+            }
+        }
+        return text
+    }
+
+    /// Every literal `tr("…")` in the package's sources has its entry in the catalog: a key missing from it shows its
+    /// English in every language, and the other tests here only read the entries the catalog has. Keys with values
+    /// (`tr("\(n) trades")`) are left out, since the catalog spells them with %lld and %@.
+    func testEveryLiteralKeyInTheSourcesIsInTheCatalog() throws {
+        let strings = try Self.catalog()
+        let regex = try NSRegularExpression(pattern: #"\btr\("((?:[^"\\\n]|\\[^(\n])*)"\)"#)
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(files.isEmpty, "the package's Swift sources are found")
+        var keys: [String: String] = [:] // key → where it's used
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for (index, line) in text.components(separatedBy: "\n").enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                if code.hasPrefix("//") || code.hasPrefix("*") { continue } // a comment's example isn't a call
+                for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                    let key = Self.unescaped(String(line[Range(match.range(at: 1), in: line)!]))
+                    keys[key] = "\(file.lastPathComponent):\(index + 1)"
+                }
+            }
+        }
+        XCTAssertGreaterThan(keys.count, 150, "the literal keys are found")
+        for (key, place) in keys.sorted(by: { $0.key < $1.key }) {
+            XCTAssertNotNil(strings[key], "\(place) uses a key that isn't in the catalog: \(key)")
+        }
+        // The upload-budget refusal's words for each limit, by name.
+        for key in ["You've uploaded a lot today. Try again tomorrow.",
+                    "Your earlier uploads haven't finished yet. Try again later.",
+                    "DyorHQ's uploads are full for everyone today. Try again later or tomorrow."] {
+            XCTAssertNotNil(keys[key], "the sources use: \(key)")
+            XCTAssertNotNil(strings[key], "the catalog has: \(key)")
         }
     }
 

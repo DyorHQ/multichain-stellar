@@ -2,9 +2,10 @@
 // metadata and its plans (session routes), the launchpad's economics (public, read live from the
 // contracts) and My Launchpad (session: DyorHQ's history).
 import { economics } from "../../_shared/economics.ts";
-import { amountArg, bad, json, PUBLIC_CACHE, rateLimit, readJson, Router } from "../../_shared/http.ts";
+import { amountArg, bad, clientIp, json, PUBLIC_CACHE, readJson, Router } from "../../_shared/http.ts";
 import { writeLaunchMetadata } from "../../_shared/launch_metadata.ts";
 import { boardQuery, buildLaunch, launchBoard, launchDetail, myLaunchpad, quoteTrade } from "../../_shared/launchpad.ts";
+import { liveCount } from "../../_shared/ratelimit.ts";
 import { user, viewer } from "./auth.ts";
 
 /** A public view (no token) may be cached for 15 s (§6.0); the owner's view never is. */
@@ -39,15 +40,20 @@ export function register(router: Router): void {
 
   router.on("POST /v1/launches/build", async ({ req }) => json(await buildLaunch(await user(req), await body(req))));
 
-  // The coin's metadata JSON (name, ticker, description, image, links), written before create.
+  // The coin's metadata JSON (name, ticker, description, image, links), written before create. Each call writes a
+  // public object and a row: limited per account and by a ceiling over every caller before it gets here
+  // (_shared/ratelimit.ts RATE_CLASSES metadata, LITE_RATE_METADATA_GLOBAL).
   router.on("POST /v1/launches/metadata", async ({ req }) => {
-    const u = await user(req);
-    rateLimit(`metadata:${u}`, 10);
-    return json(await writeLaunchMetadata(u, await body(req)));
+    return json(await writeLaunchMetadata(await user(req), await body(req)));
   });
 
   router.on("GET /v1/economics", async () => json(await economics(), 200, PUBLIC_CACHE));
 
-  // My Launchpad: launches held and created, creator fees, activity.
-  router.on("GET /v1/launchpad/me", async ({ req }) => json(await myLaunchpad(await user(req))));
+  // My Launchpad: launches held and created, creator fees, activity. A request that reads a created coin's curve over
+  // RPC (one this isolate hasn't kept for 30 s) counts once, before those reads, against the signed-in live-read
+  // ceiling (_shared/ratelimit.ts liveCount, LITE_RATE_LIVE_GLOBAL); one answered from the kept curves counts nothing.
+  router.on("GET /v1/launchpad/me", async ({ req }) => {
+    const u = await user(req);
+    return json(await myLaunchpad(u, Date.now(), { count: liveCount(true, clientIp(req)) }));
+  });
 }

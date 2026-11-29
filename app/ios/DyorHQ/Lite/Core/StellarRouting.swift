@@ -1,25 +1,10 @@
-// Where the Stellar section's routes lead: its Earn tab's two sides, its destinations and their references, and the
-// router's Stellar half (docs/DESIGN-stellar-parity.md §3.7). Internal builds only (STELLAR_LITE).
+// Where the Stellar section's routes lead: its destinations and their references, and the router's Stellar half
+// (docs/DESIGN-stellar-parity.md §3.7). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import DyorKit
 import DyorLite
 import Foundation
 import StellarKit
-
-/// Which side of Stellar's Earn tab is shown, as `TradeMode` picks Monad's Trade tab's: Swap and Earn share the tab,
-/// switched by its top switch (`StellarTradeModeSwitcher`). The tab opens on Earn.
-enum StellarTradeMode: String, CaseIterable, Identifiable {
-    case swap, earn
-    var id: String { rawValue }
-
-    /// The side's name on the switch, in the app's language: Monad's Swap, and Stellar's Earn.
-    var label: String {
-        switch self {
-        case .swap: TradeMode.swap.label
-        case .earn: MenuItem.earnTitle
-        }
-    }
-}
 
 /// A swap to open: the asset to sell and the one to buy (registry ids, or a coin's contract; nil leaves a side as Swap
 /// has it).
@@ -95,14 +80,14 @@ enum StellarDestination: Hashable {
         return Self.scheme + path
     }
 
-    /// The tab it opens; nil for Portfolio, which opens over the tabs.
+    /// The tab it opens; nil for Disperse and Portfolio, which open over the tabs.
     var tab: StellarTab? {
         switch self {
         case .home: .home
-        case .swap, .earn: .earn
+        case .swap: .swap
+        case .earn: .earn
         case .launch: .launch
-        case .disperse: .disperse
-        case .portfolio: nil
+        case .disperse, .portfolio: nil
         }
     }
 
@@ -130,7 +115,6 @@ extension Router {
         presented = nil
         menuOpen = false
         stellarTab = .home
-        stellarTradeMode = .earn
         pendingStellar = nil
     }
 
@@ -144,17 +128,13 @@ extension Router {
         return true
     }
 
-    /// Opens `destination` on Stellar, which must be on screen: the menu and whatever is presented close, the tab (and the
-    /// Earn tab's side) switch, and `pendingStellar` says what the tab's screen opens, which clears it once opened.
+    /// Opens `destination` on Stellar, which must be on screen: the menu and whatever is presented close, the tab
+    /// switches, and `pendingStellar` says what the tab's screen opens, which clears it once opened. Disperse and
+    /// Portfolio open over the tabs.
     func openStellar(_ destination: StellarDestination) {
         presented = nil
         menuOpen = false
         if let tab = destination.tab { stellarTab = tab }
-        switch destination {
-        case .swap: stellarTradeMode = .swap
-        case .earn: stellarTradeMode = .earn
-        case .home, .launch, .disperse, .portfolio: break
-        }
         switch destination {
         case .home, .portfolio, .disperse, .earn(market: nil), .launch(token: nil):
             pendingStellar = nil
@@ -162,6 +142,7 @@ extension Router {
             pendingStellar = destination
         }
         if destination == .portfolio { presented = .portfolio }
+        if destination == .disperse { presented = .disperse }
     }
 
     /// Follows a Stellar notification's reference: true when `reference` is Stellar's ("stellar:…"), whether or not it
@@ -174,13 +155,13 @@ extension Router {
     }
 
     /// The one way into a Stellar swap: Home's search, a token page's Swap, a graduated launch's Buy and Sell, the side
-    /// menu's Spot and the add-funds card. The Earn tab opens on its Swap side.
+    /// menu's Spot and the add-funds card. The Swap tab opens with the pair.
     func openStellarSwap(sell: String? = nil, buy: String? = nil) {
         openStellar(.swap(StellarSwapRequest(sell: sell, buy: buy)))
     }
 
-    /// A side menu row: Home, Launch and Disperse are its tabs, Spot the Earn tab's Swap side, Earn its Earn side, and
-    /// Portfolio Stellar's own, over the tabs. A row the menu doesn't list (Monad's Perps and Moments) opens Home. False
+    /// A side menu row: Home, Spot (the Swap tab), Earn and Launch are its tabs, and Disperse and Portfolio open over the
+    /// tabs. A row the menu doesn't list (Monad's Perps and Moments) opens Home. False
     /// for Get Help and News, which the app's own handling presents.
     func openOnStellar(_ item: MenuItem) -> Bool {
         switch item {
@@ -195,15 +176,12 @@ extension Router {
         return true
     }
 
-    /// Whether `item` is the section on screen on Stellar, for the side menu's "Now": its tab, and on the Earn tab, Spot
-    /// for the Swap side and Earn for the Earn side.
+    /// Whether `item` is the section on screen on Stellar, for the side menu's "Now": its tab, or Disperse while its
+    /// window is up.
     func isCurrentOnStellar(_ item: MenuItem) -> Bool {
-        guard let tab = item.stellarTab, tab == stellarTab else { return false }
-        switch item {
-        case .spot: return stellarTradeMode == .swap
-        case .earn: return stellarTradeMode == .earn
-        case .home, .perps, .launch, .disperse, .moments, .news, .portfolio, .help: return true
-        }
+        if item == .disperse { return presented == .disperse }
+        guard let tab = item.stellarTab else { return false }
+        return tab == stellarTab && presented == nil
     }
 }
 #endif

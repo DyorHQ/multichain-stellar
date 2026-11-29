@@ -43,7 +43,7 @@ final class StellarPortfolioModel {
         }
 
         /// Where a tap on the section's header goes (`Router.open`, which on Stellar opens Stellar's tab or side): Spot is
-        /// the Earn tab's Swap side, Earn its Earn side.
+        /// the Swap tab, Earn the Earn tab.
         var menuItem: MenuItem {
             switch self {
             case .spot: return .spot

@@ -56,12 +56,22 @@ struct StellarOnboardingSteps: View {
         // The setup runs from the sign-in's tap: the account it is for is held from now, and the run starts at once.
         .task {
             if let owner = session.address { model.began(for: owner) }
+            // A passkey sheet that Landing's read opened and the user closed: Setting up shows its cancel note, and only
+            // Continue setup asks again (`resume`). The account is read, so the rows say what is on the ledger.
+            if case .failed(_, .cancelled) = lite.state {
+                await lite.readAccount()
+                checkFinished()
+                return
+            }
             await StellarOnboardingModel.drive(lite)
             checkFinished()
         }
-        .onChange(of: lite.state, initial: true) { _, new in
+        .onChange(of: lite.state, initial: true) { old, new in
             setup.note(new)
             checkFinished()
+            // A run that was still reading when the steps came on (Landing's wait ran out) and now waits for its setup:
+            // the setup goes on, as `drive` does for a run that waits. (On the first render the task above drives.)
+            if old != new, case .waiting(.setUp) = new { Task { await StellarOnboardingModel.drive(lite) } }
         }
         // A row can complete after the session is ready (the account read again), so the finish is checked here too.
         .onChange(of: StellarOnboardingModel.rows(for: lite, method: method)) { old, new in
@@ -248,7 +258,13 @@ struct StellarOnboardingSteps: View {
     private func advance() {
         // The account is held first (idempotent), so a setup that finished as the screen came on still moves on.
         if let owner = session.address { model.began(for: owner) }
-        model.setUpFinished(canClaim: Self.offersFirstTask(lite))
+        model.setUpFinished(canClaim: Self.offersFirstTask(lite), returning: Self.wasOnTheLedger(lite))
+    }
+
+    /// Whether the account was on the ledger before this setup (its first read found it set up, or without USDC):
+    /// once set up it goes straight to its app, with no first task and no Ready.
+    static func wasOnTheLedger(_ session: StellarSetupDriving) -> Bool {
+        session.ledgerStart == .setUp || session.ledgerStart == .existsWithoutUSDC
     }
 
     /// Whether a finished setup offers the first task: `session` can still claim test XLM and its amount is known (the

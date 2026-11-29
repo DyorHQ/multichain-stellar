@@ -21,10 +21,14 @@ settings what only the build knows (scripts/testflight.sh and Xcode Cloud can't 
          function and DYOR_DEBUG_LITE_PINNED is empty or "testnet".
 plist    the Info.plist that ships: no App Transport Security exception (NSAllowsLocalNetworking, which the Debug build's
          script adds, or any arbitrary-loads key or exception domain), LITE_API_URL the hosted function, LITE_MEDIA_BASE
-         https, LitePinned empty or "testnet", and every sign-in door on: PrivyAppID and PrivyClientID set (Apple, Google
-         and email), SocialLoginsEnabled and PasskeysEnabled YES. Each door shows only where the build carries its
-         setting (AppConfig.swift), so an archive made from a checkout whose Secrets.xcconfig lacks one would quietly
-         ship without it; the owner decided every TestFlight build offers every way in (2026-11-17).
+         https, LITE_RENDER_BASE empty or https, LitePinned empty or "testnet", and every sign-in door on: PrivyAppID and
+         PrivyClientID set (Apple, Google and email), SocialLoginsEnabled and PasskeysEnabled YES. Each door shows only
+         where the build carries its setting (AppConfig.swift), so an archive made from a checkout whose
+         Secrets.xcconfig lacks one would quietly ship without it; the owner decided every TestFlight build offers every
+         way in (2026-11-17).
+
+app/tests/stellar-release-gate.test.mjs runs the settings and plist parts on made-up inputs, and project.yml's and the
+pins file's checks, with no Xcode and no network (node --test, as CI's release-gate job does).
 
 It needs no network: nothing here calls a server. The one exception is SwiftPM's: `swift test` uses StellarKit's single
 dependency (swift-crypto) at the version Package.resolved pins, from the package's own .build or SwiftPM's cache, and
@@ -267,6 +271,11 @@ def check_plist(path):
     media = info.get("LITE_MEDIA_BASE", "")
     if urlparse(media).scheme != "https":
         refuse(f"the Info.plist's LITE_MEDIA_BASE {media!r} is not https")
+    # The image renderer is optional (without it the app loads the originals, as a Debug build does), but one that is
+    # set is https like the bucket it renders.
+    render = info.get("LITE_RENDER_BASE", "")
+    if render and urlparse(render).scheme != "https":
+        refuse(f"the Info.plist's LITE_RENDER_BASE {render!r} is not https")
     pinned = info.get("LitePinned", "")
     if pinned not in PINNED_OK:
         refuse(f"the Info.plist's LitePinned is {pinned!r}, not empty or 'testnet'")

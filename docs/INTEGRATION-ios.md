@@ -127,10 +127,22 @@ answers. DyorKit's `RemoteFlags` is untouched. Turn it on for testers with
 
 ## 6. Bridge
 
-Stellar has no Bridge for now. `NetworkRoot` gives the account's `LiteSession` no Monad wallet (`monad: nil`), so nothing
-on Stellar signs on Monad, and no Stellar screen, link or notification opens a bridge. Past bridges still show in
-Portfolio's Activity, as plain history. The backend's bridge routes stay in place, unused by the app. Monad's Bridge is
-unchanged.
+Stellar has no Bridge for now: commit 4df139ef ("Bridge: remove the Stellar USDC bridge") removed it, server and phone,
+so its code is in that commit's parent (4df139ef^). For mainnet it comes back by hand, never by reverting 4df139ef:
+- Only the files that commit deleted, which held the bridge alone, come back whole from 4df139ef^: `_shared/bridge.ts`,
+  `lite/routes/bridge.ts`, `lite-indexer/jobs/bridges.ts`, the bridge's unit tests, e2e phase and fixtures, and the
+  phone's `Cash/Bridge.swift` and bridge fixtures.
+- Its hunks in shared files (`verify.ts`, `TxVerifier.swift`, `networks.ts`, `plans.ts`, `contract.ts`,
+  `PlanRunner.swift`, `measure-fees.ts` and the others it edited) are re-applied by hand onto the current code. A shared
+  file is never checked out whole from the parent: those files have changed since, and the parent's copy would undo
+  every verifier rule added after it.
+- A restored allowance is a top-level call rule for the pinned messenger only and never rejoins the token spends a
+  nested authorization may hold, so an approve nested in an authorization stays refused.
+- The same commit also regenerated an unrelated fixture (`backend/tests/fixtures/routes/launches.json`) and dropped a
+  plan-runner test (`testTheAccountsOwnEntryGivesItsSpendableXLM`) that a later commit restored.
+
+`LiteSession` takes no Monad wallet, so nothing on Stellar signs on Monad, and no Stellar screen, link or notification
+opens a bridge. Past bridges still show in Portfolio's Activity, as plain history. Monad's Bridge is unchanged.
 
 ## 7. Running it locally
 

@@ -2,6 +2,9 @@
 // and every node, its samples only move right, the drag is one to one between the ends and resists past them, a
 // release settles on the nearest stop (or the one a fling carries it to), and a node turns active within 18 pt and
 // stays so until the traveller is more than 30 pt away.
+// The tour: from the start dot through Swap, Earn, Launch and Disperse and round again, twice, on from where it rests,
+// each leg as long as its stretch of line, a caption for every stop in every language, where the caption fits, and
+// every condition that rests it (VoiceOver and Reduce Motion included).
 @testable import DyorHQ
 import CoreGraphics
 import XCTest
@@ -197,6 +200,234 @@ final class StellarTrailHeroTests: XCTestCase {
         XCTAssertTrue(Motion.dismisses(distance: 176, velocity: 0, travel: 440))
         XCTAssertTrue(Motion.dismisses(distance: 20, velocity: 600, travel: 440))
         XCTAssertFalse(Motion.dismisses(distance: 300, velocity: -600, travel: 440), "never while thrown back up")
+    }
+
+    // MARK: - The tour
+
+    /// From the start dot the tour stops at Swap, Earn, Launch and Disperse in that order, each stop's caption showing
+    /// as the traveller arrives, then starts again.
+    func testTheTourGoesFromTheStartThroughEveryStopThenStartsAgain() {
+        var x = StellarTrailPath.start.x
+        var visited: [OnboardingFeature] = []
+        for _ in OnboardingFeature.allCases {
+            guard case .travel(let feature) = StellarTrailTour.step(after: x) else {
+                return XCTFail("the tour started again after \(visited)")
+            }
+            visited.append(feature)
+            x = StellarTrailTour.x(of: feature)
+            XCTAssertEqual(trail.activeNode(atX: x, current: nil), feature, "\(feature)'s ring and caption show on arrival")
+        }
+        XCTAssertEqual(visited, [.swap, .earn, .launch, .disperse])
+        XCTAssertEqual(StellarTrailTour.step(after: x), .restart)
+    }
+
+    /// Where the tour goes on from after a pause: the next stop on the traveller's right, never back.
+    func testTheTourGoesOnFromWhereTheTravellerRests() {
+        XCTAssertEqual(StellarTrailTour.step(after: StellarTrailTour.x(of: .earn)), .travel(to: .launch))
+        XCTAssertEqual(StellarTrailTour.step(after: StellarTrailTour.x(of: .launch)), .travel(to: .disperse))
+        XCTAssertEqual(StellarTrailTour.step(after: 120), .travel(to: .earn), "between Swap and Earn")
+        XCTAssertEqual(StellarTrailTour.step(after: StellarTrailPath.start.x - 20), .travel(to: .swap), "before the dot")
+        XCTAssertEqual(StellarTrailTour.step(after: StellarTrailTour.x(of: .disperse) + 20), .restart, "past Disperse")
+    }
+
+    /// A leg takes longer the more line it covers, the same either way, within the tour's bounds; the climb to Launch is
+    /// the longest leg. A stop holds its caption for 4 s, and the tour goes round twice.
+    func testATravelTakesLongerOnALongerStretchOfLine() {
+        let legs = zip(StellarTrailPath.stops, StellarTrailPath.stops.dropFirst()).map {
+            StellarTrailTour.travelSeconds(from: $0, to: $1)
+        }
+        XCTAssertEqual(legs.count, 4)
+        for seconds in legs {
+            XCTAssertTrue(StellarTrailTour.travelRange.contains(seconds), "\(seconds) s")
+        }
+        XCTAssertEqual(legs.max(), legs[2], "Earn to Launch climbs the most line")
+        XCTAssertGreaterThan(legs[2], legs[0] + 0.2)
+        XCTAssertEqual(StellarTrailTour.travelSeconds(from: 156, to: 82), legs[1], accuracy: 1e-9, "back as long as forth")
+        let wholeLine = StellarTrailTour.travelSeconds(from: StellarTrailPath.start.x, to: StellarTrailTour.x(of: .disperse))
+        XCTAssertEqual(wholeLine, StellarTrailTour.travelRange.upperBound, "held to the longest")
+        XCTAssertEqual(StellarTrailTour.dwell, .milliseconds(2500), "about 2.5 s at each stop")
+    }
+
+    /// The tour goes round for as long as Landing shows it: no count of passes, nothing that ends it but the conditions
+    /// it rests on, and from the last stop it always starts again from the dot.
+    func testTheTourLoopsForAsLongAsLandingShowsIt() throws {
+        let hero = try Self.squeezed(Self.source("DyorHQ/Lite/Onboarding/Landing/StellarTrailHero.swift"))
+        for cap in ["static let passes", "var passes", "passes >=", "passes <"] {
+            XCTAssertFalse(hero.contains(cap), "no cap on the rounds: \(cap)")
+        }
+        XCTAssertFalse(hero.contains("finished:"), "nothing finishes it")
+        XCTAssertTrue(hero.contains("case .restart: guard await restart() else { return } wait = StellarTrailTour.restartWait }"))
+        XCTAssertEqual(StellarTrailTour.step(after: StellarTrailTour.x(of: .disperse)), .restart, "past the last stop: round again")
+        XCTAssertEqual(StellarTrailTour.step(after: StellarTrailPath.start.x), .travel(to: .swap))
+    }
+
+    /// Each stop's caption says what the feature does, in every language the app ships, as the app's bundle has it.
+    func testEveryStopHasACaptionInEveryLanguage() throws {
+        let keys = OnboardingFeature.allCases.map { $0.tourLine.key }
+        XCTAssertEqual(keys, ["Swap assets easily, with prices compared across Stellar venues.",
+                              "Earn yield on the assets you deposit. Rates change.",
+                              "Launch your own coin on Stellar.",
+                              "Send to many addresses in one go."])
+        let data = try XCTUnwrap(try Self.source("Internal/Resources/StellarOnboarding.xcstrings").data(using: .utf8))
+        let catalog = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        for key in keys {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any], "\(key) is in the catalog")
+            XCTAssertFalse((entry["comment"] as? String ?? "").isEmpty, "\(key) has a comment for translators")
+            XCTAssertFalse(key.contains("%"), "\(key): no placeholder")
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any], key)
+            for language in ["es", "fr", "ko", "zh-Hans"] {
+                let unit = try XCTUnwrap((localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any], "\(key), \(language)")
+                let value = try XCTUnwrap(unit["value"] as? String, "\(key), \(language)")
+                XCTAssertEqual(unit["state"] as? String, "translated", "\(key), \(language)")
+                XCTAssertNotEqual(value, key, "\(key), \(language): translated, not copied")
+                XCTAssertFalse(value.contains("%"), "\(key), \(language): no placeholder")
+                let lproj = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"), "\(language).lproj in the app")
+                let bundle = try XCTUnwrap(Bundle(path: lproj))
+                XCTAssertEqual(bundle.localizedString(forKey: key, value: "missing", table: "StellarOnboarding"), value,
+                               "\(key), \(language), as the app shows it")
+            }
+        }
+    }
+
+    /// The tour plays only when everything allows it: Landing shows the hero with nothing over it or under way, the hero
+    /// has assembled and its line is drawn, the app is active, no finger is on it, VoiceOver isn't running, iOS plays
+    /// animations on its own, and no drag has taken the traveller.
+    func testTheTourRestsWhenAnythingElseIsGoingOn() throws {
+        for mask in 0..<256 {
+            let bit = { (index: Int) in mask & (1 << index) != 0 }
+            let expected = bit(0) && bit(1) && bit(2) && bit(3) && !bit(4) && !bit(5) && bit(6) && !bit(7)
+            XCTAssertEqual(StellarTrailTour.runs(tours: bit(0), assembled: bit(1), drawn: bit(2), appActive: bit(3), touched: bit(4),
+                                                 voiceOver: bit(5), autoPlays: bit(6), stopped: bit(7)),
+                           expected, "conditions \(String(mask, radix: 2))")
+        }
+        let landing = try Self.squeezed(Self.source("DyorHQ/Lite/Onboarding/Landing/StellarLandingView.swift"))
+        XCTAssertTrue(landing.contains("tours: path.isEmpty && !sheetOpen && !popover && !passkeyChoice && busy == nil, squeezed: issue != nil || (slow && busy != nil))"),
+                      "Landing's hero call: a pushed form, More options, the testnet note, the passkey choice, a sign-in")
+        let hero = try Self.squeezed(Self.source("DyorHQ/Lite/Onboarding/Landing/StellarTrailHero.swift"))
+        for wiring in ["drawn: fit(size).line > 0, appActive: scenePhase == .active,",
+                       "touched: touching || fingerDown || axis != nil, voiceOver: voiceOver, autoPlays: autoPlays, stopped: stopped)",
+                       "@Environment(\\.accessibilityPlayAnimatedImages) private var autoPlays",
+                       ".task(id: TourKey(runs: tourRuns, reduceMotion: reduceMotion))",
+                       "axis = .horizontal // The person has taken the traveller: the tour leaves it to them for the rest of this visit. stopped = true",
+                       "while await OnboardingTiming.pause(wait), stillTouring {",
+                       "!Task.isCancelled && axis == nil && !touching && !fingerDown }"] {
+            XCTAssertTrue(hero.contains(wiring), wiring)
+        }
+    }
+
+    /// A finger held still on the hero stops the tour, not only a drag: the drag starts only after 10 pt, so the hero
+    /// also watches every finger on it (`onboardingTouches`, which takes no touch from the drag or the scroll) and feeds
+    /// it to the tour's conditions and to the step guard, and lets it go if a sign-in disables the hero mid-touch.
+    func testTheTourRestsUnderAStillFinger() throws {
+        XCTAssertFalse(StellarTrailTour.runs(tours: true, assembled: true, drawn: true, appActive: true, touched: true,
+                                             voiceOver: false, autoPlays: true, stopped: false))
+        XCTAssertTrue(StellarTrailTour.runs(tours: true, assembled: true, drawn: true, appActive: true, touched: false,
+                                            voiceOver: false, autoPlays: true, stopped: false))
+        let hero = try Self.squeezed(Self.source("DyorHQ/Lite/Onboarding/Landing/StellarTrailHero.swift"))
+        XCTAssertTrue(hero.contains("@State private var fingerDown = false"))
+        XCTAssertTrue(hero.contains(".frame(width: geo.size.width, height: geo.size.height) .contentShape(Rectangle()) .onboardingTouches($fingerDown) }"),
+                      "every finger on the whole hero, line and caption")
+        XCTAssertTrue(hero.contains("touched: touching || fingerDown || axis != nil"))
+        XCTAssertTrue(hero.contains("!Task.isCancelled && axis == nil && !touching && !fingerDown }"), "the step guard too, so a step under way stops")
+        XCTAssertTrue(hero.contains(".onChange(of: isEnabled) { _, enabled in if !enabled { fingerDown = false } }"))
+        XCTAssertTrue(hero.contains("DragGesture(minimumDistance: Metrics.dragThreshold)"), "the drag still starts after its threshold")
+        let motion = try Self.squeezed(Self.source("DyorHQ/Lite/Onboarding/Design/OnboardingMotion.swift"))
+        for observer in ["recognizer.minimumPressDuration = 0", "recognizer.allowableMovement = .greatestFiniteMagnitude",
+                         "recognizer.cancelsTouchesInView = false"] {
+            XCTAssertTrue(motion.contains(observer), "the observer sees a finger at once, still or moving, and takes nothing: \(observer)")
+        }
+    }
+
+    /// With VoiceOver running the tour never moves, VoiceOver reads the four stops and their captions in order as four
+    /// lines, and the hero announces nothing, on any loop.
+    func testWithVoiceOverTheStopsAreReadInOrderAndNothingMoves() throws {
+        for mask in 0..<128 {
+            let bit = { (index: Int) in mask & (1 << index) != 0 }
+            XCTAssertFalse(StellarTrailTour.runs(tours: bit(0), assembled: bit(1), drawn: bit(2), appActive: bit(3), touched: bit(4),
+                                                 voiceOver: true, autoPlays: bit(5), stopped: bit(6)))
+        }
+        XCTAssertEqual(StellarTrailTour.spokenStops, [
+            "Swap. Swap assets easily, with prices compared across Stellar venues.",
+            "Earn. Earn yield on the assets you deposit. Rates change.",
+            "Launch. Launch your own coin on Stellar.",
+            "Disperse. Send to many addresses in one go.",
+        ])
+        let hero = try Self.source("DyorHQ/Lite/Onboarding/Landing/StellarTrailHero.swift")
+        XCTAssertTrue(hero.contains("ForEach(StellarTrailTour.spokenStops, id: \\.self) { Text(verbatim: $0) }"), "four lines, in order")
+        XCTAssertFalse(hero.contains(".accessibilityHidden(true)"), "the hero isn't hidden from VoiceOver")
+        for announcing in ["AccessibilityNotification", "UIAccessibility.post", "accessibilityAnnouncement", ".announce("] {
+            XCTAssertFalse(hero.contains(announcing), "the hero never announces: \(announcing)")
+        }
+        // At the accessibility text sizes there is no hero: Landing lists the four stops, each one element.
+        let landing = try Self.source("DyorHQ/Lite/Onboarding/Landing/StellarLandingView.swift")
+        let column = try XCTUnwrap(landing.range(of: "private var accessibleColumn: some View {"))
+        XCTAssertTrue(String(landing[column.upperBound...].prefix(900)).contains("StellarTrailStopList()"), "the list at AX sizes")
+        XCTAssertTrue(Self.squeezed(hero).contains("StellarTrailStopText(feature: feature) .accessibilityElement(children: .combine)"))
+    }
+
+    /// With Reduce Motion the traveller doesn't travel: it fades out at one stop and in at the next, the caption with it.
+    func testWithReduceMotionTheTravellerFadesInsteadOfTravelling() throws {
+        let hero = try Self.source("DyorHQ/Lite/Onboarding/Landing/StellarTrailHero.swift")
+        let travel = try XCTUnwrap(hero.range(of: "private func travel(to feature: OnboardingFeature) async -> Bool {"))
+        let body = String(hero[travel.upperBound...].prefix(900))
+        let reduced = try XCTUnwrap(body.range(of: "if reduceMotion {"), "a Reduce Motion branch")
+        let branch = String(body[reduced.upperBound...].prefix(500))
+        XCTAssertTrue(branch.contains("faded = true"), branch)
+        XCTAssertTrue(branch.contains("x = target"), branch)
+        XCTAssertTrue(branch.contains("faded = false"), branch)
+        XCTAssertFalse(branch.contains("StellarTrailTour.travel(seconds:"), "no travel along the line")
+        XCTAssertLessThan(try XCTUnwrap(branch.range(of: "faded = true")).lowerBound, try XCTUnwrap(branch.range(of: "x = target")).lowerBound,
+                          "out of sight before it moves")
+    }
+
+    /// The caption goes under the line only while the line keeps two thirds of its full height; otherwise the line
+    /// takes the whole hero and the stop's name shows in its chip. While an error card or the waiting line squeezes the
+    /// hero, the line never grows.
+    func testTheCaptionShowsOnlyWhereTheLineKeepsItsSize() {
+        let caption: CGFloat = 42
+        // An iPhone 17 Pro with no door: room to spare.
+        XCTAssertEqual(StellarTrailTour.fit(height: 380, width: 353, caption: caption), .init(line: 180, showsCaption: true))
+        // 241 pt: the line at full size and the caption.
+        XCTAssertEqual(StellarTrailTour.fit(height: 241, width: 353, caption: caption), .init(line: 180, showsCaption: true))
+        // An iPhone SE (335 pt wide inside the gutters) with three doors: 129 pt. The chip names the stop instead.
+        XCTAssertEqual(StellarTrailTour.fit(height: 129, width: 335, caption: caption), .init(line: 129, showsCaption: false))
+        // Just under two thirds of the full line with the caption: the caption gives way.
+        XCTAssertEqual(StellarTrailTour.fit(height: 120 + 12 + caption - 1, width: 353, caption: caption).showsCaption, false)
+        XCTAssertEqual(StellarTrailTour.fit(height: 120 + 12 + caption, width: 353, caption: caption).showsCaption, true)
+        // Not measured yet, or less than the hero's minimum: no caption; no line under 96 pt.
+        XCTAssertEqual(StellarTrailTour.fit(height: 300, width: 353, caption: 0), .init(line: 300, showsCaption: false))
+        XCTAssertEqual(StellarTrailTour.fit(height: 95, width: 353, caption: caption), .init(line: 0, showsCaption: false))
+        // Squeezed from 241 to 149: the caption gives way, but the line stays no taller than it was (180).
+        let atRest = StellarTrailTour.fit(height: 241, width: 353, caption: caption).line
+        let squeezed = StellarTrailTour.squeezed(StellarTrailTour.fit(height: 149, width: 353, caption: caption), lineAtRest: atRest)
+        XCTAssertEqual(squeezed, .init(line: 149, showsCaption: false))
+        // Squeezed from 200 (line 146 with the caption) to 160: the line would take all 160 without the caption; it keeps 146.
+        let rest200 = StellarTrailTour.fit(height: 200, width: 353, caption: caption).line
+        XCTAssertEqual(rest200, 146)
+        XCTAssertEqual(StellarTrailTour.squeezed(StellarTrailTour.fit(height: 160, width: 353, caption: caption), lineAtRest: rest200),
+                       .init(line: 146, showsCaption: false))
+        for height in stride(from: CGFloat(96), through: 400, by: 1) {
+            let rest = StellarTrailTour.fit(height: height, width: 353, caption: caption).line
+            for less in stride(from: CGFloat(0), through: height, by: 7) {
+                XCTAssertLessThanOrEqual(StellarTrailTour.squeezed(StellarTrailTour.fit(height: height - less, width: 353, caption: caption),
+                                                                   lineAtRest: rest).line, rest, "\(height) squeezed by \(less)")
+            }
+        }
+    }
+
+    // MARK: - Support
+
+    /// A source file of this checkout, by its path under ios.
+    private static func source(_ path: String) throws -> String {
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarTrailHeroTests.swift → Tests → Internal → ios
+        return try String(contentsOf: ios.appending(path: path), encoding: .utf8)
+    }
+
+    /// `text` with every run of spaces and line breaks as one space.
+    private static func squeezed(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     // MARK: - This file

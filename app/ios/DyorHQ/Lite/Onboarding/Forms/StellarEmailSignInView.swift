@@ -66,8 +66,10 @@ struct StellarEmailSignInView: View {
     @State private var focusRequest: FocusRequest?
     @State private var focusSerial = 0
 
-    init(model: StellarOnboardingModel) {
+    /// `email`: the address to start with (Continue with email found it has an account here), else empty.
+    init(model: StellarOnboardingModel, email: String = "") {
         self.model = model
+        _email = State(initialValue: email)
     }
 
     /// The form (email and password), or the code the form asked for.
@@ -286,7 +288,7 @@ struct StellarEmailSignInView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($a11yFocus, equals: .codeTitle)
                 .stepItem(visible, plays: true, fromLeading: false, 0)
-            Paragraph(LocalizedStringResource("Enter the 6-digit code sent to \(StellarEmailText.masked(email)).", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: under Check your email. %@ is the email the code went to, partly hidden: its first letter, •••, then @ and the domain"))
+            Paragraph(StellarEmailCopy.codeSentTo(email))
                 .font(.body)
                 .foregroundStyle(OnboardingColor.textSecondary)
                 .padding(.top, Space.tight)
@@ -309,7 +311,7 @@ struct StellarEmailSignInView: View {
                 .padding(.top, Space.base)
                 .transition(.onboardingRise(Space.tight, reduceMotion: reduceMotion))
             }
-            OnboardingLinkButton(Text("Use a different email", tableName: "StellarOnboarding", comment: "Onboarding, Sign in with email: the link under the code that goes back to the email and password")) {
+            OnboardingLinkButton(StellarEmailCopy.useDifferentEmail) {
                 useDifferentEmail()
             }
             .disabled(confirming || sending)
@@ -413,7 +415,7 @@ struct StellarEmailSignInView: View {
     @ViewBuilder
     private func resendControl(leading: Bool) -> some View {
         if resendRemaining > 0 {
-            Text("Send a new code in \(StellarEmailText.countdown(resendRemaining))", tableName: "StellarOnboarding", comment: "Onboarding, Sign in with email: in place of Send a new code until another code can be sent. %@ is the time left, in minutes and seconds (0:24)")
+            StellarEmailCopy.sendNewCodeIn(resendRemaining)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(OnboardingColor.textSecondary)
                 .multilineTextAlignment(leading ? .leading : .center)
@@ -643,32 +645,23 @@ struct StellarEmailSignInView: View {
         LocalizedStringResource("Your password unlocks this account. DyorHQ can't recover it.", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: under the password. The password is the account's only key: DyorHQ can't reset it or send it by email. DyorHQ is never translated")
     }
 
-    private static var next: LocalizedStringResource {
-        LocalizedStringResource("Next: DyorHQ gets your account ready.", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: the line above Sign in, saying what comes after it (the account's setup). DyorHQ is never translated")
-    }
+    private static var next: LocalizedStringResource { StellarEmailCopy.next }
 
     private static var disabledHint: Text {
         Text("Enter your email and password first.", tableName: "StellarOnboarding", comment: "Onboarding, Sign in with email, VoiceOver: why Sign in can't be used yet")
     }
 
-    private static var codeTitle: LocalizedStringResource {
-        LocalizedStringResource("Check your email", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: the title while the screen waits for the 6-digit code it emailed")
-    }
+    private static var codeTitle: LocalizedStringResource { StellarEmailCopy.codeTitle }
 
-    private static var sent: LocalizedStringResource {
-        LocalizedStringResource("New code sent.", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: shown under the code for a few seconds, and spoken, once a new code was emailed")
-    }
+    private static var sent: LocalizedStringResource { StellarEmailCopy.sent }
 
     private static var wrong: LocalizedStringResource {
         LocalizedStringResource("That email and password don't match an account. Check both and try again.", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: the email and password don't open an account. Also said when the email has no account, so the screen never tells which emails have one")
     }
 
-    private static var codeError: LocalizedStringResource {
-        LocalizedStringResource("That code didn't work. Check it, or send a new one.", table: "StellarOnboarding", comment: "Onboarding, Sign in with email: the 6-digit code was wrong or has expired")
-    }
+    private static var codeError: LocalizedStringResource { StellarEmailCopy.codeError }
 
-    /// The app's own key (Localizable), in the code phase's slot and under a refused proof.
-    private static var sendNewCode: Text { Text("Send a new code") }
+    private static var sendNewCode: Text { StellarEmailCopy.sendNewCode }
 }
 
 /// Why a sign-in with email didn't go through, as the screen says it.
@@ -695,6 +688,43 @@ enum StellarEmailIssue: Equatable {
         if error is EmailPepperError { return .needsCode }
         return .other(describe(error))
     }
+}
+
+/// The code phase's words, the same on both email screens (Sign in with email, and Continue with email): one key
+/// each, with one comment.
+enum StellarEmailCopy {
+    static var codeTitle: LocalizedStringResource {
+        LocalizedStringResource("Check your email", table: "StellarOnboarding", comment: "Onboarding, the email screens: the title while the screen waits for the 6-digit code it emailed")
+    }
+
+    /// Under the title: the code went to `email`, partly hidden (`StellarEmailText.masked`).
+    static func codeSentTo(_ email: String) -> LocalizedStringResource {
+        LocalizedStringResource("Enter the 6-digit code sent to \(StellarEmailText.masked(email)).", table: "StellarOnboarding", comment: "Onboarding, the email screens: under Check your email. %@ is the email the code went to, partly hidden: its first letter, •••, then @ and the domain")
+    }
+
+    static var sent: LocalizedStringResource {
+        LocalizedStringResource("New code sent.", table: "StellarOnboarding", comment: "Onboarding, the email screens: shown under the code for a few seconds, and spoken, once a new code was emailed")
+    }
+
+    static var codeError: LocalizedStringResource {
+        LocalizedStringResource("That code didn't work. Check it, or send a new one.", table: "StellarOnboarding", comment: "Onboarding, the email screens: the 6-digit code was wrong or has expired")
+    }
+
+    static var next: LocalizedStringResource {
+        LocalizedStringResource("Next: DyorHQ gets your account ready.", table: "StellarOnboarding", comment: "Onboarding, the email screens: the line above the bottom button, saying what comes after it (the account's setup). DyorHQ is never translated")
+    }
+
+    static var useDifferentEmail: Text {
+        Text("Use a different email", tableName: "StellarOnboarding", comment: "Onboarding, the email screens: the link under the 6-digit code that goes back to the email field (and the password, on Sign in with email)")
+    }
+
+    /// In place of Send a new code until another can be sent: the time left, `seconds`.
+    static func sendNewCodeIn(_ seconds: Int) -> Text {
+        Text("Send a new code in \(StellarEmailText.countdown(seconds))", tableName: "StellarOnboarding", comment: "Onboarding, the email screens: in place of Send a new code until another code can be sent. %@ is the time left, in minutes and seconds (0:24)")
+    }
+
+    /// The app's own key (Localizable), in the code phase's slot and under a refused proof.
+    static var sendNewCode: Text { Text("Send a new code") }
 }
 
 /// The screen's text rules: the email as the code phase shows it, the checks that enable Sign in and the quote hint,
@@ -753,8 +783,8 @@ enum StellarEmailText {
     }
 }
 
-/// The screen's sizes the spec gives and `OnboardingLayout` doesn't have.
-private enum StellarEmailLayout {
+/// The email screens' sizes the spec gives and `OnboardingLayout` doesn't have (shared with `StellarEmailCodeView`).
+enum StellarEmailLayout {
     /// A field's line: the field is a button's height (52 pt), less its insets above and below.
     static let fieldText = OnboardingLayout.buttonHeight - 2 * OnboardingLayout.fieldPadding.height
     /// The eye button's 44 pt target ends this far inside the field's trailing edge.
@@ -774,7 +804,7 @@ private enum StellarEmailLayout {
     static let cellTypeLimit: DynamicTypeSize = .accessibility2
 }
 
-private extension View {
+extension View {
     /// An item of a phase's content entering from the side the phase comes from, `index` places into its stagger.
     func stepItem(_ shown: Bool, plays: Bool, fromLeading: Bool, _ index: Int) -> some View {
         onboardingEntrance(shown, plays: plays, dx: fromLeading ? -OnboardingLayout.stepShift : OnboardingLayout.stepShift,
@@ -784,7 +814,7 @@ private extension View {
 
 /// The six code cells: 44 × 52 on one line, or 52 × 60 in two rows of three at accessibility sizes, each a digit typed
 /// or empty. The active one (the next to fill, while the field has the keyboard) has the focused border and a caret.
-private struct StellarCodeCells: View {
+struct StellarCodeCells: View {
     let digits: String
     let active: Bool
     let large: Bool
@@ -884,7 +914,7 @@ private struct StellarPasswordInput: UIViewRepresentable {
 
 /// The code's UIKit field, under the cells: clear text and caret, the one-time-code content type and the number pad,
 /// as large as the cells so a tap anywhere on them gives it the keyboard and a long press its Paste menu.
-private struct StellarCodeInput: UIViewRepresentable {
+struct StellarCodeInput: UIViewRepresentable {
     /// VoiceOver's name for the field, in the app's language.
     let accessibilityName: String
     @Binding var text: String
@@ -926,7 +956,7 @@ private struct StellarCodeInput: UIViewRepresentable {
 
 /// The code's text field. Its text is drawn by the cells; VoiceOver hears the digits one by one ("4 8"), never a
 /// number ("forty-eight").
-private final class StellarCodeTextField: UITextField {
+final class StellarCodeTextField: UITextField {
     override var accessibilityValue: String? {
         get { (text ?? "").map(String.init).joined(separator: " ") }
         set {}
@@ -935,7 +965,7 @@ private final class StellarCodeTextField: UITextField {
 
 /// The UIKit fields' link to SwiftUI: the text as typed, and the keyboard focus both ways.
 @MainActor
-private final class StellarFieldCoordinator: NSObject, UITextFieldDelegate {
+final class StellarFieldCoordinator: NSObject, UITextFieldDelegate {
     var text: Binding<String>
     var focused: Binding<Bool>
 
