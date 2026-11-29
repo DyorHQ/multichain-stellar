@@ -32,14 +32,27 @@ final class StellarRoutingTests: XCTestCase {
 
     // MARK: - Tabs and menu
 
-    func testTheTabsAreMonadsWithEarnInTradesSlot() {
-        XCTAssertEqual(StellarTab.allCases, [.home, .launch, .earn, .disperse])
-        XCTAssertEqual(AppTab.allCases.firstIndex(of: .trade), StellarTab.allCases.firstIndex(of: .earn), "Earn sits in Trade's slot")
-        XCTAssertEqual(AppTab.allCases.firstIndex(of: .moments), StellarTab.allCases.firstIndex(of: .disperse), "Disperse sits in Moments' slot")
-        XCTAssertEqual(StellarTradeMode.allCases, [.swap, .earn], "the switch reads Swap | Earn")
-        XCTAssertEqual(Router().stellarTradeMode, .earn, "the Earn tab opens on Earn")
-        XCTAssertEqual(StellarTradeMode.swap.label, TradeMode.swap.label)
-        XCTAssertEqual(StellarTradeMode.earn.label, MenuItem.earnTitle)
+    /// Exactly Home, Swap, Earn and Launch, each named by a key every language has; Swap and Earn are tabs of their own,
+    /// with no switch between them, and Disperse isn't a tab.
+    func testTheTabsAreHomeSwapEarnLaunch() throws {
+        XCTAssertEqual(StellarTab.allCases, [.home, .swap, .earn, .launch])
+        XCTAssertEqual(StellarTab.allCases.map(\.title), [tr("Home"), TradeMode.swap.label, MenuItem.earnTitle, tr("Launch")])
+        XCTAssertEqual(StellarTab.allCases.map(\.symbol), ["house", "arrow.left.arrow.right", "leaf", "flame"])
+        XCTAssertEqual(Router().stellarTab, .home)
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let root = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Core/StellarRootView.swift"), encoding: .utf8)
+        XCTAssertTrue(root.contains("ForEach(StellarTab.allCases) { tab in"))
+        XCTAssertTrue(root.contains("case .swap: resting { StellarSwapView() }"))
+        XCTAssertTrue(root.contains("case .earn: resting { StellarEarnView() }"))
+        XCTAssertFalse(root.contains("StellarDisperseView"), "Disperse isn't a tab")
+        for file in ["Trade/StellarSwapView.swift", "Trade/StellarEarnView.swift"] {
+            let text = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/\(file)"), encoding: .utf8)
+            XCTAssertFalse(text.contains("TradeModeSwitcher"), "\(file): no Swap | Earn switch")
+        }
+        let swap = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Trade/StellarSwapView.swift"), encoding: .utf8)
+        XCTAssertTrue(swap.contains(".navigationTitle(TradeMode.swap.label)"), "Swap is titled Swap")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lite.appending(path: "DyorHQ/Lite/Trade/StellarTradeView.swift").path))
     }
 
     func testTheMenuIsStellarsSections() {
@@ -48,7 +61,7 @@ final class StellarRoutingTests: XCTestCase {
     }
 
     func testEachRowsStellarTab() {
-        let tabs: [MenuItem: StellarTab?] = [.home: .home, .spot: .earn, .earn: .earn, .launch: .launch, .disperse: .disperse,
+        let tabs: [MenuItem: StellarTab?] = [.home: .home, .spot: .swap, .earn: .earn, .launch: .launch, .disperse: nil,
                                              .moments: nil, .perps: nil, .news: nil, .portfolio: nil, .help: nil]
         for item in MenuItem.allCases { XCTAssertEqual(item.stellarTab, tabs[item] ?? nil, "\(item)") }
     }
@@ -125,30 +138,27 @@ final class StellarRoutingTests: XCTestCase {
         router.presented = .notifications
         router.open(route: .home, reference: "stellar:swap/XLM,USDC")
         XCTAssertNil(router.presented)
-        XCTAssertEqual(router.stellarTab, .earn)
-        XCTAssertEqual(router.stellarTradeMode, .swap)
+        XCTAssertEqual(router.stellarTab, .swap)
         XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest(sell: "XLM", buy: "USDC")))
     }
 
     /// A notification an earlier build filed for a Monad screen opens its Stellar counterpart: no Monad screen is
     /// reachable (docs/DESIGN-stellar-native.md §2.6).
     func testAMonadNotificationOpensItsStellarCounterpart() {
-        let cases: [(NotificationRoute, String?, StellarTab, StellarTradeMode?, StellarDestination?, PresentedScreen?)] = [
-            (.home, nil, .home, nil, nil, nil),
-            (.trade, nil, .earn, .swap, .swap(StellarSwapRequest()), nil),
-            (.perps, "perp:16", .home, nil, nil, nil),
-            (.launch, "0x\(String(repeating: "ab", count: 20))", .launch, nil, nil, nil),
-            (.moments, "42", .home, nil, nil, nil),
-            (.portfolio, nil, .disperse, nil, nil, .portfolio),
+        let cases: [(NotificationRoute, String?, StellarTab, StellarDestination?, PresentedScreen?)] = [
+            (.home, nil, .home, nil, nil),
+            (.trade, nil, .swap, .swap(StellarSwapRequest()), nil),
+            (.perps, "perp:16", .home, nil, nil),
+            (.launch, "0x\(String(repeating: "ab", count: 20))", .launch, nil, nil),
+            (.moments, "42", .home, nil, nil),
+            (.portfolio, nil, .earn, nil, .portfolio),
         ]
-        for (route, reference, tab, mode, pending, presented) in cases {
+        for (route, reference, tab, pending, presented) in cases {
             let router = makeRouter()
-            router.stellarTab = .disperse
-            router.stellarTradeMode = .earn
+            router.stellarTab = .earn
             router.presented = .notifications
             router.open(route: route, reference: reference)
             XCTAssertEqual(router.stellarTab, tab, "\(route)")
-            if let mode { XCTAssertEqual(router.stellarTradeMode, mode, "\(route)") }
             XCTAssertEqual(router.pendingStellar, pending, "\(route)")
             XCTAssertEqual(router.presented, presented, "\(route)")
             XCTAssertNil(router.pendingPerpMarket, "\(route)")
@@ -159,20 +169,66 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(router.stellarTab, .launch, "a notification that names no screen opens nothing")
     }
 
-    /// Disperse, from Home's button or a settled dispersal's notification: its tab, over whatever was presented, with
-    /// nothing pending (the tab keeps its own list).
-    func testDisperseOpensItsTab() {
+    /// Disperse, from Home's button, the side menu, a settled dispersal's notification or onboarding: a full-screen
+    /// window over the tab on screen, in place of whatever was presented, with nothing pending (the shell keeps its list).
+    func testDisperseOpensFullScreenOverTheTabs() throws {
         let router = makeRouter()
-        router.stellarTab = .home
+        router.stellarTab = .launch
         router.presented = .portfolio
         router.pendingStellar = .launch(token: token)
         router.openStellar(.disperse)
-        XCTAssertNil(router.presented)
-        XCTAssertEqual(router.stellarTab, .disperse)
+        XCTAssertEqual(router.presented, .disperse)
+        XCTAssertEqual(router.stellarTab, .launch, "over the tab on screen")
         XCTAssertNil(router.pendingStellar)
-        router.stellarTab = .home
+        router.presented = nil
         XCTAssertTrue(router.openStellar(reference: "stellar:disperse"))
-        XCTAssertEqual(router.stellarTab, .disperse)
+        XCTAssertEqual(router.presented, .disperse)
+        router.presented = nil
+        router.open(MenuItem.disperse)
+        XCTAssertEqual(router.presented, .disperse, "the side menu's row")
+        XCTAssertTrue(SideMenuView.presentsScreen(.disperse), "after the menu's cover has closed")
+        // The shell presents it, with its Close; Home's button opens it.
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let shell = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Shell/StellarAppRoot.swift"), encoding: .utf8)
+        XCTAssertTrue(shell.contains("case .disperse: StellarDisperseCover(session: lite, model: disperseLists.model(for: lite.address ?? \"\"))"))
+        let home = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Home/StellarHomeView.swift"), encoding: .utf8)
+        XCTAssertTrue(home.contains("router.openStellar(.disperse)"))
+    }
+
+    /// Disperse rests as Swap, Earn and Launch do until the account's figures are in: opened while the session is paused
+    /// or still opening, it says why, with Try again, or a spinner, never "Reading your wallet…" for ever; with a Close.
+    func testDisperseRestsUntilTheSessionIsReady() throws {
+        let address = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) }).address
+        let opening = LiteSession(env: LiteEnvironment(apiURL: try XCTUnwrap(URL(string: "http://127.0.0.1:9")), pinned: .testnet, buildNumber: 1_000_000),
+                                  stellarAddress: address, keys: nil)
+        XCTAssertNotEqual(opening.home, .ready)
+        XCTAssertFalse(opening.figuresReady, "not run yet: no figures")
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let shell = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Shell/StellarAppRoot.swift"), encoding: .utf8)
+        let cover = try XCTUnwrap(shell.components(separatedBy: "struct StellarDisperseCover: View {").dropFirst().first?
+            .components(separatedBy: "\n}\n").first)
+        XCTAssertTrue(cover.contains("if session.figuresReady {\n            StellarDisperseView(model: model, closes: true)\n        } else {"))
+        XCTAssertTrue(cover.contains("StellarRestingTab(session: session)"))
+        XCTAssertTrue(cover.contains("dismiss()"), "a Close while it rests")
+        let root = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Core/StellarRootView.swift"), encoding: .utf8)
+        XCTAssertTrue(root.contains("var figuresReady: Bool { home == .ready && store != nil }"), "the tabs' own gate")
+        XCTAssertTrue(root.contains("if session.figuresReady {\n            content()"))
+    }
+
+    /// Disperse's list stays while its window closes and opens again, and is never another account's: an account switch
+    /// gets a list of its own, and a sign-out takes the shell, and the lists, away.
+    func testDispersesListOutlivesItsWindowButNotItsAccount() {
+        let lists = StellarDisperseLists()
+        let first = lists.model(for: "GA")
+        XCTAssertNil(first.add(address: StrKey.accountID([UInt8](repeating: 1, count: 32)), amount: "1"))
+        XCTAssertTrue(lists.model(for: "GA") === first, "the window opened again: the same list")
+        XCTAssertEqual(lists.model(for: "GA").list.count, 1)
+        let other = lists.model(for: "GB")
+        XCTAssertFalse(other === first)
+        XCTAssertEqual(other.list.count, 0, "another account never sees the list")
+        XCTAssertEqual(lists.model(for: "GA").list.count, 0, "back to the first account: a new list, not the old one")
     }
 
     /// A notification an earlier build posted for a Stellar Moment or its coin names no destination now: it opens
@@ -204,7 +260,7 @@ final class StellarRoutingTests: XCTestCase {
         let address = StrKey.accountID([UInt8](repeating: 9, count: 32))
         let router = Router()
         XCTAssertFalse(router.stellarAvailable)
-        router.keepStellar(LiteSession(env: LiteGate.environment, stellarAddress: address, monad: nil, keys: nil))
+        router.keepStellar(LiteSession(env: LiteGate.environment, stellarAddress: address, keys: nil))
         XCTAssertTrue(router.stellarAvailable)
         router.keepStellar(nil)
         XCTAssertFalse(router.stellarAvailable)
@@ -212,7 +268,7 @@ final class StellarRoutingTests: XCTestCase {
 
     func testAReferenceThisBuildCantReadOpensStellarHome() {
         let router = makeRouter()
-        router.stellarTab = .disperse
+        router.stellarTab = .launch
         XCTAssertTrue(router.openStellar(reference: "stellar:vaults/9"))
         XCTAssertEqual(router.stellarTab, .home)
     }
@@ -224,7 +280,7 @@ final class StellarRoutingTests: XCTestCase {
         for reference in references {
             XCTAssertNil(StellarDestination(reference: reference), reference)
             let router = makeRouter()
-            router.stellarTab = .disperse
+            router.stellarTab = .launch
             router.pendingStellar = .launch(token: token)
             router.presented = .notifications
             router.open(route: .home, reference: reference)
@@ -256,27 +312,25 @@ final class StellarRoutingTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: lite.appending(path: "Bridge").path), "the Stellar bridge screen is gone")
         let sessions = try String(contentsOf: lite.appending(path: "Account/StellarAccounts.swift"), encoding: .utf8)
-        XCTAssertTrue(sessions.contains("monad: nil,"), "the Stellar session has no Monad wallet")
+        XCTAssertFalse(sessions.contains("monad:"), "the Stellar session has no Monad wallet: the Stellar USDC bridge is removed")
     }
 
-    func testEachDestinationsTabSideAndPending() {
-        let cases: [(StellarDestination, StellarTab, StellarTradeMode, StellarDestination?)] = [
-            (.home, .home, .earn, nil),
-            (.swap(StellarSwapRequest()), .earn, .swap, .swap(StellarSwapRequest())),
-            (.earn(market: nil), .earn, .earn, nil),
-            (.earn(market: "m1"), .earn, .earn, .earn(market: "m1")),
-            (.launch(token: nil), .launch, .earn, nil),
-            (.launch(token: token), .launch, .earn, .launch(token: token)),
-            (.disperse, .disperse, .earn, nil),
+    func testEachDestinationsTabAndPending() {
+        let cases: [(StellarDestination, StellarTab, StellarDestination?)] = [
+            (.home, .home, nil),
+            (.swap(StellarSwapRequest()), .swap, .swap(StellarSwapRequest())),
+            (.earn(market: nil), .earn, nil),
+            (.earn(market: "m1"), .earn, .earn(market: "m1")),
+            (.launch(token: nil), .launch, nil),
+            (.launch(token: token), .launch, .launch(token: token)),
         ]
-        for (destination, tab, mode, pending) in cases {
+        for (destination, tab, pending) in cases {
             let router = makeRouter()
             router.pendingStellar = .launch(token: "C99")
             router.menuOpen = true
             router.presented = .profile
             router.openStellar(destination)
             XCTAssertEqual(router.stellarTab, tab, "\(destination)")
-            XCTAssertEqual(router.stellarTradeMode, mode, "\(destination)")
             XCTAssertEqual(router.pendingStellar, pending, "\(destination)")
             XCTAssertFalse(router.menuOpen, "\(destination)")
             XCTAssertNil(router.presented, "\(destination)")
@@ -294,23 +348,33 @@ final class StellarRoutingTests: XCTestCase {
         let router = makeRouter()
         router.presented = .profile
         router.menuOpen = true
-        router.stellarTab = .disperse
-        router.stellarTradeMode = .swap
+        router.stellarTab = .swap
         router.pendingStellar = .launch(token: token)
         router.resetStellar()
         XCTAssertNil(router.presented)
         XCTAssertFalse(router.menuOpen)
         XCTAssertEqual(router.stellarTab, .home)
-        XCTAssertEqual(router.stellarTradeMode, .earn)
         XCTAssertNil(router.pendingStellar)
     }
 
-    func testEverySwapEntryOpensTheSwapSide() {
+    /// Every way into a swap goes through `openStellarSwap`, which opens the Swap tab with the pair. The screens that
+    /// offer a swap all call it: Home's add-funds card, a token page, a graduated coin's Buy and Sell, a Portfolio row,
+    /// Recent Activity's Start Trading, the shell's `StellarActions`, and onboarding's first task.
+    func testEverySwapEntryOpensTheSwapTab() throws {
         let router = makeRouter()
+        router.presented = .disperse
         router.openStellarSwap(sell: "USDC", buy: "XLM")
-        XCTAssertEqual(router.stellarTab, .earn)
-        XCTAssertEqual(router.stellarTradeMode, .swap)
+        XCTAssertEqual(router.stellarTab, .swap)
+        XCTAssertNil(router.presented)
         XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest(sell: "USDC", buy: "XLM")))
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let entries = ["Home/StellarHomeView.swift", "Home/StellarTokenDetailView.swift", "Launch/StellarLaunchDetailView.swift",
+                       "Portfolio/StellarPortfolioView.swift", "Profile/StellarRecentActivityView.swift", "Shell/StellarAppRoot.swift"]
+        for entry in entries {
+            let text = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/\(entry)"), encoding: .utf8)
+            XCTAssertTrue(text.contains("openStellarSwap("), "\(entry) opens Swap through openStellarSwap")
+        }
     }
 
     // MARK: - The side menu on Stellar
@@ -325,16 +389,14 @@ final class StellarRoutingTests: XCTestCase {
             case .home:
                 XCTAssertEqual(router.stellarTab, .home)
             case .spot:
-                XCTAssertEqual(router.stellarTab, .earn)
-                XCTAssertEqual(router.stellarTradeMode, .swap, "Spot opens Earn in Swap mode")
+                XCTAssertEqual(router.stellarTab, .swap, "Spot opens the Swap tab")
                 XCTAssertEqual(router.pendingStellar, .swap(StellarSwapRequest()))
             case .earn:
                 XCTAssertEqual(router.stellarTab, .earn)
-                XCTAssertEqual(router.stellarTradeMode, .earn)
             case .launch:
                 XCTAssertEqual(router.stellarTab, .launch)
             case .disperse:
-                XCTAssertEqual(router.stellarTab, .disperse)
+                XCTAssertEqual(router.presented, .disperse, "Disperse opens over the tabs")
             case .portfolio:
                 XCTAssertEqual(router.presented, .portfolio, "Stellar's Portfolio")
             case .news:
@@ -364,13 +426,15 @@ final class StellarRoutingTests: XCTestCase {
         }
     }
 
-    func testTheNowBadgeFollowsTheTabAndTheSwitch() {
+    func testTheNowBadgeFollowsTheTabAndDispersesWindow() {
         let router = makeRouter()
-        router.stellarTab = .earn
-        router.stellarTradeMode = .swap
+        router.stellarTab = .swap
         XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.spot])
-        router.stellarTradeMode = .earn
+        router.stellarTab = .earn
         XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.earn])
+        router.presented = .disperse
+        XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.disperse], "Disperse while its window is up")
+        router.presented = nil
         router.stellarTab = .launch
         XCTAssertEqual(MenuItem.stellarItems.filter(router.isCurrentOnStellar), [.launch])
         router.stellarTab = .home
@@ -484,8 +548,7 @@ final class StellarRoutingTests: XCTestCase {
         XCTAssertEqual(row.route, .home)
         let router = makeRouter()
         router.open(row)
-        XCTAssertEqual(router.stellarTab, .earn)
-        XCTAssertEqual(router.stellarTradeMode, .swap)
+        XCTAssertEqual(router.stellarTab, .swap)
     }
 
     /// The posted reference opens the action's screen: a Stellar notification tapped.

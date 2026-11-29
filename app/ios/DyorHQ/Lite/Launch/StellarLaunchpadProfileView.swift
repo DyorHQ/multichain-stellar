@@ -23,9 +23,8 @@ import SwiftUI
 /// one that couldn't be read says so with Retry, and the last good one read stays.
 struct StellarLaunchpadProfileView: View {
     @Environment(\.stellarSession) private var session
-    /// The Monad account: the same DyorHQ account's name and picture, and what the saved figures are kept under.
+    /// The DyorHQ account: how it is signed in, and what the saved figures are kept under.
     @Environment(Session.self) private var account
-    @Environment(SocialSession.self) private var social
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var model = StellarLaunchpadProfileModel()
@@ -35,21 +34,15 @@ struct StellarLaunchpadProfileView: View {
     private var store: LiteStore? { session?.store }
     private var canSign: Bool { session?.canSign ?? false }
 
-    // Same identity as the user Profile screen, so the two feel like one profile.
-    private var avatarURL: URL? {
-        guard let raw = social.profile?.avatar_url, !raw.isEmpty else { return nil }
-        return URL(string: raw)
+    /// The same identity as Profile's header, so the two read as one profile: the account's public @handle and photo,
+    /// else its short Stellar address (`StellarIdentity`); never the sign-in's email or name.
+    private var identity: StellarIdentity {
+        StellarIdentity(address: stellarAddress?.checksummed, profiles: session?.profiles)
     }
     private var displayName: String {
-        social.profile?.display_name ?? account.account?.label ?? stellarAddress?.short ?? tr("My Launchpad")
-    }
-    private var initials: String {
-        let source = social.profile?.display_name ?? social.profile?.handle ?? account.account?.label ?? ""
-        let letters = source.split(whereSeparator: { $0 == " " || $0 == "@" }).prefix(2).compactMap { $0.first }
-        return letters.isEmpty ? "" : String(letters).uppercased()
+        identity.name.isEmpty ? tr("My Launchpad") : identity.name
     }
     private var subtitle: String {
-        if let handle = social.profile?.handle { return "@\(handle)" }
         if let method = account.account?.method { return method == .watchOnly ? tr("Watching this address") : tr("Signed in with \(method.title)") }
         return tr("Launchpad profile")
     }
@@ -112,6 +105,8 @@ struct StellarLaunchpadProfileView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // The accounts the activity rows name: Report, and Block or Unblock, on someone else's.
+            .stellarModeration()
             .navigationTitle(tr("My Launchpad"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
@@ -138,7 +133,7 @@ struct StellarLaunchpadProfileView: View {
     private var headerSection: some View {
         Section {
             HStack(spacing: 14) {
-                Avatar(url: avatarURL, initials: initials, size: 56)
+                StellarAvatar(uri: identity.avatar, initials: identity.initials, size: 56)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: displayName).font(.title3.weight(.semibold)).lineLimit(1)
                     Text(verbatim: subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -422,6 +417,7 @@ struct StellarLaunchpadProfileView: View {
             case .all(let claims):
                 StellarClaimAllSheet(claims: claims, account: store.address, build: { try await $0.plan(store: store, launches: launches) },
                                      estimate: { kind in store.fees?.estimate(kind) ?? StellarFeeDefaults.estimate(kind) },
+                                     keepBack: { kind in store.feeKeepBack(stepKinds: [kind]) }, holdsFees: store.feeCeilings,
                                      onClaimed: { model.claimed($0, by: store.address) }, onDone: { Task { await load() } })
             }
         }
@@ -1154,10 +1150,9 @@ protocol StellarClaimPlan {
     var claimDisplay: [String: StellarJSON]? { get }
     /// The most the user's steps may charge together, in stroops.
     var claimFee: Int64 { get }
-    /// Its claim step's fee kind ("launch_v2_claim"): that kind's estimate prices the plan built again.
+    /// Its claim step's fee kind ("launch_v2_claim"): that kind's estimate holds the plan built again (with fee ceilings),
+    /// and what that kind keeps back counts against the account's XLM.
     var claimStepKind: String? { get }
-    /// The transactions it signs.
-    var claimSteps: Int { get }
     /// The base reserves it holds back.
     var claimReserves: Int { get }
 }
@@ -1166,17 +1161,17 @@ extension PreparedAction: StellarClaimPlan {
     var claimDisplay: [String: StellarJSON]? { plan.steps.compactMap(\.intent).last?.display }
     var claimFee: Int64 { fees.userMax }
     var claimStepKind: String? { plan.steps.last?.stepKind }
-    var claimSteps: Int { plan.steps.count }
     var claimReserves: Int { fees.newReserves }
 }
 
 /// Claim All (§8.10.5 CA) apart from its sheet: each claim's plan, built for the review in order, then sent one after
 /// another, each its own transaction. The server builds a plan's transaction on the account's sequence number as it
 /// stands, so a plan built before another claim went out could never land: once one claim is handed to a run, every other
-/// plan is built again just before it is sent, and held to the network fee the review showed for it (`cap`). A claim that
-/// can't be built, or whose plan pays someone else, is set aside with why, and Claim All goes on with the others (Try
-/// Again builds the ones set aside). A send that fails stops the run: Claim All carries on from that claim, unless it
-/// reached the network, which nothing here sends again.
+/// plan is built again just before it is sent and, with fee ceilings (mainnet), held to the network fee the review showed
+/// for it (`cap`); without them (testnet) nothing holds it to a fee, and the review says so. A claim that can't be built,
+/// or whose plan pays someone else, or (with ceilings) whose plan built again costs more than the review showed, is set
+/// aside with why, and Claim All goes on with the others (Try Again builds the ones set aside). A send that fails stops
+/// the run: Claim All carries on from that claim, unless it reached the network, which nothing here sends again.
 @Observable
 @MainActor
 final class StellarClaimAllModel<Plan: StellarClaimPlan> {
@@ -1208,16 +1203,25 @@ final class StellarClaimAllModel<Plan: StellarClaimPlan> {
     private let account: String
     private let build: (StellarLaunchClaim) async throws -> Plan
     private let estimate: (String) -> Int64?
+    private let keepBack: (String) -> Int64?
+    /// Whether a claim built again before it is sent is held to the fee the review showed (the network has fee
+    /// ceilings: mainnet); without them (testnet) nothing refuses it for its fee, and the review says so.
+    let holdsFees: Bool
     /// The plans built before a claim was handed to a run: each is built again before it is sent.
     @ObservationIgnored private var stale: Set<String> = []
 
-    /// `account`: who every claim must pay. `build`: a claim's plan, built now. `estimate`: a step kind's fee estimate.
+    /// `account`: who every claim must pay. `build`: a claim's plan, built now. `estimate`: a step kind's current fee
+    /// estimate (GET /v1/fees, else the shipped defaults), which with fee ceilings holds a claim built again. `keepBack`:
+    /// what a step kind's fee keeps back of the account's XLM (`LiteStore.feeKeepBack(stepKinds:)`: the class ceiling
+    /// with fee ceilings, twice the estimate without). `holdsFees`: `LiteStore.feeCeilings`.
     init(claims: [StellarLaunchClaim], account: String, build: @escaping (StellarLaunchClaim) async throws -> Plan,
-         estimate: @escaping (String) -> Int64?) {
+         estimate: @escaping (String) -> Int64?, keepBack: @escaping (String) -> Int64?, holdsFees: Bool = true) {
         self.claims = claims
         self.account = account
         self.build = build
         self.estimate = estimate
+        self.keepBack = keepBack
+        self.holdsFees = holdsFees
     }
 
     /// The claims with a plan, not settled yet, in order.
@@ -1227,19 +1231,42 @@ final class StellarClaimAllModel<Plan: StellarClaimPlan> {
     /// A send reached the network and failed: nothing more is sent from here.
     var stopped: Bool { failure?.reachedNetwork == true }
 
-    /// The most `id`'s network fee may come to: its plan's own fee, or its kind's estimate (`/v1/fees`) where that is
-    /// higher, as the claim may be built again before it is sent. The review shows it, and that build is held to it.
+    /// The most `id`'s network fee may come to with fee ceilings: its plan's own fee, or its kind's current estimate
+    /// (`estimate`) where that is higher, as the claim may be built again before it is sent. The review shows it ("Up to
+    /// X"), and a claim built again above it is set aside: tighter than the class ceiling the verifier holds every claim
+    /// to, so a fee that rose past both since the review is never signed for being under that ceiling.
     func cap(_ id: String) -> Int64? {
         guard let plan = prepared[id] else { return nil }
         return max(plan.claimFee, plan.claimStepKind.flatMap(estimate) ?? 0)
     }
 
-    /// Each claim's most, of the claims still to send.
-    var caps: [Int64] { pending.compactMap { cap($0.id) } }
-    /// The transactions the claims still to send sign.
-    var steps: Int { pending.reduce(0) { $0 + (prepared[$1.id]?.claimSteps ?? 0) } }
+    /// What `id`'s network fee keeps back of the account's XLM, for the review's not-enough-XLM check: what its kind keeps
+    /// back (`keepBack`: the class ceiling with fee ceilings, twice its estimate without, the figure Max keeps back too),
+    /// or the most the review shows for it (`cap`) where that is higher.
+    func keepsBack(_ id: String) -> Int64? {
+        guard let plan = prepared[id], let cap = cap(id) else { return nil }
+        return max(cap, plan.claimStepKind.flatMap(keepBack) ?? 0)
+    }
+
+    /// `id`'s network fee as the review writes it: with fee ceilings the most it may come to ("Up to X", `cap`), which
+    /// a claim built again is held to; without them (testnet) about what it will cost ("About X", its plan's own fee),
+    /// since nothing holds a claim built again to a figure there.
+    func feeText(_ id: String) -> String? {
+        guard let plan = prepared[id], let cap = cap(id) else { return nil }
+        return holdsFees ? tr("Up to \(StellarFormat.xlm(stroops: cap))") : StellarFormat.feeAbout(stroops: plan.claimFee)
+    }
+
+    /// What each claim still to send keeps back of the account's XLM (`keepsBack`).
+    var keptBack: [Int64] { pending.compactMap { keepsBack($0.id) } }
     /// The base reserves the claims still to send hold back.
     var reserves: Int { pending.reduce(0) { $0 + (prepared[$1.id]?.claimReserves ?? 0) } }
+
+    /// What the account's XLM (`position`) can't cover of the claims still to send, as the sheet's not-enough-XLM check
+    /// shows it: what each one's fee keeps back (`keptBack`, never only the "Up to" its review shows) and the reserves
+    /// they hold back. Nil when it covers them.
+    func shortage(position: XLMReserve) -> StellarXLMShortage? {
+        StellarXLMShortage.of(claims: keptBack, reserves: reserves, position: position)
+    }
 
     /// What the review shows `claim` pays: its plan's figure once built, the listed one before.
     func amount(_ claim: StellarLaunchClaim) -> String {
@@ -1269,7 +1296,7 @@ final class StellarClaimAllModel<Plan: StellarClaimPlan> {
     }
 
     /// Sends the claims still to send, in order, each through `send` (its own run). What each may cost is the review's at
-    /// this moment.
+    /// this moment (`cap`), which with fee ceilings holds each claim built again.
     func confirm(send: (StellarLaunchClaim, Plan) async -> Outcome) async {
         guard !running, !preparing, !stopped else { return }
         let queue = pending
@@ -1291,7 +1318,7 @@ final class StellarClaimAllModel<Plan: StellarClaimPlan> {
                     setAside(claim, refusal)
                     continue
                 }
-                guard plan.claimFee <= cap else {
+                guard !holdsFees || plan.claimFee <= cap else {
                     setAside(claim, LiteErrorText.describe(PlanRunner.Failure.feeAboveConfirmed(step: claim.subject)))
                     continue
                 }
@@ -1322,17 +1349,38 @@ final class StellarClaimAllModel<Plan: StellarClaimPlan> {
 }
 
 extension StellarXLMShortage {
-    /// What the account's XLM (`position`) can't cover of Claim All's claims still to send: each one's most (`caps`) and
-    /// the reserves they hold back. Nil when it covers them.
-    static func of(claims caps: [Int64], reserves: Int, position: XLMReserve) -> StellarXLMShortage? {
+    /// What the account's XLM (`position`) can't cover of Claim All's claims still to send: what each one's fee keeps back
+    /// (`keptBack`, `StellarClaimAllModel.keepsBack`) and the reserves they hold back. Nil when it covers them.
+    static func of(claims keptBack: [Int64], reserves: Int, position: XLMReserve) -> StellarXLMShortage? {
         func sum(_ a: Int64, _ b: Int64) -> Int64 {
             let (value, overflow) = a.addingReportingOverflow(b)
             return overflow ? .max : value
         }
-        let fees = caps.reduce(Int64(0)) { sum($0, max(0, $1)) }
+        let fees = keptBack.reduce(Int64(0)) { sum($0, max(0, $1)) }
         let need = sum(fees, position.reserves(reserves))
         guard position.spendable < need else { return nil }
         return StellarXLMShortage(fee: position.spendable < fees, need: need, spendable: position.spendable, minBalance: position.minBalance)
+    }
+}
+
+/// Claim All's review wording. With fee ceilings (mainnet) each claim's most is shown (its plan's fee, or its kind's
+/// current estimate where higher) and a claim built again is held to it; without them (testnet) the review shows about
+/// what each claim costs and promises only what the phone checks: that each claim pays the account. Either way the
+/// not-enough-XLM check counts what each claim's fee keeps back (`StellarClaimAllModel.keepsBack`).
+enum StellarClaimAllWording {
+    static func feeHeader(holdsFees: Bool) -> LocalizedStringResource {
+        holdsFees ? LocalizedStringResource("Max network fee")
+            : LocalizedStringResource("Network fee", table: "StellarReview", comment: "The Stellar review, on testnet: the row with about what the network fees will cost")
+    }
+
+    static func feeFooter(holdsFees: Bool) -> LocalizedStringResource {
+        holdsFees ? LocalizedStringResource("The most the network can charge. Each transaction's fee is checked again before it's signed, and refused if it's unusually high.")
+            : LocalizedStringResource("An estimate. The network sets each fee as its transaction is built, and on testnet nothing caps it.", table: "StellarReview", comment: "The Stellar review on testnet, under the network fee's estimate: it is an estimate, and nothing caps the fee there")
+    }
+
+    static func reviewFooter(holdsFees: Bool) -> LocalizedStringResource {
+        holdsFees ? LocalizedStringResource("Each claim is its own transaction, sent one after another. Your phone checks each one against this review before it signs, and refuses anything else.", table: "StellarLaunchBoard", comment: "The Claim All review on My Launchpad on Stellar: every claim is a separate transaction, and the phone signs only what the review shows")
+            : LocalizedStringResource("Each claim is its own transaction, sent one after another. Your phone checks that each one pays you before it signs, and refuses anything else. On testnet it doesn't check the network fee.", table: "StellarLaunchBoard", comment: "The Claim All review on My Launchpad on Stellar testnet: every claim is a separate transaction; the phone checks that each pays the account before it signs, and doesn't check the network fee there")
     }
 }
 
@@ -1341,9 +1389,9 @@ extension StellarXLMShortage {
 /// all, then each claim's progress as it is sent (`StellarClaimAllModel`). It keeps the review's rules
 /// (`StellarConfirmationSheet`): Claim All waits for the sheet's own read of the account, and a claim that reached the
 /// network is never sent again. Each claim is its own transaction and its own run, so the key provider asks once per
-/// claim (App Lock where it applies, the passkey per step), and the sheet says so above Claim All.
+/// claim (Face ID or the passcode, or the passkey), and the sheet says so above Claim All.
 @MainActor
-private struct StellarClaimAllSheet: View {
+struct StellarClaimAllSheet: View {
     let account: String
     /// The creator fees each claim paid, as it settles (nil for holder rewards).
     let onClaimed: (StellarLaunchClaim.Fee?) -> Void
@@ -1364,11 +1412,13 @@ private struct StellarClaimAllSheet: View {
     @State private var cleanedUp = false
 
     init(claims: [StellarLaunchClaim], account: String, build: @escaping (StellarLaunchClaim) async throws -> PreparedAction,
-         estimate: @escaping (String) -> Int64?, onClaimed: @escaping (StellarLaunchClaim.Fee?) -> Void, onDone: @escaping () -> Void) {
+         estimate: @escaping (String) -> Int64?, keepBack: @escaping (String) -> Int64?, holdsFees: Bool = true,
+         onClaimed: @escaping (StellarLaunchClaim.Fee?) -> Void, onDone: @escaping () -> Void) {
         self.account = account
         self.onClaimed = onClaimed
         self.onDone = onDone
-        _model = State(initialValue: StellarClaimAllModel(claims: claims, account: account, build: build, estimate: estimate))
+        _model = State(initialValue: StellarClaimAllModel(claims: claims, account: account, build: build, estimate: estimate, keepBack: keepBack,
+                                                          holdsFees: holdsFees))
     }
 
     /// The sheet's read of the account's XLM: on appear, and again on return to the app.
@@ -1376,15 +1426,16 @@ private struct StellarClaimAllSheet: View {
 
     private var store: LiteStore? { stellar?.store }
     private var isPasskey: Bool { session.isPasskeyAccount }
-    /// A seed account while App Lock applies: each claim's run asks for Face ID or the passcode.
-    private var asksAppLock: Bool { !isPasskey && settings.appLockApplies(to: session.account) }
+    /// A seed or Privy account whose actions ask the device owner (every one, on a phone with a passcode): each claim's
+    /// run asks for Face ID or the passcode.
+    private var asksOwner: Bool { !isPasskey && store?.approvalAuthenticates == true }
     /// The plans are built, and some claim waits to be sent.
     private var ready: Bool { !model.preparing && !model.pending.isEmpty }
 
     /// What the account's XLM can't cover of the claims still to send, once the sheet's own read of the account went through.
     private var shortage: StellarXLMShortage? {
         guard accountCheck == .read, ready, let position = store?.account?.xlm.flatMap({ XLMReserve($0) }) else { return nil }
-        return StellarXLMShortage.of(claims: model.caps, reserves: model.reserves, position: position)
+        return model.shortage(position: position)
     }
 
     var body: some View {
@@ -1402,18 +1453,18 @@ private struct StellarClaimAllSheet: View {
                     if StellarChain.isTestnet { StellarNetworkLine() }
                 } footer: {
                     if ready, !model.isDone {
-                        Paragraph(LocalizedStringResource("Each claim is its own transaction, sent one after another. Your phone checks each one against this review before it signs, and refuses anything else.", table: "StellarLaunchBoard", comment: "The Claim All review on My Launchpad on Stellar: every claim is a separate transaction, and the phone signs only what the review shows"))
+                        Paragraph(StellarClaimAllWording.reviewFooter(holdsFees: model.holdsFees))
                     }
                 }
                 if !model.isDone, !model.pending.isEmpty {
                     Section {
                         ForEach(model.pending) { claim in
-                            if let cap = model.cap(claim.id) { DetailRow(claim.allLabel, Text(verbatim: Self.fee(cap))) }
+                            if let fee = model.feeText(claim.id) { DetailRow(claim.allLabel, Text(verbatim: fee)) }
                         }
                     } header: {
-                        Text("Max network fee")
+                        Text(StellarClaimAllWording.feeHeader(holdsFees: model.holdsFees))
                     } footer: {
-                        Paragraph("The most the network can charge. Each transaction's fee is checked again before it's signed, and refused if it's unusually high.")
+                        Paragraph(StellarClaimAllWording.feeFooter(holdsFees: model.holdsFees))
                     }
                 }
                 if let shortage, !model.running, !model.isDone {
@@ -1510,19 +1561,14 @@ private struct StellarClaimAllSheet: View {
         }
     }
 
-    /// What signing asks for, said before Claim All: the passkey once per transaction, or App Lock once per claim.
+    /// What signing asks for, said before Claim All: each claim is approved on its own, once, however many transactions
+    /// it signs: with the passkey on a passkey account, with Face ID or the passcode on any other account whose actions ask.
     @ViewBuilder private var promptLine: some View {
-        if isPasskey, model.steps > 1 {
-            Text("\(model.steps) steps · each asks for your passkey", tableName: "StellarLaunchBoard", comment: "The Claim All review on Stellar, above its button, on a passkey account: how many transactions the claims sign, each with its own passkey prompt")
-        } else if asksAppLock, model.pending.count > 1 {
-            Text("\(model.pending.count) claims · each asks for \(BiometricGate.promptName)", tableName: "StellarLaunchBoard", comment: "The Claim All review on Stellar, above its button, when App Lock is on: each claim is its own transaction and asks for Face ID or the passcode on its own. The first value is how many claims, the second the prompt's name (Face ID, Touch ID, Passcode)")
+        if isPasskey, model.pending.count > 1 {
+            Text("\(model.pending.count) claims · each asks for your passkey", tableName: "StellarLaunchBoard", comment: "The Claim All review on Stellar, above its button, on a passkey account: how many claims it sends. Each claim is approved on its own with one passkey prompt, however many transactions it signs")
+        } else if asksOwner, model.pending.count > 1 {
+            Text("\(model.pending.count) claims · each asks for \(BiometricGate.promptName)", tableName: "StellarLaunchBoard", comment: "The Claim All review on Stellar, above its button, on an account whose actions ask the device owner (any account but a passkey one, on a phone with a passcode): each claim is approved on its own with one prompt. The first value is how many claims, the second the prompt's name (Face ID, Touch ID, Passcode)")
         }
-    }
-
-    /// A claim's most, as the review's Max network fee row writes it: "Up to 0.05 XLM".
-    private static func fee(_ stroops: Int64) -> String {
-        let fee = StellarFormat.xlm(stroops: stroops)
-        return tr("Up to \(fee)")
     }
 
     /// The account's XLM can't cover the claims: what they need and it can spend, with the way to add some. Claim All
@@ -1578,7 +1624,8 @@ private struct StellarClaimAllSheet: View {
         await store.refreshAccount()
         _ = await fees
         guard read == accountReads else { return }
-        accountCheck = store.updatedAt.map { $0 >= started } == true ? .read : .failed
+        // The account read's own time: a holdings read landing meanwhile doesn't count as this one going through.
+        accountCheck = store.accountReadAt.map { $0 >= started } == true ? .read : .failed
     }
 
     /// Sends the claims, each through the store's own task (`StellarReviewRun`), with its own prompt.

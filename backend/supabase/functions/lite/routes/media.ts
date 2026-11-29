@@ -1,5 +1,5 @@
 // Media (§6.9): upload tickets for a launch's picture (session), and the local stack's stand-in for Storage.
-import { json, rateLimit, readJson, Router, stringArg } from "../../_shared/http.ts";
+import { json, readJson, Router, stringArg } from "../../_shared/http.ts";
 import { readLocal, receiveUpload } from "../../_shared/localmedia.ts";
 import { signedUpload } from "../../_shared/media.ts";
 import { user } from "./auth.ts";
@@ -14,7 +14,6 @@ async function body(req: Request): Promise<Record<string, unknown>> {
 export function register(router: Router): void {
   router.on("POST /v1/media/upload-url", async ({ req }) => {
     const u = await user(req);
-    rateLimit(`upload:${u}`, 10);
     const b = await body(req);
     return json(await signedUpload(u, stringArg(b.contentType, "contentType", 40), Number(b.bytes)));
   });
@@ -28,7 +27,10 @@ export function register(router: Router): void {
 
   router.on("GET /v1/local-media/lite-media/*path", async ({ params }) => {
     const file = await readLocal(params.path);
-    // Write-once: a path never changes.
-    return new Response(file.bytes, { headers: { "content-type": file.contentType, "cache-control": "public, max-age=31536000, immutable" } });
+    // Write-once: a path never changes. nosniff: a browser takes the file as its stored type only, never as HTML or
+    // script it might read the bytes as.
+    return new Response(file.bytes, {
+      headers: { "content-type": file.contentType, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" },
+    });
   });
 }

@@ -153,8 +153,15 @@ Every archive of the Stellar app passes `scripts/stellar-release-gate.py`, which
 |---|---|---|
 | `tree` | `scripts/testflight.sh` and `Internal/testflight-internal.sh` before archiving; Xcode Cloud's `ci_scripts/ci_post_xcodebuild.sh` | project.yml's Release `LITE_API_URL` not the hosted function, `LitePinned` not empty or `testnet`, `STELLAR_QA_PINS` in a Release setting; a testnet-qa pins file in the tree; `scripts/dev/check-strings.py --enforce`; StellarKit's or DyorLite's `swift test` (the shared verifier vectors included) |
 | `settings` | the DyorHQ target's install-only "Stellar Release Gate (settings)" phase, so Product › Archive in Xcode is gated too | a configuration other than Release, `STELLAR_QA_PINS` in the build's conditions (a command-line `DYOR_EXTRA_CONDITIONS`), a local `LITE_API_URL`, a testnet-qa `LitePinned` |
-| `plist` | the install-only "Stellar Release Gate (Info.plist)" phase, after the plist step | an App Transport Security exception in the Info.plist that ships (`NSAllowsLocalNetworking`, arbitrary loads, exception domains), a local `LITE_API_URL`, an http `LITE_MEDIA_BASE`, a testnet-qa `LitePinned`; a sign-in door that would be missing: no `PrivyAppID` or `PrivyClientID` (Apple, Google, email), `SocialLoginsEnabled` or `PasskeysEnabled` not YES (`PRIVY_APP_ID`, `PRIVY_CLIENT_ID`, `SOCIAL_LOGINS_ENABLED=YES` and `PASSKEYS_ENABLED=YES` in `Secrets.xcconfig`) |
+| `plist` | the install-only "Stellar Release Gate (Info.plist)" phase, after the plist step | an App Transport Security exception in the Info.plist that ships (`NSAllowsLocalNetworking`, arbitrary loads, exception domains), a local `LITE_API_URL`, an http `LITE_MEDIA_BASE`, a `LITE_RENDER_BASE` set but not https, a testnet-qa `LitePinned`; a sign-in door that would be missing: no `PrivyAppID` or `PrivyClientID` (Apple, Google, email), `SocialLoginsEnabled` or `PasskeysEnabled` not YES (`PRIVY_APP_ID`, `PRIVY_CLIENT_ID`, `SOCIAL_LOGINS_ENABLED=YES` and `PASSKEYS_ENABLED=YES` in `Secrets.xcconfig`) |
 | `built` | the scripts after archiving, before upload; Xcode Cloud with `CI_DERIVED_DATA_PATH` | `Internal/check-lite-strings.py --enforce` on this build's text, the archived Info.plist as `plist` checks it, and the signed app's entitlements: a signature `codesign --verify` refuses, no Sign in with Apple, no `webcredentials:accounts.dyorhq.fun` |
+
+The gate has tests of its own, `app/tests/stellar-release-gate.test.mjs`: the `settings` and `plist` parts on made-up
+build settings and Info.plists (each refusal above, and a clean Release build passing without printing a Privy id),
+project.yml's checks on made-up projects and on the tracked one, and the testnet-qa pins file in a made-up tree. They
+need no Xcode, no network and no secret, and never run the `tree` or `built` parts. Run them with `npm run
+test:release-gate` (or `npm test`, with the leak and secret guards' tests) from app/, or `node --test
+app/tests/stellar-release-gate.test.mjs` from the repository; CI's `ios` workflow runs them in its `release-gate` job.
 
 The archive's secret scan runs after it, as before. The build number lives in project.yml (`CFBundleVersion`):
 `scripts/testflight.sh` archives it as it is (`BUILD=<n>` writes another there first; `--print-build` prints it and stops),

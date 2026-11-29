@@ -32,7 +32,8 @@ import { rpc, type xdr as Xdr } from "@stellar/stellar-sdk";
 import { sql, tableExists } from "../_shared/db.ts";
 import type { VenueKindV2 } from "../_shared/deployments/index.ts";
 import { env } from "../_shared/env.ts";
-import { inclusionFee } from "../_shared/fees.ts";
+import { keeperBid } from "../_shared/fees.ts";
+import { errorText } from "../_shared/http.ts";
 import type { NetworkConfig } from "../_shared/networks.ts";
 import {
   Account,
@@ -140,7 +141,7 @@ export function rpcChain(net: NetworkConfig = env.network): Chain {
       try {
         r = await rpcServer().simulateTransaction(tx);
       } catch (err) {
-        return { ok: false, error: String((err as Error).message ?? err).slice(0, 300), code: null };
+        return { ok: false, error: errorText(err, 300), code: null };
       }
       if (rpc.Api.isSimulationError(r)) return { ok: false, error: r.error.slice(0, 600), code: contractCode(r.error) };
       if (rpc.Api.isSimulationRestore(r)) {
@@ -153,7 +154,7 @@ export function rpcChain(net: NetworkConfig = env.network): Chain {
     async send(job, contract, fn, args, target) {
       if (await inFlight(job, target)) return false;
       const acct = await requireAccount(keeper().publicKey());
-      const prepared = withInclusionBid(await invoke(acct, contract, fn, args, 120), await inclusionFee("soroban"));
+      const prepared = withInclusionBid(await invoke(acct, contract, fn, args, 120), await keeperBid());
       if (authEntries(prepared) > 0) {
         console.warn(`keeper: ${fn} on ${target} needs someone's authorization; not sent`);
         return false;
@@ -176,7 +177,7 @@ export function rpcChain(net: NetworkConfig = env.network): Chain {
     },
     async restore(preamble, target) {
       const acct = await requireAccount(keeper().publicKey());
-      const tx = withInclusionBid(restoreTx(acct, preamble, 120), await inclusionFee("soroban"));
+      const tx = withInclusionBid(restoreTx(acct, preamble, 120), await keeperBid());
       const hash = await keeperSend("ttl", tx, { target, restore: true });
       source = null;
       const s = await waitForTx(hash, 20_000);
@@ -208,7 +209,7 @@ async function logSent(hash: string, job: KeeperJobV2, keeperId: string, maxFee:
     await sql()`insert into lite.keeper_log (hash, job, keeper, max_fee, detail)
                 values (${hash}, ${job}, ${keeperId}, ${maxFee}, ${sql().json(detail as any)}) on conflict (hash) do nothing`;
   } catch (err) {
-    console.warn("keeper_log: not recorded", job, hash, String((err as Error).message ?? err).slice(0, 120));
+    console.warn("keeper_log: not recorded", job, hash, errorText(err, 120));
   }
 }
 
@@ -442,7 +443,7 @@ export function venueKindArg(kind: "soroswap" | "aquarius"): Xdr.ScVal {
   return xdr.ScVal.scvU32(VENUE_KINDS.indexOf(kind === "soroswap" ? "Soroswap" : "Aquarius"));
 }
 
-/** How long a run may keep sending, from its start, so the jobs after it (bridges, ttl) keep their time. */
+/** How long a run may keep sending, from its start, so the jobs after it (ttl) keep their time. */
 const RUN_MS = 15_000;
 const LAUNCHES_PER_RUN = 20;
 const HARVESTS_PER_RUN = 10;
@@ -461,7 +462,7 @@ async function eachRow<T>(rows: T[], timeLeft: () => boolean, label: (row: T) =>
     try {
       await job(row);
     } catch (err) {
-      console.warn(`keeper: ${label(row)}:`, String((err as Error).message ?? err).slice(0, 200));
+      console.warn(`keeper: ${label(row)}:`, errorText(err, 200));
     }
   }
 }

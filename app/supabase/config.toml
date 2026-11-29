@@ -20,6 +20,9 @@ verify_jwt = false
 [functions.email-rebind]
 verify_jwt = false
 
+[functions.email-account-check]
+verify_jwt = false
+
 [functions.delete-account]
 verify_jwt = false
 

@@ -6,8 +6,8 @@ import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import { setTestEnv, SPONSOR } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
-const { env } = await import("../../supabase/functions/_shared/env.ts");
-const { MAINNET, networkByName, TESTNET, withDeployment } = await import("../../supabase/functions/_shared/networks.ts");
+const { checkEnv, databaseOnThisMachine, env, isLoopbackHost, PG_INT_MAX } = await import("../../supabase/functions/_shared/env.ts");
+const { FEE_CLASSES, MAINNET, networkByName, TESTNET, withDeployment } = await import("../../supabase/functions/_shared/networks.ts");
 const { DEPLOYMENTS } = await import("../../supabase/functions/_shared/deployments/index.ts");
 
 const KEEPER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(4) as any);
@@ -74,6 +74,289 @@ Deno.test("the database is the lite_api role's LITE_DB_URL only: without it noth
   withEnv({ LITE_DB_URL: lite, SUPABASE_DB_URL: "postgresql://postgres@127.0.0.1:55096/postgres" }, () => assert(env.dbUrl === lite));
 });
 
+/** A made-up pooler URL off this machine, with a made-up password a refusal must never print. */
+const HOSTED_DB = "postgresql://lite_api.abcdefghijklmnopqrst:PW0123456789@aws-0-eu-west-1.pooler.supabase.com:6543/postgres";
+
+Deno.test("LITE_DB_URL: a database off this machine over TLS only; this machine's as its URL says; never echoed", () => {
+  for (const suffix of ["", "?sslmode=require", "?sslmode=verify-full", "?sslmode=verify-ca", "?sslrootcert=system"]) {
+    withEnv({ LITE_DB_URL: HOSTED_DB + suffix }, () => assert(env.dbUrl === HOSTED_DB + suffix, `accepted: ${suffix || "no sslmode"}`));
+  }
+  const offTls = [
+    "?sslmode=disable",
+    "?sslmode=allow",
+    "?sslmode=prefer",
+    "?sslmode=DISABLE",
+    "?ssl=false",
+    "?ssl=disable",
+    "?sslmode=false",
+    // postgres.js keeps the last of a repeated parameter.
+    "?sslmode=require&sslmode=disable",
+  ];
+  for (const suffix of offTls) {
+    withEnv({ LITE_DB_URL: HOSTED_DB + suffix }, () => {
+      const e = assertThrows(() => env.dbUrl, Error, "LITE_DB_URL: a database off this machine is reached over TLS only");
+      assert(!e.message.includes("PW0123456789") && !e.message.includes("pooler"), `the refusal names no part of the URL: ${suffix}`);
+    });
+  }
+  for (
+    const local of [
+      "postgresql://lite_api@127.0.0.1:54329/lite?sslmode=disable",
+      "postgres://lite_api@localhost:5432/lite",
+      "postgres://lite_api@LOCALHOST:5432/lite?ssl=false",
+      "postgresql://lite_api@[::1]:5432/lite?sslmode=prefer",
+    ]
+  ) {
+    withEnv({ LITE_DB_URL: local }, () => assert(env.dbUrl === local, `this machine's database is taken as its URL says: ${local}`));
+  }
+  // Another scheme (it parses, and is refused for its scheme), and two that don't parse as URLs at all.
+  for (const bad of ["mysql://lite_api:PW0123456789@db.example/x", "lite_api:PW0123456789@db.example/x", "postgres://lite_api:PW0123456789@[zz/lite"]) {
+    withEnv({ LITE_DB_URL: bad }, () => {
+      const e = assertThrows(() => env.dbUrl, Error, "LITE_DB_URL is not a postgres URL");
+      assert(!e.message.includes("PW0123456789") && !e.message.includes("db.example"), `the refusal names no part of the URL: ${bad}`);
+    });
+  }
+});
+
+Deno.test("LITE_DB_URL: a URL whose hosts postgres.js reads differently from its hostname counts as off this machine", () => {
+  // `new URL` reads localhost as the hostname of each of these. postgres.js reads its hosts from what follows the first
+  // @, split on commas, and tries them in turn: db.example.com first in the first, the second in the second.
+  const listed = "postgresql://lite_api:PW0123456789@db.example.com,x@localhost:6543/postgres";
+  const fragment = "postgresql://lite_api:PW0123456789@localhost#,db.example.com:6543/postgres";
+  withEnv({ LITE_DB_URL: `${listed}?sslmode=disable` }, () => {
+    const e = assertThrows(() => env.dbUrl, Error, "LITE_DB_URL: a database off this machine is reached over TLS only");
+    assert(!e.message.includes("PW0123456789") && !e.message.includes("db.example"), "the refusal names no part of the URL");
+  });
+  const offMachine = [
+    listed,
+    fragment,
+    // An @ in the host text: postgres.js and `new URL` could split it differently, so it counts as off this machine.
+    "postgresql://lite_api:PW0123456789@db.example.com@localhost:6543/postgres",
+    // A host text that doesn't decode.
+    "postgresql://lite_api@localhost#%zz/lite",
+  ];
+  for (const value of offMachine) {
+    const url = new URL(value);
+    assertEquals(url.hostname, "localhost");
+    assert(!databaseOnThisMachine(value, url), `off this machine: ${value}`);
+  }
+  const onMachine = [
+    "postgresql://lite_api@127.0.0.1:54329/lite",
+    "postgres://lite_api:pw@LocalHost:5432/lite?sslmode=disable",
+    "postgresql://lite_api@[::1]:5432/lite",
+  ];
+  for (const value of onMachine) assert(databaseOnThisMachine(value, new URL(value)), `this machine: ${value}`);
+  assert(!databaseOnThisMachine(HOSTED_DB, new URL(HOSTED_DB)));
+});
+
+Deno.test("isLoopbackHost: 127.0.0.1, localhost and [::1] in any case are this machine; any other name, or none, isn't", () => {
+  for (const host of ["127.0.0.1", "localhost", "LocalHost", "[::1]"]) assert(isLoopbackHost(host), host);
+  for (const host of ["", "127.0.0.2", "127.1", "0.0.0.0", "localhost.example.com", "db.example.com", "127.0.0.1,db.example.com", "::1"]) {
+    assert(!isLoopbackHost(host), host);
+  }
+});
+
+/** A made-up provider key in an RPC URL, which a refusal must never print. */
+const RPC_KEY = "KEY0123456789";
+
+Deno.test("STELLAR_RPC_URL: https; http only for a testnet RPC on this machine; no user name or password off testnet; never echoed", () => {
+  const taken = (network: string, url: string) =>
+    withEnv({ LITE_NETWORK: network, STELLAR_RPC_URL: url }, () => assert(env.network.rpcUrl === url, `${network} takes it`));
+  const refused = (network: string, url: string, why: string) =>
+    withEnv({ LITE_NETWORK: network, STELLAR_RPC_URL: url }, () => {
+      const e = assertThrows(() => env.network, Error, why);
+      assert(e.message.startsWith("STELLAR_RPC_URL "), "the refusal names the variable");
+      assert(!e.message.includes(RPC_KEY) && !e.message.includes("rpc.provider"), "the refusal names no part of the URL");
+    });
+  // Unset, the network's own.
+  withEnv({ LITE_NETWORK: "testnet", STELLAR_RPC_URL: undefined }, () => assertEquals(env.network.rpcUrl, TESTNET.rpcUrl));
+  // Testnet: any https URL, a key in its path or as a user name and password included; plain http to this machine.
+  const testnetTaken = [
+    `https://rpc.provider.example/v1/${RPC_KEY}`,
+    `https://user:${RPC_KEY}@rpc.provider.example/`,
+    "http://127.0.0.1:8000/rpc",
+    "http://localhost:8000/soroban/rpc",
+    "http://LocalHost:8000/rpc",
+    "http://[::1]:8000/rpc",
+  ];
+  for (const url of testnetTaken) taken("testnet", url);
+  // Plain http anywhere else, a name that only starts like this machine's included, and any other scheme, to this
+  // machine as well: only http is let through for a local RPC, since the SDK would refuse anything else on every call.
+  const notHttps = [
+    `http://rpc.provider.example/${RPC_KEY}`,
+    "http://localhost.rpc.provider.example:8000/rpc",
+    "http://127.0.0.2:8000/rpc",
+    "ftp://rpc.provider.example/",
+    `ws://rpc.provider.example/${RPC_KEY}`,
+    "ws://127.0.0.1:8000/rpc",
+    "ftp://localhost/",
+  ];
+  for (const url of notHttps) refused("testnet", url, "STELLAR_RPC_URL must be https (http only for a testnet RPC on this machine)");
+  // No scheme, and a host that doesn't parse.
+  for (const url of [`rpc.provider.example/${RPC_KEY}`, `https://user:${RPC_KEY}@[zz/v2`]) refused("testnet", url, "STELLAR_RPC_URL is not a URL");
+  // Mainnet: https, a key in its path included; plain http refused even to this machine; no user name or password.
+  taken("mainnet", `https://rpc.provider.example/v1/${RPC_KEY}`);
+  for (const url of ["http://127.0.0.1:8000/rpc", `http://rpc.provider.example/${RPC_KEY}`]) refused("mainnet", url, "STELLAR_RPC_URL must be https");
+  for (const url of [`https://user:${RPC_KEY}@rpc.provider.example/`, `https://:${RPC_KEY}@rpc.provider.example/`, `https://${RPC_KEY}@rpc.provider.example/`]) {
+    refused("mainnet", url, "STELLAR_RPC_URL must carry no user name or password off testnet");
+  }
+});
+
+Deno.test("LITE_MIN_BUILD: a whole build number, 1 when unset; anything else refuses, naming the variable", () => {
+  withEnv({ LITE_MIN_BUILD: undefined }, () => assertEquals(env.minBuild, 1));
+  withEnv({ LITE_MIN_BUILD: "" }, () => assertEquals(env.minBuild, 1));
+  for (const [value, build] of [["34", 34], [" 34 ", 34], ["1", 1], ["999999999", 999_999_999]] as const) {
+    withEnv({ LITE_MIN_BUILD: value }, () => assertEquals(env.minBuild, build, JSON.stringify(value)));
+  }
+  // What Number() would read as NaN, a fraction, a negative, 0 or another number: each refuses instead of letting in
+  // every build, or the wrong ones.
+  const refused = ["abc", "34.5", "34.0", "-1", "+34", "0", "034", "1e3", "0x22", "Infinity", "34 build", "3 4", "1000000000", "١٢"];
+  for (const value of refused) {
+    withEnv({ LITE_MIN_BUILD: value }, () => {
+      assertThrows(() => env.minBuild, Error, "LITE_MIN_BUILD must be a whole number", JSON.stringify(value));
+    });
+  }
+});
+
+Deno.test("the functions refuse to start on a missing LITE_DB_URL, one that turns TLS off for a database off this machine, an unknown network, an unsafe STELLAR_RPC_URL, or a LITE_MIN_BUILD that isn't a whole build number; the API checks its session key too", async () => {
+  withEnv({ LITE_DB_URL: "postgresql://lite_api@127.0.0.1:55096/lite" }, () => checkEnv());
+  withEnv({ LITE_DB_URL: HOSTED_DB }, () => checkEnv());
+  withEnv({ LITE_DB_URL: HOSTED_DB, LITE_MIN_BUILD: "34" }, () => checkEnv());
+  withEnv({ LITE_DB_URL: HOSTED_DB, STELLAR_RPC_URL: `https://rpc.provider.example/v1/${RPC_KEY}` }, () => checkEnv());
+  withEnv({ LITE_DB_URL: HOSTED_DB, STELLAR_RPC_URL: "http://127.0.0.1:8000/rpc" }, () => checkEnv());
+  withEnv({ LITE_NETWORK: "mainnet", LITE_DB_URL: HOSTED_DB, STELLAR_RPC_URL: `https://rpc.provider.example/v1/${RPC_KEY}` }, () => checkEnv());
+  // The network and its RPC: an unknown name, an RPC reached in the clear, and off testnet one with a user name and
+  // password, each refused, the URL never quoted.
+  withEnv({ LITE_NETWORK: "devnet", LITE_DB_URL: HOSTED_DB }, () => assertThrows(() => checkEnv(), Error, 'Unknown network "devnet"'));
+  const unsafeRpc = [
+    { LITE_NETWORK: "testnet", STELLAR_RPC_URL: `http://rpc.provider.example/${RPC_KEY}` },
+    { LITE_NETWORK: "testnet", STELLAR_RPC_URL: "ws://127.0.0.1:8000/rpc" },
+    { LITE_NETWORK: "testnet", STELLAR_RPC_URL: `https://user:${RPC_KEY}@[zz/v2` },
+    { LITE_NETWORK: "mainnet", STELLAR_RPC_URL: "http://127.0.0.1:8000/rpc" },
+    { LITE_NETWORK: "mainnet", STELLAR_RPC_URL: `https://user:${RPC_KEY}@rpc.provider.example/` },
+  ];
+  for (const vars of unsafeRpc) {
+    withEnv({ ...vars, LITE_DB_URL: HOSTED_DB }, () => {
+      const e = assertThrows(() => checkEnv(), Error, "STELLAR_RPC_URL", `${vars.LITE_NETWORK}: refused`);
+      assert(!e.message.includes(RPC_KEY) && !e.message.includes("rpc.provider"), "the refusal names no part of the URL");
+    });
+  }
+  for (const value of ["abc", "0", "1e3", "34.5"]) {
+    withEnv({ LITE_DB_URL: HOSTED_DB, LITE_MIN_BUILD: value }, () => assertThrows(() => checkEnv(), Error, "LITE_MIN_BUILD", value));
+  }
+  withEnv({ LITE_DB_URL: undefined }, () => assertThrows(() => checkEnv(), Error, "LITE_DB_URL is not set"));
+  withEnv({ LITE_DB_URL: `${HOSTED_DB}?sslmode=disable` }, () => {
+    const e = assertThrows(() => checkEnv(), Error, "LITE_DB_URL");
+    assert(!e.message.includes("PW0123456789"));
+  });
+  withEnv({ LITE_DB_URL: "mysql://x@db.example/x" }, () => assertThrows(() => checkEnv(), Error, "LITE_DB_URL is not a postgres URL"));
+  // Both functions check them before serving: their startup block calls checkEnv ahead of Deno.serve, the API's with
+  // the session key too (it signs sessions; the indexer reads no session key).
+  for (const [entry, call] of [["lite/index.ts", "checkEnv({ sessions: true });"], ["lite-indexer/index.ts", "checkEnv();"]]) {
+    const text = await Deno.readTextFile(new URL(`../../supabase/functions/${entry}`, import.meta.url));
+    const start = text.slice(text.indexOf("if (import.meta.main) {"));
+    assert(start.length < text.length, `${entry} has a startup block`);
+    const checked = start.indexOf(call);
+    assert(checked > 0 && checked < start.indexOf("Deno.serve("), `${entry} calls ${call} before it serves`);
+  }
+});
+
+Deno.test("the API refuses to start on a missing LITE_JWT_SECRET or one under 32 characters, naming the variable but neither its value nor its length; the indexer, which reads no session key, starts without one", () => {
+  // Made up here, never a real key; compared with ===, never printed.
+  const long = "k".repeat(31) + "Z" + "q".repeat(16);
+  for (const secret of [long, "s".repeat(32)]) {
+    withEnv({ LITE_JWT_SECRET: secret, LITE_DB_URL: HOSTED_DB }, () => {
+      checkEnv({ sessions: true });
+      assert(env.jwtSecret === secret, "taken as set");
+    });
+  }
+  for (const secret of [undefined, "", "short-secret", "s".repeat(31)]) {
+    withEnv({ LITE_JWT_SECRET: secret, LITE_DB_URL: HOSTED_DB }, () => {
+      const e = assertThrows(() => checkEnv({ sessions: true }), Error, "LITE_JWT_SECRET", `${secret?.length ?? "unset"}: refused`);
+      // One of two fixed texts: the variable and the rule, never the value or its length.
+      assert(
+        e.message === "LITE_JWT_SECRET is not set" || e.message === "LITE_JWT_SECRET must be at least 32 characters",
+        "the refusal quotes neither the value nor its length",
+      );
+      // Every reader of the key refuses it the same way, not only the start.
+      assertThrows(() => env.jwtSecret, Error, "LITE_JWT_SECRET");
+      // The indexer checks only its own settings.
+      checkEnv();
+    });
+  }
+});
+
+Deno.test("the functions refuse to start on a rate ceiling or a daily media budget that isn't a whole number, naming the variable but not the value; unset or whole numbers start", () => {
+  const ceilings = {
+    LITE_RATE_AUTH_GLOBAL: "50",
+    LITE_RATE_QUOTE_GLOBAL: "70",
+    LITE_RATE_BUILD_GLOBAL: "80",
+    LITE_RATE_UPLOAD_GLOBAL: "0",
+    LITE_RATE_METADATA_GLOBAL: "40",
+    LITE_RATE_STATE_GLOBAL: "900",
+    LITE_RATE_STATE_PUBLIC_GLOBAL: "450",
+    LITE_RATE_LIVE_GLOBAL: "2000",
+    LITE_RATE_LIVE_PUBLIC_GLOBAL: "0",
+    LITE_RATE_PROFILE_READ_GLOBAL: "1500",
+    LITE_MEDIA_UPLOADS_PER_DAY: "300",
+    LITE_MEDIA_BYTES_PER_DAY: "5368709120",
+  };
+  const unset = Object.fromEntries(Object.keys(ceilings).map((name) => [name, undefined]));
+  for (const network of ["testnet", "mainnet"]) {
+    withEnv({ ...unset, LITE_NETWORK: network, LITE_DB_URL: HOSTED_DB }, () => checkEnv());
+    withEnv({ ...ceilings, LITE_NETWORK: network, LITE_DB_URL: HOSTED_DB }, () => checkEnv());
+  }
+  // Each malformed on its own, the others valid: what count() refuses would otherwise pass here and fail every request
+  // on its routes.
+  for (const name of Object.keys(ceilings)) {
+    for (const value of ["600/min", "60.5", "600 x", "lots", "-1"]) {
+      withEnv({ ...ceilings, [name]: value, LITE_DB_URL: HOSTED_DB }, () => {
+        const e = assertThrows(() => checkEnv(), Error, `${name} must be a whole number`, `${name}=${value}`);
+        assert(!e.message.includes(value), `the refusal doesn't quote the value: ${e.message}`);
+      });
+    }
+  }
+});
+
+Deno.test("the functions refuse to start on a rate ceiling or the daily ticket budget above a Postgres int, which they are sent as, naming the variable but not the value; the daily bytes, sent as a bigint, take any whole number", () => {
+  const ints = [
+    "LITE_RATE_AUTH_GLOBAL",
+    "LITE_RATE_QUOTE_GLOBAL",
+    "LITE_RATE_BUILD_GLOBAL",
+    "LITE_RATE_UPLOAD_GLOBAL",
+    "LITE_RATE_METADATA_GLOBAL",
+    "LITE_RATE_STATE_GLOBAL",
+    "LITE_RATE_STATE_PUBLIC_GLOBAL",
+    "LITE_RATE_LIVE_GLOBAL",
+    "LITE_RATE_LIVE_PUBLIC_GLOBAL",
+    "LITE_RATE_PROFILE_READ_GLOBAL",
+    "LITE_MEDIA_UPLOADS_PER_DAY",
+  ];
+  const unset = Object.fromEntries([...ints, "LITE_MEDIA_BYTES_PER_DAY"].map((name) => [name, undefined]));
+  assertEquals(PG_INT_MAX, 2_147_483_647);
+  for (const name of ints) {
+    // The largest int starts, and is what the setting reads.
+    withEnv({ ...unset, [name]: "2147483647", LITE_DB_URL: HOSTED_DB }, () => checkEnv());
+    for (const value of ["2147483648", "3000000000", "9007199254740991"]) {
+      withEnv({ ...unset, [name]: value, LITE_DB_URL: HOSTED_DB }, () => {
+        const e = assertThrows(() => checkEnv(), Error, `${name} must be a whole number, at most 2147483647`, `${name}=${value}`);
+        assert(!e.message.includes(value), `the refusal doesn't quote the value: ${e.message}`);
+      });
+    }
+  }
+  withEnv({ ...unset, LITE_RATE_STATE_GLOBAL: "2147483647", LITE_MEDIA_UPLOADS_PER_DAY: "2147483647" }, () => {
+    assertEquals([env.rateStateGlobal, env.mediaUploadsPerDay], [2_147_483_647, 2_147_483_647]);
+  });
+  withEnv({ ...unset, LITE_RATE_METADATA_GLOBAL: "2147483647", LITE_RATE_LIVE_GLOBAL: "2147483647", LITE_RATE_LIVE_PUBLIC_GLOBAL: "2147483647" }, () => {
+    assertEquals([env.rateMetadataGlobal, env.rateLiveGlobal, env.rateLivePublicGlobal], [2_147_483_647, 2_147_483_647, 2_147_483_647]);
+  });
+  for (const value of ["3000000000", "9007199254740991"]) {
+    withEnv({ ...unset, LITE_MEDIA_BYTES_PER_DAY: value, LITE_DB_URL: HOSTED_DB }, () => {
+      checkEnv();
+      assertEquals(env.mediaBytesPerDay, BigInt(value));
+    });
+  }
+});
+
 Deno.test("mainnet needs a keeper key of its own", () => {
   withEnv({ LITE_NETWORK: "mainnet", KEEPER_SECRET: undefined }, () => {
     assertThrows(() => env.keeperSecret, Error, "KEEPER_SECRET is not set");
@@ -93,9 +376,8 @@ Deno.test("an unknown LITE_NETWORK throws instead of meaning testnet", () => {
   withEnv({ LITE_NETWORK: "mainnet" }, () => assertEquals(env.network.name, "mainnet"));
 });
 
-Deno.test("LITE_ACTIVATION: sponsored by default on every network; a testnet stack may ask for friendbot; mainnet is always sponsored", () => {
+Deno.test("LITE_ACTIVATION: sponsored by default on every network, friendbot on a testnet stack that asks; mainnet is always sponsored", () => {
   withEnv({ LITE_NETWORK: "testnet", LITE_ACTIVATION: undefined }, () => assertEquals(env.network.activation, "sponsored"));
-  withEnv({ LITE_NETWORK: "testnet", LITE_ACTIVATION: "sponsored" }, () => assertEquals(env.network.activation, "sponsored"));
   withEnv({ LITE_NETWORK: "testnet", LITE_ACTIVATION: "friendbot" }, () => assertEquals(env.network.activation, "friendbot"));
   withEnv({ LITE_NETWORK: "mainnet", LITE_ACTIVATION: undefined }, () => assertEquals(env.network.activation, "sponsored"));
   withEnv({ LITE_NETWORK: "mainnet", LITE_ACTIVATION: "friendbot" }, () => assertThrows(() => env.network, Error, "always sponsored"));
@@ -120,30 +402,93 @@ Deno.test("LITE_DEPLOYMENT picks the contracts: the network's own by default, ne
 Deno.test("sponsorship limits: §6.14 defaults per network, and a number when set", () => {
   const unset = {
     LITE_SPONSOR_ACTIVATIONS_PER_DAY: undefined,
+    LITE_SPONSOR_STARTERS_PER_DAY: undefined,
     LITE_SPONSOR_PER_IP_PER_DAY: undefined,
     LITE_SPONSOR_DAILY_FEE_CAP: undefined,
     LITE_SPONSOR_MAX_ATTEMPTS: undefined,
     LITE_SPONSOR_MIN_XLM: undefined,
     LITE_KEEPER_MIN_XLM: undefined,
-    LITE_SPONSOR_FEE_TX_PER_DAY: undefined,
-    LITE_SPONSOR_FEE_STROOPS_PER_DAY: undefined,
-    LITE_SPONSOR_FEE_PER_IP_PER_DAY: undefined,
     LITE_SPONSOR_DAILY_CEILING: undefined,
   };
-  const read = () => [env.sponsorActivationsPerDay, env.sponsorPerIpPerDay, env.sponsorDailyFeeCap, env.sponsorMaxAttempts, env.sponsorMinXlm, env.keeperMinXlm];
-  withEnv({ ...unset, LITE_NETWORK: "testnet" }, () => assertEquals(read(), [1000, 5, 1_000_000_000n, 3, 100, 100]));
-  withEnv({ ...unset, LITE_NETWORK: "mainnet" }, () => assertEquals(read(), [200, 3, 200_000_000n, 3, 100, 100]));
-  // What DyorHQ pays of every account's network fees (DESIGN-stellar-native §2.4): 50 transactions or 5 XLM a day
-  // per address, a cap per IP, and the sponsor account's own daily ceiling.
-  const fees = () => [env.sponsorFeeTxPerDay, env.sponsorFeeStroopsPerDay, env.sponsorFeePerIpPerDay, env.sponsorDailyCeiling];
-  withEnv({ ...unset, LITE_NETWORK: "testnet" }, () => assertEquals(fees(), [50, 50_000_000n, 500, 50_000_000_000n]));
-  withEnv({ ...unset, LITE_NETWORK: "mainnet" }, () => assertEquals(fees(), [50, 50_000_000n, 200, 5_000_000_000n]));
-  withEnv({ ...unset, LITE_SPONSOR_FEE_TX_PER_DAY: "20", LITE_SPONSOR_FEE_STROOPS_PER_DAY: "10000000", LITE_SPONSOR_DAILY_CEILING: "70000000000" }, () => {
-    assertEquals(fees(), [20, 10_000_000n, 500, 70_000_000_000n]);
-  });
+  const read = () => [env.sponsorActivationsPerDay, env.sponsorStartersPerDay, env.sponsorPerIpPerDay, env.sponsorDailyFeeCap, env.sponsorMaxAttempts, env.sponsorMinXlm, env.keeperMinXlm];
+  // The sponsor account's own daily ceiling over everything it pays (setups and starter swaps): a default per network,
+  // a whole number of stroops when set, refused otherwise.
+  withEnv({ ...unset, LITE_NETWORK: "testnet" }, () => assertEquals(env.sponsorDailyCeiling, 50_000_000_000n));
+  withEnv({ ...unset, LITE_NETWORK: "mainnet" }, () => assertEquals(env.sponsorDailyCeiling, 5_000_000_000n));
+  withEnv({ ...unset, LITE_SPONSOR_DAILY_CEILING: "70000000000" }, () => assertEquals(env.sponsorDailyCeiling, 70_000_000_000n));
   withEnv({ ...unset, LITE_SPONSOR_DAILY_CEILING: "-1" }, () => assertThrows(() => env.sponsorDailyCeiling, Error, "whole number"));
+  withEnv({ ...unset, LITE_SPONSOR_DAILY_CEILING: "lots" }, () => assertThrows(() => env.sponsorDailyCeiling, Error, "whole number"));
+  withEnv({ ...unset, LITE_NETWORK: "testnet" }, () => assertEquals(read(), [1000, 1000, 5, 1_000_000_000n, 3, 100, 100]));
+  withEnv({ ...unset, LITE_NETWORK: "mainnet" }, () => assertEquals(read(), [200, 200, 3, 200_000_000n, 3, 100, 100]));
   withEnv({ ...unset, LITE_SPONSOR_PER_IP_PER_DAY: "7" }, () => assertEquals(env.sponsorPerIpPerDay, 7));
   withEnv({ ...unset, LITE_SPONSOR_PER_IP_PER_DAY: "lots" }, () => assertThrows(() => env.sponsorPerIpPerDay, Error, "whole number"));
+});
+
+Deno.test("rate ceilings over every caller: §6.14 defaults per network, a number when set, 0 closes the class", () => {
+  const unset = {
+    LITE_RATE_AUTH_GLOBAL: undefined,
+    LITE_RATE_QUOTE_GLOBAL: undefined,
+    LITE_RATE_BUILD_GLOBAL: undefined,
+    LITE_RATE_UPLOAD_GLOBAL: undefined,
+    LITE_RATE_METADATA_GLOBAL: undefined,
+    LITE_RATE_STATE_GLOBAL: undefined,
+    LITE_RATE_STATE_PUBLIC_GLOBAL: undefined,
+    LITE_RATE_LIVE_GLOBAL: undefined,
+    LITE_RATE_LIVE_PUBLIC_GLOBAL: undefined,
+    LITE_RATE_PROFILE_READ_GLOBAL: undefined,
+  };
+  const read = () => [
+    env.rateAuthGlobal,
+    env.rateQuoteGlobal,
+    env.rateBuildGlobal,
+    env.rateUploadGlobal,
+    env.rateMetadataGlobal,
+    env.rateStateGlobal,
+    env.rateStatePublicGlobal,
+    env.rateLiveGlobal,
+    env.rateLivePublicGlobal,
+    env.rateProfileReadGlobal,
+  ];
+  withEnv({ ...unset, LITE_NETWORK: "testnet" }, () => assertEquals(read(), [600, 600, 600, 120, 120, 1200, 600, 2400, 1200, 3000]));
+  withEnv({ ...unset, LITE_NETWORK: "mainnet" }, () => assertEquals(read(), [300, 600, 600, 60, 60, 1200, 600, 2400, 1200, 3000]));
+  const set = {
+    LITE_RATE_AUTH_GLOBAL: "50",
+    LITE_RATE_QUOTE_GLOBAL: "70",
+    LITE_RATE_BUILD_GLOBAL: "80",
+    LITE_RATE_UPLOAD_GLOBAL: "9",
+    LITE_RATE_METADATA_GLOBAL: "11",
+    LITE_RATE_STATE_GLOBAL: "900",
+    LITE_RATE_STATE_PUBLIC_GLOBAL: "450",
+    LITE_RATE_LIVE_GLOBAL: "3000",
+    LITE_RATE_LIVE_PUBLIC_GLOBAL: "300",
+    LITE_RATE_PROFILE_READ_GLOBAL: "700",
+  };
+  withEnv({ ...unset, ...set }, () => assertEquals(read(), [50, 70, 80, 9, 11, 900, 450, 3000, 300, 700]));
+  withEnv({ ...unset, LITE_RATE_UPLOAD_GLOBAL: "0" }, () => assertEquals(env.rateUploadGlobal, 0));
+  withEnv({ ...unset, LITE_RATE_METADATA_GLOBAL: "0" }, () => assertEquals(env.rateMetadataGlobal, 0));
+  withEnv({ ...unset, LITE_RATE_STATE_GLOBAL: "0" }, () => assertEquals(env.rateStateGlobal, 0));
+  withEnv({ ...unset, LITE_RATE_STATE_PUBLIC_GLOBAL: "0" }, () => assertEquals(env.rateStatePublicGlobal, 0));
+  withEnv({ ...unset, LITE_RATE_LIVE_GLOBAL: "0" }, () => assertEquals(env.rateLiveGlobal, 0));
+  withEnv({ ...unset, LITE_RATE_LIVE_PUBLIC_GLOBAL: "0" }, () => assertEquals(env.rateLivePublicGlobal, 0));
+  withEnv({ ...unset, LITE_RATE_PROFILE_READ_GLOBAL: "0" }, () => assertEquals(env.rateProfileReadGlobal, 0));
+  for (const name of Object.keys(unset)) {
+    for (const value of ["lots", "-1", "2.5"]) {
+      withEnv({ ...unset, [name]: value }, () => assertThrows(() => read(), Error, `${name} must be a whole number`));
+    }
+  }
+});
+
+Deno.test("lite-media's daily limits over every address: 1000 tickets and 2 GiB on both networks, a number when set", () => {
+  const unset = { LITE_MEDIA_UPLOADS_PER_DAY: undefined, LITE_MEDIA_BYTES_PER_DAY: undefined };
+  const read = () => [env.mediaUploadsPerDay, env.mediaBytesPerDay];
+  withEnv({ ...unset, LITE_NETWORK: "testnet" }, () => assertEquals(read(), [1000, 2_147_483_648n]));
+  withEnv({ ...unset, LITE_NETWORK: "mainnet" }, () => assertEquals(read(), [1000, 2_147_483_648n]));
+  withEnv({ ...unset, LITE_MEDIA_UPLOADS_PER_DAY: "300", LITE_MEDIA_BYTES_PER_DAY: "5368709120" }, () => assertEquals(read(), [300, 5_368_709_120n]));
+  for (const name of Object.keys(unset)) {
+    for (const value of ["lots", "-1", "2.5"]) {
+      withEnv({ ...unset, [name]: value }, () => assertThrows(() => read(), Error, `${name} must be a whole number`));
+    }
+  }
 });
 
 Deno.test("the local stack's settings are refused off testnet", () => {
@@ -207,21 +552,46 @@ Deno.test("LITE_KEEPER: on unless set off", () => {
   withEnv({ LITE_KEEPER: "0" }, () => assertThrows(() => env.keeperEnabled, Error, "LITE_KEEPER is on or off"));
 });
 
-Deno.test("the sponsor's old fee knobs are gone: the cap is the network's maxFee, the allowance LITE_SPONSOR_FEE_*", () => {
-  for (const gone of ["maxFeePerTx", "dailyFeeBudget", "sponsorStartersPerDay"]) assert(!(gone in env), gone);
+Deno.test("the old fee knobs are gone: the cap is the network's maxFee, and nothing reads a per-user budget", () => {
+  withEnv({ LITE_NETWORK: "testnet", LITE_MAX_FEE_PER_TX: "1", LITE_DAILY_FEE_BUDGET: "1" }, () => {
+    assertEquals(env.network.feePolicy.maxFee, 6_000_000n);
+    assert(!("maxFeePerTx" in env) && !("dailyFeeBudget" in env));
+  });
   assert(!("soroswapApiKey" in env) && !("monadRelayerKey" in env));
 });
 
-Deno.test("fee policy (§4.2): testnet's values, mainnet's copies", () => {
-  const stroops = (p: typeof TESTNET.feePolicy) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.toString()]));
-  const expected = {
-    maxFee: "30000000",
-    maxInclusionPerOp: "200000",
+Deno.test("fee policy (§4.2): testnet has no user fee ceilings; mainnet's are testnet's measurement, copied", () => {
+  const { userCaps, planMaxFee, ...scalars } = TESTNET.feePolicy;
+  const stroops = (p: Record<string, bigint>) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.toString()]));
+  assertEquals(stroops(scalars), {
+    maxFee: "6000000",
+    maxInclusionPerOp: "10000",
+    starterInnerFeeMax: "1000000",
     activationMaxFee: "100000",
+    starterThreshold: "500000",
+    baseReserve: "5000000",
+    starterMinXlmOut: "10000000",
     fundingFloor: "1000000",
-  };
-  assertEquals(stroops(TESTNET.feePolicy), expected);
-  assertEquals(stroops(MAINNET.feePolicy), expected);
+  });
+  // Testnet: a user-paid step is checked for what it calls, never for its fee.
+  assertEquals([userCaps, planMaxFee], [null, null]);
+  // Mainnet: a user-paid transaction's ceiling by what it calls (DESIGN-stellar-native §2.4): every class, its resource
+  // fee under its fee, each within maxFee, and the plan total under ten of the largest; the rest as testnet's.
+  const { userCaps: caps, planMaxFee: planMax, ...mainnetScalars } = MAINNET.feePolicy;
+  assertEquals(mainnetScalars, scalars);
+  assertEquals(Object.keys(caps!).sort(), [...FEE_CLASSES].sort());
+  for (const [cls, cap] of Object.entries(caps!)) {
+    assert(cap.maxResourceFee <= cap.maxFee && cap.maxFee <= scalars.maxFee, cls);
+  }
+  assert(planMax! < 10n * scalars.maxFee);
+  assertEquals(caps!.classic, { maxFee: 20_000n, maxResourceFee: 0n });
+  // A testnet stack or test can hold user steps to mainnet's ceilings; elsewhere the override is ignored.
+  withEnv({ LITE_NETWORK: "testnet", LITE_FEE_CEILINGS: "mainnet" }, () => {
+    assertEquals([env.network.feePolicy.userCaps, env.network.feePolicy.planMaxFee], [caps, planMax]);
+  });
+  withEnv({ LITE_NETWORK: "testnet", LITE_FEE_CEILINGS: "testnet" }, () => {
+    assertThrows(() => env.network, Error, "LITE_FEE_CEILINGS must be mainnet");
+  });
   assertEquals(TESTNET.ttlPolicy, { thresholdDays: 10, extendToDays: 30, perRun: 400, idleDays: 90 });
   assertEquals(MAINNET.ttlPolicy, { thresholdDays: 30, extendToDays: 150, perRun: 400, idleDays: 90 });
   assertEquals([TESTNET.phoneRpcUrl, TESTNET.explorer, TESTNET.faucet], ["https://soroban-testnet.stellar.org", "https://stellar.expert/explorer/testnet", { amount: "10000" }]);
@@ -241,7 +611,7 @@ Deno.test("fee policy (§4.2): testnet's values, mainnet's copies", () => {
 
 const { fakeSql } = await import("../fixtures/routes/harness.ts");
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
-const { rpcServer } = await import("../../supabase/functions/_shared/stellar.ts");
+const { rpcAllowsHttp, rpcServer } = await import("../../supabase/functions/_shared/stellar.ts");
 const { deploymentKey } = await import("../../supabase/functions/lite-indexer/jobs/main_events.ts");
 const { indexGenerations, V1_CURSOR, V2_CURSOR, v2Key } = await import("../../supabase/functions/lite-indexer/v2_events.ts");
 const { resetAllowed } = await import("../../supabase/functions/lite-indexer/jobs/reset.ts");
@@ -268,6 +638,29 @@ function rpcAt(latest: number): void {
   server.getLatestLedger = () => Promise.resolve({ id: "l", protocolVersion: 23, sequence: latest });
   server.getEvents = () => Promise.resolve({ events: [], latestLedger: latest, cursor: "" });
 }
+
+Deno.test("rpcAllowsHttp: plain http only to an RPC on this machine; never to another host, never for a URL that doesn't parse", async () => {
+  for (const url of ["http://127.0.0.1:8000/rpc", "http://localhost:8000/rpc", "http://LocalHost:8000/rpc", "http://[::1]:8000/rpc"]) {
+    assert(rpcAllowsHttp(url), url);
+  }
+  const elsewhere = [
+    "http://rpc.provider.example/",
+    "http://localhost.rpc.provider.example/",
+    "http://127.0.0.2:8000/rpc",
+    // https needs no allowance; neither does anything that isn't http.
+    "https://rpc.provider.example/",
+    "https://127.0.0.1:8000/rpc",
+    "not a url",
+    "",
+  ];
+  for (const url of elsewhere) assert(!rpcAllowsHttp(url), url);
+  // The API's RPC client and Blend's (Earn) both take their allowance from it.
+  for (const file of ["stellar.ts", "earn.ts"]) {
+    const text = await Deno.readTextFile(new URL(`../../supabase/functions/_shared/${file}`, import.meta.url));
+    assert(text.includes("allowHttp: rpcAllowsHttp(net.rpcUrl)"), `${file} asks rpcAllowsHttp`);
+    assert(!text.includes('startsWith("http://")'), `${file} never allows http by the scheme alone`);
+  }
+});
 
 /** The main_events job (indexGenerations) with these rows in lite.indexer_cursors, on a database with contracts v2's
  *  tables, and RPC at `latest`; the queries it sent. */
@@ -353,10 +746,10 @@ Deno.test("on testnet the indexer starts over after a reset (both generations) o
   assertEquals([truncates(same.queries), deletes(same.queries), same.result?.reset], [[], [], false]);
 });
 
-Deno.test("indexer jobs run in §6.1's order; the ones after bridges are late", () => {
-  assertEquals(JOBS.map((j) => j.name), ["main_events", "watch", "refprices", "settle", "graduate", "bridges", "ttl", "reconcile", "earn", "ops", "purge"]);
-  assertEquals(JOBS.filter((j) => j.late).map((j) => j.name), ["ttl", "reconcile", "earn", "ops", "purge"]);
-  assertEquals(JOBS.filter((j) => j.every).map((j) => [j.name, j.every! / 60_000]), [["reconcile", 10], ["earn", 10], ["ops", 10], ["purge", 1440]]);
+Deno.test("indexer jobs run in §6.1's order; the ones after graduation are late", () => {
+  assertEquals(JOBS.map((j) => j.name), ["main_events", "watch", "refprices", "settle", "graduate", "ttl", "reconcile", "earn", "ops", "media", "purge", "housekeeping"]);
+  assertEquals(JOBS.filter((j) => j.late).map((j) => j.name), ["ttl", "reconcile", "earn", "ops", "media", "purge", "housekeeping"]);
+  assertEquals(JOBS.filter((j) => j.every).map((j) => [j.name, j.every! / 60_000]), [["reconcile", 10], ["earn", 10], ["ops", 10], ["media", 10], ["purge", 1440], ["housekeeping", 60]]);
 });
 
 /** A clock the jobs move, from midnight UTC (the start of every period). */
@@ -380,8 +773,8 @@ function jobRunsDb(recording: boolean, last: Record<string, Date> = {}): unknown
   return inserted;
 }
 
-Deno.test("the indexer's keeper jobs are graduation, the bridge relay and TTL upkeep", () => {
-  assertEquals(JOBS.filter((j) => j.keeper).map((j) => j.name), ["graduate", "bridges", "ttl"]);
+Deno.test("the indexer's keeper jobs are graduation and TTL upkeep", () => {
+  assertEquals(JOBS.filter((j) => j.keeper).map((j) => j.name), ["graduate", "ttl"]);
 });
 
 Deno.test("LITE_KEEPER=off: the indexer skips every keeper job and runs the rest", async () => {
@@ -434,6 +827,35 @@ Deno.test("indexer with lite.job_runs: each run is recorded; a periodic job wait
   );
   assertEquals([out.ok, out.fails, out.p, out.q], [{ n: 2n }, { error: "RPC down" }, undefined, "q"]);
   assertEquals(inserted.map(([job, , , ok, result]) => [job, ok, result]), [["ok", true, { n: "2" }], ["fails", false, { error: "RPC down" }], ["q", true, "q"]]);
+});
+
+Deno.test("the indexer records and answers each job's error, and every text a job returns, with its URLs stripped", async () => {
+  // A job's error, or text it returns (the keeper's simulations, the reference prices' providers), can quote an RPC's,
+  // a provider's or the database's URL, key or password included; lite.job_runs and the cron call's answer never keep one.
+  const keyed = "https://user:FAKEKEY0123456789@rpc.example/v1";
+  const inserted = jobRunsDb(true);
+  const out = await quiet(() =>
+    runJobs([
+      { name: "rpc", run: () => Promise.reject(Object.assign(new Error(`error sending request for url (${keyed})`), { config: { url: keyed } })) },
+      { name: "db", run: () => Promise.reject(new Error("connect ECONNREFUSED (postgres://lite_api:not-a-password@db.example.test:5432/postgres)")) },
+      { name: "parts", run: () => Promise.resolve({ v2: { error: `${keyed} failed` }, errors: [`quotes: ${keyed}`], n: 2n }) },
+      { name: "plain", run: () => Promise.reject(new Error("RPC down")) },
+    ], clock().now)
+  );
+  // The errors runJobs answers: each one's message, URLs stripped; one without a URL as it was.
+  assertEquals([out.rpc, out.db, out.plain], [
+    { error: "error sending request for url (<url>" },
+    { error: "connect ECONNREFUSED (<url>" },
+    { error: "RPC down" },
+  ]);
+  assertEquals(inserted.map(([job, , , ok, result]) => [job, ok, result]), [
+    ["rpc", false, { error: "error sending request for url (<url>" }],
+    ["db", false, { error: "connect ECONNREFUSED (<url>" }],
+    ["parts", true, { v2: { error: "<url> failed" }, errors: ["quotes: <url>"], n: "2" }],
+    ["plain", false, { error: "RPC down" }],
+  ]);
+  const stored = Deno.inspect(inserted, { depth: 10 });
+  for (const leak of ["FAKEKEY", "rpc.example", "not-a-password", "db.example.test"]) assert(!stored.includes(leak), `${leak} is not recorded`);
 });
 
 Deno.test("LITE_PRIVY_WALLETS: on by default on testnet, off on mainnet; anything but on or off reads as off, with one warning", () => {

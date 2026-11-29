@@ -21,8 +21,7 @@ public struct Intent: Codable, Equatable, Sendable {
     public let ops: [String]?
     public let trust: [String]?
     public let display: [String: StellarJSON]?
-    /// The destination the user typed or confirmed: a G… or C… address, or for `bridge_out` the Monad address as 0x-hex.
-    /// Absent from older servers' intents.
+    /// The destination the user typed or confirmed: a G… or C… address. Absent from older servers' intents.
     public let to: String?
     /// The memo the user typed or confirmed. Absent when the transaction carries none, and from older servers' intents.
     public let memo: Memo?
@@ -106,19 +105,22 @@ public struct VerificationFailure: Error, Equatable, CustomStringConvertible {
 /// Who pays a step's network fee, read from the transaction itself, never from the server's word
 /// (docs/DESIGN-stellar-native.md §2.4).
 public enum StellarFeePayer: Equatable, Sendable {
-    /// The transaction declares a fee of its signer's own.
+    /// The transaction declares a fee of its signer's own (the user pays every step but these two, never above the
+    /// pinned caps).
     case user
-    /// DyorHQ, and the phone checked it: an activation the pinned sponsor is the source of, or a transaction whose own
-    /// fee is 0.
+    /// DyorHQ, and the phone checked it: an activation the pinned sponsor is the source of, or a setup trustline or a
+    /// starter swap whose own fee is 0.
     case dyorHQ(StellarSponsorReason)
 }
 
 public enum StellarSponsorReason: String, Equatable, Sendable {
-    /// The account's setup (`activate`): the sponsor's own transaction.
+    /// The account's setup: the sponsor's own transaction (`activate`), or a setup trustline, the user's changeTrust
+    /// inside the pinned sponsor's sandwich with a fee of 0.
     case setup
-    /// Any other step: the user's transaction declares a fee of 0. The network takes such a transaction only inside a
-    /// fee-bump, whose source pays its resource fee and its inclusion bid, so no copy of it can charge its signer.
-    case networkFee = "network_fee"
+    /// A mainnet account's one starter swap into XLM, with a fee of 0. The network takes a transaction with a fee of 0
+    /// only inside a fee-bump, whose source pays its resource fee and its inclusion bid, so no copy of it can charge its
+    /// signer.
+    case starterSwap = "starter_swap"
 }
 
 extension OperationBody {
@@ -141,7 +143,8 @@ extension OperationBody {
 /// contracts (and verified launch tokens), only the functions the intent names, each bound by its call rule; Soroban
 /// auth only through the source account, of the call itself only, with nothing beneath it but spends of the user's own
 /// tokens; a positive minimum wherever a trade encodes one; restores only as their own intent, of the app's own data;
-/// and the user's total outflow per asset never above what the intent declares.
+/// a trustline only for an asset the user's action needs (`enables`); and the user's total outflow per asset never
+/// above what the intent declares.
 ///
 /// Contracts v2 (docs/DESIGN-stellar-contracts-v2.md §20.4): the live generation's contracts are pinned by role, and
 /// the ones it creates at runtime (launch tokens) are allowed only by their pinned WASM hash. A call to launchpad-v2 or
@@ -163,19 +166,26 @@ public struct TxVerifier {
     /// Contracts v2 created at runtime, each with the WASM hash (hex) the chain says it runs, as LiteClient read them.
     /// One counts as pinned only when that hash is one of `pinned.runtimeWasmHashes`.
     public var runtimeContracts: [String: String]
+    /// The assets a changeTrust may enable, by contract id (`AssetContract.id`), as the phone's own form implies them
+    /// (`PlanBindings.enables`): a swap's bought token, an Earn withdrawal's asset, the token the user chose to enable;
+    /// none for a send. A trustline holds the user's reserve and costs a fee, so a step may not enable one the action
+    /// doesn't need, whatever its intent declares. Nil binds nothing.
+    public var enables: Set<String>?
     public var now: () -> Date
 
     /// The token-spend functions (SEP-41 and the SAC), with the position of the account the tokens leave, of the
-    /// amount, and their arity: transfer(from, to, amount) · burn(from, amount) · approve(from, spender, amount,
-    /// live_until) · transfer_from(spender, from, to, amount) · burn_from(spender, from, amount).
+    /// amount, and their arity: transfer(from, to, amount) · burn(from, amount) · transfer_from(spender, from, to,
+    /// amount) · burn_from(spender, from, amount). An approval is none of them: the app signs no allowance, at any depth.
     static let tokenSpends: [String: (from: Int, amount: Int, arity: Int)] = [
-        "transfer": (0, 2, 3), "burn": (0, 1, 2), "approve": (0, 2, 4), "transfer_from": (1, 3, 4), "burn_from": (1, 2, 3),
+        "transfer": (0, 2, 3), "burn": (0, 1, 2), "transfer_from": (1, 3, 4), "burn_from": (1, 2, 3),
     ]
     static let maxValidity: TimeInterval = 30 * 60
 
     static let destination = "The destination is not the one you confirmed."
     static let forAnother = "The call acts for another account."
     static let arguments = "The call's arguments are not as expected."
+    /// A restore that brings back nothing, or names data it only reads (verify.ts RESTORE_SHAPE).
+    static let restoreShape = "A restore must bring back archived data and nothing else."
     static let belowMinimum = "The minimum received is lower than quoted."
     static let outOfRange = "Amount out of range."
     static let assetCode = "The transaction names an asset code Stellar doesn't allow."
@@ -209,18 +219,31 @@ public struct TxVerifier {
     static let sorobanAlone = "A contract call must be the transaction's only operation."
     /// A restore step that does anything but bring archived data back (a trustline would hold the user's reserve).
     static let restoreOnly = "A restore may only bring back archived data."
+    /// A Blend request the app never makes (a borrow, a repayment, collateral): only deposits and withdrawals are signed.
+    static let blendRequests = "A Blend request other than a deposit or a withdrawal."
+    /// A Blend withdrawal request of an asset the intent doesn't show the user receiving (`withdrawsAsShown`).
+    static let withdrawAsset = "The withdrawal asks for another asset than the one you confirmed."
+    /// A trustline the user's action doesn't need (`enables`): it would hold the user's reserve and fee.
+    static let trustNotNeeded = "The transaction enables a token this action doesn't need."
+    /// A trustline added or changed at any limit but the maximum, the only one the server builds: a lower limit would
+    /// cap what the account can hold, and the app has no way to raise it again. verify.ts TRUST_LIMIT is the same.
+    static let trustLimit = "A trustline's limit must be the maximum."
+    /// A fee of 0 on a trustline that isn't exactly the sponsor's sandwich around one changeTrust (`feePayer`).
+    static let setupShape = "A setup trustline must be the sponsor's sandwich around one changeTrust."
 
     public init(
         user: String,
         pinned: PinnedContracts,
         verifiedLaunchTokens: Set<String> = [],
         runtimeContracts: [String: String] = [:],
+        enables: Set<String>? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.user = user
         self.pinned = pinned
         self.verifiedLaunchTokens = verifiedLaunchTokens
         self.runtimeContracts = runtimeContracts
+        self.enables = enables
         self.now = now
     }
 
@@ -238,7 +261,7 @@ public struct TxVerifier {
         }
         guard (1...8).contains(tx.operations.count) else { throw fail("Unexpected number of operations.") }
         if tx.operations.count > 1, tx.operations.contains(where: \.body.isSoroban) { throw fail(Self.sorobanAlone) }
-        try checkFees(tx)
+        try checkFees(tx, intent: intent)
         guard Self.memo(tx.memo, matches: intent.memo) else { throw fail("The memo is not the one you confirmed.") }
 
         var outflow = Outflow()
@@ -256,7 +279,7 @@ public struct TxVerifier {
             guard opSource == user || opSource == sponsor else { throw fail("An operation runs from a third account.") }
             if opSource == sponsor {
                 // The sponsor acts in an account's setup (it creates the account and sponsors its reserves) and in a
-                // trustline (it sponsors the reserve); anywhere else, the sponsor in a transaction is refused.
+                // setup trustline (it sponsors the reserve); anywhere else, the sponsor in a transaction is refused.
                 guard intent.kind == "activate" || intent.kind == "trust" else {
                     throw fail("The sponsor appears outside an account setup or a trustline.")
                 }
@@ -281,8 +304,7 @@ public struct TxVerifier {
                 guard destMin > 0 else { throw fail(Self.noMinimum) }
                 guard let want = try Self.minimum(intent, for: sac(destAsset)), destMin >= want else { throw fail(Self.belowMinimum) }
             case let .changeTrust(asset, limit):
-                guard (intent.trust ?? []).contains(asset.spec) else { throw fail("Unexpected trustline \(asset.spec).") }
-                guard limit > 0 else { throw fail("The transaction removes a trustline.") }
+                try checkTrustline(asset, limit: limit, intent: intent)
             case let .beginSponsoringFutureReserves(sponsored):
                 guard sponsored == user, opSource == sponsor else { throw fail("Unexpected sponsorship.") }
             case .endSponsoringFutureReserves:
@@ -313,7 +335,10 @@ public struct TxVerifier {
             case .restoreFootprint:
                 // Archived entries come back only as their own step, and only the app's own data (§4.9).
                 guard intent.kind == "restore" else { throw fail("Restoring archived data is only allowed as its own action.") }
-                let keys = (tx.footprint?.readOnly ?? []) + (tx.footprint?.readWrite ?? [])
+                // Only data to bring back, all of it written: none at all restores nothing, and data read only can't be
+                // restored (stellar-core's own rule), so neither serves a step.
+                guard let footprint = tx.footprint, !footprint.readWrite.isEmpty, footprint.readOnly.isEmpty else { throw fail(Self.restoreShape) }
+                let keys = footprint.readOnly + footprint.readWrite
                 for key in keys where !restorable(key, allowed: allowedContracts, runtimeHashes: runtimeHashes) {
                     throw fail("The restore touches data outside the allowlist.")
                 }
@@ -329,24 +354,137 @@ public struct TxVerifier {
         return outflow.byAsset
     }
 
+    /// One changeTrust: of an asset the intent declares and the user's action needs (`enables`), at the maximum limit,
+    /// never a removal (a limit of 0) or a lower limit. verify.ts's changeTrust case is the same rule.
+    public func checkTrustline(_ asset: Asset, limit: Int64, intent: Intent) throws {
+        guard (intent.trust ?? []).contains(asset.spec) else { throw fail("Unexpected trustline \(asset.spec).") }
+        if let enables, try !enables.contains(sac(asset)) { throw fail(Self.trustNotNeeded) }
+        guard limit > 0 else { throw fail("The transaction removes a trustline.") }
+        guard limit == .max else { throw fail(Self.trustLimit) }
+    }
+
+    /// Every changeTrust of a built step (`checkTrustline`), before anything of its plan is signed
+    /// (`LiteStore.checkBuilt`): a plan whose later step enables what the action doesn't need is refused before its first
+    /// step goes out.
+    public func checkTrustlines(_ envelope: TransactionEnvelope, intent: Intent) throws {
+        for op in envelope.transaction.operations {
+            if case let .changeTrust(asset, limit) = op.body { try checkTrustline(asset, limit: limit, intent: intent) }
+        }
+    }
+
     /// Who pays the step's fee, read from the transaction itself, never from the server's word
-    /// (docs/DESIGN-stellar-native.md §2.4): DyorHQ for an activation whose source is the pinned sponsor (`setup`), and
-    /// for a transaction whose own fee is 0 (`networkFee`), which the network takes only inside a fee-bump that pays for
-    /// it; the user otherwise. A step the server marks as sponsored must be one of the two: a server that claims to pay
-    /// and doesn't is refused. `sponsorReason` is the server's word and decides nothing.
+    /// (docs/DESIGN-stellar-native.md §2.4). DyorHQ pays an activation whose source is the pinned sponsor (`setup`),
+    /// and a transaction whose own fee is 0, which the network takes only inside a fee-bump that pays for it: only a
+    /// setup trustline (the pinned sponsor's sandwich around the user's changeTrust: `setup`) or a starter swap
+    /// (`starterSwap`). The user pays every other step, at the fee it declares (`checkFees` caps it). A fee of 0 on any
+    /// other step is refused (DyorHQ pays for nothing else), and so is a step the server marks as sponsored that declares
+    /// a fee of the user's own. `sponsorReason` is the server's word and decides nothing.
     public func feePayer(_ envelope: TransactionEnvelope, intent: Intent?, flaggedPayer: String?, sponsorReason: String? = nil) throws -> StellarFeePayer {
         let tx = envelope.transaction
         if tx.source == pinned.sponsor, intent?.kind == "activate" { return .dyorHQ(.setup) }
-        if tx.fee == 0 { return .dyorHQ(.networkFee) }
-        guard flaggedPayer != "sponsor" else { throw fail("The sponsored step's network fee is not zero.") }
+        if tx.fee == 0 {
+            if intent?.kind == "trust" {
+                guard isSetupTrustline(tx, intent: intent) else { throw fail(Self.setupShape) }
+                return .dyorHQ(.setup)
+            }
+            if intent?.kind == "swap" { return .dyorHQ(.starterSwap) }
+            throw fail("DyorHQ pays the network fee only of an account's setup and a starter swap.")
+        }
+        guard flaggedPayer != "sponsor" else { throw fail("The sponsored step's own network fee is not zero.") }
         return .user
     }
 
-    /// The fee caps (§4.4): the whole fee, then the resource fee's range and the inclusion bid per operation. A fee of 0
-    /// is a step DyorHQ pays: it can't cost its signer anything, and the resource fee its payer is asked for still fits
-    /// the cap. `verify` runs them, and PlanFees prices a built step with them, so the review never shows a fee the
-    /// runner would refuse.
-    public func checkFees(_ tx: Transaction) throws {
+    /// What `tx` calls (`FeeClass`): a classic transaction, a restore, or its one call's class (`FeeClass.callClasses`), by
+    /// the called contract's pinned roles and the function (`PinnedContracts.feeClass(ofCall:function:)`). A Blend
+    /// `submit` whose every request withdraws is a withdrawal. A call no role takes is classed as a token call here and
+    /// refused by the call rules. verify.ts `feeClassOf` is the same rule.
+    public func feeClass(_ tx: Transaction) -> FeeClass {
+        guard let op = tx.operations.first(where: \.body.isSoroban) else { return .classic }
+        if case .restoreFootprint = op.body { return .restore }
+        guard case let .invokeHostFunction(fn, _) = op.body, case let .invokeContract(call) = fn, case let .contract(contract) = call.contract else {
+            return .token
+        }
+        let feeClass = pinned.feeClass(ofCall: contract, function: call.function) ?? .token
+        if feeClass == .earnDeposit, call.args.count == 4, let types = Self.blendRequestTypes(call.args[3]), !types.isEmpty,
+           types.allSatisfy({ $0 == Self.blendWithdraw }) {
+            return .earnWithdraw
+        }
+        return feeClass
+    }
+
+    /// Blend's RequestType (pool v2) for what the app offers: a deposit (Supply) and a withdrawal.
+    static let blendSupply: UInt32 = 0
+    static let blendWithdraw: UInt32 = 1
+
+    /// One request of a Blend `submit`, as read: the asset it names (nil when that isn't a G… or C… address), its amount
+    /// (nil when it isn't an integer within Int64) and its type.
+    struct BlendRequest {
+        let asset: String?
+        let amount: Int64?
+        let type: UInt32
+    }
+
+    /// A Blend `submit`'s requests (its fourth argument: Request { address, amount, request_type }, fields in order), or
+    /// nil when the argument isn't a list of exactly such structs. verify.ts `blendRequests` reads them the same way.
+    static func blendSubmitRequests(_ value: SCVal) -> [BlendRequest]? {
+        guard case let .vec(items?) = value else { return nil }
+        var requests: [BlendRequest] = []
+        for item in items {
+            guard case let .map(entries?) = item, entries.count == 3 else { return nil }
+            let names = entries.map { entry -> String? in
+                if case let .symbol(name) = entry.0 { return name }
+                return nil
+            }
+            guard names == ["address", "amount", "request_type"], case let .u32(type) = entries[2].1 else { return nil }
+            requests.append(BlendRequest(asset: entries[0].1.addressString, amount: entries[1].1.amount, type: type))
+        }
+        return requests
+    }
+
+    /// A Blend `submit`'s request types, or nil when its requests aren't a list of exactly Blend's Request structs.
+    static func blendRequestTypes(_ value: SCVal) -> [UInt32]? {
+        blendSubmitRequests(value)?.map(\.type)
+    }
+
+    /// A contract's roles, which decide what it may be called with (`FeeClass.callClasses`): its pinned ones (v2's only
+    /// once v2 is pinned), Disperse and v2's singletons only as the pins name them, v2's runtime contracts by their pinned
+    /// WASM, and a verified v1 launch token; in name order. verify.ts's `rolesOf` is the same.
+    func roles(of contract: String, v2: V2Pins?) -> [String] {
+        let special: Set<String> = ["disperse", "launchpadV2", "lpLocker"]
+        var own = pinned.roles.compactMap { role, ids -> String? in
+            ids.contains(contract) && !special.contains(role) && (v2 != nil || !FeeClass.v2OnlyRoles.contains(role)) ? role : nil
+        }
+        if let disperse = pinned.contracts("disperse").first, contract == disperse { own.append("disperse") }
+        if let v2, contract == v2.launchpad { own.append("launchpadV2") }
+        if let v2, contract == v2.locker { own.append("lpLocker") }
+        if v2 != nil {
+            for (role, hash) in pinned.runtimeWasmHashes where !hash.isEmpty && runtimeContracts[contract] == hash { own.append(role) }
+        }
+        if verifiedLaunchTokens.contains(contract) { own.append("launchToken") }
+        return own.sorted()
+    }
+
+    /// A setup trustline exactly (docs/DESIGN-stellar-native.md §2.3): the pinned sponsor's beginSponsoringFutureReserves
+    /// for the transaction's own account, that account's changeTrust of the one asset the intent names, and its
+    /// endSponsoringFutureReserves, in that order and nothing else. Any other shape could hold the user's reserve while
+    /// the review says DyorHQ pays.
+    private func isSetupTrustline(_ tx: Transaction, intent: Intent?) -> Bool {
+        let ops = tx.operations
+        guard ops.count == 3, let trust = intent?.trust, trust.count == 1 else { return false }
+        guard ops[0].source == pinned.sponsor, case let .beginSponsoringFutureReserves(sponsored) = ops[0].body, sponsored == tx.source else { return false }
+        guard (ops[1].source ?? tx.source) == tx.source, case let .changeTrust(asset, _) = ops[1].body, asset.spec == trust[0] else { return false }
+        guard (ops[2].source ?? tx.source) == tx.source, case .endSponsoringFutureReserves = ops[2].body else { return false }
+        return true
+    }
+
+    /// The fee checks (§4.4). A fee of 0 is a step DyorHQ pays: it can't cost its signer anything, and the resource fee
+    /// its payer is asked for still fits `maxFee`. The sponsor's own account activation (`intent` kind "activate", from
+    /// the pinned sponsor) is held to `activationMaxFee` alone, not to a user's classic ceiling nor to the inclusion cap
+    /// per operation. A user-paid step, with user fee ceilings (mainnet): the whole fee within its fee class's ceiling,
+    /// then the resource fee's range and the inclusion bid per operation; without them (testnet), it is checked for what
+    /// it calls only, with a resource fee within its own fee. `verify` runs them, and PlanFees prices a built step with
+    /// them, so the review never shows a fee the runner would refuse.
+    public func checkFees(_ tx: Transaction, intent: Intent? = nil) throws {
         let policy = pinned.feePolicy
         let fee = Int64(tx.fee)
         let ops = Int64(tx.operations.count)
@@ -355,9 +493,22 @@ public struct TxVerifier {
             guard resourceFee >= 0, resourceFee <= policy.maxFee else { throw fail("The resource fee is out of range.") }
             return
         }
-        guard fee <= policy.maxFee else { throw fail("The network fee is above the limit.") }
+        // The sponsor's activation: DyorHQ's own fee, held to activationMaxFee alone (its bid per operation is DyorHQ's to
+        // pay, so the inclusion cap, which protects the user's XLM, doesn't apply).
+        if intent?.kind == "activate" && tx.source == pinned.sponsor {
+            guard fee <= policy.activationMaxFee, tx.resourceFee == nil else { throw fail("The network fee is above the limit.") }
+            return
+        }
+        // No user fee ceilings (testnet): a resource fee within the transaction's own fee, and nothing else.
+        guard policy.userCeilings else {
+            if let resourceFee = tx.resourceFee, resourceFee < 0 || resourceFee > fee { throw fail("The resource fee is out of range.") }
+            return
+        }
+        // A user-paid transaction: its fee class's ceiling, read from what it calls.
+        let cap = policy.cap(feeClass(tx))
+        guard fee <= cap.maxFee else { throw fail("The network fee is above the limit.") }
         if let resourceFee = tx.resourceFee {
-            guard resourceFee >= 0, resourceFee <= fee else { throw fail("The resource fee is out of range.") }
+            guard resourceFee >= 0, resourceFee <= fee, resourceFee <= cap.maxResourceFee else { throw fail("The resource fee is out of range.") }
             guard fee - resourceFee <= policy.maxInclusionFeePerOp * ops else { throw fail("The inclusion fee is above the limit.") }
         } else {
             guard fee <= policy.maxInclusionFeePerOp * ops else { throw fail("The inclusion fee is above the limit.") }
@@ -392,13 +543,12 @@ public struct TxVerifier {
     /// user's authorization moves their tokens, but it also lets a contract act for them in any other way (a Blend
     /// withdrawal to a third party, a creator-fee recipient change), which no outflow shows. So the entry's root must be
     /// the call being judged, byte for byte (InvokeContractArgs ==, as verify.ts compares them), which its own rule
-    /// binds, and every node beneath it, at any depth, a spend of the user's own tokens (transfer, burn, approve,
-    /// transfer_from or burn_from from the user), counted toward the outflow the intent declares. An approval counts in
-    /// full: the spender may take it later.
+    /// binds, and every node beneath it, at any depth, a spend of the user's own tokens (transfer, burn,
+    /// transfer_from or burn_from from the user), counted toward the outflow the intent declares.
     private func walk(_ entry: AuthorizationEntry, call: InvokeContractArgs, outflow: inout Outflow) throws {
         guard case let .contractFn(c) = entry.rootInvocation.function else { throw fail(Self.creation) }
         guard c == call else { throw fail(Self.extraAuth) }
-        // The call itself may be a spend (a send, an approval); its rule has checked its arguments.
+        // The call itself may be a spend (a token send); its rule has checked its arguments.
         if let l = Self.tokenSpends[c.function], c.args.count > l.amount, c.args[l.from].addressString == user, let contract = c.contract.string {
             guard let n = c.args[l.amount].amount else { throw fail(Self.outOfRange) }
             try outflow.add(contract, n)
@@ -462,17 +612,23 @@ public struct TxVerifier {
 extension TxVerifier {
     /// The call rule of each function the app signs (§5.2): what the call's arguments must say for this action. Each was
     /// written from the contract's own signature: contracts/launchpad (the deployed v1 WASM), contracts/launchpad-v2,
-    /// contracts/launch-token-v2 and contracts/lp-locker (v2), the Soroswap and Aquarius routers' published ABIs, Blend's pool, Circle's TokenMessengerMinter and SEP-41. A function
-    /// without a rule is not signed. The pinned Disperse and v2's singletons have their own rules, every other contract
-    /// v1's. Same order of checks as verify.ts's rule tables.
+    /// contracts/launch-token-v2 and contracts/lp-locker (v2), contracts/disperse, the Soroswap and Aquarius routers'
+    /// published ABIs, Blend's pool and SEP-41. A function without a rule is not signed. The pinned Disperse and v2's
+    /// singletons have their own rules, every other contract v1's. Same order of checks as verify.ts's rule tables.
     func checkCall(_ call: InvokeContractArgs, intent: Intent, allowed: Set<String>, listed: Set<String>, auth: [AuthorizationEntry], v2: V2Pins?) throws {
         let rules = CallRules(verifier: self, call: call, intent: intent, auth: auth, listed: listed)
-        if let disperse = pinned.contracts("disperse").first, call.contract.string == disperse { return try rules.disperse() }
-        if let v2, let contract = call.contract.string {
-            if contract == v2.launchpad { return try rules.launchpadV2(v2) }
-            if contract == v2.locker { return try rules.locker() }
+        // The rule of the contract's role that takes this function, or none: each rule applies only to the role it was
+        // written for, and the executors are never called directly.
+        guard let contract = call.contract.string,
+              let role = roles(of: contract, v2: v2).first(where: { FeeClass.callClasses[$0]?[call.function] != nil }) else {
+            throw VerificationFailure(reason: "Function \(call.function) is not on the allowlist.")
         }
-        try rules.v1(allowed: allowed)
+        switch role {
+        case "disperse": try rules.disperse()
+        case "launchpadV2": try rules.launchpadV2(v2!)
+        case "lpLocker": try rules.locker()
+        default: try rules.v1(allowed: allowed)
+        }
     }
 
     /// v2's pins (DESIGN-stellar-contracts-v2 §20.1), as PinnedContracts holds them: nil until the deployment's v2 is
@@ -622,14 +778,6 @@ extension TxVerifier {
                 try arity(3)
                 try actsForUser(0)
                 guard TxVerifier.isConfirmed(args[1], intent) else { throw fail(TxVerifier.destination) }
-            case "approve":
-                // approve(from, spender, amount, live_until_ledger): an allowance for a pinned contract (the CCTP
-                // messenger).
-                try arity(4)
-                try actsForUser(0)
-                guard let spender = args[1].addressString, allowed.contains(spender) else {
-                    throw fail("The allowance is for a contract outside the allowlist.")
-                }
             case "swap_exact_tokens_for_tokens":
                 // Soroswap router swap_exact_tokens_for_tokens(amount_in, amount_out_min, path, to, deadline).
                 try arity(5)
@@ -676,18 +824,15 @@ extension TxVerifier {
                 try arity(1)
                 try address(0)
             case "submit":
-                // Blend pool submit(from, spender, to, requests).
+                // Blend pool submit(from, spender, to, requests): only what the app offers, deposits and withdrawals, never
+                // a borrow (a debt in the user's name) or anything else.
                 try arity(4)
                 try actsForUser(0, 1, 2)
-            case "deposit_for_burn":
-                // CCTP TokenMessengerMinter deposit_for_burn(from, amount, destination_domain, mint_recipient, burn_token,
-                // destination_caller, max_fee, min_finality_threshold).
-                try arity(8)
-                try actsForUser(0)
-                guard case let .u32(domain) = args[2] else { throw fail(TxVerifier.arguments) }
-                guard domain == verifier.pinned.monadDomain else { throw fail("The bridge sends to another network.") }
-                guard case let .bytes(recipient) = args[3], recipient.count == 32 else { throw fail(TxVerifier.arguments) }
-                guard let want = TxVerifier.evmBytes32(intent.to), want == recipient else { throw fail(TxVerifier.destination) }
+                guard let requests = TxVerifier.blendSubmitRequests(args[3]), !requests.isEmpty,
+                      requests.allSatisfy({ $0.type == TxVerifier.blendSupply || $0.type == TxVerifier.blendWithdraw }) else {
+                    throw fail(TxVerifier.blendRequests)
+                }
+                try withdrawsAsShown(requests)
             case "claim":
                 // Launch token v2 claim(holder): the holder's rewards in the quote and the token, paid to the holder.
                 try arity(1)
@@ -695,6 +840,32 @@ extension TxVerifier {
                 try spendsNothing()
             default:
                 throw fail("Function \(call.function) is not on the allowlist.")
+            }
+        }
+
+        /// A Blend withdrawal asks for what the review shows (verify.ts `withdrawsAsShown` is the same rule): every
+        /// withdrawal request names an asset the intent receives, for an amount above 0, and the withdrawal requests of
+        /// each asset the intent receives ask, together, for at least the minimum it shows for that asset. Blend takes no
+        /// minimum of its own: it pays a withdrawal request in full, or the whole supply when the request is larger, so
+        /// the request is what binds the review's minimum. A request of 1 stroop, or of another asset in the user's
+        /// position, under a review that shows the amount, is refused; so is an intent that shows a receive no request
+        /// asks for. A deposit's intent receives nothing, and its requests ask for nothing here (what it spends is the
+        /// outflow its authorization holds). The assets are compared as bytes, as verify.ts compares them (Swift's `==`
+        /// on text would also match another Unicode normalization of a key).
+        func withdrawsAsShown(_ requests: [TxVerifier.BlendRequest]) throws {
+            var receive: [[UInt8]: String] = [:]
+            for (asset, amount) in intent.receive ?? [:] { receive[Array(asset.utf8)] = amount }
+            var asked: [[UInt8]: Int64] = [:]
+            for r in requests where r.type == TxVerifier.blendWithdraw {
+                guard let asset = r.asset, let amount = r.amount, amount > 0 else { throw fail(TxVerifier.arguments) }
+                let key = Array(asset.utf8)
+                guard receive[key] != nil else { throw fail(TxVerifier.withdrawAsset) }
+                let (sum, overflow) = (asked[key] ?? 0).addingReportingOverflow(amount)
+                guard !overflow else { throw fail(TxVerifier.outOfRange) }
+                asked[key] = sum
+            }
+            for (key, text) in receive {
+                guard let min = TxVerifier.units(text), (asked[key] ?? 0) >= min else { throw fail(TxVerifier.belowMinimum) }
             }
         }
 
@@ -898,26 +1069,6 @@ extension TxVerifier {
         return (2...10).contains(bytes.count) && bytes.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
     }
 
-    /// A Monad address (0x + 40 hex) as the 32 bytes CCTP mints to; nil for anything else.
-    static func evmBytes32(_ address: String?) -> [UInt8]? {
-        guard let address, address.utf8.count == 42, address.hasPrefix("0x") else { return nil }
-        var bytes = [UInt8](repeating: 0, count: 12)
-        var digits = Array(address.utf8.dropFirst(2)).makeIterator()
-        while let hi = digits.next(), let lo = digits.next() {
-            guard let h = hexValue(hi), let l = hexValue(lo) else { return nil }
-            bytes.append(h << 4 | l)
-        }
-        return bytes
-    }
-
-    private static func hexValue(_ c: UInt8) -> UInt8? {
-        switch c {
-        case 48...57: return c - 48
-        case 65...70: return c - 55
-        case 97...102: return c - 87
-        default: return nil
-        }
-    }
 }
 
 /// Lowercase hex.

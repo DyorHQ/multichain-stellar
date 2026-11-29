@@ -170,7 +170,7 @@ function settleDb(steps: unknown[] | null) {
     if (q.startsWith("update lite.tx_log set status")) return [{ hash: ps.at(-1) }];
     if (q === "select steps from lite.plans where id = ?") return steps ? [{ steps }] : [];
     if (q.startsWith("update lite.plans set steps") || q.startsWith("update lite.sponsorships")) return [];
-    if (q.startsWith("select hash, status, plan_id")) return [{ hash: fixture.hash, status: "pending", plan_id: null, step_id: null, step_kind: "swap_soroswap", fee_payer: "sponsor" }];
+    if (q.startsWith("select hash, status, plan_id")) return [{ hash: fixture.hash, status: "pending", plan_id: null, step_id: null, step_kind: "swap_soroswap", fee_payer: "user" }];
     throw new Error(`unexpected query: ${q}`);
   }));
   return seen;
@@ -276,6 +276,6 @@ Deno.test("GET /v1/tx/:hash answers a failure with Horizon's code: a trustline S
     });
   }) as typeof fetch;
   const status = await trackTx(USER.publicKey(), fixture.hash);
-  assertEquals(status, { hash: fixture.hash, status: "failed", ledger: 5_201_236, error: "op_low_reserve", feeCharged: "100", feePayer: "sponsor", result: { amountOut: null } });
+  assertEquals(status, { hash: fixture.hash, status: "failed", ledger: 5_201_236, error: "op_low_reserve", feeCharged: "100", feePayer: "user", result: { amountOut: null } });
   assertEquals(seen.find((s) => s.q.startsWith("update lite.tx_log set status"))!.ps.slice(0, 4), ["failed", 5_201_236, "100", "op_low_reserve"]);
 });

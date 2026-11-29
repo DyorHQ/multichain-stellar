@@ -16,10 +16,16 @@ public extension PinnedContracts {
             "soroswapRouter": ["CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD"],
             "aquariusRouter": ["CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD"],
             "blendPool": ["CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF"],
-            "cctpTokenMessenger": ["CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"],
             "token": ["CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA", "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"],
         ],
-        feePolicy: FeePolicy(maxFee: 30_000_000, maxInclusionFeePerOp: 200_000),
+        setupAsset: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        feePolicy: FeePolicy(
+            maxFee: 6_000_000, maxInclusionFeePerOp: 10_000,
+            activationMaxFee: 100_000,
+            starterThreshold: 500_000,
+            baseReserve: 5_000_000,
+            userCeilings: false
+        ),
         rpcURL: URL(string: "https://soroban-testnet.stellar.org")!,
         runtimeWasmHashes: [
             "launchTokenV2": "f09bc5743aaf94626d04f5831759abf7ed9d03fa42f3ac791b7d9d747a256707",

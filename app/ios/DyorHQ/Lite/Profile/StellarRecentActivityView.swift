@@ -14,7 +14,8 @@ import SwiftUI
 /// (`StellarActivityRow`) and opens its transaction on StellarExpert, so the user can verify it on chain. A transaction
 /// not seen confirmed yet, or one that failed, says so as Monad's pending rows do. The activity is DyorHQ's history, a
 /// session read: a passkey account whose session is gone gets "Sign in with your passkey" in its place (decision 6),
-/// never a locked state, and nothing prompts until it is tapped.
+/// never a locked state, and nothing prompts until it is tapped. A row naming another account (a send's recipient, a
+/// deposit's sender) names it by its public @handle and photo when it has a profile, else by its short address.
 struct StellarRecentActivityView: View {
     @Environment(\.stellarSession) private var session
     @Environment(Router.self) private var router
@@ -113,10 +114,15 @@ struct StellarRecentActivityView: View {
             }
         }
         .listStyle(.insetGrouped)
+        // The accounts the rows name (a send's recipient, a deposit's sender): Report, and Block or Unblock, on someone
+        // else's.
+        .stellarModeration()
         .navigationTitle(tr("Recent Activity"))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load(store) }
         .onDisappear { model.stop() }
+        // The handles and photos of the accounts the rows name, read together as each page lands.
+        .onChange(of: model.counterparties, initial: true) { _, addresses in session?.profiles?.prefetch(addresses) }
         // Read on opening, once the session's store is there, again once a passkey account signs in from the sign-in row
         // (the activity needs a session), and for each filter picked.
         .task(id: ReadKey(store: store.map(ObjectIdentifier.init), signedIn: session?.access == .session, filter: picked)) {

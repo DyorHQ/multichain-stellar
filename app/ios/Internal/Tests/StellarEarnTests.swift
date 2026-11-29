@@ -431,9 +431,9 @@ final class StellarEarnTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: LiteSession.activatedKey(address))
         }
         let keys = seed.map { seed in
-            GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false }, seed: { seed })
+            GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
         }
-        let session = LiteSession(env: server.environment, stellarAddress: address, monad: nil, keys: keys)
+        let session = LiteSession(env: server.environment, stellarAddress: address, keys: keys)
         // The store holds its session weakly: the test holds it until it ends.
         addTeardownBlock { withExtendedLifetime(session) {} }
         await session.resumeAtLaunch()
@@ -642,17 +642,16 @@ final class StellarEarnTests: XCTestCase {
               + "fee \(fee) earned \(earned) stroops, earnedUsd \(lifetime.pnl)")
     }
 
-    /// Runs `action` as the review runs it and answers its transaction, settled, its fee paid by DyorHQ's sponsor
-    /// (Horizon's fee_account), never by `address`.
+    /// Runs `action` as the review runs it and answers its transaction, settled, its fee paid by `address` itself
+    /// (Horizon's fee_account).
     private func settle(_ action: PreparedAction, store: LiteStore, address: String, horizon: String) async throws -> TxStatus {
         let results = try await store.run(action, reason: "Confirm")
         let settled = try XCTUnwrap(results.last)
-        XCTAssertEqual([settled.status, settled.feePayer], ["success", "sponsor"])
+        XCTAssertEqual([settled.status, settled.feePayer], ["success", "user"])
         let (data, _) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "\(horizon)/transactions/\(settled.hash)")))
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        // DyorHQ pays every network fee (docs/DESIGN-stellar-native.md §2.4): Horizon names its sponsor, never `address`.
-        XCTAssertNotEqual(body["fee_account"] as? String, address, "Horizon's fee_account")
-        XCTAssertEqual(body["fee_account"] as? String, store.config?.sponsor, "Horizon's fee_account")
+        // The account pays its own network fees (docs/DESIGN-stellar-native.md §2.4): Horizon names it.
+        XCTAssertEqual(body["fee_account"] as? String, address, "Horizon's fee_account")
         return settled
     }
 
@@ -681,9 +680,8 @@ final class StellarEarnTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: activated)
             UserDefaults.standard.removeObject(forKey: signedOut)
         }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address,
                                   keys: keys)
         await session.run()
         await session.setUp(invite: nil)

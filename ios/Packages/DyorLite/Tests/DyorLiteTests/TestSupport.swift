@@ -7,7 +7,7 @@ import XCTest
 // `LiteAPI` runs: its renewal on a 401, its public view, its checks of the sign-in challenge), key providers that count
 // every prompt and every Keychain read, and a plan runner that signs without a chain.
 
-/// What the tests count: prompts (App Lock, a passkey ceremony) and reads of the Keychain's seed.
+/// What the tests count: prompts (the device owner's check, a passkey ceremony) and reads of the Keychain's seed.
 final class Tally: @unchecked Sendable {
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
@@ -15,8 +15,8 @@ final class Tally: @unchecked Sendable {
     func add(_ name: String) { lock.withLock { counts[name, default: 0] += 1 } }
     func callAsFunction(_ name: String) -> Int { lock.withLock { counts[name] ?? 0 } }
 
-    /// Every prompt the user would have seen: App Lock's Face ID, the passkey.
-    var prompts: Int { self("appLock") + self("passkey") }
+    /// Every prompt the user would have seen: the owner's Face ID or passcode, the passkey.
+    var prompts: Int { self("owner") + self("passkey") }
 }
 
 enum TestAccount {
@@ -27,12 +27,12 @@ enum TestAccount {
     static let phrase = Mnemonic.phrase(entropy: Array(repeating: 0x5A, count: 16))!
     static let passkeyAddress = try! StellarDerivation.sep5(mnemonic: phrase).address
 
-    /// A seed account's provider: the sign-in reads the seed with no prompt; an action asks App Lock once when
-    /// `appLock` says it applies.
-    static func seedKeys(appLock: Bool, tally: Tally) -> StoredSeedKeyProvider {
-        StoredSeedKeyProvider(address: seedSigner.address, methodLabel: "Test", network: "testnet", appLock: { appLock },
+    /// A seed account's provider: the sign-in reads the seed with no prompt; an action asks the device owner once
+    /// (whatever App Lock says) where `passcode` says this iPhone can check its owner, and nothing where it can't.
+    static func seedKeys(passcode: Bool = true, tally: Tally) -> StoredSeedKeyProvider {
+        StoredSeedKeyProvider(address: seedSigner.address, methodLabel: "Test", network: "testnet",
                               seed: { tally.add("seedRead"); return seed },
-                              authenticate: { _ in tally.add("appLock") })
+                              owner: LiteOwnerCheck(canAuthenticate: { passcode }, authenticate: { _ in tally.add("owner") }))
     }
 
     /// A passkey account's provider: one passkey prompt per confirmed action.
@@ -55,7 +55,87 @@ enum TestAccount {
     }
 }
 
-/// A setting the code under test reads when it needs it (App Lock's), changed by the test meanwhile.
+/// Classic transactions written as XDR in the tests, unsigned: a built step's transaction where a test needs one.
+enum TestEnvelope {
+    /// From `source`, sequence 41, one native payment to `to`, with an id memo if given, expiring in five minutes.
+    static func payment(from source: String, to: String, stroops: Int64, memoID: UInt64? = nil, fee: UInt32 = 100) -> String {
+        var w = XDRWriter()
+        w.uint32(2) // ENVELOPE_TYPE_TX
+        account(&w, source)
+        w.uint32(fee)
+        w.int64(41)
+        w.uint32(1) // PRECOND_TIME
+        w.uint64(0)
+        w.uint64(UInt64(Date().timeIntervalSince1970 + 300))
+        if let memoID {
+            w.uint32(2) // MEMO_ID
+            w.uint64(memoID)
+        } else {
+            w.uint32(0) // MEMO_NONE
+        }
+        w.uint32(1) // one operation
+        w.uint32(0) // no operation source
+        w.uint32(1) // PAYMENT
+        account(&w, to)
+        w.uint32(0) // native
+        w.int64(stroops)
+        w.uint32(0) // ext
+        w.uint32(0) // signatures
+        return Data(w.bytes).base64EncodedString()
+    }
+
+    private static func account(_ w: inout XDRWriter, _ address: String) {
+        w.uint32(0) // KEY_TYPE_ED25519 (a MuxedAccount's first arm)
+        w.raw(try! StrKey.decode(.accountID, address))
+    }
+}
+
+/// What happened, in order, across the key provider's run and the plan runner: "signed:s1", "end" (the provider's run
+/// let its key go), "confirmed:s2"… A test reads whether the run ended at the last signature or only when the run settled.
+final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+
+    func add(_ event: String) { lock.withLock { log.append(event) } }
+    var entries: [String] { lock.withLock { log } }
+    func index(_ event: String) -> Int? { entries.firstIndex(of: event) }
+}
+
+/// A key provider whose signing runs write their end into `log` (and otherwise are `inner`'s).
+struct EndLoggingKeys: LiteKeyProvider {
+    let inner: any LiteKeyProvider
+    let log: EventLog
+
+    var address: String { inner.address }
+    var canSign: Bool { inner.canSign }
+    var methodLabel: String { inner.methodLabel }
+    var canExportSecret: Bool { inner.canExportSecret }
+    var signsInSilently: Bool { inner.signsInSilently }
+    func signInSignature(for message: String) async throws -> String { try await inner.signInSignature(for: message) }
+    func beginSigning(reason: String) async throws -> LiteSigningRun { RecordingRun(inner: try await inner.beginSigning(reason: reason), log: log) }
+    @MainActor var approvalAuthenticates: Bool { inner.approvalAuthenticates }
+    func revealSecret(reason: String) async throws -> String { try await inner.revealSecret(reason: reason) }
+
+    final class RecordingRun: LiteSigningRun, @unchecked Sendable {
+        let inner: LiteSigningRun
+        let log: EventLog
+        private let lock = NSLock()
+        private var ended = false
+
+        init(inner: LiteSigningRun, log: EventLog) {
+            self.inner = inner
+            self.log = log
+        }
+
+        func signer(reason: String) async throws -> any StellarHashSigner { try await inner.signer(reason: reason) }
+        func end() {
+            if lock.withLock({ defer { ended = true }; return !ended }) { log.add("end") }
+            inner.end()
+        }
+    }
+}
+
+/// A setting the code under test reads when it needs it (whether the phone has a passcode), changed by the test meanwhile.
 final class Setting: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Bool
@@ -88,8 +168,20 @@ final class StubServer: URLProtocol {
 
     typealias Handler = @Sendable (Request) -> (status: Int, body: Data)
 
+    /// How long a host takes over a request before its answer goes out, without holding up the requests that arrive
+    /// meanwhile (every stubbed request is loaded on one thread, so a handler that sleeps would hold them all). The
+    /// answer is worked out as the request arrives (a read of the state as it was then), or as the pause ends (a write
+    /// that takes effect then).
+    struct Pause: Sendable {
+        let seconds: TimeInterval
+        let answeredAtEnd: Bool
+    }
+
+    typealias Pauser = @Sendable (Request) -> Pause?
+
     private static let lock = NSLock()
     private static var handlers: [String: Handler] = [:]
+    private static var pausers: [String: Pauser] = [:]
     private static var log: [Request] = []
 
     static let session: URLSession = {
@@ -103,6 +195,8 @@ final class StubServer: URLProtocol {
 
     static func handle(host: String, _ handler: Handler?) { lock.withLock { handlers[host] = handler } }
 
+    static func pause(host: String, _ pauser: Pauser?) { lock.withLock { pausers[host] = pauser } }
+
     static func seen(host: String) -> [Request] { lock.withLock { log.filter { $0.host == host } } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -114,11 +208,30 @@ final class StubServer: URLProtocol {
         let seen = Request(host: url.host ?? "", method: request.httpMethod ?? "GET", route: path + (url.query.map { "?" + $0 } ?? ""),
                            authorization: request.value(forHTTPHeaderField: "authorization"), body: Self.body(of: request),
                            timeout: request.timeoutInterval)
-        let handler = Self.lock.withLock { () -> Handler? in
+        let (handler, pauser) = Self.lock.withLock { () -> (Handler?, Pauser?) in
             Self.log.append(seen)
-            return Self.handlers[seen.host]
+            return (Self.handlers[seen.host], Self.pausers[seen.host])
         }
-        let (status, body) = handler?(seen) ?? (500, Data())
+        guard let pause = pauser?(seen), pause.seconds > 0 else { return respond(handler?(seen) ?? (500, Data())) }
+        // The answer goes out on this request's own thread once the pause is over; the thread serves others meanwhile.
+        let early: (status: Int, body: Data)? = pause.answeredAtEnd ? nil : handler?(seen) ?? (500, Data())
+        let loop = CFRunLoopGetCurrent()
+        let deliver = Delivery { [self] in respond(early ?? handler?(seen) ?? (500, Data())) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + pause.seconds) {
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { deliver.run() }
+            CFRunLoopWakeUp(loop)
+        }
+    }
+
+    /// The answer to a paused request, carried to its thread.
+    private final class Delivery: @unchecked Sendable {
+        let run: () -> Void
+        init(_ run: @escaping () -> Void) { self.run = run }
+    }
+
+    private func respond(_ answer: (status: Int, body: Data)) {
+        let (status, body) = answer
+        let url = request.url!
         guard status != 0 else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
@@ -198,6 +311,7 @@ final class FakeLite: @unchecked Sendable {
     /// Stops serving: what still runs from this test gets no answer.
     func stop() {
         StubServer.handle(host: host, nil)
+        StubServer.pause(host: host, nil)
         StubServer.reset(host: host)
     }
 
@@ -298,20 +412,22 @@ final class FakeLite: @unchecked Sendable {
             }
             if s.exists && s.usdc { return (200, Self.json(["status": "active"], account: Self.account(exists: true, usdc: true, view: "owner"))) }
             update { $0.exists = true }
-            return (200, Data(Self.plan(id: "setup", steps: [("s1", "trust", "Enable USDC", 10_000)]).utf8))
+            // The rest of the account's setup: DyorHQ's, once (a setup trustline).
+            return (200, Data(Self.plan(id: "setup", steps: [("s1", "trust", "Enable USDC", 10_000)], payer: "sponsor").utf8))
         case ("POST", "/v1/account/faucet"):
             // Friendbot's test XLM: one claim per address, ever.
             if s.claimed != false { return (429, Self.error("faucet_used", "You already claimed your test XLM.")) }
             update { $0.claimed = true }
             return (200, Self.json(["hash": String(repeating: "f0", count: 32)]))
+        case ("POST", "/v1/account/trust"): return (200, Data(Self.plan(id: "trust1", steps: [("s1", "trust", "Enable USDC", 10_000)]).utf8))
         case ("POST", "/v1/swap/quote"): return (200, Self.fixture("swap-quote"))
         case ("POST", "/v1/swap/build"): return (200, Data(Self.plan(id: "swap1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "swap_soroswap", "Swap", 400_000)]).utf8))
         case ("POST", "/v1/earn/build"):
             // A withdrawal enables the asset first, as for an account that no longer holds its trustline.
             guard String(decoding: r.body ?? Data(), as: UTF8.self).contains(#""action":"withdraw""#) else {
-                return (200, Data(Self.plan(id: "earn1", steps: [("s1", "blend_submit_deposit", "Deposit to Earn", 5_000_000)]).utf8))
+                return (200, Data(Self.plan(id: "earn1", steps: [("s1", "blend_submit_deposit", "Deposit to Earn", 1_000_000)]).utf8))
             }
-            return (200, Data(Self.plan(id: "earn1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "blend_submit_withdraw", "Withdraw from Earn", 500_000)]).utf8))
+            return (200, Data(Self.plan(id: "earn1", steps: [("s1", "trust", "Enable USDC", 10_000), ("s2", "blend_submit_withdraw", "Withdraw from Earn", 150_000)]).utf8))
         default: return (404, Self.error("not_found", "No such route."))
         }
     }
@@ -369,7 +485,8 @@ final class FakeLite: @unchecked Sendable {
 
     static let fees = Data("""
     {"network":"testnet","baseReserve":"5000000","baseFee":"100","inclusionFee":{"classic":"100","soroban":"150"},
-     "estimates":{"trust":"10000","swap_soroswap":"500000","payment":"10000"},"estimateBasis":{"trust":"default"},"updatedAt":null}
+     "estimates":{"trust":"10000","swap_soroswap":"500000","payment":"10000"},"estimateBasis":{"trust":"default"},
+     "ceilings":{"trust":"15150","swap_soroswap":"750225","payment":"15150","disperse":"590000"},"updatedAt":null}
     """.utf8)
 
     /// An account with 10,000 XLM and one subentry (Friendbot, USDC enabled): 1.5 XLM kept, 9,998.5 spendable. With
@@ -391,13 +508,14 @@ final class FakeLite: @unchecked Sendable {
         """.utf8)
     }
 
-    /// A plan whose steps the server hasn't built yet, as it answers them now (docs/DESIGN-stellar-native.md §2.4): DyorHQ
-    /// pays each one, so each costs its signer 0 and holds nothing back. `maxFee` is what the sponsor's fee-bump would
-    /// cost, which the phone is never shown. `payer: "user"` answers them as a server did before, each at its ceiling.
-    static func plan(id: String, steps: [(id: String, kind: String, label: String, maxFee: Int)], payer: String = "sponsor") -> String {
+    /// A plan whose steps the server hasn't built yet, as it answers them now (docs/DESIGN-stellar-native.md §2.4): the
+    /// user pays each one, at its ceiling (`maxFee`), and a trustline holds a reserve back. `payer: "sponsor"` answers
+    /// them as DyorHQ's fee-bump would pay them (a setup trustline, a starter swap): each confirmed at 0, holding
+    /// nothing back.
+    static func plan(id: String, steps: [(id: String, kind: String, label: String, maxFee: Int)], payer: String = "user") -> String {
         let rows = steps.map { step in
             payer == "sponsor"
-                ? #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"0","feePayer":"sponsor","sponsorReason":"network_fee","reserveDelta":0}"#
+                ? #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"0","feePayer":"sponsor","sponsorReason":"\#(step.kind == "trust" ? "setup" : "starter_swap")","reserveDelta":0}"#
                 : #"{"id":"\#(step.id)","label":"\#(step.label)","status":"pending","stepKind":"\#(step.kind)","maxFee":"\#(step.maxFee)","feePayer":"user","reserveDelta":\#(step.kind == "trust" ? 1 : 0)}"#
         }
         return #"{"planId":"\#(id)","kind":"\#(steps.last?.kind ?? "")","expiresAt":"2030-01-01T00:00:00.000Z","steps":[\#(rows.joined(separator: ","))]}"#
@@ -428,11 +546,47 @@ final class TestBackend: LiteBackend, @unchecked Sendable {
     var failure: Error?
     /// Thrown once the first step was sent (`.submitted`): what Stellar answered about it.
     var failureAfterSending: Error?
+    /// A pause once a step was sent, before it confirms: a run waiting on the network.
+    var sendPause: TimeInterval = 0
+    /// Asks the run's signer once more after the last step confirmed, still inside the run: whether the approval ended
+    /// at the last signature, or only when the run settles.
+    var probeAfterLastStep = false
+    private var probed: Bool?
+    /// Whether that extra signer was handed out (true) or refused (false); nil when not probed.
+    var signerAfterLastStep: Bool? { lock.withLock { probed } }
+    /// Asked once the last step confirmed, still inside the run (before the account read that follows a setup): what
+    /// the test wants to know then, such as whether the session still holds a key.
+    var probeAfterRun: (@Sendable () async -> Bool)?
+    private var probedAfterRun: Bool?
+    /// What `probeAfterRun` answered; nil when not asked.
+    var afterRunProbe: Bool? { lock.withLock { probedAfterRun } }
+    /// Where each step's signature, send and confirmation is written, in order with the key provider's run's end.
+    var log: EventLog?
 
     init(api: LiteAPI) {
         self.api = api
     }
 
+    /// Each account's XLM position as the pinned RPC would read it from its ledger entry; an account not listed reads
+    /// as missing.
+    var reserves: [String: XLMReserve] = [:]
+    /// Whether the pinned RPC's read fails (down, or an entry the parser refuses).
+    var reserveFails = false
+    /// How many times the pinned RPC was asked for an account.
+    private var reserveReads = 0
+    var accountReads: Int { lock.withLock { reserveReads } }
+
+    func reserve(of account: String) async throws -> XLMReserve? {
+        try lock.withLock {
+            reserveReads += 1
+            if reserveFails { throw XDRError.invalid("account entry extension") }
+            return reserves[account]
+        }
+    }
+
+    private var confirmedSteps: [String] = []
+    /// The steps that confirmed, in order.
+    var confirmed: [String] { lock.withLock { confirmedSteps } }
     var plans: [String] { lock.withLock { runPlans } }
     var signatures: Int { lock.withLock { signed } }
     /// The fees the last run was held to.
@@ -455,12 +609,28 @@ final class TestBackend: LiteBackend, @unchecked Sendable {
             onEvent(.signing(stepId: step.id, label: step.label))
             let key = try await signer()
             guard key.address == user else { throw PlanRunner.Failure.refused(step: step.label, reason: "wrong signing key") }
-            lock.withLock { signed += 1 }
+            // The signature itself, as PlanRunner makes it: a signer that refuses once its run ended (a Privy account's)
+            // fails here.
+            _ = try await key.signHash([UInt8](repeating: UInt8(index), count: 32))
             let hash = String(repeating: String(index), count: 64)
+            log?.add("signed:\(step.id)")
+            onEvent(.signed(stepId: step.id, hash: hash, payouts: 0))
+            lock.withLock { signed += 1 }
             onEvent(.submitted(stepId: step.id, hash: hash))
+            if sendPause > 0 { try await Task.sleep(for: .seconds(sendPause)) }
             if let failureAfterSending { throw failureAfterSending }
+            log?.add("confirmed:\(step.id)")
             onEvent(.confirmed(stepId: step.id, hash: hash))
+            lock.withLock { confirmedSteps.append(step.id) }
             results.append(try JSONDecoder().decode(TxStatus.self, from: Data(#"{"hash":"\#(hash)","status":"success"}"#.utf8)))
+        }
+        if probeAfterLastStep {
+            let handed = (try? await signer()) != nil
+            lock.withLock { probed = handed }
+        }
+        if let probeAfterRun {
+            let answer = await probeAfterRun()
+            lock.withLock { probedAfterRun = answer }
         }
         afterRun?(plan)
         return results

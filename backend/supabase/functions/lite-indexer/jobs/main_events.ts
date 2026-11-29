@@ -2,6 +2,7 @@
 // cursor no longer describes the chain (reset.ts), and hands each event to its contract's handler.
 import { sql } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
+import { errorText } from "../../_shared/http.ts";
 import { native, rpcServer } from "../../_shared/stellar.ts";
 import { launchpadEvent } from "../handlers/launchpad.ts";
 import { clearIndexed, resetAllowed } from "./reset.ts";
@@ -92,7 +93,7 @@ export async function indexEvents(): Promise<{ events: number; latest: number; r
     } catch (err) {
       // A cursor older than RPC retention (~7 days) is refused: restart from what RPC still has.
       if (round === 0 && req.cursor) {
-        console.warn("cursor refused, restarting from retention window", String((err as Error).message).slice(0, 120));
+        console.warn("cursor refused, restarting from retention window", errorText(err, 120));
         req = await fromStart();
         res = await rpcServer().getEvents(req);
       } else {

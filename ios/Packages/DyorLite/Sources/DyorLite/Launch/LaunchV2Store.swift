@@ -105,7 +105,8 @@ public final class LaunchV2Store {
         if !Self.formChanges(built.plan, form: form, user: store.address).isEmpty { throw Self.formChanged }
         try LiteStore.spendsOnly(cap.limits, plan: built.plan)
         return try store.prepare(built.plan, limits: cap.limits, spendNames: cap.names,
-                                 bindings: Self.createBindings(form, user: store.address), title: tr("Launch a coin"),
+                                 bindings: Self.createBindings(form, user: store.address), classes: [.launchCreate, .restore], ops: [],
+                                 title: tr("Launch a coin"),
                                  titles: Self.titles(built.plan, main: tr("Launch \(ticker)"), symbol: ticker), section: .launch, reference: nil,
                                  summary: .launchCreate(symbol: ticker, name: form.name))
     }
@@ -148,7 +149,8 @@ public final class LaunchV2Store {
         case .refund: PlanBindings.none
         }
         try LiteStore.spendsOnly(cap.limits, plan: built.plan)
-        return try store.prepare(built.plan, limits: cap.limits, spendNames: quoted.names.merging(coin.names) { $1 }, bindings: bindings, title: title,
+        return try store.prepare(built.plan, limits: cap.limits, spendNames: quoted.names.merging(coin.names) { $1 }, bindings: bindings,
+                                 classes: [.classic, .launchTrade, .restore], ops: [.changeTrust], title: title,
                                  titles: Self.titles(built.plan, main: main, symbol: symbol), section: .launch,
                                  reference: "stellar:launch/\(token)", summary: summary)
     }
@@ -202,36 +204,49 @@ public final class LaunchV2Store {
     /// A change of the launch's creator fee recipient: the current recipient's transfer, its veto of a pending takeover,
     /// or a takeover applied inside its window (anyone may). On a graduated launch without holder sharing, a transfer
     /// and an apply first collect the pool fees, and `backlog` is what one collection can't take before the change: the
-    /// review offers to wait for the hourly collections instead (V7).
-    public func recipientPlan(token: String, symbol: String, change: LaunchV2RecipientChange) async throws -> LaunchV2RecipientPlan {
+    /// review offers to wait for the hourly collections instead (V7). `pool`: the launch's pool as its read names it,
+    /// the one whose fees a transfer or an apply may collect first; nil before graduation.
+    ///
+    /// Each plan is bound by function and by token (`PlanBindings.calls`), each call at most once: a transfer is this
+    /// launch's `transfer_creator_fee_recipient` to the address typed, a veto this launch's `cancel_recipient_change` as
+    /// the user, an apply this launch's `execute_recipient_change`; a transfer and an apply may also collect `pool`'s fees
+    /// once. A plan that would hand another launch's role away, or carry any other claim, graduation or upkeep, is
+    /// refused before anything is signed.
+    public func recipientPlan(token: String, symbol: String, change: LaunchV2RecipientChange, pool: String? = nil) async throws -> LaunchV2RecipientPlan {
         try requirePinned()
         try await store.ensureSession()
         var request: LiteAPI.LaunchRequestV2
         let main: String
         let summary: LiteActionSummary
-        let bindings: PlanBindings
+        var bindings: PlanBindings
+        let harvest = pool.map { [PlanBindings.Call(role: "lpLocker", fn: "harvest", args: [0: $0])] } ?? []
         switch change {
         case .transfer(let to):
             // The fees go to the address the user typed, exactly.
-            bindings = PlanBindings(destination: .confirmed(to: to, memo: nil))
+            bindings = PlanBindings(destination: .confirmed(to: to, memo: nil),
+                                    calls: [PlanBindings.Call(role: "launchpadV2", fn: "transfer_creator_fee_recipient", args: [0: token, 1: to])] + harvest)
             request = .init(action: .recipientTransfer, token: token)
             request.to = to
             main = words("Change \(symbol)'s fee recipient")
             summary = .launchV2(kind: "launch_recipient_transfer", title: words("Changed \(symbol)'s fee recipient"), body: LiteFormat.short(to))
         case .cancel:
-            bindings = .none
+            bindings = PlanBindings(calls: [PlanBindings.Call(role: "launchpadV2", fn: "cancel_recipient_change", args: [0: token, 1: store.address])])
             request = .init(action: .recipientCancel, token: token)
             main = words("Veto the change of \(symbol)'s fee recipient")
             summary = .launchV2(kind: "launch_recipient_cancel", title: words("Vetoed the change of \(symbol)'s fee recipient"), body: "")
         case .execute:
             // The new recipient is the one the contract already holds for the pending change; the call names none.
-            bindings = PlanBindings(destination: .unchecked)
+            bindings = PlanBindings(destination: .unchecked,
+                                    calls: [PlanBindings.Call(role: "launchpadV2", fn: "execute_recipient_change", args: [0: token])] + harvest)
             request = .init(action: .recipientExecute, token: token)
             main = words("Apply the change of \(symbol)'s fee recipient")
             summary = .launchV2(kind: "launch_recipient_execute", title: words("Changed \(symbol)'s fee recipient"), body: "")
         }
         let built = try await store.api.buildLaunchV2(request)
-        let action = try store.prepare(built.plan, limits: [:], bindings: bindings, title: main, titles: Self.titles(built.plan, main: main, symbol: symbol),
+        // A transfer and an apply may first collect the pool's fees (a harvest, its own class); a veto collects nothing.
+        let classes: Set<FeeClass> = harvest.isEmpty || change == .cancel ? [.launchClaim, .restore] : [.launchClaim, .launchHarvest, .restore]
+        let action = try store.prepare(built.plan, limits: [:], bindings: bindings, classes: classes, ops: [], title: main,
+                                       titles: Self.titles(built.plan, main: main, symbol: symbol),
                                        section: .launch, reference: "stellar:launch/\(token)", summary: summary)
         return LaunchV2RecipientPlan(action: action, backlog: built.harvestBacklog)
     }
@@ -342,7 +357,11 @@ public final class LaunchV2Store {
         try requirePinned()
         try await store.ensureSession()
         let built = try await store.api.buildLaunchV2(request)
-        return try store.prepare(built.plan, limits: [:], title: title, titles: Self.titles(built.plan, main: main, symbol: symbol),
+        // A graduation is its own class; every other of these actions is a claim or a launch's upkeep.
+        let graduates = request.action == .graduate || request.action == .graduateFallback
+        return try store.prepare(built.plan, limits: [:], classes: graduates ? [.launchGraduate, .restore] : [.launchClaim, .restore], ops: [],
+                                 title: title,
+                                 titles: Self.titles(built.plan, main: main, symbol: symbol),
                                  section: .launch, reference: token.map { "stellar:launch/\($0)" }, summary: summary)
     }
 

@@ -27,6 +27,10 @@ protocol PasskeyAuthenticator: AnyObject {
     /// Asserts with any discoverable passkey for `rpId` (no allowCredentials) or, when `credentialID` is set, only
     /// that one, evaluating the PRF with the given salts.
     func assert(rpId: String, salts: (Data, Data), credentialID: Data?) async throws -> PasskeyResponse
+    /// A discoverable assertion only a passkey already on this device (or in its iCloud Keychain) can answer, the system
+    /// asked to show nothing when there is none (`preferImmediatelyAvailableCredentials`): none throws
+    /// `PasskeyCeremony.Failure.noCredential` with no sheet shown; a sheet the person closed throws `.cancelled`.
+    func assertOnDevice(rpId: String, salts: (Data, Data)) async throws -> PasskeyResponse
 }
 
 /// The passkey ceremonies Mera accounts need, the way Mera's `createPasskeyWithPrfOutput` and `getPasskeyPrfOutput` run
@@ -52,6 +56,9 @@ final class PasskeyCeremony {
 
     enum Failure: LocalizedError {
         case prfUnavailable, cancelled, associationUnavailable, wrongCredential, failed
+        /// An on-device assertion found no passkey here and showed nothing (`PasskeyAuthenticator.assertOnDevice`). The
+        /// passkey door makes a new account then, so the text is never shown; it is `.failed`'s.
+        case noCredential
         /// The failure in the app's language.
         var errorDescription: String? {
             switch self {
@@ -59,7 +66,7 @@ final class PasskeyCeremony {
             case .cancelled: return tr("Cancelled.")
             case .associationUnavailable: return tr("Passkeys aren’t set up for DyorHQ on this device yet: iOS couldn’t confirm the app belongs to accounts.dyorhq.fun. Check your connection and try again, or update the app.")
             case .wrongCredential: return tr("The passkey that answered isn’t the one this account uses.")
-            case .failed: return tr("The passkey request didn’t complete. Please try again.")
+            case .failed, .noCredential: return tr("The passkey request didn’t complete. Please try again.")
             }
         }
     }
@@ -104,11 +111,40 @@ final class PasskeyCeremony {
     func assert(rpId: String, salts: (Data, Data), pinnedTo credentialID: Data?) async throws -> Result {
         let response = try await authenticator.assert(rpId: rpId, salts: salts, credentialID: credentialID)
         if let credentialID, response.credentialID != credentialID { throw Failure.wrongCredential }
+        return try outputs(of: response)
+    }
+
+    /// A discoverable assertion over both salts that only a passkey already on this device can answer
+    /// (`PasskeyAuthenticator.assertOnDevice`): none throws `.noCredential`, with nothing shown.
+    func assertOnDevice(rpId: String, salts: (Data, Data)) async throws -> Result {
+        try outputs(of: try await authenticator.assertOnDevice(rpId: rpId, salts: salts))
+    }
+
+    /// An assertion's account outputs, or `prfUnavailable`.
+    private func outputs(of response: PasskeyResponse) throws -> Result {
         guard case .adopt(let account, let utility) = Mera.Ceremony.afterAssertion(first: response.first, second: response.second) else {
             throw Failure.prfUnavailable
         }
         return Result(credentialID: response.credentialID, userID: response.userID, account: account, utility: utility)
     }
+
+    /// What an on-device assertion's error means. The system answers "no passkey here" with the same code as a sheet
+    /// the person closed (canceled, 1001), and no message text is ever matched; so a cancel that came at once
+    /// (`elapsed`, within `noPasskeyWindow`) while the app never left the foreground (no sheet was shown, `showedUI`
+    /// false) is `.noCredential`, and any other cancel is `.cancelled`. Anything else is mapped as every ceremony's error is (`failure(for:)`).
+    static func onDeviceFailure(for error: Error, showedUI: Bool, elapsed: TimeInterval) -> Failure {
+        let ns = error as NSError
+        if !showedUI, elapsed <= noPasskeyWindow, ns.domain == ASAuthorizationError.errorDomain,
+           ns.code == ASAuthorizationError.canceled.rawValue {
+            return .noCredential
+        }
+        return failure(for: error)
+    }
+
+    /// The system answers "no passkey here" at once; a person takes longer to close a sheet. A cancel later than this
+    /// reads as the person's, whatever the foreground signal said: at worst they are asked (the choice), never given a
+    /// new account they didn't ask for.
+    static let noPasskeyWindow: TimeInterval = 1.5
 
     /// The utility output alone, for an account whose unlocking ceremony didn't return it. Pinned to `credentialID`,
     /// and the utility salt goes FIRST: a provider that evaluates a single salt still returns it (a PRF output depends
@@ -148,6 +184,10 @@ final class SystemPasskeyAuthenticator: NSObject, PasskeyAuthenticator, ASAuthor
     private var continuation: CheckedContinuation<PasskeyResponse, Error>?
     /// Held until the request completes, so the controller outlives `perform`.
     private var controller: ASAuthorizationController?
+    /// While an on-device assertion runs: whether the app has left the foreground since it began (the system's sheet
+    /// makes the scene inactive, as `MeraSession` and `OnboardingTiming.afterSystemUI` rely on), and the observer that
+    /// notes it.
+    private var onDevice: (showedUI: Bool, started: Date, observer: NSObjectProtocol)?
 
     func register(rpId: String, name: String, userID: Data, salts: (Data, Data)) async throws -> PasskeyResponse {
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: rpId)
@@ -160,25 +200,42 @@ final class SystemPasskeyAuthenticator: NSObject, PasskeyAuthenticator, ASAuthor
     }
 
     func assert(rpId: String, salts: (Data, Data), credentialID: Data?) async throws -> PasskeyResponse {
+        try await perform(Self.assertion(rpId: rpId, salts: salts, credentialID: credentialID))
+    }
+
+    func assertOnDevice(rpId: String, salts: (Data, Data)) async throws -> PasskeyResponse {
+        try await perform(Self.assertion(rpId: rpId, salts: salts, credentialID: nil), options: .preferImmediatelyAvailableCredentials)
+    }
+
+    /// A user-verified assertion over both salts: discoverable, or pinned to `credentialID`.
+    private static func assertion(rpId: String, salts: (Data, Data), credentialID: Data?) -> ASAuthorizationPlatformPublicKeyCredentialAssertionRequest {
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: rpId)
         let request = provider.createCredentialAssertionRequest(challenge: PasskeyCeremony.random(32))
         request.userVerificationPreference = .required
         request.prf = .inputValues(.saltInput1(salts.0, saltInput2: salts.1))
         if let credentialID { request.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: credentialID)] }
-        return try await perform(request)
+        return request
     }
 
     /// One request at a time: a second one while a continuation is pending would replace it, and the first caller
-    /// would never resume. `PasskeyCeremony.exclusive` normally stops that earlier; this is the last line.
-    private func perform(_ request: ASAuthorizationRequest) async throws -> PasskeyResponse {
+    /// would never resume. `PasskeyCeremony.exclusive` normally stops that earlier; this is the last line. With
+    /// `.preferImmediatelyAvailableCredentials` it also notes whether the system showed anything (`onDevice`).
+    private func perform(_ request: ASAuthorizationRequest, options: ASAuthorizationController.RequestOptions = []) async throws -> PasskeyResponse {
         guard continuation == nil else { throw Mera.Ceremony.Busy() }
         let controller = ASAuthorizationController(authorizationRequests: [request])
         controller.delegate = self
         controller.presentationContextProvider = self
         self.controller = controller
+        if options.contains(.preferImmediatelyAvailableCredentials) {
+            let observer = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onDevice?.showedUI = true }
+            }
+            // Not active when it begins (another sheet, a call): read as shown, so a cancel asks rather than creates.
+            onDevice = (showedUI: UIApplication.shared.applicationState != .active, started: Date(), observer: observer)
+        }
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
-            controller.performRequests()
+            controller.performRequests(options: options)
         }
     }
 
@@ -186,6 +243,8 @@ final class SystemPasskeyAuthenticator: NSObject, PasskeyAuthenticator, ASAuthor
         let continuation = self.continuation
         self.continuation = nil
         controller = nil
+        if let onDevice { NotificationCenter.default.removeObserver(onDevice.observer) }
+        onDevice = nil
         continuation?.resume(with: result)
     }
 
@@ -207,7 +266,10 @@ final class SystemPasskeyAuthenticator: NSObject, PasskeyAuthenticator, ASAuthor
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        finish(.failure(PasskeyCeremony.failure(for: error)))
+        let failure = onDevice.map {
+            PasskeyCeremony.onDeviceFailure(for: error, showedUI: $0.showedUI, elapsed: Date().timeIntervalSince($0.started))
+        } ?? PasskeyCeremony.failure(for: error)
+        finish(.failure(failure))
     }
 
     // MARK: ASAuthorizationControllerPresentationContextProviding

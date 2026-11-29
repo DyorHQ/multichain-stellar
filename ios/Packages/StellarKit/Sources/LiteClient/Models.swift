@@ -37,12 +37,6 @@ public struct LiteConfig: Codable, Equatable, Sendable {
         public let maintenance: Bool?
     }
 
-    public struct Bridge: Codable, Equatable, Sendable {
-        public struct Monad: Codable, Equatable, Sendable { public let chainId: Int; public let usdc: String }
-        public let routes: [String]
-        public let monad: Monad?
-    }
-
     /// The contracts this API serves. The app's pins win wherever they overlap.
     public struct Deployment: Codable, Equatable, Sendable {
         public let id: String
@@ -51,10 +45,15 @@ public struct LiteConfig: Codable, Equatable, Sendable {
 
     /// The network fee policy, in stroops. Informational: the caps the phone enforces are pinned in the app.
     public struct Fees: Codable, Equatable, Sendable {
-        /// "sponsor": DyorHQ pays every network fee. The phone believes it only of a transaction it decoded.
+        /// "user": users pay their own network fees in XLM (DyorHQ pays only an account's setup and, where
+        /// `starterSwap`, its one starter swap). The phone believes who pays only of a transaction it decoded.
         public let payer: String
         public let maxFee: String
         public let maxInclusionPerOp: String
+        /// The most DyorHQ's fee-bump pays for a starter swap.
+        public let starterInnerFeeMax: String?
+        /// Whether DyorHQ offers the one sponsored starter swap into XLM on this network (mainnet only).
+        public let starterSwap: Bool?
         /// The add-funds card shows while spendable XLM is below this.
         public let fundingFloor: String
     }
@@ -72,7 +71,9 @@ public struct LiteConfig: Codable, Equatable, Sendable {
         public let launchSymbol: [Int]
         public let uriMax: Int
         public let uploadBytes: Int
-        /// The most payouts one dispersal takes, and how many go in one transaction. Absent from older servers.
+        /// The fewest and the most payouts one dispersal takes, and how many go in one transaction. Absent from older
+        /// servers.
+        public let disperseMin: Int?
         public let disperseMax: Int?
         public let disperseBatch: Int?
     }
@@ -86,7 +87,6 @@ public struct LiteConfig: Codable, Equatable, Sendable {
     public let assets: [AssetInfo]
     public let contracts: Contracts
     public let allowlist: [String: [String]]
-    public let bridge: Bridge
     public let flags: Flags
     public let minBuild: Int
     public let deployment: Deployment?
@@ -198,11 +198,12 @@ public struct PlanStep: Codable, Equatable, Sendable, Identifiable {
     /// The most the step may cost in stroops: a built step's `tx.fee`, an unbuilt step's ceiling. The server's figure,
     /// for display; a built transaction's own fee is the one that counts.
     public let maxFee: String?
-    /// "sponsor" (or "user", in a plan made before DyorHQ paid every fee): the server's word, for display.
+    /// "user", or "sponsor" for an account's setup and a starter swap: the server's word, for display.
     public let feePayer: String?
-    /// "setup" or "network_fee", when `feePayer` is "sponsor".
+    /// "setup" or "starter_swap", when `feePayer` is "sponsor".
     public let sponsorReason: String?
-    /// New base reserves the step holds back on the user's own balance (0: DyorHQ sponsors a trustline's).
+    /// New base reserves the step holds back on the user's own balance (a trustline is 1; 0 for a setup trustline,
+    /// whose reserve DyorHQ sponsors).
     public let reserveDelta: Int?
 }
 
@@ -278,6 +279,14 @@ public struct SwapQuote: Codable, Equatable, Sendable {
     public let routes: [StellarQuoteRoute]?
     /// Asset ids the user must enable before receiving the output.
     public let needsEnable: [String]?
+
+    /// Whether DyorHQ would pay this swap's network fee (mainnet's one starter swap into XLM), and why not.
+    public struct StarterSwap: Codable, Equatable, Sendable {
+        public let eligible: Bool
+        public let reason: String?
+    }
+
+    public let starterSwap: StarterSwap?
 }
 
 public struct EarnMarket: Codable, Equatable, Sendable, Identifiable {
@@ -527,39 +536,6 @@ public struct StellarPrices: Codable, Equatable, Sendable {
     public let usd: [String: Double]
     public let reference: String
     public let at: String?
-}
-
-public struct EvmStep: Codable, Equatable, Sendable {
-    public let kind: String
-    public let chainId: Int
-    public let label: String
-    public let to: String
-    public let data: String
-    public let value: String
-}
-
-public struct BridgeTransfer: Codable, Equatable, Sendable {
-    public let id: String
-    public let status: String
-    public let direction: String
-}
-
-public struct BridgeStart: Codable, Equatable, Sendable {
-    public let transfer: BridgeTransfer
-    public let plan: PlanView?
-    public let evmSteps: [EvmStep]?
-}
-
-public struct BridgeStatus: Codable, Equatable, Sendable {
-    public let id: String
-    public let direction: String
-    public let status: String
-    public let amount: String
-    public let recipient: String
-    public let sourceTx: String?
-    public let destTx: String?
-    public let error: String?
-    public let claim: EvmStep?
 }
 
 public struct UploadTicket: Codable, Equatable, Sendable {

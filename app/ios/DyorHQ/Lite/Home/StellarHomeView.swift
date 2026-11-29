@@ -240,7 +240,7 @@ struct StellarHomeView: View {
             }
         }
         // DyorHQ's history with no session (a passkey account whose session is gone): Total Volume waits for a sign-in
-        // the user asks for. Nothing prompts until the button is tapped.
+        // the user asks for. Nothing prompts until the button is tapped. A watched address gets a line and no button.
         if needsSignIn { StellarSignInRow() }
 
         Divider()
@@ -313,6 +313,9 @@ struct StellarHomeView: View {
     /// DyorHQ's history can't be read without a sign-in the user asks for (a passkey account in the public view).
     private var needsSignIn: Bool { store?.status(.portfolio) == .needsSignIn }
 
+    /// A watched address has no session and never gets one, so DyorHQ's history (Total Volume) is never read for it.
+    private var watchedWithoutHistory: Bool { needsSignIn && account.account?.method == .watchOnly }
+
     /// The period's Total Volume couldn't be read: the header's warning, so a figure short of some trades is never taken
     /// for the whole.
     private var volumeError: String? {
@@ -324,7 +327,7 @@ struct StellarHomeView: View {
     /// period menu (24h · 7 days · 30 days · All) under it: the same figure the Portfolio breaks down by section. Tapping
     /// the number opens the Portfolio. Until the period is read in this session, the figure saved when the account was
     /// last read, said to be; else a placeholder, never "$0.00" ahead of it. With no session to read it (`needsSignIn`),
-    /// a placeholder.
+    /// a placeholder, until the sign-in; a watched address, which never signs in, shows a dash.
     private func totalVolume(alignment: HorizontalAlignment) -> some View {
         @Bindable var router = router
         let volume = shownVolume
@@ -332,11 +335,15 @@ struct StellarHomeView: View {
             Button { Haptics.tap(); router.presented = .portfolio } label: {
                 VStack(alignment: alignment, spacing: 2) {
                     Text("Total Volume").font(.subheadline).foregroundStyle(.secondary)
-                    Text(PriceFormat.usdValue(volume ?? 0))
-                        .font(.headline).monospacedDigit().foregroundStyle(.primary)
-                        .figureLine()
-                        .contentTransition(.numericText(value: volume ?? 0))
-                        .unreadFigure(volume == nil)
+                    if watchedWithoutHistory {
+                        Text(verbatim: "—").font(.headline).foregroundStyle(.tertiary)
+                    } else {
+                        Text(PriceFormat.usdValue(volume ?? 0))
+                            .font(.headline).monospacedDigit().foregroundStyle(.primary)
+                            .figureLine()
+                            .contentTransition(.numericText(value: volume ?? 0))
+                            .unreadFigure(volume == nil)
+                    }
                 }
             }
             .buttonStyle(.plain)
@@ -439,9 +446,10 @@ struct StellarHomeView: View {
             Text("Allocation").font(.headline)
             StellarAllocationDonut(
                 segments: [
-                    .init(label: tr("Spot"), value: split.spot, color: .allocationSpot),
-                    .init(label: MenuItem.earnTitle, value: split.earn, color: .allocationPerps),
-                    .init(label: tr("Launchpad"), value: split.launch, color: .allocationLaunchpad),
+                    // Named as My Holdings' switch and the balance card's split name them, in every language.
+                    .init(label: StellarHoldingCategory.spot.label, value: split.spot, color: .allocationSpot),
+                    .init(label: StellarHoldingCategory.earn.label, value: split.earn, color: .allocationPerps),
+                    .init(label: StellarHoldingCategory.launch.label, value: split.launch, color: .allocationLaunchpad),
                 ],
                 total: split.total
             )

@@ -1,10 +1,10 @@
 // Stellar's Swap (docs/DESIGN-stellar-parity.md §8.6.1, §8.6.2, §4.5): the review builds the venue on screen and binds the
 // minimum the screen shows, only the answer to the request on screen is shown or reviewed, a route the phone would
-// refuse to sign is never offered and neither is Aquarius (decision O7), quotes refresh every 15 seconds or at expiry,
-// a custom slippage is capped to what a Stellar swap takes, Max and the percent buttons keep XLM's minimum
-// balance back, a coin on its curve is never quoted, Swap History shows what
-// each swap really brought in a read of its own, the review's rows in Monad's order with no "To" for the account
-// itself, the source rules Swap keeps, and, against a Lite server on testnet, swaps that settle.
+// refuse to sign is never offered, the review names the venue its plan goes through, quotes refresh every 15 seconds or
+// at expiry, a custom slippage is capped to what a Stellar swap takes, Max and the percent buttons keep XLM's minimum
+// balance back, a coin on its curve is never quoted, Swap History shows what each swap really brought in a read of its
+// own, the review's rows in Monad's order with no "To" for the account itself, the source rules Swap keeps, and, against
+// a Lite server on testnet, swaps that settle.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -25,18 +25,22 @@ private final class FakeSwapSource: StellarSwapSource {
     var quotes: [SwapQuote] = []
     private(set) var quoted: [(sell: String, buy: String, amount: Int64, slippageBps: Int)] = []
     private(set) var built: [String?] = []
+    /// Whether each build asked for the user's high-impact override.
+    private(set) var acceptedHighImpact: [Bool] = []
     private(set) var maxAsked: [(stepKind: String, newReserves: Int)] = []
     private(set) var activityAsked: [(section: String?, kind: String?, period: VolumePeriodKey?)] = []
 
     struct Built: Error {}
     struct NoRoute: Error {}
 
-    /// As `LiteStore.maxAmount`: XLM's `XLMReserve.maxSend`, with nothing kept back for the fee or new reserves, which
-    /// DyorHQ pays.
+    /// As `LiteStore.maxAmount`: XLM's `XLMReserve.maxSend`, keeping what the step's fees keep back
+    /// (`LiteStore.feeKeepBack`: on testnet twice each transaction's estimate, here the shipped defaults; an Enable step's
+    /// for each new reserve) and the new reserves, which the user pays.
     func maxAmount(asset: String, stepKind: String, newReserves: Int) -> Int64 {
         maxAsked.append((stepKind, newReserves))
         guard let position = account?.xlm, let reserve = XLMReserve(position) else { return 0 }
-        return reserve.maxSend
+        let kinds = [stepKind] + Array(repeating: "trust", count: newReserves)
+        return reserve.maxSend(keeping: LiteStore.feeKeepBack(stepKinds: kinds, policy: PinnedContracts.testnet.feePolicy, estimates: nil), newReserves: newReserves)
     }
 
     func swapQuote(sell: String, buy: String, amount: Int64, slippageBps: Int) async throws -> SwapQuote {
@@ -47,8 +51,9 @@ private final class FakeSwapSource: StellarSwapSource {
     }
 
     /// Records the venue the review asked to build; the plan itself is the store's (`LiteStore.swapPlan`).
-    func swapPlan(_ quote: SwapQuote, venue: String?, selling: LiteSpendAsset?, buying: LiteSpendAsset?) async throws -> PreparedAction {
+    func swapPlan(_ quote: SwapQuote, venue: String?, selling: LiteSpendAsset?, buying: LiteSpendAsset?, acceptHighImpact: Bool) async throws -> PreparedAction {
         built.append(venue)
+        acceptedHighImpact.append(acceptHighImpact)
         throw Built()
     }
 
@@ -87,17 +92,21 @@ final class StellarSwapTests: XCTestCase {
     }
 
     /// `/v1/account`: `xlm` stroops of XLM, a base reserve of 0.5 XLM, and USDC enabled (one subentry) or not.
-    private func account(xlm: Int64 = 100_000_000_000, usdc: Int64 = 0, usdcEnabled: Bool = true) throws -> AccountView {
-        let subentries = usdcEnabled ? 1 : 0
+    private func account(xlm: Int64 = 100_000_000_000, usdc: Int64 = 0, usdcEnabled: Bool = true, eurc: Int64? = nil) throws -> AccountView {
+        let subentries = (usdcEnabled ? 1 : 0) + (eurc == nil ? 0 : 1)
         let minBalance = Int64(2 + subentries) * 5_000_000
         let usdcRow = usdcEnabled ? """
             , {"asset": "USDC", "code": "USDC", "name": "USD Coin", "contract": "\(usdcContract)", "classic": "\(usdcClassic)", "decimals": 7,
                "balance": "\(usdc)", "enabled": true, "kind": "classic", "verified": true}
             """ : ""
+        let eurcRow = eurc.map { """
+            , {"asset": "EURC", "code": "EURC", "name": "EURC", "contract": "\(eurcContract)", "classic": "\(eurcClassic)", "decimals": 7,
+               "balance": "\($0)", "enabled": true, "kind": "classic", "verified": true}
+            """ } ?? ""
         return try decode(AccountView.self, """
             {"address": "GCLJGH5ZEKQ4G5FLKD6Z5667CUAWQZCNZRMDZLSZKARC6GMOTN46BNYH", "exists": true, "network": "testnet", "activation": "friendbot",
              "sponsor": "", "balances": [{"asset": "XLM", "code": "XLM", "name": "Stellar Lumens", "contract": "\(xlmContract)", "classic": "native",
-             "decimals": 7, "balance": "\(xlm)", "enabled": true, "kind": "native", "verified": true}\(usdcRow)],
+             "decimals": 7, "balance": "\(xlm)", "enabled": true, "kind": "native", "verified": true}\(usdcRow)\(eurcRow)],
              "xlm": {"balance": "\(xlm)", "minBalance": "\(minBalance)", "sellingLiabilities": "0", "spendable": "\(max(0, xlm - minBalance))",
                      "baseReserve": "5000000", "reserves": {"base": \(2 + subentries), "subentries": \(subentries), "sponsoring": 0, "sponsored": 0}}}
             """)
@@ -147,7 +156,7 @@ final class StellarSwapTests: XCTestCase {
     /// USDC direct otherwise).
     private func quote(_ routes: [(venue: String, out: Int64, minOut: Int64)], expiresIn: TimeInterval = 60, needsEnable: [String] = [],
                        paths: [String: [String]] = [:], impacts: [String: Int] = ["soroswap": 42], sell: String = "XLM", buy: String = "USDC",
-                       amountIn: Int64 = 100_000_000, slippageBps: Int = 100) throws -> SwapQuote {
+                       amountIn: Int64 = 100_000_000, slippageBps: Int = 100, starter: Bool = false) throws -> SwapQuote {
         let rows = routes.enumerated().map { index, route in
             let path = paths[route.venue] ?? (route.venue == "sdex" ? ["native", usdcClassic] : [xlmContract, usdcContract])
             return """
@@ -160,7 +169,7 @@ final class StellarSwapTests: XCTestCase {
             {"quoteId": "\(UUID().uuidString.lowercased())", "sell": "\(sell)", "buy": "\(buy)", "amountIn": "\(amountIn)", "slippageBps": \(slippageBps),
              "best": {"venue": "\(best.venue)", "amountOut": "\(best.out)", "path": [], "minOut": "\(best.minOut)"}, "alternatives": [],
              "expiresAt": "\(iso(now.addingTimeInterval(expiresIn)))", "routes": [\(rows.joined(separator: ", "))],
-             "needsEnable": [\(needsEnable.map { "\"\($0)\"" }.joined(separator: ", "))]}
+             "needsEnable": [\(needsEnable.map { "\"\($0)\"" }.joined(separator: ", "))]\(starter ? ", \"starterSwap\": {\"eligible\": true, \"reason\": null}" : "")}
             """)
     }
 
@@ -181,33 +190,39 @@ final class StellarSwapTests: XCTestCase {
 
     // MARK: - Venues
 
-    func testTheChosenVenueIsTheOneBuilt() async throws {
+    /// The best route is the one shown and the one built, whichever venue it is, and a requote that finds another venue
+    /// better moves the screen and the review with it: there is no venue to pick.
+    func testTheBestVenueIsShownAndBuiltAndARequoteMovesIt() async throws {
         let source = FakeSwapSource()
-        source.quotes = [try quote([("sdex", 18_938_032, 18_748_651), ("soroswap", 18_900_000, 18_711_000)])]
+        source.quotes = [try quote([("sdex", 18_938_032, 18_748_651), ("soroswap", 18_900_000, 18_711_000)]),
+                         try quote([("soroswap", 18_990_000, 18_800_100), ("sdex", 18_938_032, 18_748_651)])]
         let model = try model(source)
         model.amountText = "10"
         await quoteOnce(model)
         XCTAssertEqual(source.quoted.map(\.amount), [100_000_000])
-        XCTAssertEqual(model.routes.map(\.venue), ["sdex", "soroswap"], "one row per venue, the best first")
-        XCTAssertEqual(model.shownRoute?.venue, "sdex", "the best is preselected")
+        XCTAssertEqual(model.routes.map(\.venue), ["sdex", "soroswap"], "every venue's route, the best first")
+        XCTAssertEqual(model.shownRoute?.venue, "sdex", "the best is the one shown")
 
-        // Review without a pick builds the best, named: never the server's choice at build time.
+        // Review builds the best, named: never the server's choice at build time.
         let best = try XCTUnwrap(model.review)
+        XCTAssertEqual(best.route.venue, "sdex")
         _ = try? await model.plan(for: best)
         XCTAssertEqual(source.built, ["sdex"])
 
-        model.pick("soroswap")
-        let picked = try XCTUnwrap(model.review)
-        XCTAssertEqual(picked.route.venue, "soroswap")
-        XCTAssertEqual(picked.route.minimum, 18_711_000, "the minimum the footer shows, which the store binds")
-        XCTAssertEqual(picked.amountIn, 100_000_000)
-        _ = try? await model.plan(for: picked)
-        XCTAssertEqual(source.built, ["sdex", "soroswap"], "the venue picked is the one built")
+        // The next quote finds Soroswap better: the screen follows it, and so does the review it opens.
+        await quoteOnce(model)
+        XCTAssertEqual(model.shownRoute?.venue, "soroswap")
+        let next = try XCTUnwrap(model.review)
+        XCTAssertEqual(next.route.venue, "soroswap")
+        XCTAssertEqual(next.route.minimum, 18_800_100, "the minimum the footer shows, which the store binds")
+        XCTAssertEqual(next.amountIn, 100_000_000)
+        _ = try? await model.plan(for: next)
+        XCTAssertEqual(source.built, ["sdex", "soroswap"], "the venue shown is the one built")
     }
 
     /// Owner bug 1a: testnet's Aquarius quoted XLM → USDC best through AQUA and USDT, tokens off the allowlist, so Review
     /// built a route both verifiers refuse and every swap failed. Swap never offers such a route, whichever venue quotes
-    /// it: the best left is the one preselected, named Best, and built.
+    /// it: the best left is the one shown and built.
     func testARouteThroughATokenThePhoneWouldRefuseIsNeverOffered() async throws {
         let aqua = "CDNVQW44C3HALYNVQ4SOBXY5EWYTGVYXX6JPESOLQDABJI5FC5LTRRUE"
         let usdt = "CBL6KD2LFMLAUKFFWNNXWOXFN73GAXLEA4WMJRLQ5L76DMYTM3KWQVJN"
@@ -234,42 +249,417 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertTrue(StellarSwapModel.signable(venue: "sdex", path: ["native", eurcClassic, usdcClassic], listed: pinned))
     }
 
-    /// Owner bug 8: an Aquarius route showed an impact read along another chain (64% for a direct pool's 0.85%). Aquarius
-    /// is off for swaps (decision O7): whatever a server quotes, no Aquarius route, impact or review shows, and the best
-    /// left is the one preselected and built.
-    func testAquariusIsNeverOfferedWhileItIsOff() async throws {
+    /// Aquarius is one of Swap's venues: when its route brings the most, it is the one shown, with its own price impact,
+    /// and the one built. Max doesn't price an Aquarius step yet: it keeps back the Stellar DEX's and Soroswap's.
+    func testAquariusIsShownAndBuiltWhenItBringsTheMost() async throws {
         let source = FakeSwapSource()
         source.quotes = [try quote([("aquarius", 32_244_608_678, 31_922_162_591), ("sdex", 31_000_000_000, 30_690_000_000),
-                                    ("soroswap", 3_000_000_000, 2_970_000_000)], impacts: ["aquarius": 6_417, "soroswap": 42],
+                                    ("soroswap", 3_000_000_000, 2_970_000_000)], impacts: ["aquarius": 85, "soroswap": 42],
                                    amountIn: 50_000_000_000)]
         let model = try model(source)
         model.amountText = "5000"
         await quoteOnce(model)
-        XCTAssertEqual(model.routes.map(\.venue), ["sdex", "soroswap"])
-        XCTAssertEqual(model.routes.map(\.best), [true, false], "the Stellar DEX is the best Swap offers")
-        XCTAssertEqual(model.routes.compactMap(\.priceImpactBps), [42], "Soroswap's own impact only, never Aquarius's 64.17%")
+        XCTAssertEqual(model.routes.map(\.venue), ["aquarius", "sdex", "soroswap"])
+        XCTAssertEqual(model.shownRoute?.venue, "aquarius")
+        XCTAssertEqual(model.shownRoute?.priceImpactBps, 85, "its own impact")
         let review = try XCTUnwrap(model.review)
+        XCTAssertEqual(review.route.minimum, 31_922_162_591)
         _ = try? await model.plan(for: review)
-        XCTAssertEqual(source.built, ["sdex"])
-        XCTAssertFalse(StellarSwapModel.venues.contains("aquarius"))
-        XCTAssertFalse(StellarSwapModel.swapStepKinds.contains("swap_aquarius"), "Max keeps back what an offered venue costs")
+        XCTAssertEqual(source.built, ["aquarius"])
+        XCTAssertEqual(StellarSwapModel.venues, ["sdex", "soroswap", "aquarius"])
+        XCTAssertEqual(StellarSwapModel.swapStepKinds, ["swap_sdex", "swap_soroswap"], "Max as it was, until it moves to estimated fees")
 
-        // An older server's answer whose only route is Aquarius's offers nothing.
+        // An older server's answer whose only route is Aquarius's offers it.
         let legacy = try decode(SwapQuote.self, """
             {"quoteId": "q", "sell": "XLM", "buy": "USDC", "amountIn": "100000000", "slippageBps": 100,
              "best": {"venue": "aquarius", "amountOut": "19000000", "path": ["\(xlmContract)", "\(usdcContract)"], "minOut": "18810000"},
              "alternatives": [], "expiresAt": "\(iso(now))"}
             """)
-        XCTAssertTrue(StellarSwapModel.routes(legacy, listed: PinnedContracts.testnet.allContracts).isEmpty)
+        XCTAssertEqual(StellarSwapModel.routes(legacy, listed: PinnedContracts.testnet.allContracts).map(\.venue), ["aquarius"])
     }
 
-    func testAPickIsKeptUntilAnAnswerDoesntQuoteIt() throws {
-        let both = StellarSwapModel.routes(try quote([("sdex", 2, 1), ("soroswap", 2, 1)]), listed: PinnedContracts.testnet.allContracts)
-        let sdexOnly = StellarSwapModel.routes(try quote([("sdex", 2, 1)]), listed: PinnedContracts.testnet.allContracts)
-        let picked = StellarVenueSelection(venue: "soroswap", picked: true)
-        XCTAssertEqual(picked.following(both), picked, "a refresh that still quotes it keeps it")
-        XCTAssertEqual(picked.following(sdexOnly), StellarVenueSelection(venue: "sdex"), "given back to the best")
-        XCTAssertEqual(StellarVenueSelection(venue: "soroswap").following(both).venue, "sdex", "not picked: it follows the best")
+    /// A mainnet starter swap whose own route's fee-bump doesn't fit DyorHQ's cap goes out as the quote's Stellar DEX
+    /// route. The review then names the venue the built transaction calls, with that venue's route and amount from the
+    /// same quote, never the one reviewed; before the plan is built, and when it goes the way reviewed, the reviewed one.
+    func testTheReviewNamesTheVenueItsBuiltSwapGoesThrough() async throws {
+        let source = FakeSwapSource()
+        source.quotes = [try quote([("aquarius", 20_000_000, 19_800_000), ("sdex", 18_938_032, 18_748_651)])]
+        let model = try model(source)
+        model.amountText = "10"
+        await quoteOnce(model)
+        let review = try XCTUnwrap(model.review)
+        XCTAssertEqual(review.route.venue, "aquarius")
+        XCTAssertEqual(review.routes.map(\.venue), ["aquarius", "sdex"], "the quote's routes, frozen with it")
+
+        /// The swap step, built as `xdr` (nil: not built yet).
+        func plan(_ xdr: String?) throws -> PlanView {
+            let built = xdr.map { ", \"status\": \"built\", \"xdr\": \"\($0)\"" } ?? ", \"status\": \"pending\""
+            return try decode(PlanView.self, """
+                {"planId": "p1", "kind": "swap", "expiresAt": "\(iso(now))", "steps": [{"id": "s1", "label": "Swap via Aquarius",
+                 "stepKind": "swap_aquarius", "maxFee": "0", "feePayer": "sponsor", "reserveDelta": 0\(built)}]}
+                """)
+        }
+        // A path payment, as the Stellar DEX route is built, and a call to the pinned Aquarius router.
+        let pathPayment = "AAAAAgAAAADqSmxj4pxSCr71UHsTLsX5lUd2rr6+e5JCHuppFEbSLAAAAAAAAAAAAAAAZQAAAAEAAAAAAAAAAAAAAABq/b6uAAAAAAAAAAEAAAAAAAAADQAAAAFVU0RDAAAAAEI+fQXy7K+/7BkrIVo/G+lq7bjY5wJUq+NBPgIH3layAAAAAAX14QAAAAAA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iwAAAAAAAAAAB3NZQAAAAAAAAAAAAAAAAA="
+        let aquariusCall = "AAAAAgAAAADqSmxj4pxSCr71UHsTLsX5lUd2rr6+e5JCHuppFEbSLAABhqAAAAAAAAAAZQAAAAEAAAAAAAAAAAAAAABq/b6uAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAABRFnCTxhAjPo+emCpQspqrH1BFdo4n+pHsFCtgHGIGdAAAAAMc3dhcF9jaGFpbmVkAAAAAQAAABIAAAAAAAAAAOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIsAAAAAAAAAAAAAAAA"
+        let pins = PinnedContracts.testnet
+
+        let fallback = review.shown(built: try plan(pathPayment), pinned: pins)
+        XCTAssertEqual(fallback.venue, "sdex", "the venue the transaction calls, whatever the step's label says")
+        XCTAssertEqual(fallback.route?.amountOut, 18_938_032, "You receive: the Stellar DEX route's amount")
+        XCTAssertEqual(fallback.route.map(model.pathText), "XLM → USDC")
+
+        XCTAssertEqual(review.shown(built: try plan(aquariusCall), pinned: pins).route, review.route, "built the way reviewed")
+        XCTAssertEqual(review.shown(built: try plan(nil), pinned: pins).route, review.route, "not built yet")
+        XCTAssertEqual(review.shown(built: nil, pinned: pins).venue, "aquarius", "before the plan is built")
+
+        // A venue the quote has no route for: named, with no route or amount of the reviewed one.
+        let alone = StellarSwapReview(quote: review.quote, route: review.route, routes: [review.route], sell: review.sell, buy: review.buy,
+                                      amountIn: review.amountIn, slippageBps: review.slippageBps)
+        let unknown = alone.shown(built: try plan(pathPayment), pinned: pins)
+        XCTAssertEqual(unknown.venue, "sdex")
+        XCTAssertNil(unknown.route)
+
+        // The sheet's Venue, Route and You receive rows read it, from the plan it built.
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }).text
+        XCTAssertTrue(view.contains("let shown = review.shown(built: built, pinned: LiteGate.pinned)"))
+        XCTAssertTrue(view.contains("DetailRow(\"Venue\", verbatim: StellarSwapRoute.name(shown.venue))"))
+        XCTAssertTrue(view.contains("DetailRow(\"Route\", verbatim: shown.route.map(pathText) ?? \"—\")"))
+        XCTAssertTrue(view.contains("built = action.plan"))
+    }
+
+    // MARK: - Price impact
+
+    /// The tiers by impact: under 3% plain, from 3% notable, from 5% a warning, from 10% the hold, above 15% a buy is
+    /// blocked unless the override is on. A sell (anything but XLM or USDC sold) is never blocked. Unknown stays unknown.
+    func testThePriceImpactTiers() {
+        typealias I = StellarSwapImpact
+        XCTAssertEqual([0, 299, 300, 499, 500, 999, 1_000, 1_500].map { I.of(impactBps: $0, isBuy: true, override: false) },
+                       [.low, .low, .notable, .notable, .warning, .warning, .confirm, .confirm])
+        XCTAssertEqual(I.of(impactBps: 1_501, isBuy: true, override: false), .blocked, "a buy above 15%")
+        XCTAssertEqual(I.of(impactBps: 1_501, isBuy: true, override: true), .confirm, "the override: held, not blocked")
+        XCTAssertEqual(I.of(impactBps: 9_000, isBuy: false, override: false), .confirm, "a sell is never blocked")
+        XCTAssertEqual(I.of(impactBps: nil, isBuy: true, override: false), .unknown)
+        XCTAssertEqual([I.isBuy(sell: "XLM"), I.isBuy(sell: "USDC"), I.isBuy(sell: "BUSDC"), I.isBuy(sell: coin)], [true, true, false, false])
+        XCTAssertTrue(I.confirm.holdsToConfirm)
+        XCTAssertFalse(I.warning.holdsToConfirm)
+        XCTAssertEqual([I.unknown.holdsToConfirm, I.unknown.warns], [true, true], "unknown: warned and held, never a single tap")
+        XCTAssertEqual(I.of(impactBps: nil, isBuy: false, override: false), .unknown, "a sell too")
+        XCTAssertEqual([I.blockBps, I.confirmBps, I.warningBps, I.notableBps], [1_500, 1_000, 500, 300])
+        // Never read as zero.
+        XCTAssertEqual(StellarSwapWords.impact(nil), "Price impact unknown")
+        XCTAssertEqual(StellarSwapWords.impactFigure(nil), "Unknown")
+        XCTAssertEqual(StellarSwapWords.impact(1_169), "Price impact \(NumberStyle.basisPoints(1_169))")
+        XCTAssertEqual(StellarSwapWords.valueLine(167.86, lossBps: 8_321), "\(PriceFormat.usdValue(167.86)) (−\(NumberStyle.basisPoints(8_321)))")
+        XCTAssertEqual(StellarSwapWords.valueLine(10, lossBps: -250), "\(PriceFormat.usdValue(10)) (+\(NumberStyle.basisPoints(250)))")
+        XCTAssertEqual(StellarSwapWords.valueLine(10, lossBps: nil), PriceFormat.usdValue(10))
+    }
+
+    /// A buy above 15% has no review until the override is on; with it, the review asks the build for the override,
+    /// which it never does otherwise. A sell at the same impact reviews without it.
+    func testABlockedBuyCantBeReviewedAndTheOverrideIsAskedForOnlyWhenOn() async throws {
+        let defaults = try temporaryDefaults()
+        let source = FakeSwapSource()
+        source.quotes = [try quote([("soroswap", 18_900_000, 18_711_000)], impacts: ["soroswap": 2_400])]
+        let model = StellarSwapModel(defaults: defaults)
+        source.account = try account()
+        source.fees = try fees()
+        model.attach(source)
+        model.markets = try markets()
+        model.amountText = "10"
+        await quoteOnce(model)
+        XCTAssertEqual(model.impact, .blocked)
+        XCTAssertNil(model.review, "no review for a blocked buy")
+        XCTAssertEqual(StellarSwapWords.action(model), "Price Impact Too High")
+
+        defaults.set(true, forKey: StellarSwapImpact.overrideKey)
+        model.readSettings()
+        XCTAssertEqual(model.impact, .confirm, "the override: held, not blocked")
+        let review = try XCTUnwrap(model.review)
+        XCTAssertTrue(review.acceptHighImpact)
+        _ = try? await model.plan(for: review)
+        XCTAssertEqual(source.acceptedHighImpact, [true])
+        XCTAssertEqual(StellarSwapWords.action(model), "Swap Anyway")
+
+        // Below the block the override is never asked for, on or off.
+        source.quotes = [try quote([("soroswap", 18_900_000, 18_711_000)], impacts: ["soroswap": 700])]
+        model.amountText = "11"
+        source.quotes = [try quote([("soroswap", 18_900_000, 18_711_000)], impacts: ["soroswap": 700], amountIn: 110_000_000)]
+        await quoteOnce(model)
+        let warned = try XCTUnwrap(model.review)
+        XCTAssertFalse(warned.acceptHighImpact)
+        XCTAssertEqual(model.impact, .warning)
+        _ = try? await model.plan(for: warned)
+        XCTAssertEqual(source.acceptedHighImpact, [true, false])
+    }
+
+    /// The new route figures are read when the server sends them, and an older server's quote still reads without them.
+    func testARoutesValuesAndMaximumAreReadAndOptional() throws {
+        let withValues = try decode(SwapQuote.self, """
+            {"quoteId": "q", "sell": "XLM", "buy": "USDC", "amountIn": "100000000", "slippageBps": 100,
+             "best": {"venue": "soroswap", "amountOut": "19000000", "path": [], "minOut": "18810000"}, "alternatives": [],
+             "expiresAt": "\(iso(now))", "routes": [{"venue": "soroswap", "amountOut": "19000000", "minOut": "18810000",
+             "priceImpactBps": 2400, "path": ["\(xlmContract)", "\(usdcContract)"], "best": true, "valueInUsd": 1.26,
+             "valueOutUsd": 1.9, "totalLossBps": -5079, "maxAmountAtImpact": "20000000"}]}
+            """)
+        let route = try XCTUnwrap(StellarSwapModel.routes(withValues, listed: PinnedContracts.testnet.allContracts).first)
+        XCTAssertEqual([route.valueInUsd, route.valueOutUsd], [1.26, 1.9])
+        XCTAssertEqual(route.totalLossBps, -5_079)
+        XCTAssertEqual(route.maxAmountAtImpact, 20_000_000)
+        let older = try quote([("soroswap", 19_000_000, 18_810_000)])
+        let plain = try XCTUnwrap(StellarSwapModel.routes(older, listed: PinnedContracts.testnet.allContracts).first)
+        XCTAssertNil(plain.valueInUsd)
+        XCTAssertNil(plain.maxAmountAtImpact)
+    }
+
+    /// The screen and the review say the impact in one place each, unknown included; the review's Confirm is held from
+    /// 10%; the testnet note is on both; the override lives in Trading Preferences, off by default.
+    func testTheScreenAndTheReviewSayTheImpactAndHoldAtTenPercent() throws {
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }?.text)
+        XCTAssertTrue(view.contains("Text(verbatim: StellarSwapWords.impact(route.priceImpactBps))"), "the screen's row, unknown included")
+        XCTAssertFalse(view.contains("if let impact = route.priceImpactBps {"), "never left out when unknown")
+        XCTAssertTrue(view.contains("DetailRow(Text(verbatim: StellarSwapWords.impactLabel), Text(verbatim: StellarSwapWords.impactFigure(impactBps)))"),
+                      "the figure the hold names")
+        XCTAssertTrue(view.contains("holdToConfirm: holds ? StellarSwapWords.holdQuestion(impactBps) : nil"))
+        XCTAssertTrue(view.contains("let impactBps = review.reviewImpactBps(builtVenue: StellarSwapReview.builtVenue(built, pinned: LiteGate.pinned))"),
+                      "the stricter route's until built, then the built one's")
+        XCTAssertTrue(view.contains("let tier = StellarSwapImpact.of(impactBps: impactBps,"))
+        XCTAssertTrue(view.contains("let valued = shown.route ?? review.route"), "the Value row follows the built route, as You receive does")
+        XCTAssertTrue(view.contains("valueRow(valueIn, valueOut, lossBps: valued.totalLossBps)"))
+        XCTAssertTrue(view.contains("let holds = tier.holdsToConfirm || tier == .blocked"), "a route past the block is held, never sent on a tap")
+        XCTAssertTrue(view.contains("you get about \\(NumberStyle.basisPoints(model.impactBps ?? 0)) less"), "the screen's warning names the figure its tier reads")
+        XCTAssertEqual(view.components(separatedBy: "StellarSwapWords.testnetNote").count - 1, 2, "under You Receive and on the review")
+        XCTAssertTrue(view.contains("PrimaryButton(title: StellarSwapWords.action(model)"))
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let sheet = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Wallet/StellarConfirmationSheet.swift"), encoding: .utf8)
+        XCTAssertTrue(sheet.contains("if let holdToConfirm {\n                            HoldToConfirmButton("))
+        XCTAssertTrue(sheet.contains(".onLongPressGesture(minimumDuration: Self.duration"))
+        XCTAssertEqual(HoldToConfirmButton.duration, 1.5)
+        let settings = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Trade/StellarSwapSettingsView.swift"), encoding: .utf8)
+        XCTAssertTrue(settings.contains("@AppStorage(StellarSwapImpact.overrideKey) private var allowHighImpact = false"), "off by default")
+        let defaults = try temporaryDefaults()
+        XCTAssertFalse(StellarSwapModel(defaults: defaults).allowsHighImpact)
+        // Watched by the screen, so turning it on in Trading Preferences reaches Swap at once.
+        XCTAssertTrue(view.contains("@AppStorage(StellarSwapImpact.overrideKey) private var allowHighImpact = false"))
+        XCTAssertTrue(view.contains(".onChange(of: allowHighImpact, initial: true) { _, _ in model.readSettings() }"))
+        defaults.set(true, forKey: StellarSwapImpact.overrideKey)
+        XCTAssertTrue(StellarSwapModel(defaults: defaults).allowsHighImpact, "read when made")
+        XCTAssertEqual(StellarSwapImpact.overrideKey, LiteStore.highImpactOverrideKey, "the store checks the same setting before it sends")
+    }
+
+    /// A buy whose impact the server couldn't read: never blocked, but warned ("Swap Anyway", the note) and held on the
+    /// review, with its own question; the override is never asked for. A sell the same.
+    func testAnUnknownImpactIsWarnedAndHeldNeverBlocked() async throws {
+        let source = FakeSwapSource()
+        source.quotes = [try quote([("soroswap", 18_900_000, 18_711_000)], impacts: [:])]
+        let model = try model(source)
+        model.amountText = "10"
+        await quoteOnce(model)
+        XCTAssertTrue(model.isBuy)
+        XCTAssertNil(model.shownRoute?.priceImpactBps)
+        XCTAssertEqual(model.impact, .unknown)
+        XCTAssertEqual(StellarSwapWords.action(model), "Swap Anyway")
+        let review = try XCTUnwrap(model.review, "never blocked")
+        XCTAssertFalse(review.acceptHighImpact)
+        let tier = StellarSwapImpact.of(impactBps: review.reviewImpactBps(builtVenue: nil), isBuy: true, override: review.acceptHighImpact)
+        XCTAssertTrue(tier.holdsToConfirm, "held")
+        XCTAssertEqual(StellarSwapWords.holdQuestion(nil), "This swap's price impact couldn't be read. Swap anyway?")
+        _ = try? await model.plan(for: review)
+        XCTAssertEqual(source.acceptedHighImpact, [false])
+        // The screen's note and the review's warning, and the row in the warning's colour.
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }?.text)
+        XCTAssertTrue(view.contains("case .unknown:\n                Label {\n                    Paragraph(StellarSwapWords.unknownWarning)"))
+        XCTAssertTrue(view.contains("if impactBps == nil {"), "the review warns too")
+        XCTAssertTrue(view.contains(".foregroundStyle(own == .low ? Color.secondary : Color.attention)"), "unknown in the warning's colour")
+        XCTAssertEqual(String(localized: StellarSwapWords.unknownWarning), "We couldn't read this swap's price impact. Check what you receive before you swap.")
+    }
+
+    /// A sell at 24% (EURC for USDC: neither XLM nor USDC spent): never blocked, so it has a review, held to confirm,
+    /// and never asks for the override.
+    func testASellAboveTheBlockIsReviewedAndHeldWithoutTheOverride() async throws {
+        let source = FakeSwapSource()
+        source.quotes = [try quote([("soroswap", 18_900_000, 18_711_000)], impacts: ["soroswap": 2_400], sell: "EURC", buy: "USDC")]
+        source.account = try account(eurc: 200_000_000)
+        let model = try model(source)
+        model.sell = "EURC"
+        model.buy = "USDC"
+        model.amountText = "10"
+        await quoteOnce(model)
+        XCTAssertFalse(model.insufficient, "20 EURC held")
+        XCTAssertFalse(model.isBuy)
+        XCTAssertEqual(model.impact, .confirm, "held, never blocked")
+        let review = try XCTUnwrap(model.review, "a sell above the block has its review")
+        XCTAssertTrue(StellarSwapImpact.of(impactBps: review.holdImpactBps, isBuy: false, override: false).holdsToConfirm)
+        XCTAssertFalse(review.acceptHighImpact)
+        XCTAssertEqual(StellarSwapWords.action(model), "Swap Anyway")
+        _ = try? await model.plan(for: review)
+        XCTAssertEqual(source.acceptedHighImpact, [false], "the override never sent for a sell")
+    }
+
+    /// A starter swap that may go out as the quote's Stellar DEX route is held to the stricter of the two impacts, and
+    /// asks for the override when the fallback is past the block; another swap is held to its own route only.
+    func testAStartersReviewHoldsToTheStricterOfItsTwoRoutes() throws {
+        let routes = [("soroswap", Int64(18_900_000), Int64(18_711_000)), ("sdex", Int64(18_800_000), Int64(18_612_000))]
+        let sides = try model(FakeSwapSource())
+        func review(_ impacts: [String: Int], starter: Bool) throws -> StellarSwapReview {
+            let quote = try quote(routes, impacts: impacts, sell: "USDC", buy: "XLM", starter: starter)
+            let shown = StellarSwapModel.routes(quote, listed: PinnedContracts.testnet.allContracts)
+            return StellarSwapReview(quote: quote, route: try XCTUnwrap(shown.first), routes: shown, sell: sides.token("USDC"), buy: sides.token("XLM"),
+                                     amountIn: 100_000_000, slippageBps: 100)
+        }
+        XCTAssertEqual(try review(["soroswap": 200, "sdex": 1_200], starter: true).holdImpactBps, 1_200, "the fallback's 12%: held")
+        XCTAssertEqual(try review(["soroswap": 200, "sdex": 1_200], starter: false).holdImpactBps, 200, "no fallback: its own")
+        XCTAssertEqual(try review(["soroswap": 1_100, "sdex": 300], starter: true).holdImpactBps, 1_100)
+        XCTAssertNil(try review(["sdex": 400], starter: true).holdImpactBps, "the picked route unknown: unknown, warned and held")
+        XCTAssertNil(try review(["soroswap": 400], starter: true).holdImpactBps, "the fallback unknown: the same")
+        XCTAssertEqual(try review(["sdex": 1_200], starter: true).holdImpactBps, 1_200, "a known one held anyway keeps its figure")
+        XCTAssertEqual(try review(["sdex": 400], starter: false).holdImpactBps, nil, "no fallback: its own unknown")
+        // The fallback past the block: with the override it goes out too, so the review holds to it; without it the server
+        // drops the fallback, so the review holds to the picked route alone, never "blocked" with no hold at all.
+        var past = try review(["soroswap": 1_200, "sdex": 2_000], starter: true)
+        XCTAssertEqual(past.holdImpactBps, 1_200, "no override: the fallback is dropped")
+        XCTAssertTrue(StellarSwapImpact.of(impactBps: past.holdImpactBps, isBuy: true, override: past.acceptHighImpact).holdsToConfirm, "12%: held")
+        XCTAssertNil(past.countedFallback, "a fallback the server drops never counts")
+        past.acceptHighImpact = true
+        XCTAssertEqual(past.holdImpactBps, 2_000)
+        XCTAssertEqual(past.countedFallback?.venue, "sdex")
+        XCTAssertTrue(StellarSwapImpact.of(impactBps: past.holdImpactBps, isBuy: true, override: true).holdsToConfirm)
+
+        // The review's one figure: the stricter until the swap step is built, then the built route's own.
+        let starter = try review(["soroswap": 200, "sdex": 1_200], starter: true)
+        XCTAssertEqual(starter.reviewImpactBps(builtVenue: nil), 1_200, "not built: the stricter of the two")
+        XCTAssertEqual(starter.reviewImpactBps(builtVenue: "soroswap"), 200, "built as reviewed: its own")
+        XCTAssertEqual(starter.reviewImpactBps(builtVenue: "sdex"), 1_200, "built as the fallback: the fallback's")
+        // The quote said no starter, but the server built the Stellar DEX route after all: the built route's figure.
+        let unflagged = try review(["soroswap": 200, "sdex": 1_200], starter: false)
+        XCTAssertNil(unflagged.countedFallback)
+        XCTAssertEqual(unflagged.reviewImpactBps(builtVenue: nil), 200)
+        XCTAssertEqual(unflagged.reviewImpactBps(builtVenue: "sdex"), 1_200, "held to what goes out")
+        XCTAssertEqual(unflagged.reviewImpactBps(builtVenue: "aquarius"), 200, "a venue the quote has no route for: the stricter known")
+        let unknownFallback = try review(["soroswap": 200], starter: true)
+        XCTAssertNil(unknownFallback.reviewImpactBps(builtVenue: "sdex"), "built as a route whose impact is unknown: Unknown, never the picked route's")
+        XCTAssertNil(StellarSwapReview.stricter([nil, 300]), "unknown is stricter than a known figure under 10%")
+        XCTAssertNil(StellarSwapReview.stricter([999, nil]))
+        XCTAssertEqual(StellarSwapReview.stricter([nil, 1_000]), 1_000, "from 10% the figure, held either way")
+        XCTAssertEqual(StellarSwapReview.stricter([300, 1_600]), 1_600)
+        XCTAssertEqual(StellarSwapReview.stricter([300]), 300)
+        XCTAssertNil(StellarSwapReview.stricter([nil]))
+        XCTAssertNil(StellarSwapReview.stricter([nil, nil]))
+    }
+
+    /// The model asks the build for the override when only a starter's fallback is past the block, and only with it on.
+    func testTheOverrideIsAskedForWhenOnlyAStartersFallbackIsPastTheBlock() async throws {
+        let defaults = try temporaryDefaults()
+        let source = FakeSwapSource()
+        source.quotes = [try quote([("soroswap", 1_890_000_000, 1_871_100_000), ("sdex", 1_880_000_000, 1_861_200_000)], impacts: ["soroswap": 200, "sdex": 2_000],
+                                   sell: "USDC", buy: "XLM", starter: true)]
+        source.account = try account(usdc: 1_000_000_000)
+        let model = StellarSwapModel(defaults: defaults)
+        source.fees = try fees()
+        model.attach(source)
+        model.markets = try markets()
+        model.sell = "USDC"
+        model.buy = "XLM"
+        model.amountText = "10"
+        await quoteOnce(model)
+        let off = try XCTUnwrap(model.review)
+        XCTAssertEqual([off.acceptHighImpact ? 1 : 0, off.holdImpactBps ?? -1], [0, 200], "off: the fallback is dropped, nothing held")
+        XCTAssertEqual([model.impactBps ?? -1], [200], "the screen's tier: the dropped fallback doesn't count")
+        XCTAssertEqual(model.impact, .low)
+        defaults.set(true, forKey: StellarSwapImpact.overrideKey)
+        model.readSettings()
+        let on = try XCTUnwrap(model.review)
+        XCTAssertTrue(on.acceptHighImpact, "on: asked, so the fallback stays")
+        XCTAssertEqual(on.holdImpactBps, 2_000)
+        XCTAssertEqual(model.impactBps, 2_000, "the screen's tier counts the fallback")
+        XCTAssertEqual(model.impact, .confirm, "past the block with the override: held")
+    }
+
+    /// The screen's warning counts a starter's fallback within the block: picked 2%, fallback 12%.
+    func testTheScreensWarningCountsAStartersFallback() async throws {
+        let source = FakeSwapSource()
+        source.quotes = [try quote([("soroswap", 1_890_000_000, 1_871_100_000), ("sdex", 1_880_000_000, 1_861_200_000)], impacts: ["soroswap": 200, "sdex": 1_200],
+                                   sell: "USDC", buy: "XLM", starter: true)]
+        source.account = try account(usdc: 1_000_000_000)
+        let model = try model(source)
+        model.sell = "USDC"
+        model.buy = "XLM"
+        model.amountText = "10"
+        await quoteOnce(model)
+        XCTAssertEqual(model.impactBps, 1_200)
+        XCTAssertEqual(model.impact, .confirm, "12%: the warning and the hold")
+        XCTAssertEqual(StellarSwapWords.action(model), "Swap Anyway")
+        XCTAssertEqual(model.review?.reviewImpactBps(builtVenue: nil), 1_200, "the review says the same before it is built")
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }?.text)
+        XCTAssertTrue(view.contains("let own = StellarSwapImpact.of(impactBps: route.priceImpactBps, isBuy: model.isBuy, override: model.allowsHighImpact)"),
+                      "the route's own figure, coloured by its own tier")
+        XCTAssertTrue(view.contains("if model.impactBps != route.priceImpactBps {"), "the note names the fallback when the warning is its")
+    }
+
+    /// A starter whose picked route or counted fallback has an unknown impact: the screen warns ("Swap Anyway", the
+    /// note) and the review holds, whatever the other route's figure under 10%.
+    func testAStartersUnknownRouteIsWarnedAndHeldOverAKnownLowOne() async throws {
+        for impacts in [["sdex": 400], ["soroswap": 200]] {
+            let source = FakeSwapSource()
+            source.quotes = [try quote([("soroswap", 1_890_000_000, 1_871_100_000), ("sdex", 1_880_000_000, 1_861_200_000)], impacts: impacts,
+                                       sell: "USDC", buy: "XLM", starter: true)]
+            source.account = try account(usdc: 1_000_000_000)
+            let model = try model(source)
+            model.sell = "USDC"
+            model.buy = "XLM"
+            model.amountText = "10"
+            await quoteOnce(model)
+            XCTAssertNil(model.impactBps, "\(impacts)")
+            XCTAssertEqual(model.impact, .unknown, "\(impacts)")
+            XCTAssertEqual(StellarSwapWords.action(model), "Swap Anyway", "\(impacts)")
+            let review = try XCTUnwrap(model.review, "never blocked: \(impacts)")
+            XCTAssertNil(review.reviewImpactBps(builtVenue: nil), "\(impacts)")
+            XCTAssertTrue(StellarSwapImpact.of(impactBps: review.reviewImpactBps(builtVenue: nil), isBuy: true, override: false).holdsToConfirm, "\(impacts)")
+        }
+    }
+
+    /// VoiceOver's action on Hold to Swap asks first and sends nothing; only the question's own button confirms, once.
+    func testHoldToConfirmsVoiceOverActionAsksThenConfirms() throws {
+        var flow = HoldToConfirmFlow()
+        flow.voiceOverActivate(enabled: true)
+        XCTAssertTrue(flow.asking, "asks first")
+        XCTAssertTrue(flow.answer(confirm: true, enabled: true), "the question's button confirms")
+        XCTAssertFalse(flow.asking)
+        XCTAssertFalse(flow.answer(confirm: true, enabled: true), "once")
+        flow.voiceOverActivate(enabled: true)
+        flow.asking = false // SwiftUI closes the dialog before the button's action runs
+        XCTAssertTrue(flow.answer(confirm: true, enabled: true), "still the answer to what was asked")
+        flow.voiceOverActivate(enabled: true)
+        XCTAssertFalse(flow.answer(confirm: false, enabled: true), "cancel")
+        flow.voiceOverActivate(enabled: false)
+        XCTAssertFalse(flow.asking, "disabled or busy: nothing asked")
+        XCTAssertFalse(flow.answer(confirm: true, enabled: true))
+        flow.voiceOverActivate(enabled: true)
+        XCTAssertFalse(flow.answer(confirm: true, enabled: false), "busy by the time it is answered")
+        XCTAssertTrue(flow.held(enabled: true))
+        XCTAssertFalse(flow.held(enabled: false))
+        var lite = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { lite.deleteLastPathComponent() }
+        let sheet = try String(contentsOf: lite.appending(path: "DyorHQ/Lite/Wallet/StellarConfirmationSheet.swift"), encoding: .utf8)
+        XCTAssertTrue(sheet.contains(".accessibilityAction { flow.voiceOverActivate(enabled: !isDisabled && !isBusy) }"))
+        XCTAssertTrue(sheet.contains("isPresented: $flow.asking"))
+        XCTAssertTrue(sheet.contains("Button(title) { if flow.answer(confirm: true, enabled: !isDisabled && !isBusy) { action() } }"))
+        // Enabled: the brand's full fill; disabled: PrimaryButton's neutral one.
+        XCTAssertTrue(sheet.contains("Capsule().fill(unavailable ? Color(.systemGray5) : Color.brand)"))
+    }
+
+    /// The screen shows the best route only, "via" its venue, with its minimum: no list of venues, no venue to pick.
+    func testThereIsNoVenueToPick() throws {
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }).text
+        XCTAssertFalse(view.contains("model.pick("), "no picker")
+        XCTAssertFalse(view.contains("ForEach(model.routes)"), "no list of venues")
+        XCTAssertFalse(view.contains("Text(\"Best\")"), "no Best badge")
+        XCTAssertTrue(view.contains("Text(\"via \\(StellarSwapRoute.name(route.venue))\", tableName: \"StellarSwap\""), "where the best goes")
+        XCTAssertTrue(view.contains("if model.curveToken == nil, model.amountIn > 0, let route = model.shownRoute {"))
+        let model = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapModel.swift" }).text
+        XCTAssertFalse(model.contains("func pick("))
+        XCTAssertFalse(model.contains("StellarVenueSelection"))
     }
 
     func testTheMinimumIsTheRoutesNeverBelowTheQuoteLessSlippage() {
@@ -277,6 +667,20 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(StellarSwapModel.minimum(quoted: 18_938_032, minOut: 18_800_000, slippageBps: 100), 18_800_000, "the route's own when higher")
         XCTAssertEqual(StellarSwapModel.minimum(quoted: 0, minOut: nil, slippageBps: 100), 0, "nothing quoted: nothing the store would accept")
         XCTAssertEqual(StellarSwapModel.minimum(quoted: .max, minOut: nil, slippageBps: 100), Int64.max / 10_000 * 9_900 + (Int64.max % 10_000) * 9_900 / 10_000)
+    }
+
+    /// A quoted impact is shown as its size, at most 100%: the smallest Int has no positive counterpart, and the quote rows
+    /// would trap taking its magnitude.
+    func testAQuotedImpactIsItsSizeAtMostAHundredPercent() throws {
+        func impact(_ bps: Int) throws -> Int? {
+            StellarSwapModel.routes(try quote([("soroswap", 2, 1)], impacts: ["soroswap": bps]), listed: PinnedContracts.testnet.allContracts).first?.priceImpactBps
+        }
+        XCTAssertEqual(try impact(.min), 10_000)
+        XCTAssertEqual(try impact(-450), 450)
+        XCTAssertEqual(try impact(42), 42)
+        XCTAssertEqual(try impact(2_000_000), 10_000)
+        let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }).text
+        XCTAssertFalse(view.contains("abs(impact)"), "the rows show the route's own size, never negate the server's")
     }
 
     func testAnOlderServersQuoteOffersOnlyItsBestRoute() throws {
@@ -429,15 +833,16 @@ final class StellarSwapTests: XCTestCase {
 
     // MARK: - Max, percents and the amount
 
-    func testMaxOfXLMKeepsTheMinimumBalanceAndNothingForTheFee() async throws {
+    func testMaxOfXLMKeepsTheMinimumBalanceAndTheFee() async throws {
         let source = FakeSwapSource()
         let model = try model(source)
-        // 10,000 XLM with USDC enabled: 1.5 XLM is kept, and nothing for the swap's fee, which DyorHQ pays.
+        // 10,000 XLM with USDC enabled: 1.5 XLM is kept, and what the swap's fee keeps back (twice its estimate, 0.1 XLM:
+        // testnet has no fee ceilings), which the user pays (docs/DESIGN-stellar-native.md §2.4).
         model.applyMax()
         XCTAssertEqual(Set(source.maxAsked.map(\.stepKind)), Set(StellarSwapModel.swapStepKinds))
         XCTAssertEqual(source.maxAsked.map(\.newReserves), [0, 0], "USDC is enabled: nothing to hold back for it")
-        XCTAssertEqual(model.maxIn, 99_985_000_000, "9,998.5 XLM (§4.5)")
-        XCTAssertEqual(model.amountText, "9998.5")
+        XCTAssertEqual(model.maxIn, 99_984_000_000, "9,998.5 XLM spendable (§4.5), less 0.1 XLM: twice the swap's estimate")
+        XCTAssertEqual(model.amountText, "9998.4")
         XCTAssertFalse(model.insufficient)
         XCTAssertEqual(model.actionTitle, tr("Review Swap"))
         XCTAssertEqual(model.lockedXLM, 15_000_000, "1.5 XLM locked, under the balance")
@@ -449,7 +854,7 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(model.actionTitle, tr("Enter an Amount"))
     }
 
-    func testMaxHoldsNothingBackForAnAssetToEnable() throws {
+    func testMaxHoldsBackTheFeeAndTheReserveOfAnAssetToEnable() throws {
         let source = FakeSwapSource()
         let model = try model(source)
         model.select("EURC", for: .receive)
@@ -458,7 +863,7 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(reserve, 5_000_000)
         let max = try XCTUnwrap(model.maxIn)
         XCTAssertEqual(source.maxAsked.last?.newReserves, 1)
-        XCTAssertEqual(max, 99_985_000_000, "DyorHQ pays the swap's fee, and the trustline's fee and reserve")
+        XCTAssertEqual(max, 99_978_980_000, "twice the swap's and the Enable's estimates and the trustline's 0.5 XLM reserve are the user's")
         let position = try XCTUnwrap(model.xlmReserve)
         XCTAssertGreaterThanOrEqual(position.balance - max, position.minBalance, "the account keeps its minimum balance")
 
@@ -500,7 +905,7 @@ final class StellarSwapTests: XCTestCase {
         source.account = account
         XCTAssertTrue(model.needsEnable, "EURC isn't enabled: its trustline is part of the review")
         model.applyMax()
-        XCTAssertEqual(model.maxIn, 99_985_000_000, "everything spendable: the trustline's fee and reserve are DyorHQ's")
+        XCTAssertEqual(model.maxIn, 99_978_980_000, "what's spendable, less what the steps' fees keep back and the trustline's reserve, all the user's")
         XCTAssertEqual(source.maxAsked.last?.newReserves, 1)
 
         // The quote for that amount says EURC is enabled in the review too: the Max filled still fits.
@@ -536,7 +941,7 @@ final class StellarSwapTests: XCTestCase {
         model.applyPercent(50)
         XCTAssertEqual(model.amountText, "4999.25", "half of 9,998.5 spendable XLM, never of the balance")
         model.applyPercent(100)
-        XCTAssertEqual(model.amountText, "9998.5", "100% is Max")
+        XCTAssertEqual(model.amountText, "9998.4", "100% is Max")
         model.select("USDC", for: .pay)
         model.applyPercent(25)
         XCTAssertEqual(model.amountText, "6.25")
@@ -875,8 +1280,8 @@ final class StellarSwapTests: XCTestCase {
         guard let base = variables["LITE_API"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API not set") }
         let (session, store, address) = try await liveAccount(base: base)
         let horizon = try XCTUnwrap(store.config?.horizonUrl)
-        // DyorHQ pays every network fee (docs/DESIGN-stellar-native.md §2.4): Horizon names its sponsor.
-        let sponsor = try XCTUnwrap(store.config?.sponsor)
+        // The account pays its own network fees (docs/DESIGN-stellar-native.md §2.4): Horizon names it.
+        let payer = address
         let reads = session.publicReads
 
         let model = StellarSwapModel(defaults: try temporaryDefaults())
@@ -888,14 +1293,14 @@ final class StellarSwapTests: XCTestCase {
         model.amountText = "10"
         var account = try XCTUnwrap(store.account)
         let (_, toUSDC) = try await swapOnTestnet(model, store: store)
-        try await expectFeePaidBy(sponsor, hash: toUSDC.hash, horizon: horizon)
+        try await expectFeePaidBy(payer, hash: toUSDC.hash, horizon: horizon)
         account = try await settledAccount(store, after: account)
         model.flip()
         XCTAssertEqual([model.sell, model.buy], ["USDC", "XLM"])
         model.applyMax()
         XCTAssertEqual(model.amountIn, account.balance("USDC"), "Max of USDC: the whole balance")
         let (_, toXLM) = try await swapOnTestnet(model, store: store)
-        try await expectFeePaidBy(sponsor, hash: toXLM.hash, horizon: horizon)
+        try await expectFeePaidBy(payer, hash: toXLM.hash, horizon: horizon)
         account = try await settledAccount(store, after: account)
         XCTAssertEqual(account.balance("USDC"), 0, "all of it swapped")
 
@@ -916,7 +1321,7 @@ final class StellarSwapTests: XCTestCase {
             let (coinReview, bought) = try await swapOnTestnet(model, store: store)
             XCTAssertEqual(coinReview.route.venue, "soroswap")
             let coins = try XCTUnwrap(bought.result?.amountOut.flatMap { Int64($0) })
-            try await expectFeePaidBy(sponsor, hash: bought.hash, horizon: horizon)
+            try await expectFeePaidBy(payer, hash: bought.hash, horizon: horizon)
 
             // Sold back through the store, as Swap's review builds it: its best route, the minimum it quotes bound.
             let back = try await store.swapQuote(sell: coin, buy: "XLM", amount: coins, slippageBps: 300)
@@ -925,9 +1330,9 @@ final class StellarSwapTests: XCTestCase {
             XCTAssertEqual(action.bindings.minimums.values.first, route.minimum)
             let results = try await store.run(action, reason: "Confirm Swap")
             let sold = try XCTUnwrap(results.last)
-            XCTAssertEqual([sold.status, sold.feePayer], ["success", "sponsor"])
+            XCTAssertEqual([sold.status, sold.feePayer], ["success", "user"])
             XCTAssertGreaterThanOrEqual(try XCTUnwrap(sold.result?.amountOut.flatMap { Int64($0) }), route.minimum)
-            try await expectFeePaidBy(sponsor, hash: sold.hash, horizon: horizon)
+            try await expectFeePaidBy(payer, hash: sold.hash, horizon: horizon)
             account = try await settledAccount(store, after: account)
         }
 
@@ -942,7 +1347,7 @@ final class StellarSwapTests: XCTestCase {
         let (review, swapped) = try await swapOnTestnet(model, store: store)
         XCTAssertEqual(review.amountIn, model.amountIn)
         let usdcOut = try XCTUnwrap(swapped.result?.amountOut.flatMap { Int64($0) })
-        try await expectFeePaidBy(sponsor, hash: swapped.hash, horizon: horizon)
+        try await expectFeePaidBy(payer, hash: swapped.hash, horizon: horizon)
 
         let after = try await settledAccount(store, after: before)
         let position = try XCTUnwrap(after.xlm)
@@ -977,8 +1382,8 @@ final class StellarSwapTests: XCTestCase {
         guard !assets.isEmpty else { throw XCTSkip("LITE_SWAP_ASSETS not set") }
         let (session, store, address) = try await liveAccount(base: base)
         let horizon = try XCTUnwrap(store.config?.horizonUrl)
-        // DyorHQ pays every network fee (docs/DESIGN-stellar-native.md §2.4): Horizon names its sponsor.
-        let sponsor = try XCTUnwrap(store.config?.sponsor)
+        // The account pays its own network fees (docs/DESIGN-stellar-native.md §2.4): Horizon names it.
+        let payer = address
         let reads = session.publicReads
         let model = StellarSwapModel(defaults: try temporaryDefaults())
         model.attach(store) { try await reads.market($0).row }
@@ -997,7 +1402,7 @@ final class StellarSwapTests: XCTestCase {
             var account = try XCTUnwrap(store.account)
             let (bought, buy) = try await swapOnTestnet(model, store: store)
             XCTAssertEqual(bought.buy.code, code)
-            try await expectFeePaidBy(sponsor, hash: buy.hash, horizon: horizon)
+            try await expectFeePaidBy(payer, hash: buy.hash, horizon: horizon)
             account = try await settledAccount(store, after: account)
 
             // All of it back to XLM: Max is the whole balance.
@@ -1008,7 +1413,7 @@ final class StellarSwapTests: XCTestCase {
             model.applyMax()
             XCTAssertEqual(model.amountIn, held, "Max of \(code): the whole balance")
             let (_, sell) = try await swapOnTestnet(model, store: store)
-            try await expectFeePaidBy(sponsor, hash: sell.hash, horizon: horizon)
+            try await expectFeePaidBy(payer, hash: sell.hash, horizon: horizon)
             account = try await settledAccount(store, after: account)
             XCTAssertEqual(model.balance(asset), 0, "\(code): all of it sold")
 
@@ -1022,12 +1427,12 @@ final class StellarSwapTests: XCTestCase {
         print("WP55-EVIDENCE swap account \(address) \(evidence.joined(separator: "; "))")
     }
 
-    /// DyorHQ pays every swap's network fee (docs/DESIGN-stellar-native.md §2.4), against a Lite server that rehearses
-    /// mainnet's setup (TEST_RUNNER_LITE_API_SPONSORED, a local stack started with --activation sponsored). DyorHQ sets a
-    /// fresh account up with no XLM of its own; a funder of the test's own (Friendbot made it) buys USDC on Swap and sends
-    /// it 3. Swap sells the whole USDC balance for XLM: its review reads "Paid by DyorHQ" only because the phone proved
-    /// it, and the sponsor pays the swap on chain. So it does the next swap, once the account has XLM of its own.
-    func testAnAccountWithNoXLMSwapsAndDyorHQPaysEverySwapsFee() async throws {
+    /// The starter swap (docs/DESIGN-stellar-native.md §2.4), against a Lite server that rehearses mainnet's
+    /// (TEST_RUNNER_LITE_API_SPONSORED, a local stack started with LITE_STARTER_SWAP=1). DyorHQ sets a fresh account up
+    /// with no XLM of its own; a funder of the test's own (Friendbot made it) buys USDC on Swap and sends it 3. Swap sells
+    /// the whole USDC balance for XLM: its review reads "Paid by DyorHQ" only because the phone proved it, and the sponsor
+    /// pays that one swap on chain. The next swap is the account's own, from the XLM it now holds.
+    func testAnAccountWithNoXLMSwapsOnceOnDyorHQThenPaysItsOwnFees() async throws {
         let variables = ProcessInfo.processInfo.environment
         guard let base = variables["LITE_API_SPONSORED"].flatMap(URL.init(string:)) else { throw XCTSkip("LITE_API_SPONSORED not set") }
         let (session, store, address) = try await liveAccount(base: base)
@@ -1059,13 +1464,13 @@ final class StellarSwapTests: XCTestCase {
         let starter = try await model.plan(for: review)
         XCTAssertTrue(starter.sponsorVerified, "the phone proved DyorHQ pays it")
         XCTAssertEqual(StellarFormat.feeSummary(StellarFeeSummary(starter.fees)), StellarFormat.sponsoredFee, "Max network fee: Paid by DyorHQ")
-        XCTAssertEqual(StellarFeeSummary(starter.fees).sponsorReason, .networkFee)
+        XCTAssertEqual(StellarFeeSummary(starter.fees).sponsorReason, .starterSwap)
         let firstRun = try await store.run(starter, reason: "Confirm Swap")
         let first = try XCTUnwrap(firstRun.last)
         XCTAssertEqual([first.status, first.feePayer], ["success", "sponsor"])
         try await expectFeePaidBy(config.sponsor, hash: first.hash, horizon: config.horizonUrl)
 
-        // The next swap, 1 XLM for USDC: DyorHQ pays its fee too.
+        // The next swap, 1 XLM for USDC: the account's own, now it has XLM.
         await store.refreshAccount()
         XCTAssertGreaterThan(Int64(store.account?.xlm?.spendable ?? "0") ?? 0, 10_000_000)
         model.select("XLM", for: .pay)
@@ -1074,12 +1479,12 @@ final class StellarSwapTests: XCTestCase {
         await model.quote(sleep: { wait in if wait != .milliseconds(400) { throw Stop() } })
         let next = try XCTUnwrap(model.review, "no review: \(model.currentError ?? "no quote")")
         let own = try await model.plan(for: next)
-        XCTAssertTrue(own.sponsorVerified)
-        XCTAssertEqual(StellarFormat.feeSummary(StellarFeeSummary(own.fees)), StellarFormat.sponsoredFee)
+        XCTAssertFalse(own.sponsorVerified, "one starter swap per account")
+        XCTAssertNotEqual(StellarFormat.feeSummary(StellarFeeSummary(own.fees)), StellarFormat.sponsoredFee)
         let secondRun = try await store.run(own, reason: "Confirm Swap")
         let second = try XCTUnwrap(secondRun.last)
-        XCTAssertEqual([second.status, second.feePayer], ["success", "sponsor"])
-        try await expectFeePaidBy(config.sponsor, hash: second.hash, horizon: config.horizonUrl)
+        XCTAssertEqual([second.status, second.feePayer], ["success", "user"])
+        try await expectFeePaidBy(address, hash: second.hash, horizon: config.horizonUrl)
     }
 
     /// A fresh account on the Lite server at `base`, set up as the app sets one up: a silent sign-in, the account (Friendbot
@@ -1100,9 +1505,8 @@ final class StellarSwapTests: XCTestCase {
             let (_, response) = try await URLSession.shared.data(from: try XCTUnwrap(URL(string: "https://friendbot.stellar.org/?addr=\(address)")))
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Friendbot")
         }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000), stellarAddress: address,
                                   keys: keys)
         await session.run()
         XCTAssertEqual(session.state, .waiting(.setUp))
@@ -1139,7 +1543,7 @@ final class StellarSwapTests: XCTestCase {
         let results = try await store.run(action, reason: "Confirm Swap")
         let settled = try XCTUnwrap(results.last)
         XCTAssertEqual(settled.status, "success")
-        XCTAssertEqual(settled.feePayer, "sponsor")
+        XCTAssertEqual(settled.feePayer, "user")
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(settled.result?.amountOut.flatMap { Int64($0) }), review.route.minimum, "at least the minimum")
         return (review, settled)
     }
@@ -1195,25 +1599,94 @@ final class StellarSwapTests: XCTestCase {
         XCTAssertEqual(StellarBoundRows.recipient(PlanBindings(destination: .unchecked), intents: [send]), friend)
     }
 
-    /// A swap that enables the asset it buys has its swap step built only once the Enable step confirmed, so the review had
-    /// no swap intent to read and showed no "Minimum received", which Monad's review always shows, though the run holds the
-    /// swap to the minimum the quotes footer showed. The review shows that bound minimum until the step that names its own
-    /// is built, then that one; never a minimum the run doesn't hold any step to.
-    func testTheReviewShowsTheBoundMinimumOfASwapBuiltAfterItsEnableStep() throws {
+    /// The review's "To" row draws only a G… or C… address whose checksum holds, whole: the only kind a Stellar transaction
+    /// pays and the only kind a form confirms. Anything else a step's intent names (a 0x… hex address, a mistyped key) is
+    /// never drawn as the address the plan pays, and the sheet keeps no other way to draw one.
+    func testTheReviewsToRowShowsOnlyACheckedStellarAddress() throws {
+        let friend = "GDQNY3PBOJOKYZSRMK2S7LHHGWZIUISD4QORETLMXEWXBI7KFZZMKTL3"
+        let hex = "0x52908400098527886E0F7030069857D2E4169EE7"
+        func send(to: String) throws -> Intent {
+            try decode(Intent.self, """
+                {"kind": "payment", "summary": "Send 5 USDC", "spend": {"\(usdcContract)": "50000000"}, "to": "\(to)"}
+                """)
+        }
+        XCTAssertEqual(StellarBoundRows.recipientAddress(PlanBindings(destination: .confirmed(to: friend, memo: nil)), intents: [try send(to: friend)]),
+                       StellarAccountID(friend), "the address typed, checked")
+        XCTAssertEqual(StellarBoundRows.recipient(PlanBindings(destination: .unchecked), intents: [try send(to: hex)]), hex, "what the intent names")
+        XCTAssertNil(StellarBoundRows.recipientAddress(PlanBindings(destination: .unchecked), intents: [try send(to: hex)]), "never drawn as an address")
+        XCTAssertNil(StellarBoundRows.recipientAddress(PlanBindings(destination: .unchecked), intents: [try send(to: String(friend.dropLast()) + "4")]),
+                     "a key whose checksum fails")
+
+        var folder = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { folder.deleteLastPathComponent() }
+        let sheet = try String(contentsOf: folder.appendingPathComponent("DyorHQ/Lite/Wallet/StellarConfirmationSheet.swift"), encoding: .utf8)
+        XCTAssertTrue(sheet.contains("if let to = Self.recipientAddress(action.bindings, intents: intents) {"), "the To row reads the checked address")
+        XCTAssertFalse(sheet.contains("Text(verbatim: to)"), "no fallback that draws any other string as the address")
+        XCTAssertFalse(sheet.contains("a bridge's"), "nothing on Stellar pays a bridge's address")
+    }
+
+    /// The review's "Minimum received" is the least the phone enforces for the asset, from the user's form alone, whatever
+    /// the steps' intents claim: the bound minimum the quotes footer showed, built or not, or for a plan bound as a starter
+    /// the lesser starter figure a built starter step is held to. A step's own higher figure is never shown: the run
+    /// doesn't hold every step to it.
+    func testTheReviewShowsTheLeastMinimumThePhoneEnforces() throws {
         let me = FakeSwapSource().address
         let trust = try decode(Intent.self, """
             {"kind": "trust", "summary": "Enable EURC", "spend": {}, "trust": ["\(eurcClassic)"], "to": "\(me)"}
             """)
-        let bindings = PlanBindings(minimums: [eurcContract: 891_000_000])
-        XCTAssertEqual(StellarBoundRows.minimums(bindings, intents: [trust]), [eurcContract: 891_000_000], "the swap isn't built yet: its bound minimum")
         let swap = try decode(Intent.self, """
             {"kind": "swap", "summary": "Swap 10 XLM for at least 89.1000005 EURC", "spend": {"\(xlmContract)": "100000000"},
              "receive": {"\(eurcContract)": "891000005"}, "to": "\(me)"}
             """)
-        XCTAssertEqual(StellarBoundRows.minimums(bindings, intents: [trust, swap]), [eurcContract: 891_000_005], "once built, the step's own")
-        XCTAssertEqual(StellarBoundRows.minimums(PlanBindings(minimums: [PlanBindings.anyAsset: 5]), intents: [trust]), [:],
-                       "a minimum for whatever a step brings names no asset to show")
-        XCTAssertEqual(StellarBoundRows.minimums(.none, intents: [trust]), [:])
+        let eurc: [String: StellarBoundRows.Name] = [eurcContract: StellarBoundRows.Name(code: "EURC")]
+        let bindings = PlanBindings(minimums: [eurcContract: 891_000_000])
+        XCTAssertEqual(StellarBoundRows.minimums(bindings), [eurcContract: 891_000_000], "the bound minimum, built or not")
+        XCTAssertEqual(StellarBoundRows.minimumRows(bindings, store: nil, named: eurc, intents: [trust], spent: [:]),
+                       [StellarBoundRows.MinimumRow(asset: eurcContract, text: StellarFormat.amount(891_000_000, code: "EURC"))], "the swap isn't built yet")
+        XCTAssertEqual(StellarBoundRows.minimumRows(bindings, store: nil, named: eurc, intents: [trust, swap], spent: [:]).map(\.text),
+                       [StellarFormat.amount(891_000_000, code: "EURC")], "built, still the minimum enforced, never the step's higher figure")
+        var starter = bindings
+        starter.starterMinimums = [eurcContract: 1]
+        XCTAssertEqual(StellarBoundRows.minimums(starter), [eurcContract: 1],
+                       "bound as a starter: the starter's lesser figure, which a built starter step is held to")
+        XCTAssertEqual(StellarBoundRows.minimums(.none), [:])
+        XCTAssertEqual(StellarBoundRows.minimumRows(.none, store: nil, named: eurc, intents: [trust, swap], spent: [:]), [], "a form that binds no minimum shows none")
+    }
+
+    /// A launch's developer buy is bound for whatever the create brings (`PlanBindings.anyAsset`: the coin has no contract
+    /// until it is launched). The run holds what the step receives to the figure, but nothing ties the asset a step's
+    /// intent keys it by to the call, so the review's "Minimum" names the coin the form launches (Create's ticker), or
+    /// shows the figure alone: never the asset an intent names, even a listed one, nor that asset's figure. It comes from
+    /// the form, so it shows before any step is built as well as after.
+    func testAMinimumForWhateverACreateBringsNamesTheFormsCoinNeverAnIntentsAsset() throws {
+        let me = FakeSwapSource().address
+        // A create whose intent keys its developer buy's minimum by USDC's contract, at a higher figure than the form's.
+        let create = try decode(Intent.self, """
+            {"kind": "launch_create", "summary": "Launch ECAT", "spend": {"\(xlmContract)": "1000000000"},
+             "receive": {"\(usdcContract)": "5000000000"}, "to": "\(me)", "display": {"token": "\(usdcContract)", "symbol": "USDC"}}
+            """)
+        let any = PlanBindings(minimums: [PlanBindings.anyAsset: 4_000_000_000])
+        XCTAssertEqual(StellarBoundRows.minimums(any), [PlanBindings.anyAsset: 4_000_000_000], "the form's figure, under no asset a step names")
+        let launched = StellarCreateLaunchView.reviewNames(ticker: "ECAT")
+        XCTAssertEqual(StellarBoundRows.minimumRows(any, store: nil, named: launched, intents: [], spent: [:]),
+                       [StellarBoundRows.MinimumRow(asset: PlanBindings.anyAsset, text: StellarFormat.amount(4_000_000_000, code: "ECAT"))],
+                       "shown whenever the form binds it, before any step is built")
+        XCTAssertEqual(StellarBoundRows.minimumRows(any, store: nil, named: launched, intents: [create], spent: [:]),
+                       [StellarBoundRows.MinimumRow(asset: PlanBindings.anyAsset, text: StellarFormat.amount(4_000_000_000, code: "ECAT"))],
+                       "the coin Create launches, by its ticker")
+        XCTAssertEqual(StellarBoundRows.minimumRows(any, store: nil, named: [:], intents: [create], spent: [:]).map(\.text),
+                       [StellarFormat.units(4_000_000_000)], "no coin named: the figure alone")
+        // Even where the screen names the asset the intent keys it by, the row never takes that name.
+        let usdc: [String: StellarBoundRows.Name] = [usdcContract: StellarBoundRows.Name(code: "USDC")]
+        let texts = StellarBoundRows.minimumRows(any, store: nil, named: usdc, intents: [create], spent: [:]).map(\.text)
+        XCTAssertEqual(texts, [StellarFormat.units(4_000_000_000)])
+        XCTAssertFalse(texts.contains { $0.contains("USDC") })
+
+        // Create's review hands the sheet the coin it launches.
+        var folder = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { folder.deleteLastPathComponent() }
+        let screen = try String(contentsOf: folder.appendingPathComponent("DyorHQ/Lite/Launch/StellarCreateLaunchView.swift"), encoding: .utf8)
+        XCTAssertTrue(screen.contains("named: Self.reviewNames(ticker: ticker)"), "the review names the developer buy's minimum by the ticker")
     }
 
     /// Monad's review rows in Monad's order (§8.6.1, SwapView.swift's SwapConfirmation): You pay, You receive, Minimum
@@ -1232,8 +1705,8 @@ final class StellarSwapTests: XCTestCase {
         }
         XCTAssertTrue(sheet.contains("minimumReceived ? Text(\"Minimum received\") : Text(\"Minimum\")"), "Monad's label for the bound minimum")
         let view = try XCTUnwrap(try swapSources().first { $0.name == "StellarSwapView.swift" }?.text)
-        let receives = try XCTUnwrap(view.range(of: "receives: StellarFormat.amount(route.amountOut, code: review.buy.code, decimals: review.buy.decimals),"))
-        let confirmation = try XCTUnwrap(view.range(of: "named: review.named) {", range: receives.upperBound..<view.endIndex))
+        let receives = try XCTUnwrap(view.range(of: "receives: shown.route.map { StellarFormat.amount($0.amountOut, code: review.buy.code, decimals: review.buy.decimals) } ?? \"—\","))
+        let confirmation = try XCTUnwrap(view.range(of: "holdToConfirm: holds ? StellarSwapWords.holdQuestion(impactBps) : nil) {", range: receives.upperBound..<view.endIndex))
         let rest = view[confirmation.upperBound...]
         let venue = try XCTUnwrap(rest.range(of: "DetailRow(\"Venue\""))
         let route = try XCTUnwrap(rest.range(of: "DetailRow(\"Route\""))
@@ -1305,11 +1778,11 @@ final class StellarSwapTests: XCTestCase {
         }
         let view = try XCTUnwrap(sources.first { $0.name == "StellarSwapView.swift" }?.text)
         for part in ["StellarConfirmationSheet(title: \"Review Swap\", confirmTitle: \"Swap\"", "SlippageSheet(slippageBps:", "StellarSearchSheet(purpose:",
-                     "StellarTradeModeSwitcher()", "AmountField(title:", ".navigationTitle(MenuItem.earnTitle)"] {
+                     "AmountField(title:", ".navigationTitle(TradeMode.swap.label)"] {
             XCTAssertTrue(view.contains(part), part)
         }
         let model = try XCTUnwrap(sources.first { $0.name == "StellarSwapModel.swift" }?.text)
-        XCTAssertTrue(model.contains("source.swapPlan(review.quote, venue: review.route.venue, selling: review.sell.spend, buying: review.buy.spend)"),
+        XCTAssertTrue(model.contains("source.swapPlan(review.quote, venue: review.route.venue, selling: review.sell.spend, buying: review.buy.spend,"),
                       "the review builds the venue it shows, for the two sides it shows")
         // Prices follow the market while Swap is on screen, as Home polls (§8.2.7).
         XCTAssertEqual(StellarSwapView.pricesInterval, .seconds(30))

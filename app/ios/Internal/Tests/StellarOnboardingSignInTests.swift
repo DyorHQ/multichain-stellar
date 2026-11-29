@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class StellarOnboardingSignInTests: XCTestCase {
     private typealias Issue = StellarSignInIssue
-    private let attempts: [StellarSignInAttempt] = [.apple, .google, .newPasskey, .existingPasskey]
+    private let attempts: [StellarSignInAttempt] = [.apple, .google, .newPasskey, .existingPasskey, .passkeyFromAnotherDevice]
 
     // MARK: - Which failures say something
 
@@ -87,12 +87,60 @@ final class StellarOnboardingSignInTests: XCTestCase {
 
     // MARK: - What a build offers
 
-    /// The doors, top to bottom: Apple and Google with social logins, a passkey with passkey accounts.
+    /// The doors, top to bottom: Apple and Google with social logins, email with Privy, a passkey with passkey
+    /// accounts.
     func testTheDoorsForEveryConfiguration() {
-        XCTAssertEqual(StellarLandingDoor.available(socialLogins: true, passkeys: true), [.apple, .google, .passkey])
-        XCTAssertEqual(StellarLandingDoor.available(socialLogins: true, passkeys: false), [.apple, .google])
-        XCTAssertEqual(StellarLandingDoor.available(socialLogins: false, passkeys: true), [.passkey])
-        XCTAssertEqual(StellarLandingDoor.available(socialLogins: false, passkeys: false), [])
+        for socialLogins in [true, false] {
+            for email in [true, false] {
+                for passkeys in [true, false] {
+                    var expected: [StellarLandingDoor] = []
+                    if socialLogins { expected += [.apple, .google] }
+                    if email { expected.append(.email) }
+                    if passkeys { expected.append(.passkey) }
+                    XCTAssertEqual(StellarLandingDoor.available(socialLogins: socialLogins, email: email, passkeys: passkeys), expected,
+                                   "social logins \(socialLogins), email \(email), passkeys \(passkeys)")
+                }
+            }
+        }
+        XCTAssertEqual(StellarLandingDoor.available(socialLogins: true, email: true, passkeys: true), [.apple, .google, .email, .passkey])
+    }
+
+    /// Every way in, for each build configuration (Privy's ids, the social-logins setting, passkey accounts). With all
+    /// three, as every TestFlight build has, every door and every row is there in order; with one off, only its own go:
+    /// without Privy, Apple, Google, the email door and the email-and-password row; without social logins, Apple and
+    /// Google; without passkeys, the passkey door and "I already have a passkey".
+    func testEveryWayInForEveryBuildConfiguration() throws {
+        let all = StellarWaysIn.offered(privy: true, socialLogins: true, passkeys: true)
+        XCTAssertEqual(all.doors, [.apple, .google, .email, .passkey])
+        XCTAssertEqual(all.moreOptions, [.importWallet, .existingPasskey, .email, .watch])
+        let table: [(privy: Bool, social: Bool, passkeys: Bool, doors: [StellarLandingDoor], rows: [StellarMoreOption])] = [
+            (true, true, true, [.apple, .google, .email, .passkey], [.importWallet, .existingPasskey, .email, .watch]),
+            (true, true, false, [.apple, .google, .email], [.importWallet, .email, .watch]),
+            (true, false, true, [.email, .passkey], [.importWallet, .existingPasskey, .email, .watch]),
+            (true, false, false, [.email], [.importWallet, .email, .watch]),
+            (false, true, true, [.passkey], [.importWallet, .existingPasskey, .watch]),
+            (false, true, false, [], [.importWallet, .watch]),
+            (false, false, true, [.passkey], [.importWallet, .existingPasskey, .watch]),
+            (false, false, false, [], [.importWallet, .watch]),
+        ]
+        for row in table {
+            let offered = StellarWaysIn.offered(privy: row.privy, socialLogins: row.social, passkeys: row.passkeys)
+            let name = "Privy \(row.privy), social logins \(row.social), passkeys \(row.passkeys)"
+            XCTAssertEqual(offered.doors, row.doors, name)
+            XCTAssertEqual(offered.moreOptions, row.rows, name)
+        }
+        // Landing takes its doors and rows from this, with the session's own reading of the build.
+        let landing = try String(contentsOf: Self.ios.appending(path: "DyorHQ/Lite/Onboarding/Landing/StellarLandingView.swift"), encoding: .utf8)
+        XCTAssertTrue(landing.contains(".offered(privy: session.hasPrivy, socialLogins: session.hasSocialLogins, passkeys: session.hasMera)"))
+        XCTAssertTrue(landing.contains("private var doors: [StellarLandingDoor] { waysIn.doors }"))
+        XCTAssertTrue(landing.contains("private var options: [StellarMoreOption] { waysIn.moreOptions }"))
+    }
+
+    /// The app-hosted test files' `ios` folder.
+    private static var ios: URL {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() } // StellarOnboardingSignInTests.swift → Tests → Internal → ios
+        return url
     }
 
     /// More options, in order: the phrase or key always first and watching always last; the passkey made before only

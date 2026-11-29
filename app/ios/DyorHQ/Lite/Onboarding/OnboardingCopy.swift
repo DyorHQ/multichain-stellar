@@ -52,6 +52,11 @@ enum OnboardingCopy {
         LocalizedStringResource("No connection. Check your network, then try again.", table: "StellarOnboarding", comment: "Onboarding: this iPhone has no internet connection (while signing in, setting up or getting test XLM)")
     }
 
+    /// Landing's email door, and the title of the screen it opens.
+    static var continueWithEmail: LocalizedStringResource {
+        LocalizedStringResource("Continue with email", table: "StellarOnboarding", comment: "Onboarding: the first screen's button that signs up or signs in with an email address and a 6-digit code emailed to it (no password), and the title of the screen it opens. The label wraps onto more lines, never cut")
+    }
+
     static var tooMany: LocalizedStringResource {
         LocalizedStringResource("Too many tries. Wait a moment, then try again.", table: "StellarOnboarding", comment: "Onboarding: the server refused because of too many attempts in a short time (signing in with email or setting up)")
     }
@@ -72,7 +77,7 @@ enum OnboardingFeature: CaseIterable, Hashable {
     /// The feature's name, shown.
     var name: Text {
         switch self {
-        case .swap: Text(verbatim: StellarTradeMode.swap.label)
+        case .swap: Text(verbatim: TradeMode.swap.label)
         case .earn: Text(verbatim: MenuItem.earnTitle)
         case .launch: Text("Launch")
         case .disperse: Text(verbatim: StellarDisperseText.title)
@@ -82,7 +87,7 @@ enum OnboardingFeature: CaseIterable, Hashable {
     /// The feature's name where a `String` is needed (VoiceOver, an announcement).
     var spokenName: String {
         switch self {
-        case .swap: StellarTradeMode.swap.label
+        case .swap: TradeMode.swap.label
         case .earn: MenuItem.earnTitle
         case .launch: tr("Launch")
         case .disperse: StellarDisperseText.title
@@ -105,8 +110,14 @@ enum StellarMoreOption: Hashable, CaseIterable {
     case importWallet, existingPasskey, email, watch
 }
 
-/// Where Landing's More options leads, pushed on its navigation stack.
+/// Where Landing leads, pushed on its navigation stack: More options' screens, and the email door's.
 enum StellarOnboardingRoute: Hashable {
+    /// Import a wallet, Watch an address, and the email-and-password sign-in of an account made before (More options).
     case importWallet, watch, email
+    /// "Continue with email": a code emailed to the address signs up or signs in (Landing's email door).
+    case emailCode
+    /// The email-and-password sign-in, its address filled in: Continue with email found that the address has an older
+    /// email-and-password account and the person chose to use it.
+    case emailPassword(prefilled: String)
 }
 #endif

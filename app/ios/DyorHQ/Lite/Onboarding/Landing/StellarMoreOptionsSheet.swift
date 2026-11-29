@@ -604,7 +604,7 @@ private extension StellarMoreOption {
         case .existingPasskey:
             LocalizedStringResource("Sign in with the passkey you made before.", table: "StellarOnboarding", comment: "Onboarding, More options: under I already have a passkey, a row of the sheet. It names no provider, since the passkey may be saved anywhere")
         case .email:
-            LocalizedStringResource("Only for accounts made with an email before.", table: "StellarOnboarding", comment: "Onboarding, More options: under Email and password, a row of the sheet. Keeps new users away from email: it is only for accounts made with an email in an earlier version of DyorHQ")
+            LocalizedStringResource("Only for accounts made with an email before.", table: "StellarOnboarding", comment: "Onboarding, More options: under Email and password, a row of the sheet. It is only for accounts made with an email and a password in an earlier version of DyorHQ; new accounts by email use Continue with email, a door of the first screen, with a code")
         case .watch:
             OnboardingCopy.followAccount
         }

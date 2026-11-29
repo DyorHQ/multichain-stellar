@@ -1,6 +1,6 @@
 // Onboarding's setup (docs/DESIGN-stellar-native.md §2.5): Setting up's checklist reads the session's own state and
-// never a timer, the setup runs through from the sign-in's one tap (a seed account with no prompt and App Lock only when
-// it applies, a passkey account from one ceremony), DyorHQ pays every fee, and the first task claims testnet's XLM once.
+// never a timer, the setup runs through from the sign-in's one tap (a seed account with one owner prompt whatever App Lock
+// says, a passkey account from one ceremony), DyorHQ pays the setup's fee, and the first task claims testnet's XLM once.
 // Against a Lite server of the test's own, and a stand-in session for the checklist's every state.
 @testable import DyorHQ
 import DyorKit
@@ -37,9 +37,16 @@ final class StellarSetupTests: XCTestCase {
         var calls: [String] = []
         /// The state each call leaves.
         var after: [String: LiteSession.State] = [:]
+        var ledgerStart: LiteSession.LedgerStart = .unknown
+        /// How each call's read finds the account (a run's or a passkey setup's first read).
+        var finds: [String: LiteSession.LedgerStart] = [:]
 
-        func run() async { calls.append("run"); state = after["run"] ?? state }
-        func setUp(invite code: String?) async { calls.append("setUp(\(code ?? "nil"))"); state = after["setUp"] ?? state }
+        func run() async { calls.append("run"); ledgerStart = finds["run"] ?? ledgerStart; state = after["run"] ?? state }
+        func setUp(invite code: String?) async {
+            calls.append("setUp(\(code ?? "nil"))")
+            ledgerStart = finds["setUp"] ?? ledgerStart
+            state = after["setUp"] ?? state
+        }
         func retry() async { calls.append("retry"); state = after["retry"] ?? state }
         func claimTestXLM() async throws { calls.append("claim") }
         func readAccount() async { calls.append("read") }
@@ -180,10 +187,10 @@ final class StellarSetupTests: XCTestCase {
     // MARK: - Runs against a Lite server
 
     /// A seed account (email and password, an imported phrase): the sign-in signs its challenge with no prompt, the
-    /// setup follows at once, App Lock is read once at it and asks only while it applies, and every row completes from
-    /// what the server answered. The setup's transaction is the account's own signature with no fee of its own.
-    func testASeedAccountSetsUpThroughWithNoPromptAndAppLockOnlyWhenItApplies() async throws {
-        for appLock in [false, true] {
+    /// setup follows at once, Face ID or the passcode is asked once at it whatever App Lock says, and every row completes
+    /// from what the server answered. The setup's transaction is the account's own signature with no fee of its own.
+    func testASeedAccountSetsUpThroughWithOneOwnerPrompt() async throws {
+        do {
             let server = SetupServer(inviteRequired: false, friendbot: "25000", sponsored: true)
             let asked = Asked()
             let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
@@ -191,17 +198,15 @@ final class StellarSetupTests: XCTestCase {
             defer { server.stop(); Self.forget(address) }
             let keys = GatedSeedKeyProvider(
                 address: address, methodLabel: "Email & Password", network: "testnet",
-                appLockApplies: { asked.appLockReads += 1; return appLock },
                 seed: { seed },
                 ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in asked.prompts += 1; return true }))
-            let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+            let session = LiteSession(env: server.env, stellarAddress: address, keys: keys)
             XCTAssertEqual(Model.rows(for: session), Model.Rows(account: .pending, usdc: .pending, fees: .pending))
 
             await Model.drive(session)
             XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
             XCTAssertEqual(Model.rows(for: session), Model.Rows(account: .done, usdc: .done, fees: .done))
-            XCTAssertEqual(asked.appLockReads, 1, "App Lock is read once, at the setup")
-            XCTAssertEqual(asked.prompts, appLock ? 1 : 0, "Face ID or the passcode once, only while App Lock applies")
+            XCTAssertEqual(asked.prompts, 1, "Face ID or the passcode once, at the setup, whatever App Lock says")
             XCTAssertEqual(server.inviteCodes, [nil], "no code is asked for on testnet")
             XCTAssertEqual(server.submitted.count, 1)
             XCTAssertTrue(try server.submitted.allSatisfy { try TransactionEnvelope(base64: $0).isSigned(by: address, network: PinnedContracts.testnet.network) })
@@ -220,9 +225,8 @@ final class StellarSetupTests: XCTestCase {
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         defer { server.stop(); Self.forget(address) }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: server.env, stellarAddress: address, keys: keys)
         await Model.drive(session)
         XCTAssertEqual(session.state, .ready)
         XCTAssertTrue(session.canClaimTestXLM)
@@ -246,9 +250,8 @@ final class StellarSetupTests: XCTestCase {
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         defer { server.stop(); Self.forget(address) }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: server.env, stellarAddress: address, keys: keys)
         await Model.drive(session)
         XCTAssertEqual(session.state, .ready)
         XCTAssertEqual(server.friendbotGrants, 0)
@@ -261,9 +264,8 @@ final class StellarSetupTests: XCTestCase {
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         defer { server.stop(); Self.forget(address) }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: server.env, stellarAddress: address, keys: keys)
 
         // The server builds the step at 0.002 XLM of the account's own, though the setup was priced as DyorHQ's to pay:
         // it is refused unsigned, and the checklist says where it stopped.
@@ -280,7 +282,7 @@ final class StellarSetupTests: XCTestCase {
         let ceremonies = Count()
         let signer = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) })
         defer { server.stop(); Self.forget(signer.address) }
-        let session = LiteSession(env: server.env, stellarAddress: nil, monad: nil, keys: nil, setupKey: { _ in
+        let session = LiteSession(env: server.env, stellarAddress: nil, keys: nil, setupKey: { _ in
             ceremonies.add()
             let keys = PhraseKeyProvider(address: signer.address, methodLabel: "Passkey") { _ in throw LiteSession.Failure.cancelled }
             return LiteSession.UnlockResult(keys: keys, signer: signer)
@@ -331,7 +333,232 @@ final class StellarSetupTests: XCTestCase {
         XCTAssertFalse(handoff.waits(for: other), "an output that derives another account hands nothing over")
     }
 
+    /// A key no setup takes (one that failed first) is gone from memory when its time runs out, not at the next ask.
+    func testThePasskeysKeyIsDroppedWhenItsTimeRunsOutEvenIfNothingAsks() async throws {
+        let entropy = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let phrase = try XCTUnwrap(Mnemonic.phrase(entropy: entropy))
+        let account = try XCTUnwrap(WalletImport.account(fromMnemonic: phrase)?.address)
+        defer { UserDefaults.standard.removeObject(forKey: "lite.stellar.\(account)") }
+        let handoff = StellarPasskeyHandoff()
+        handoff.lifetime = 0.2
+
+        handoff.opened(prf: Data(entropy), account: account)
+        XCTAssertTrue(handoff.holdsKey)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(handoff.holdsKey, "still within its time")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(handoff.holdsKey, "dropped at its time, with no take or waits asked")
+
+        // A second ceremony restarts the clock: the first one's timer doesn't drop the new key early.
+        handoff.lifetime = 0.4
+        handoff.opened(prf: Data(entropy), account: account)
+        try await Task.sleep(for: .milliseconds(250))
+        handoff.opened(prf: Data(entropy), account: account)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(handoff.holdsKey, "the earlier timer was cancelled")
+        handoff.drop()
+        XCTAssertFalse(handoff.holdsKey)
+    }
+
     /// An account made from a Stellar key or a watched address files under an id made from its address alone.
+    // MARK: - Returning accounts (decided from the ledger, not this iPhone's flag)
+
+    /// Where a signed-in account goes, for every way the first read can find it and every state its run can be in.
+    func testTheRouteComesFromTheLedgerNotThisIPhone() {
+        typealias Route = Model.Route
+        let states: [LiteSession.State] = [.idle, .running, .waiting(.signIn), .waiting(.invite), .waiting(.setUp), .ready,
+                                           .unavailable(.paused), .failed(.signIn, .offline), .failed(.setUp, .setUpFailed)]
+        for state in states {
+            let expected: Route
+            switch state {
+            case .ready: expected = .home
+            case .unavailable, .failed: expected = .steps(returning: true)
+            default: expected = .wait
+            }
+            XCTAssertEqual(Model.route(start: .setUp, state: state), expected, "set up, \(state)")
+            XCTAssertEqual(Model.route(start: .existsWithoutUSDC, state: state), .steps(returning: true), "no USDC, \(state)")
+            XCTAssertEqual(Model.route(start: .missing, state: state), .steps(returning: false), "missing, \(state)")
+        }
+        XCTAssertEqual(Model.route(start: .unknown, state: .idle), .wait)
+        XCTAssertEqual(Model.route(start: .unknown, state: .running), .wait)
+        XCTAssertEqual(Model.route(start: .unknown, state: .waiting(.setUp)), .passkeyRead, "only a passkey's first setup waits unread")
+        XCTAssertEqual(Model.route(start: .unknown, state: .ready), .home, "set up on this iPhone already")
+        for stopped: LiteSession.State in [.waiting(.invite), .waiting(.signIn), .unavailable(.paused), .failed(.signIn, .offline)] {
+            XCTAssertEqual(Model.route(start: .unknown, state: stopped), .steps(returning: false), "\(stopped): the steps say what to do")
+        }
+    }
+
+    /// Landing's wait, for every way in, by how the app's session for that method signs in (`StellarSessions.signInKind`,
+    /// which also picks its key providers). A Privy account (Apple, Google, email code, Privy's passkey) or a seed
+    /// account (recovery phrase, secret key, email and password) signs in and reads silently; a DyorHQ passkey account
+    /// reads inside its setup. Set up already: Home, with nothing written. Missing: the steps, and nothing written before
+    /// they are on screen (only a passkey's own setup, which reads first, runs). On the ledger without USDC: the steps,
+    /// returning. A watched address never gets here.
+    func testEveryWayInIsDecidedBeforeAnyOfItsSetupShows() async {
+        let methods: [Session.Method] = [.apple, .google, .email, .passkey, .emailPassword, .imported, .meraPasskey, .watchOnly]
+        XCTAssertEqual(methods.map(StellarSessions.signInKind),
+                       [.privy, .privy, .privy, .privy, .seed, .seed, .ceremony, .watch])
+        for method in methods {
+            let kind = StellarSessions.signInKind(method)
+            XCTAssertEqual(DyorHQLiteKeys.isPrivy(method), kind == .privy, "\(method): its Privy wallet is resolved at the first run")
+            guard kind != .watch else { continue }
+            let isPasskey = kind == .ceremony
+            for (found, route) in [(LiteSession.LedgerStart.setUp, Model.Route.home), (.missing, .steps(returning: false)),
+                                   (.existsWithoutUSDC, .steps(returning: true))] {
+                let setup = FakeSetup()
+                if isPasskey {
+                    setup.after = ["run": .waiting(.setUp), "setUp": found == .setUp ? .ready : .running]
+                    setup.finds = ["setUp": found]
+                } else {
+                    setup.after = ["run": found == .setUp ? .ready : .waiting(.setUp)]
+                    setup.finds = ["run": found]
+                }
+                let decided = await Model.decide(setup, poll: .milliseconds(5), limit: .seconds(5))
+                XCTAssertEqual(decided, route, "\(method), \(found)")
+                XCTAssertEqual(setup.calls, isPasskey ? ["run", "setUp(nil)"] : ["run"],
+                               "\(method), \(found): a seed or Privy account's setup never starts during the wait")
+            }
+        }
+    }
+
+    /// A failed read, a paused service or an invite: the steps, which say what to do. A read that takes too long: the
+    /// steps once the wait runs out (Landing never spins for ever), and the same run goes on there. A run that had
+    /// failed already: the steps, whose Try again reads again. A session already set up on this iPhone goes home with no
+    /// run. A cancelled wait decides nothing.
+    func testAFailedOrSlowReadFallsBackToTheSteps() async {
+        let offline = FakeSetup()
+        offline.after = ["run": .failed(.signIn, .offline)]
+        let offlineRoute = await Model.decide(offline, poll: .milliseconds(5), limit: .seconds(5))
+        XCTAssertEqual(offlineRoute, .steps(returning: false))
+
+        let invite = FakeSetup()
+        invite.after = ["run": .waiting(.invite)]
+        let inviteRoute = await Model.decide(invite, poll: .milliseconds(5), limit: .seconds(5))
+        XCTAssertEqual(inviteRoute, .steps(returning: false))
+
+        let slow = FakeSetup()
+        slow.after = ["run": .running]
+        let started = ContinuousClock.now
+        let slowRoute = await Model.decide(slow, poll: .milliseconds(5), limit: .milliseconds(150))
+        XCTAssertEqual(slowRoute, .steps(returning: false))
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(2))
+        XCTAssertEqual(slow.calls, ["run"], "nothing else asked of the run")
+
+        let failed = FakeSetup()
+        failed.state = .failed(.signIn, .offline)
+        let failedRoute = await Model.decide(failed, poll: .milliseconds(5), limit: .seconds(5))
+        XCTAssertEqual(failedRoute, .steps(returning: false), "the steps' Try again reads again")
+        XCTAssertEqual(failed.calls, [], "not tried twice")
+
+        let here = FakeSetup()
+        here.state = .ready
+        let hereRoute = await Model.decide(here, poll: .milliseconds(5), limit: .seconds(5))
+        XCTAssertEqual(hereRoute, .home)
+        XCTAssertEqual(here.calls, [])
+
+        let waiting = FakeSetup()
+        waiting.after = ["run": .running]
+        let task = Task { await Model.decide(waiting, poll: .milliseconds(5), limit: .seconds(30)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        let cancelled = await task.value
+        XCTAssertNil(cancelled)
+    }
+
+    /// Home for a returning account: onboarding lets it go (observed state changes, so the root draws again), and once
+    /// its run has marked it set up, the root shows its tabs. A setup that finishes for an account that was on the
+    /// ledger before (only USDC was missing, or its read came late) goes to the app too, never to the first task or
+    /// Ready; a new account's goes on as before.
+    func testAReturningAccountGoesStraightToItsApp() throws {
+        let stellar = StrKey.accountID([UInt8](repeating: 0x4d, count: 32))
+        let id = try XCTUnwrap(Address(data: Data(repeating: 0x4d, count: 20)))
+        let key = LiteSession.activatedKey(stellar)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let account = Session.Account(address: id, method: .google, label: nil, stellar: stellar)
+        let model = Model()
+        // After a sign-out, a reinstall or on a second iPhone: no flag here, so onboarding shows for the account.
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertTrue(model.shows(for: account))
+        // The run read it set up (and marked it so); onboarding lets it go.
+        UserDefaults.standard.set(true, forKey: key)
+        // The root reads `shows(for:)` while onboarding is on: letting the account go must tell it to draw again, though
+        // `holding` was nil already and the flag is in UserDefaults.
+        var redrawn = false
+        withObservationTracking { _ = model.shows(for: account) } onChange: { redrawn = true }
+        model.returned(owner: id)
+        XCTAssertTrue(redrawn, "the root draws again and shows the tabs")
+        XCTAssertFalse(model.shows(for: account))
+        XCTAssertNil(model.enteredOwner, "no settle of a user entering from Ready: Ready never showed")
+        XCTAssertNil(model.holding)
+
+        // After a testnet reset its session forgot the setup: the root draws again, and onboarding shows for it.
+        var redrawnAgain = false
+        withObservationTracking { _ = model.shows(for: account) } onChange: { redrawnAgain = true }
+        UserDefaults.standard.removeObject(forKey: key)
+        model.setUpGone()
+        XCTAssertTrue(redrawnAgain)
+        XCTAssertTrue(model.shows(for: account))
+
+        // Only USDC was missing: Setting up runs its one step, then the app, not the first task or Ready.
+        let other = Model()
+        other.began(for: id)
+        other.setUpFinished(canClaim: true, returning: true)
+        XCTAssertNil(other.holding)
+        XCTAssertEqual(other.enteredOwner, id)
+        XCTAssertNotEqual(other.phase, .firstTask)
+        XCTAssertNotEqual(other.phase, .ready)
+        // A new account: unchanged.
+        let fresh = Model()
+        fresh.began(for: id)
+        fresh.setUpFinished(canClaim: true)
+        XCTAssertEqual(fresh.phase, .firstTask)
+        XCTAssertEqual(fresh.holding, id)
+
+        let setup = FakeSetup()
+        for (found, onLedger) in [(LiteSession.LedgerStart.unknown, false), (.missing, false), (.existsWithoutUSDC, true), (.setUp, true)] {
+            setup.ledgerStart = found
+            XCTAssertEqual(StellarOnboardingSteps.wasOnTheLedger(setup), onLedger, "\(found)")
+        }
+    }
+
+    /// The container waits for the read on both ways into the steps: Landing's hand-off (its busy door spinning) and a
+    /// session restored at launch (a reinstall; the wordmark and its spinner wait). Home lets onboarding go with no
+    /// traveller flight and no `began`; the steps go on with a run that waits for its setup. A watched address never
+    /// gets here: it is set up from the start and the root shows its tabs.
+    func testTheContainerWaitsForTheReadOnEveryWayIntoTheSteps() throws {
+        let container = Self.squeezed(try Self.source("DyorHQ/Lite/Onboarding/StellarOnboardingView.swift"))
+        XCTAssertTrue(container.contains("if stage == .steps, await wentHome() { return } commit(stage)"), "the launch path")
+        XCTAssertTrue(container.contains("guard await OnboardingTiming.afterSystemUI(isPrompting: { session.mera.isPrompting }) else { return } // Landing's busy door and spinner wait for the account to be read; a returning one goes straight to Home. if await wentHome() { return } commit(.steps)"))
+        XCTAssertTrue(container.contains("guard let route = await StellarOnboardingModel.decide(lite) else { return true } guard route == .home else { return false } model.returned(owner: owner) return true"))
+        let steps = Self.squeezed(try Self.source("DyorHQ/Lite/Onboarding/Steps/StellarOnboardingSteps.swift"))
+        XCTAssertTrue(steps.contains("model.setUpFinished(canClaim: Self.offersFirstTask(lite), returning: Self.wasOnTheLedger(lite))"))
+        // Once the system's sign-in answers, Landing drops its "Waiting for…" line; the spinner alone waits for the read.
+        let landing = Self.squeezed(try Self.source("DyorHQ/Lite/Onboarding/Landing/StellarLandingView.swift"))
+        XCTAssertTrue(landing.contains("try await work() waiting.cancel() // The system's sign-in has answered: no \"Waiting for…\" line while the account is read, only the spinner. withAnimation(OnboardingMotion.settle(rm)) { slow = false } handingOff = true"))
+        // The tabs check, once per launch, that the account is still on the ledger (a testnet reset).
+        let root = Self.squeezed(try Self.source("DyorHQ/Lite/Shell/StellarAppRoot.swift"))
+        XCTAssertTrue(root.contains("StellarShellView(lite: lite) .transition(shellTransition) .zIndex(Self.screenLayer)"))
+        XCTAssertTrue(root.contains(".task { guard Self.checksLedgerAtLaunch(session.account) else { return } if await lite.forgetSetUpIfGone() { onboarding.setUpGone() } }"))
+        // Never for a watched address: it has no setup, and one not funded yet isn't on the ledger at all.
+        for method: Session.Method in [.apple, .google, .email, .passkey, .emailPassword, .imported, .meraPasskey, .watchOnly] {
+            let account = Session.Account(address: try XCTUnwrap(Address(data: Data(repeating: 9, count: 20))), method: method, label: nil)
+            XCTAssertEqual(StellarAppRoot.checksLedgerAtLaunch(account), method != .watchOnly, "\(method)")
+        }
+        XCTAssertFalse(StellarAppRoot.checksLedgerAtLaunch(nil))
+        let accounts = Self.squeezed(try Self.source("DyorHQ/Lite/Account/StellarAccounts.swift"))
+        XCTAssertTrue(accounts.contains("if signInKind(account.method) == .ceremony {"), "a ceremony only for DyorHQ passkey accounts")
+        XCTAssertTrue(accounts.contains("if signInKind(account.method) == .privy {"), "Privy's wallet resolved for Privy accounts")
+        XCTAssertTrue(steps.contains("if old != new, case .waiting(.setUp) = new { Task { await StellarOnboardingModel.drive(lite) } }"))
+        XCTAssertTrue(steps.contains("if case .failed(_, .cancelled) = lite.state { await lite.readAccount() checkFinished() return } await StellarOnboardingModel.drive(lite)"),
+                      "a passkey sheet closed during Landing's read isn't asked again until Continue setup")
+        // Watch: set up the moment it is watched, so the root's tabs come on without any run.
+        let suite = "StellarSetupTests.watch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let watched = StellarOnlyStore.watch(StrKey.accountID([UInt8](repeating: 7, count: 32)), defaults: defaults)
+        XCTAssertTrue(StellarSessions.isSetUp(watched, defaults: defaults), "a watched address never runs a setup")
+    }
+
     func testAStellarOnlyAccountFilesUnderAnIdOfItsAddress() throws {
         let a = StrKey.accountID([UInt8](repeating: 1, count: 32))
         let b = StrKey.accountID([UInt8](repeating: 2, count: 32))
@@ -363,7 +590,7 @@ final class StellarSetupTests: XCTestCase {
             ceremonies.add()
             return words
         }
-        let session = LiteSession(env: server.env, stellarAddress: nil, monad: nil, keys: nil, setupKey: { _ in
+        let session = LiteSession(env: server.env, stellarAddress: nil, keys: nil, setupKey: { _ in
             ceremonies.add()
             return LiteSession.UnlockResult(keys: keys, signer: signer)
         })
@@ -392,10 +619,9 @@ final class StellarSetupTests: XCTestCase {
 
     // MARK: - Support
 
-    /// What a seed account's provider asked: App Lock's setting read, and the owner's prompts.
+    /// What a seed account's provider asked: the owner's prompts.
     @MainActor
     final class Asked {
-        var appLockReads = 0
         var prompts = 0
     }
 
@@ -429,6 +655,18 @@ final class StellarSetupTests: XCTestCase {
     }
 
     /// What a run left on this iPhone for `address`: its saved session and its setup notes.
+    /// A source file of this checkout, by its path under ios.
+    private static func source(_ path: String) throws -> String {
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarSetupTests.swift → Tests → Internal → ios
+        return try String(contentsOf: ios.appending(path: path), encoding: .utf8)
+    }
+
+    /// `text` with every run of spaces and line breaks as one space.
+    private static func squeezed(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     private static func forget(_ address: String) {
         StellarKeychain.erase(account: address)
         UserDefaults.standard.removeObject(forKey: LiteSession.activatedKey(address))
@@ -602,36 +840,61 @@ final class SetupServer: @unchecked Sendable {
         """.utf8)
     }
 
-    /// The setup plan's one step, built: the account's `changeTrust` for USDC at `fee`, valid for five minutes.
+    /// The setup plan's one step, built and valid for five minutes. At `fee` 0 it is DyorHQ's (docs/DESIGN-stellar-native.md
+    /// §2.3): the account's `changeTrust` for USDC inside the pinned sponsor's sandwich, reason "setup", for the sponsor's
+    /// fee bump. At any other fee it is a plain `changeTrust` the account would pay, which the phone must refuse.
     private static func trustPlan(for address: String, fee: UInt32) throws -> Data {
+        let sponsored = fee == 0
+        var intent = trustIntent
+        if sponsored { intent["ops"] = ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"] }
         var step: [String: Any] = ["id": "trust", "label": "Enable USDC", "status": "built", "stepKind": "trust", "maxFee": String(fee),
-                                   "feePayer": fee == 0 ? "sponsor" : "user", "reserveDelta": fee == 0 ? 0 : 1,
-                                   "xdr": try trustXDR(source: address, fee: fee), "intent": trustIntent]
-        if fee == 0 { step["sponsorReason"] = "network_fee" }
+                                   "feePayer": sponsored ? "sponsor" : "user", "reserveDelta": sponsored ? 0 : 1,
+                                   "xdr": try trustXDR(source: address, fee: fee, sandwich: sponsored), "intent": intent]
+        if sponsored { step["sponsorReason"] = "setup" }
         return try JSONSerialization.data(withJSONObject: ["planId": "setup", "kind": "trust", "expiresAt": time(300), "steps": [step]])
     }
 
     /// A v1 envelope, unsigned: `source`'s `changeTrust` for USDC with the largest limit, at `fee`, until five minutes
-    /// from now.
-    private static func trustXDR(source: String, fee: UInt32) throws -> String {
+    /// from now; with `sandwich`, between the pinned sponsor's beginSponsoringFutureReserves and the account's
+    /// endSponsoringFutureReserves, as account.ts builds a setup trustline.
+    private static func trustXDR(source: String, fee: UInt32, sandwich: Bool) throws -> String {
+        let account = try StrKey.decode(.accountID, source)
         var w = XDRWriter()
         w.uint32(2) // ENVELOPE_TYPE_TX
         w.uint32(0) // KEY_TYPE_ED25519
-        w.raw(try StrKey.decode(.accountID, source))
+        w.raw(account)
         w.uint32(fee)
         w.int64(1) // sequence number
         w.uint32(1) // PRECOND_TIME
         w.uint64(0)
         w.uint64(UInt64(Date().timeIntervalSince1970) + 300)
         w.uint32(0) // MEMO_NONE
-        w.uint32(1) // one operation
-        w.uint32(0) // with no source of its own
+        w.uint32(sandwich ? 3 : 1)
+        if sandwich {
+            w.uint32(1) // from the sponsor
+            w.uint32(0) // KEY_TYPE_ED25519
+            w.raw(try StrKey.decode(.accountID, PinnedContracts.testnet.sponsor))
+            w.uint32(16) // BEGIN_SPONSORING_FUTURE_RESERVES
+            w.uint32(0) // PUBLIC_KEY_TYPE_ED25519
+            w.raw(account)
+            w.uint32(1) // from the account
+            w.uint32(0)
+            w.raw(account)
+        } else {
+            w.uint32(0) // with no source of its own
+        }
         w.uint32(6) // CHANGE_TRUST
         w.uint32(1) // ASSET_TYPE_CREDIT_ALPHANUM4
         w.raw(Array("USDC".utf8))
         w.uint32(0)
         w.raw(try StrKey.decode(.accountID, usdcIssuer))
         w.int64(.max)
+        if sandwich {
+            w.uint32(1) // from the account
+            w.uint32(0)
+            w.raw(account)
+            w.uint32(17) // END_SPONSORING_FUTURE_RESERVES
+        }
         w.uint32(0) // no extension
         w.uint32(0) // no signatures
         return Data(w.bytes).base64EncodedString()

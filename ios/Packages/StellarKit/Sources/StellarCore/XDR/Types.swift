@@ -24,7 +24,7 @@ public enum Asset: Equatable, Hashable {
     }
 }
 
-public enum SCAddress: Equatable, Hashable {
+public enum SCAddress: Equatable, Hashable, Sendable {
     case account(String)
     case contract(String)
     /// A muxed account, a claimable balance or a liquidity pool: never a party the app signs for. Kept whole, so two
@@ -40,7 +40,7 @@ public enum SCAddress: Equatable, Hashable {
     }
 }
 
-public indirect enum SCVal: Equatable {
+public indirect enum SCVal: Equatable, Sendable {
     case bool(Bool)
     case void
     /// An SCError: its type (0 for a contract's own error), and the contract's code or the host's error code.
@@ -63,6 +63,9 @@ public indirect enum SCVal: Equatable {
     case address(SCAddress)
     case ledgerKeyContractInstance
     case ledgerKeyNonce(Int64)
+    /// SCV_EXECUTABLE_TAG (type 22): a string that newer contracts key some storage with (Aquarius's pools, on testnet,
+    /// in a swap's footprint).
+    case executableTag(String)
 
     /// The same value, as its XDR says it: strings and symbols compare as bytes (Swift's `==` on text would also match
     /// another Unicode normalization of them), errors by type and code.
@@ -78,7 +81,7 @@ public indirect enum SCVal: Equatable {
         case let (.u128(h1, l1), .u128(h2, l2)): return h1 == h2 && l1 == l2
         case let (.i128(h1, l1), .i128(h2, l2)): return h1 == h2 && l1 == l2
         case let (.u256(x), .u256(y)), let (.i256(x), .i256(y)), let (.bytes(x), .bytes(y)): return x == y
-        case let (.string(x), .string(y)), let (.symbol(x), .symbol(y)): return x.utf8.elementsEqual(y.utf8)
+        case let (.string(x), .string(y)), let (.symbol(x), .symbol(y)), let (.executableTag(x), .executableTag(y)): return x.utf8.elementsEqual(y.utf8)
         case let (.vec(x), .vec(y)): return x == y
         case let (.map(x), .map(y)):
             guard let x, let y else { return x == nil && y == nil }
@@ -195,7 +198,7 @@ public enum StellarMemo: Equatable {
 }
 
 /// A ledger entry's key, as a Soroban footprint lists it. Only the kinds a restore may name are decoded in full.
-public enum StellarLedgerKey: Equatable {
+public enum StellarLedgerKey: Equatable, Sendable {
     case account(String)
     case contractData(contract: SCAddress, key: SCVal, durability: Int32)
     case contractCode(hash: [UInt8])
@@ -352,6 +355,7 @@ enum XDRDecode {
         case 18: return .address(try scAddress(&r))
         case 20: return .ledgerKeyContractInstance
         case 21: return .ledgerKeyNonce(try r.int64())
+        case 22: return .executableTag(try r.string(max: 256 * 1024))
         default: throw XDRError.unsupported("value type \(t)")
         }
     }

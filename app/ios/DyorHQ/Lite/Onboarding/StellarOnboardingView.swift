@@ -252,11 +252,27 @@ struct StellarOnboardingView: View {
             if machine.stage == .launch, stage == .landing, !wordmarkSettled {
                 guard await launchWordmarkSettles() else { return }
             }
+            // A session restored at launch (a reinstall, or this iPhone's flag gone): the wordmark and its spinner wait
+            // for the account to be read, and a returning one goes straight to Home.
+            if stage == .steps, await wentHome() { return }
             commit(stage)
         case .handOff:
             guard await OnboardingTiming.afterSystemUI(isPrompting: { session.mera.isPrompting }) else { return }
+            // Landing's busy door and spinner wait for the account to be read; a returning one goes straight to Home.
+            if await wentHome() { return }
             commit(.steps)
         }
+    }
+
+    /// Reads the signed-in account before any of its setup shows (`StellarOnboardingModel.decide`). True when it went
+    /// straight to Home (set up on the ledger already), or the task was cancelled (the target changed); false to show
+    /// the steps: an account to set up, or one whose read failed or took too long, which the steps go on with.
+    private func wentHome() async -> Bool {
+        guard let lite, let owner = session.address else { return false }
+        guard let route = await StellarOnboardingModel.decide(lite) else { return true }
+        guard route == .home else { return false }
+        model.returned(owner: owner)
+        return true
     }
 
     /// Puts `stage` on screen in one movement. For the steps: onboarding holds the account, and the hero's traveller

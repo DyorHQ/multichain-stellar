@@ -72,6 +72,7 @@ struct ProfileView: View {
 
                 Section("Settings") {
                     #if STELLAR_LITE
+                    blockedAccountsRow
                     #else
                     NavigationLink { SocialProfileView() } label: {
                         HStack {
@@ -96,6 +97,7 @@ struct ProfileView: View {
                         }
                     }
                     #if STELLAR_LITE
+                    NavigationLink { StellarSwapSettingsView() } label: { SettingsRow("Trading Preferences", symbol: "slider.horizontal.3", tint: .accent) }
                     #else
                     NavigationLink { TradingPreferencesView() } label: { SettingsRow("Trading Preferences", symbol: "slider.horizontal.3", tint: .accent) }
                     NavigationLink { PerplTradingView() } label: {
@@ -163,6 +165,13 @@ struct ProfileView: View {
             .navigationTitle(tr("Profile"))
             .navigationBarTitleDisplayMode(presented ? .inline : .large)
             .foregroundStyle(.primary)
+            #if STELLAR_LITE
+            .navigationDestination(for: ProfileScreen.self) { destination in
+                switch destination {
+                case .blockedAccounts: StellarBlockedAccountsView()
+                }
+            }
+            #endif
             .toolbar {
                 if presented {
                     ToolbarItem(placement: .topBarLeading) {
@@ -211,6 +220,8 @@ struct ProfileView: View {
         }
     }
 
+    #if STELLAR_LITE
+    #else
     private var avatarURL: URL? {
         guard let raw = social.profile?.avatar_url, !raw.isEmpty else { return nil }
         return URL(string: raw)
@@ -221,36 +232,56 @@ struct ProfileView: View {
         let letters = source.split(whereSeparator: { $0 == " " || $0 == "@" }).prefix(2).compactMap { $0.first }
         return letters.isEmpty ? "" : String(letters).uppercased()
     }
+    #endif
 
     private func header(_ account: Session.Account) -> some View {
         Section {
-            HStack(spacing: 14) {
-                if account.method == .watchOnly {
-                    ZStack {
-                        Circle().fill(Color(.tertiarySystemFill)).frame(width: 56, height: 56)
-                        Image(systemName: "eye").font(.title2).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Avatar(url: avatarURL, initials: initials(account), size: 56)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    #if STELLAR_LITE
-                    Text(headerName(account)).font(.title3.weight(.semibold))
-                    #else
-                    Text(social.profile?.display_name ?? account.label ?? account.address.short).font(.title3.weight(.semibold))
-                    #endif
-                    Text(account.method == .watchOnly ? "Watching this address" : "Signed in with \(account.method.title)")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(.vertical, 6)
+            #if STELLAR_LITE
+            editableHeaderRow(account)
+            #else
+            headerRow(account)
+            #endif
             #if STELLAR_LITE
             addressRow(account)
             #else
             AddressRow(title: "Address", address: account.address)
             #endif
         }
+    }
+
+    /// The account's photo, its name and how it is signed in.
+    private func headerRow(_ account: Session.Account) -> some View {
+        HStack(spacing: 14) {
+            if account.method == .watchOnly {
+                ZStack {
+                    Circle().fill(Color(.tertiarySystemFill)).frame(width: 56, height: 56)
+                    Image(systemName: "eye").font(.title2).foregroundStyle(.secondary)
+                }
+            } else {
+                #if STELLAR_LITE
+                StellarAvatar(uri: identity(account).avatar, initials: identity(account).initials, size: 56)
+                #else
+                Avatar(url: avatarURL, initials: initials(account), size: 56)
+                #endif
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                #if STELLAR_LITE
+                Text(headerName(account)).font(.title3.weight(.semibold))
+                #else
+                Text(social.profile?.display_name ?? account.label ?? account.address.short).font(.title3.weight(.semibold))
+                #endif
+                Text(account.method == .watchOnly ? "Watching this address" : "Signed in with \(account.method.title)")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            #if STELLAR_LITE
+            if Self.opensEditor(account) {
+                Text("Edit", tableName: "StellarProfile", comment: "[tight] Profile on Stellar: beside the account's photo and name at the top of Profile; opens the screen that changes the account's public @handle and photo")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            #endif
+        }
+        .padding(.vertical, 6)
     }
 }
 #if STELLAR_LITE
@@ -271,10 +302,31 @@ extension ProfileView {
         return liteTr(LocalizedStringResource("This removes the imported key from this iPhone, and the Stellar wallet that comes from it. Only the recovery phrase or private key you imported brings both back in DyorHQ. If you haven't saved it, export each wallet's key first: the Stellar secret key from Manage Wallets → Export Wallet, the Monad private key from Profile → Monad wallet.", table: "StellarProfile", comment: "Profile › Sign Out's confirmation for an account imported from a recovery phrase or private key: signing out erases the imported key and the Stellar wallet derived from it; only the phrase or key the user imported restores both in DyorHQ, so without it, back up each wallet's own key: the Stellar one from Manage Wallets › Export Wallet, the Monad one from Profile's Monad wallet row (translated as that row is). Stellar, Monad and DyorHQ are never translated"))
     }
 
-    /// Profile's header name: the account's name or email, else its Stellar address, as the side menu shows it.
+    /// Profile's header name: the account's public @handle, else its short Stellar address, as the side menu, Home's
+    /// avatar and My Launchpad name it (`StellarIdentity`); never the sign-in's email or name.
     private func headerName(_ account: Session.Account) -> String {
-        if let name = social.profile?.display_name ?? account.label { return name }
-        return stellarWallet(account)?.short ?? ""
+        identity(account).name
+    }
+
+    /// The account's public face on Stellar: its handle and photo from its profile, else its short Stellar address
+    /// (`StellarIdentity`), from the wallet Profile shows.
+    private func identity(_ account: Session.Account) -> StellarIdentity {
+        StellarIdentity(address: stellarWallet(account)?.checksummed, profiles: stellarSession?.profiles)
+    }
+
+    /// Whether Profile's header opens Edit Profile (`StellarEditProfileView`): for every account that signs, never a
+    /// watched address, which has no profile of its own.
+    static func opensEditor(_ account: Session.Account) -> Bool {
+        account.method != .watchOnly
+    }
+
+    /// Profile's header on Stellar: tapped, it opens Edit Profile, where the account's public handle and photo change.
+    @ViewBuilder private func editableHeaderRow(_ account: Session.Account) -> some View {
+        if Self.opensEditor(account) {
+            NavigationLink { StellarEditProfileView() } label: { headerRow(account) }
+        } else {
+            headerRow(account)
+        }
     }
 
     /// The account's Stellar wallet (G…), the only address Profile shows; nil before the account has one.
@@ -287,6 +339,26 @@ extension ProfileView {
     @ViewBuilder private func addressRow(_ account: Session.Account) -> some View {
         if let wallet = stellarWallet(account) {
             StellarAddressRow(title: "Address", address: wallet)
+        }
+    }
+
+    /// The screens Profile pushes by value (`navigationDestination(for:)` on its list), so that one stays open while its
+    /// row goes: Blocked Accounts' row leaves Profile when the server turns out to have no profiles while the screen is
+    /// open (its own refresh, or an unblock, answered 404), and the screen must stay to say why.
+    enum ProfileScreen: Hashable {
+        case blockedAccounts
+    }
+
+    /// Profile › Settings › Blocked Accounts: the accounts this account blocked, each with Unblock
+    /// (`StellarBlockedAccountsView`). Listed where blocks can change or are there to see
+    /// (`StellarBlockedAccountsView.listed`): an account that signs, with its Stellar session's profiles, on a server
+    /// that has them or with accounts blocked; hidden for a server without profiles when nothing is blocked, and for a
+    /// watched address. Pushed by value (`ProfileScreen`): an open screen doesn't close when its row goes.
+    @ViewBuilder private var blockedAccountsRow: some View {
+        if StellarBlockedAccountsView.listed(account: session.account, session: stellarSession) {
+            NavigationLink(value: ProfileScreen.blockedAccounts) {
+                SettingsRow(resource: StellarBlockedAccountsView.title, symbol: "hand.raised", tint: .accent)
+            }
         }
     }
 
@@ -323,7 +395,7 @@ extension ProfileView {
             Text("Network")
         } footer: {
             if StellarChain.isTestnet {
-                Paragraph(LocalizedStringResource("Testnet balances have no value. DyorHQ pays every network fee.", table: "StellarProfile", comment: "Profile › Network's footer on Stellar's test network: test balances are worth nothing, and DyorHQ pays the network fee of every transaction. DyorHQ is never translated"))
+                Paragraph(LocalizedStringResource("Testnet balances have no value. Network fees come out of your test XLM; DyorHQ pays only your account's setup.", table: "StellarProfile", comment: "Profile › Network's footer on Stellar's test network: test balances are worth nothing; the user pays each transaction's network fee from their test XLM, and DyorHQ pays only the account's setup. DyorHQ and XLM are never translated"))
             }
         }
     }

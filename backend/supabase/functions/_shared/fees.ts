@@ -1,16 +1,16 @@
-// Network fees (docs/DESIGN-stellar-parity.md §4, docs/DESIGN-stellar-native.md §2.4). DyorHQ's sponsor pays every
-// network fee, so the API bids the network's going rate for inclusion in the sponsor's fee-bump, prices each step kind
-// from what it recently cost the sponsor, works out what an account can spend and refuses a plan that sends more XLM
-// than the account has before anyone signs it.
-import type { Fees, FirstFunding, StepKind, XlmPosition } from "./contract.ts";
+// Network fees (docs/DESIGN-stellar-native.md §2.4, which replaces DESIGN-stellar-parity.md §4.2's figures). Users pay
+// every network fee in XLM, so the API bids the network's going rate for inclusion, prices each step kind from what it
+// recently cost, advertises each later step's ceiling, works out what an account can spend and refuses a plan the
+// account can't pay for before anyone signs it. DyorHQ pays only an account's setup and, on
+// mainnet, one starter swap into XLM: starterSwapEligibility() decides that one (DESIGN-stellar-native §2.4).
+import type { Fees, FirstFunding, StarterSwapReason, StepKind, XlmPosition } from "./contract.ts";
 import { sql } from "./db.ts";
 import { env } from "./env.ts";
-import { ApiError } from "./http.ts";
-import { FeePolicy } from "./networks.ts";
+import { ApiError, errorText } from "./http.ts";
+import { FeePolicy, feeClassOfKind } from "./networks.ts";
 import { ClassicAccount, fromStroops, horizon, rpcServer } from "./stellar.ts";
 
-/** Step kinds the sponsor's fee-bump pays for, each with an estimate. An activation is the sponsor's own transaction,
- *  capped by activationMaxFee. */
+/** Step kinds a user pays for, each with an estimate. An activation is the sponsor's, capped by activationMaxFee. */
 export type EstimatedKind = Exclude<StepKind, "activate">;
 
 /** What a step costs with no history to go on (§6.3), in stroops. The app ships the same table (StellarFeeDefaults). */
@@ -22,31 +22,30 @@ export const DEFAULT_ESTIMATES: Readonly<Record<EstimatedKind, bigint>> = {
   swap_sdex: 10_000n,
   swap_soroswap: 500_000n,
   swap_aquarius: 500_000n,
-  blend_submit_deposit: 5_000_000n,
+  blend_submit_deposit: 750_000n,
   blend_submit_withdraw: 500_000n,
-  launch_create: 10_000_000n,
+  launch_create: 2_500_000n,
   launch_buy: 500_000n,
   launch_sell: 500_000n,
-  launch_graduate: 15_000_000n,
+  launch_graduate: 2_750_000n,
   launch_claim: 500_000n,
-  token_approve: 300_000n,
-  cctp_burn: 500_000n,
   // One batch of up to 50 payouts through the Disperse contract: 0.029 XLM declared for 50 on testnet (2026-11-15).
   disperse: 500_000n,
   // Contracts v2, as their v1 counterparts where there is one. Creating a launch deploys a contract, as a v1 launch
-  // does; a harvest takes several token calls.
-  launch_v2_create: 10_000_000n,
+  // does; a harvest takes several token calls. Measured on testnet 2026-11-17 (protocol 30): a launch 2.49M declared,
+  // a graduation 2.73M, a first Blend deposit 0.72M.
+  launch_v2_create: 2_500_000n,
   launch_v2_buy: 500_000n,
   launch_v2_sell: 500_000n,
   launch_v2_refund: 500_000n,
-  launch_v2_graduate: 15_000_000n,
-  launch_v2_graduate_fallback: 15_000_000n,
+  launch_v2_graduate: 2_750_000n,
+  launch_v2_graduate_fallback: 2_750_000n,
   launch_v2_mark_stuck: 500_000n,
   launch_v2_rescue: 500_000n,
   launch_v2_claim: 500_000n,
   launch_v2_claim_owed: 500_000n,
   launch_v2_claim_rewards: 500_000n,
-  launch_v2_harvest: 3_000_000n,
+  launch_v2_harvest: 2_500_000n,
   launch_v2_recipient_transfer: 500_000n,
   launch_v2_recipient_cancel: 500_000n,
   launch_v2_recipient_execute: 500_000n,
@@ -59,33 +58,51 @@ export const ESTIMATED_KINDS = Object.keys(DEFAULT_ESTIMATES) as EstimatedKind[]
 /** The least a transaction bids for inclusion per operation: the network's minimum. */
 const MIN_BID = 100n;
 
-/** The bid per operation (§4.2): the p90 of recent ledgers' bids, clamped to [100, maxInclusionPerOp ÷ 2], so a bid
- *  never comes near the cap the phone enforces; 100 when the network didn't say. */
-export function inclusionBid(p90: unknown, policy: Pick<FeePolicy, "maxInclusionPerOp">): bigint {
-  if (typeof p90 !== "string" || !/^[0-9]{1,18}$/.test(p90)) return MIN_BID;
+/** The bid per operation (DESIGN-stellar-native §2.4): the network's p90 of recent ledgers' bids, at least the
+ *  minimum, and never capped here. With user fee ceilings (mainnet), a bid above what the app accepts
+ *  (maxInclusionPerOp, the step's fee class ceiling) is refused before anyone signs (plans.ts: 422 fee_too_high), rather
+ *  than sent too low to be included; without them (testnet), nothing refuses it. Null when the network didn't say. */
+export function inclusionBid(p90: unknown): bigint | null {
+  if (typeof p90 !== "string" || !/^[0-9]{1,18}$/.test(p90)) return null;
   const bid = BigInt(p90);
-  const ceiling = policy.maxInclusionPerOp / 2n;
-  return bid < MIN_BID ? MIN_BID : bid > ceiling ? ceiling : bid;
+  return bid < MIN_BID ? MIN_BID : bid;
 }
 
 const STATS_TTL_MS = 30_000;
 let stats: { at: number; classic: bigint; soroban: bigint } | null = null;
 
-/** The current bid per operation for a classic or a Soroban transaction (getFeeStats), kept 30 s. RPC down: 100, and
- *  the next call asks again. */
+/** Forgets the bids read (tests). */
+export function resetInclusionFees(): void {
+  stats = null;
+}
+
+/** The current bid per operation for a classic or a Soroban transaction (getFeeStats), kept 30 s. A failed read keeps
+ *  the last bids read, however old; with none ever read, nothing is built (502 rpc_unavailable): never a guessed bid. */
 export async function inclusionFee(kind: "classic" | "soroban"): Promise<bigint> {
   const now = Date.now();
   if (!stats || now - stats.at > STATS_TTL_MS) {
-    const policy = env.network.feePolicy;
     try {
       const s = await rpcServer().getFeeStats();
-      stats = { at: now, classic: inclusionBid(s.inclusionFee?.p90, policy), soroban: inclusionBid(s.sorobanInclusionFee?.p90, policy) };
+      const classic = inclusionBid(s.inclusionFee?.p90) ?? stats?.classic ?? null;
+      const soroban = inclusionBid(s.sorobanInclusionFee?.p90) ?? stats?.soroban ?? null;
+      if (classic === null || soroban === null) throw new Error("getFeeStats gave no p90");
+      stats = { at: now, classic, soroban };
     } catch (err) {
-      console.warn("fees: getFeeStats failed, bidding the minimum", String((err as Error)?.message ?? err).slice(0, 120));
-      return MIN_BID;
+      console.warn("fees: getFeeStats failed, keeping the last bids", errorText(err, 120));
+      if (!stats) throw new ApiError(502, "rpc_unavailable", "Stellar's network isn't answering right now. Nothing was sent. Try again in a minute.");
     }
   }
-  return stats[kind];
+  return stats![kind];
+}
+
+/** The bid of a keeper's transaction (TTL upkeep, graduations, v2's keeper jobs), per operation: the network's p90,
+ *  never above the inclusion cap. With user fee ceilings (mainnet), a user's step above the cap is refused (plans.ts); a
+ *  keeper's, on every network, is bid at the cap and waits for the surge to pass, so a surge never makes the keeper's
+ *  key (the sponsor's, on testnet) pay any rate. */
+export async function keeperBid(): Promise<bigint> {
+  const bid = await inclusionFee("soroban");
+  const cap = env.network.feePolicy.maxInclusionPerOp;
+  return bid < cap ? bid : cap;
 }
 
 // ------------------------------------------------------------------------------------------------ the ledger's fees
@@ -105,7 +122,7 @@ export async function ledgerFees(): Promise<{ baseReserve: bigint; baseFee: bigi
       const l = page.records[0];
       ledger = { at: now, baseReserve: BigInt(l.base_reserve_in_stroops), baseFee: BigInt(l.base_fee_in_stroops) };
     } catch (err) {
-      console.warn("fees: the latest ledger couldn't be read", String((err as Error)?.message ?? err).slice(0, 120));
+      console.warn("fees: the latest ledger couldn't be read", errorText(err, 120));
       if (!ledger) return { ...PROTOCOL_FEES };
     }
   }
@@ -158,19 +175,48 @@ export async function feeEstimates(): Promise<FeeEstimates> {
        group by step_kind`;
     value = estimatesFrom(rows.map((r) => ({ stepKind: String(r.step_kind), p90: BigInt(String(r.p90)), latest: new Date(r.latest as Date) })), maxFee);
   } catch (err) {
-    console.warn("fees: no fee history, estimating with the defaults", String((err as Error)?.message ?? err).slice(0, 120));
+    console.warn("fees: no fee history, estimating with the defaults", errorText(err, 120));
     return estimatesFrom([], maxFee);
   }
   estimated = { at: now, value };
   return value;
 }
 
-/** The most an unbuilt step of `kind` is expected to cost: its estimate, or for an activation the most the sponsor's
- *  setup may declare. Either is at most the policy's maxFee. */
-export async function feeCeiling(kind: StepKind): Promise<bigint> {
+/** The classes whose call's cost swings far past its usual one with what it touches (a route's hops and pools, data it
+ *  must restore inline): a later step of one is advertised at its class's ceiling. */
+const HEAVY_CLASSES: ReadonlySet<string> = new Set(["swap", "aquarius"]);
+
+/** The most an unbuilt step of `kind` may cost, in stroops, as the plan advertises it and the build then holds to
+ *  (plans.ts): its estimate and today's inclusion bid together, with half again for headroom, so a later step bid at
+ *  today's rate isn't refused after the steps before it went out, and never less than its class's measured worst case
+ *  (half its resource ceiling, which the rule sets at twice that case) with today's bid, so a call at its worst
+ *  legitimate size isn't refused mid-plan; a swap's (Soroswap, Aquarius) its class's whole ceiling, since its route
+ *  decides its size; a Disperse batch at least its share of its fee class's ceiling by its payout count (`payouts`; a
+ *  full batch's share is the whole ceiling, which bounds any batch's fee); never above its fee class's ceiling. An
+ *  activation's is the most the sponsor's setup may declare. GET /v1/fees serves the same figure for every kind
+ *  (`ceilings`). */
+export async function feeCeiling(kind: StepKind, payouts?: number): Promise<bigint> {
   const policy = env.network.feePolicy;
   if (kind === "activate") return policy.activationMaxFee;
-  return (await feeEstimates()).estimates[kind];
+  const cls = feeClassOfKind(kind);
+  // Every kind the server builds has a class (STEP_KIND_CLASSES is exact): one without is a bug, never classed.
+  if (!cls) throw new Error(`no fee class for step kind ${kind}`);
+  // Without user ceilings (testnet): twice the kind's current estimate, what the phone's Max and review keep back for
+  // it (LiteStore.feeKeepBack), so the plan's affordability counts what they do; nothing refuses the built step for
+  // its fee.
+  if (!policy.userCaps) return 2n * (await feeEstimates()).estimates[kind];
+  const cap = policy.userCaps[cls].maxFee;
+  if (HEAVY_CLASSES.has(cls)) return cap;
+  const bid = await inclusionFee(cls === "classic" ? "classic" : "soroban");
+  let ceiling = ((await feeEstimates()).estimates[kind] + bid) * 3n / 2n;
+  const worst = policy.userCaps[cls].maxResourceFee / 2n + bid;
+  if (worst > ceiling) ceiling = worst;
+  if (kind === "disperse") {
+    const batch = BigInt(env.network.limits.disperseBatch);
+    const share = (cap * BigInt(payouts ?? env.network.limits.disperseBatch) + batch - 1n) / batch;
+    if (share > ceiling) ceiling = share;
+  }
+  return ceiling < cap ? ceiling : cap;
 }
 
 /** GET /v1/fees (§6.3). */
@@ -183,6 +229,7 @@ export async function feesView(): Promise<Fees> {
     inclusionFee: { classic: classic.toString(), soroban: soroban.toString() },
     estimates: Object.fromEntries(ESTIMATED_KINDS.map((k) => [k, est.estimates[k].toString()])),
     estimateBasis: Object.fromEntries(ESTIMATED_KINDS.map((k) => [k, est.basis[k]])),
+    ceilings: Object.fromEntries(await Promise.all(ESTIMATED_KINDS.map(async (k) => [k, (await feeCeiling(k)).toString()]))),
     updatedAt: est.updatedAt?.toISOString() ?? null,
   };
 }
@@ -226,8 +273,8 @@ export function positionOf(acct: ClassicAccount | null, reserve: bigint): XlmPos
   }, reserve);
 }
 
-/** What a plan takes from an account's spendable XLM, in stroops: the XLM it sends or spends. Its network fees and its
- *  new entries' base reserves are DyorHQ's (0 here, unless a plan names some of the account's own). */
+/** What a plan takes from an account's spendable XLM, in stroops: the network fees it pays, the base reserves its new
+ *  entries hold back, and the XLM it sends or spends. */
 export interface Need {
   fee: bigint;
   reserve: bigint;
@@ -252,21 +299,60 @@ export function assertAffordable(position: { spendable: bigint; minBalance: bigi
   }
 }
 
-/** The add-funds card (§4.5): whether the account has next to no XLM to use (spendable under the funding floor; a
- *  missing account has none), how much to send it (1 XLM, plus any reserve of its own it lacks) and testnet's faucet.
- *  Nothing needs that XLM: DyorHQ pays the fees and the reserves. The faucet's `claimed` is DyorHQ's record: null in the
- *  public view. */
+/** The add-funds card (§4.5): whether the account needs XLM (spendable under the funding floor), how much to send
+ *  (2 XLM to a missing account; otherwise 1 XLM plus any reserve it lacks), the starter swap's state and testnet's
+ *  faucet. `starterSwap` and the faucet's `claimed` are DyorHQ's records: null in the public view. */
 export function firstFunding(
   position: XlmPosition | null,
   policy: Pick<FeePolicy, "fundingFloor">,
+  starterSwap: FirstFunding["starterSwap"],
   faucet: FirstFunding["faucet"],
 ): FirstFunding {
   const ONE = 10_000_000n;
-  if (!position) return { needsXlm: true, suggestXlm: ONE.toString(), faucet };
+  if (!position) return { needsXlm: true, suggestXlm: (2n * ONE).toString(), starterSwap, faucet };
   const lacking = BigInt(position.minBalance) + BigInt(position.sellingLiabilities) - BigInt(position.balance);
   return {
     needsXlm: BigInt(position.spendable) < policy.fundingFloor,
     suggestXlm: (ONE + (lacking > 0n ? lacking : 0n)).toString(),
+    starterSwap,
     faucet,
   };
+}
+
+// ------------------------------------------------------------------------------------------------ the starter swap
+
+/** Whether this network sponsors a starter swap: mainnet only (or a testnet stack rehearsing it, env.ts). */
+export function starterSwapOffered(): boolean {
+  return env.starterSwap;
+}
+
+export interface StarterInput {
+  /** This network sponsors a starter swap: mainnet only (testnet has Friendbot's grant). */
+  offered: boolean;
+  buysXlm: boolean;
+  /** The swap sells a registry asset other than XLM. */
+  sellsRegistryAsset: boolean;
+  /** The account's spendable XLM, in stroops (0 for a missing account). */
+  spendable: bigint;
+  /** The least XLM the quote delivers, in stroops. */
+  minOut: bigint;
+  /** The address already has a reserved, sent or successful starter swap. */
+  used: boolean;
+}
+
+/** Whether DyorHQ pays this swap's fee as the starter swap (§4.3), and if not why, in this order: this network doesn't
+ *  sponsor one ("activation", for older apps); it doesn't buy XLM; it doesn't sell a registry asset; the account already has XLM to spend; it
+ *  delivers too little XLM; the one starter swap is used. */
+export function starterSwapEligibility(
+  input: StarterInput,
+  policy: Pick<FeePolicy, "starterThreshold" | "starterMinXlmOut">,
+): { eligible: boolean; reason: StarterSwapReason | null } {
+  const no = (reason: StarterSwapReason) => ({ eligible: false, reason });
+  if (!input.offered) return no("activation");
+  if (!input.buysXlm) return no("buy_not_xlm");
+  if (!input.sellsRegistryAsset) return no("sell_not_registry");
+  if (input.spendable >= policy.starterThreshold) return no("has_xlm");
+  if (input.minOut < policy.starterMinXlmOut) return no("too_small");
+  if (input.used) return no("used");
+  return { eligible: true, reason: null };
 }

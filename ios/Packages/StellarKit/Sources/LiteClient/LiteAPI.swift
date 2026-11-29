@@ -46,8 +46,8 @@ public enum LiteAPIError: Error, Equatable, LocalizedError {
 /// The Lite API (`/functions/v1/lite/v1/…`). One instance per Stellar account.
 ///
 /// Each route belongs to one of three classes (docs/API-lite.md §0). Public routes never carry the session token,
-/// except the four today's server still guards (`Access.publicPending`). Viewer routes (the account's balances,
-/// and positions, the launch board, a launch, asset search) carry it when one is held, and otherwise ask
+/// except the four today's server still guards and the public profiles and handle check (`Access.publicPending`). Viewer
+/// routes (the account's balances, and positions, the launch board, a launch, asset search) carry it when one is held, and otherwise ask
 /// for the public view of `viewerAddress`: on-chain facts only, DyorHQ's own history left null. A route about an
 /// account isn't asked at all without a session or a viewer (`notSignedIn`). Session routes (history, plans, every
 /// write) need the token. When a request that carried it is refused with 401, the renewal set with `setRenewal(_:)`
@@ -61,7 +61,10 @@ public actor LiteAPI {
         case `public`
         /// A public route today's server still guards: `prices`, `economics` and Earn's `markets` and `history` (the
         /// contract makes them public; WP-13, WP-14 and WP-15 serve them so). The token when one is held, and nothing
-        /// else. A public route ignores the token, so this stays right until they become `public` here too.
+        /// else. A public route ignores the token, so this stays right until they become `public` here too. Two profile
+        /// reads carry it on purpose: the public profiles (`profiles(addresses:)`), from which the server then leaves out
+        /// the users the account blocked, and the handle check (`handleAvailable(_:)`), which then counts the account's
+        /// own handle, and the handles held for it after a change, as available to it.
         case publicPending
         /// The token when one is held, otherwise the public view of `viewerAddress`. `aboutAccount`: the answer is
         /// about an account (the account, its holdings, Earn positions or editions), so with no viewer either it isn't
@@ -279,7 +282,8 @@ public actor LiteAPI {
         return try await request("POST", "send", body: body)
     }
 
-    /// What each of `recipients` (G… or C…, up to 500) needs to receive `asset`, in the order asked.
+    /// What each of `recipients` (G… or C…, up to 100, the config's `disperseMax`) needs to receive `asset`, in the order
+    /// asked.
     public func disperseCheck(asset: String, recipients: [String]) async throws -> StellarDisperseCheck {
         struct Body: Encodable { let asset: String; let recipients: [String] }
         return try await request("POST", "disperse/check", body: Body(asset: asset, recipients: recipients))
@@ -312,11 +316,11 @@ public actor LiteAPI {
         return try await request("POST", "swap/quote", body: Body(sell: sell, buy: buy, amount: String(amount), slippageBps: slippageBps))
     }
 
-    /// `venue`: one of the quote's `routes` ("sdex", "soroswap", "aquarius"); nil builds the best.
-    public func buildSwap(quoteId: String, venue: String? = nil) async throws -> PlanView {
-        var body = ["quoteId": quoteId]
-        if let venue { body["venue"] = venue }
-        return try await request("POST", "swap/build", body: body)
+    /// `venue`: one of the quote's `routes` ("sdex", "soroswap", "aquarius"); nil builds the best. `acceptHighImpact`:
+    /// the user's override for a buy above the price-impact block, sent only when true.
+    public func buildSwap(quoteId: String, venue: String? = nil, acceptHighImpact: Bool = false) async throws -> PlanView {
+        struct Body: Encodable { let quoteId: String; let venue: String?; let acceptHighImpact: Bool? }
+        return try await request("POST", "swap/build", body: Body(quoteId: quoteId, venue: venue, acceptHighImpact: acceptHighImpact ? true : nil))
     }
 
     /// Top Tokens, in Popular order. Public: no session needed.
@@ -449,19 +453,6 @@ public actor LiteAPI {
         guard (200..<300).contains(response.statusCode) else { throw LiteAPIError.server(status: response.statusCode, code: "upload_failed", message: "The upload didn't finish. Try again.") }
     }
 
-    /// `amount`: in the sending side's base units (6 decimals on Monad, 7 on Stellar).
-    public func bridgeQuote(toStellar: Bool, amount: String) async throws -> StellarBridgeQuote {
-        try await request("POST", "bridge/quote", body: ["direction": toStellar ? "monad_to_stellar" : "stellar_to_monad", "amount": amount])
-    }
-
-    public func bridgeStart(toStellar: Bool, amount: String, monadAddress: String) async throws -> BridgeStart {
-        try await request("POST", "bridge/start", body: ["direction": toStellar ? "monad_to_stellar" : "stellar_to_monad", "amount": amount, "monadAddress": monadAddress])
-    }
-
-    public func bridgeSource(id: String, txHash: String) async throws -> AnyJSON { try await request("POST", "bridge/\(Self.segment(id))/source", body: ["txHash": txHash]) }
-    public func bridgeClaimed(id: String, txHash: String) async throws -> AnyJSON { try await request("POST", "bridge/\(Self.segment(id))/claimed", body: ["txHash": txHash]) }
-    public func bridgeStatus(id: String) async throws -> BridgeStatus { try await request("GET", "bridge/\(Self.segment(id))") }
-
     /// Every filter is optional: `section` ("spot", "earn", "launch", …), `kind` ("launch_buy", …), `market` (a token
     /// or an Earn market).
     public func activity(section: String? = nil, kind: String? = nil, period: VolumePeriodKey? = nil, market: String? = nil, limit: Int? = nil) async throws -> [StellarActivityItem] {
@@ -534,12 +525,14 @@ public actor LiteAPI {
 
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
-    func request<T: Decodable>(_ method: String, _ path: String, access: Access = .session, timeout: TimeInterval = 60) async throws -> T {
-        try await request(method, path, body: Optional<[String: String]>.none, access: access, timeout: timeout)
+    /// `fresh`: the answer is never taken from this iPhone's URL cache (a route whose answer differs with and without the
+    /// token at the same URL, such as the public profiles).
+    func request<T: Decodable>(_ method: String, _ path: String, access: Access = .session, timeout: TimeInterval = 60, fresh: Bool = false) async throws -> T {
+        try await request(method, path, body: Optional<[String: String]>.none, access: access, timeout: timeout, fresh: fresh)
     }
 
-    func request<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?, access: Access = .session, timeout: TimeInterval = 60) async throws -> T {
-        let data = try await send(method, path, body: try body.map { try JSONEncoder().encode($0) }, access: access, timeout: timeout)
+    func request<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?, access: Access = .session, timeout: TimeInterval = 60, fresh: Bool = false) async throws -> T {
+        let data = try await send(method, path, body: try body.map { try JSONEncoder().encode($0) }, access: access, timeout: timeout, fresh: fresh)
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -548,19 +541,19 @@ public actor LiteAPI {
     }
 
     /// One call, as its route's class has it (`Access`); the body of its answer.
-    func send(_ method: String, _ path: String, body: Data?, access: Access, timeout: TimeInterval) async throws -> Data {
+    func send(_ method: String, _ path: String, body: Data?, access: Access, timeout: TimeInterval, fresh: Bool = false) async throws -> Data {
         guard access != .public, let sent = token else {
-            return try await exchange(method, try withoutSession(path, access), body: body, token: nil, timeout: timeout)
+            return try await exchange(method, try withoutSession(path, access), body: body, token: nil, timeout: timeout, fresh: fresh)
         }
-        let (data, status) = try await answer(method, path, body: body, token: sent, timeout: timeout)
+        let (data, status) = try await answer(method, path, body: body, token: sent, timeout: timeout, fresh: fresh)
         if status != 401 { return try Self.accepted(data, status: status) }
         // The token was refused: one renewal for every request it refused, then this request once more.
-        if await renewed(after: sent), let fresh = token {
-            let (data, status) = try await answer(method, path, body: body, token: fresh, timeout: timeout)
+        if await renewed(after: sent), let renewedToken = token {
+            let (data, status) = try await answer(method, path, body: body, token: renewedToken, timeout: timeout, fresh: fresh)
             if status != 401 { return try Self.accepted(data, status: status) }
-            drop(fresh)
+            drop(renewedToken)
         }
-        return try await exchange(method, try withoutSession(path, access), body: body, token: nil, timeout: timeout)
+        return try await exchange(method, try withoutSession(path, access), body: body, token: nil, timeout: timeout, fresh: fresh)
     }
 
     /// Runs the renewal after `refused` was refused, once for every request it refused: a request refused while a
@@ -612,17 +605,19 @@ public actor LiteAPI {
     }
 
     /// One request; the answer's body as `accepted` reads it.
-    private func exchange(_ method: String, _ path: String, body: Data?, token: String?, timeout: TimeInterval) async throws -> Data {
-        let (data, status) = try await answer(method, path, body: body, token: token, timeout: timeout)
+    private func exchange(_ method: String, _ path: String, body: Data?, token: String?, timeout: TimeInterval, fresh: Bool) async throws -> Data {
+        let (data, status) = try await answer(method, path, body: body, token: token, timeout: timeout, fresh: fresh)
         return try Self.accepted(data, status: status)
     }
 
     /// One request, with `token` as its Bearer token when there is one; the answer's body and status, whatever it is.
-    private func answer(_ method: String, _ path: String, body: Data?, token: String?, timeout: TimeInterval) async throws -> (Data, Int) {
+    /// `fresh`: never answered from the URL cache.
+    private func answer(_ method: String, _ path: String, body: Data?, token: String?, timeout: TimeInterval, fresh: Bool) async throws -> (Data, Int) {
         guard let url = URL(string: "v1/" + path, relativeTo: baseURL.appendingPathComponent("")) else { throw LiteAPIError.decoding("a URL") }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
+        if fresh { req.cachePolicy = .reloadIgnoringLocalCacheData }
         req.setValue("application/json", forHTTPHeaderField: "accept")
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "content-type")

@@ -2,9 +2,9 @@
 // Disperse contract (contracts/disperse). The contract transfers the token from the user straight to every payout's
 // address and never holds it, so one signature authorizes the call and exactly one transfer per recipient.
 //
-// - POST /v1/disperse/check answers, for up to 500 addresses, what GET /v1/recipient answers for one: whether each
+// - POST /v1/disperse/check answers, for up to 100 addresses, what GET /v1/recipient answers for one: whether each
 //   exists and, for a classic asset, has its trustline. Read from the ledger, 200 entries a call.
-// - POST /v1/disperse plans 1 to 500 payouts as steps of 50 (a transaction's events may total 16,384 bytes, and each
+// - POST /v1/disperse plans 2 to 100 payouts as steps of 50 (a transaction's events may total 16,384 bytes, and each
 //   transfer emits the token's own), paid in the order given. Each step is all or nothing, and is built when the one
 //   before it has confirmed. Refused before anyone signs (§3.3): XLM under 1 XLM to an account that doesn't exist, a
 //   classic asset to an account without its trustline or that doesn't exist, an M… address, and a total above the
@@ -57,6 +57,11 @@ registerBuilder("disperse", async (user, spec) => {
   const contract = disperseContract();
   const asset = await resolveAsset(String(spec.asset));
   const payouts = (spec.payouts as Payout[]).map((p) => ({ to: String(p.to), amount: String(p.amount) }));
+  // A plan made before the least a dispersal pays was 2: its one batch of one is refused too.
+  const min = env.network.limits.disperseMin;
+  if (Number(spec.batches ?? 1) === 1 && payouts.length < min) {
+    throw new ApiError(422, "too_few_payouts", `A dispersal pays at least ${min} recipients.`, { min });
+  }
   const total = payouts.reduce((sum, p) => sum + BigInt(p.amount), 0n);
   const acct = await requireAccount(user);
   const tx = await invoke(acct, contract, "disperse", [sv.addr(user), sv.addr(asset.contract), sv.vec(payouts.map(payoutVal))]);
@@ -188,7 +193,11 @@ async function balanceOf(user: string, asset: ResolvedAsset): Promise<bigint> {
 export async function dispersePlan(user: string, input: { asset: string; payouts: unknown }): Promise<PlanView> {
   const limits = env.network.limits;
   const disperse = disperseContract();
-  const payouts = listOf(input.payouts, "payouts", limits.disperseMax).map((p): { to: string; amount: bigint } => {
+  const listed = listOf(input.payouts, "payouts", limits.disperseMax);
+  if (listed.length < limits.disperseMin) {
+    throw new ApiError(422, "too_few_payouts", `A dispersal pays at least ${limits.disperseMin} recipients.`, { min: limits.disperseMin });
+  }
+  const payouts = listed.map((p): { to: string; amount: bigint } => {
     const row = (p !== null && typeof p === "object" && !Array.isArray(p) ? p : {}) as Record<string, unknown>;
     const to = recipientAddress(row.to);
     if (typeof row.amount !== "string" || !/^[0-9]{1,19}$/.test(row.amount)) throw bad("bad_amount", "amount must be a whole number of base units, as a string.");

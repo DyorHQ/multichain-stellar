@@ -26,8 +26,6 @@ final class StellarProfileTests: XCTestCase {
         var prompts = 0
         /// Whether a passcode is set, asked.
         var passcodeChecks = 0
-        /// App Lock's setting, read.
-        var appLockReads = 0
         /// Passkey ceremonies.
         var ceremonies = 0
         /// The accounts the session told its host it signed out (`LiteSession.onSignOut`).
@@ -50,11 +48,10 @@ final class StellarProfileTests: XCTestCase {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 
-    /// A seed account's provider, its owner checks and App Lock reads counted.
-    private func seedKeys(seed: [UInt8], address: String, appLock: Bool, allow: Bool = true, asked: Asked) -> GatedSeedKeyProvider {
+    /// A seed account's provider, its owner checks counted.
+    private func seedKeys(seed: [UInt8], address: String, allow: Bool = true, asked: Asked) -> GatedSeedKeyProvider {
         GatedSeedKeyProvider(
             address: address, methodLabel: "Email & Password", network: "testnet",
-            appLockApplies: { asked.appLockReads += 1; return appLock },
             seed: { seed },
             ownerCheck: StellarOwnerCheck(canAuthenticate: { asked.passcodeChecks += 1; return true },
                                           authenticate: { _ in asked.prompts += 1; return allow }))
@@ -119,37 +116,36 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertNil(MinimumBalance(xlm: nil, baseReserve: nil, mainnet: false), "nothing read at all: no footer")
     }
 
-    func testShowingTheSecretKeyAlwaysAsksEvenWithAppLockOff() async throws {
+    func testShowingTheSecretKeyAlwaysAsks() async throws {
         let (seed, address) = try newSeed()
-        for appLock in [false, true] {
+        do {
             let asked = Asked()
-            let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
-                                      keys: seedKeys(seed: seed, address: address, appLock: appLock, asked: asked))
+            let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address,
+                                      keys: seedKeys(seed: seed, address: address, asked: asked))
             XCTAssertTrue(session.canExportSecret, "a seed account's key is on this iPhone")
             let shown = await StellarSecretKeySection.reveal(session: session, canAuthenticateOwner: true)
             XCTAssertEqual(shown, .shown(try StellarSigner(seed: seed).secret))
-            XCTAssertEqual(asked.prompts, 1, "Face ID or the passcode, whatever App Lock says (App Lock \(appLock))")
-            XCTAssertEqual(asked.appLockReads, 0, "App Lock isn't even read")
+            XCTAssertEqual(asked.prompts, 1, "Face ID or the passcode, whatever App Lock says")
         }
 
         // A cancelled prompt shows nothing, and says so as Monad's key export does.
         let refused = Asked()
-        let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
-                                  keys: seedKeys(seed: seed, address: address, appLock: false, allow: false, asked: refused))
+        let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address,
+                                  keys: seedKeys(seed: seed, address: address, allow: false, asked: refused))
         let cancelled = await StellarSecretKeySection.reveal(session: session, canAuthenticateOwner: true)
         XCTAssertEqual(cancelled, .refused("\(BiometricGate.typeName) or your passcode is required to reveal your key."))
         XCTAssertEqual(refused.prompts, 1)
 
         // No device passcode: nothing to ask, so nothing is shown, in Monad's words, and the key is never read.
         let none = Asked()
-        let noPasscode = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
-                                     keys: seedKeys(seed: seed, address: address, appLock: false, asked: none))
+        let noPasscode = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address,
+                                     keys: seedKeys(seed: seed, address: address, asked: none))
         let outcome = await StellarSecretKeySection.reveal(session: noPasscode, canAuthenticateOwner: false)
         XCTAssertEqual(outcome, .refused("Set a device passcode in iOS Settings to reveal your key — it protects the key if your phone is lost."))
         XCTAssertEqual(none.prompts, 0)
 
         // A passkey account has no secret key to show: the page has no such row.
-        let passkey = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
+        let passkey = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address,
                                   keys: PhraseKeyProvider(address: address, methodLabel: "Passkey") { _ in "" })
         XCTAssertFalse(passkey.canExportSecret)
     }
@@ -160,8 +156,8 @@ final class StellarProfileTests: XCTestCase {
         let (seed, address) = try newSeed()
         setUpOnThisIPhone(address)
         let asked = Asked()
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil,
-                                  keys: seedKeys(seed: seed, address: address, appLock: true, asked: asked))
+        let session = LiteSession(env: server.env, stellarAddress: address,
+                                  keys: seedKeys(seed: seed, address: address, asked: asked))
         session.onSignOut = { asked.signedOut.append($0) }
 
         // A cold launch on Stellar: ready at once, then signed in silently.
@@ -180,9 +176,8 @@ final class StellarProfileTests: XCTestCase {
 
         await StellarAccountView.signOut(session: session, owner: owner, saved: saved)
 
-        XCTAssertEqual(asked.prompts, 0, "signing out asks nothing, App Lock on or not")
+        XCTAssertEqual(asked.prompts, 0, "signing out asks nothing")
         XCTAssertEqual(asked.passcodeChecks, 0)
-        XCTAssertEqual(asked.appLockReads, 0)
         XCTAssertEqual(server.revoked, ["lrt_1"], "the refresh token's family is revoked")
         XCTAssertNil(StellarKeychain.refreshToken(account: address, network: "testnet"), "the saved session is erased")
         XCTAssertNil(saved.load(Figure.self, .home, owner: owner), "and the Stellar figures saved for the account")
@@ -202,8 +197,8 @@ final class StellarProfileTests: XCTestCase {
         let (seed, address) = try newSeed()
         setUpOnThisIPhone(address)
         let asked = Asked()
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil,
-                                  keys: seedKeys(seed: seed, address: address, appLock: false, asked: asked))
+        let session = LiteSession(env: server.env, stellarAddress: address,
+                                  keys: seedKeys(seed: seed, address: address, asked: asked))
         await session.resumeAtLaunch()
         let store = try XCTUnwrap(session.store)
         XCTAssertEqual(StellarRecentActivityView.listing(status: store.status(.activity), hasItems: !store.activity.isEmpty, reading: false, failure: nil),
@@ -261,7 +256,7 @@ final class StellarProfileTests: XCTestCase {
             await MainActor.run { asked.ceremonies += 1 }
             throw LiteSession.Failure.cancelled
         }
-        let session = LiteSession(env: server.env, stellarAddress: address, monad: nil, keys: keys)
+        let session = LiteSession(env: server.env, stellarAddress: address, keys: keys)
         await session.resumeAtLaunch()
         XCTAssertEqual(session.home, .ready, "viewing Stellar needs no session (decision 6)")
         let store = try XCTUnwrap(session.store)
@@ -383,7 +378,8 @@ final class StellarProfileTests: XCTestCase {
         XCTAssertEqual(Network.pinned, Network(pinned: LiteGate.pinned), "the build's pins, never the server's config")
         XCTAssertEqual(StellarAccountRow.rpcHost, Network.pinned.rpcHost, "Profile › Network's RPC row says the same")
 
-        let mainnet = Network(pinned: PinnedContracts(network: .mainnet, sponsor: "", launchTokenWasmHash: "", roles: [:],
+        let mainnet = Network(pinned: PinnedContracts(network: .mainnet, sponsor: "", launchTokenWasmHash: "", roles: [:], setupAsset: "",
+                                                      feePolicy: FeePolicy(maxFee: 6_000_000, maxInclusionFeePerOp: 10_000),
                                                       rpcURL: try XCTUnwrap(URL(string: "https://rpc.mainnet.example/soroban"))))
         XCTAssertEqual(mainnet.passphrase, "Public Global Stellar Network ; September 2015")
         XCTAssertEqual(mainnet.rpcHost, "rpc.mainnet.example")
@@ -404,14 +400,14 @@ final class StellarProfileTests: XCTestCase {
 
         // A Privy account: its wallet is the one its session signs with, whose key stays with Privy (nothing to export).
         let privySigner = try StellarSigner(seed: (0..<32).map { _ in UInt8.random(in: 0...255) })
-        let privy = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: nil, monad: nil,
-                                keys: RemoteKeyProvider(signer: privySigner, methodLabel: "Google") { _ in })
+        let privy = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: nil,
+                                keys: RemoteKeyProvider(signer: privySigner, methodLabel: "Google", owner: LiteOwnerCheck(canAuthenticate: { true }, authenticate: { _ in })))
         XCTAssertEqual(StellarAccountID.wallet(of: owner, session: privy)?.checksummed, privySigner.address, "the session's wallet first")
         XCTAssertFalse(privy.canExportSecret, "Export Wallet says Privy holds it")
 
         let asked = Asked()
-        let seedSession = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address, monad: nil,
-                                      keys: seedKeys(seed: seed, address: address, appLock: false, asked: asked))
+        let seedSession = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: address,
+                                      keys: seedKeys(seed: seed, address: address, asked: asked))
         let shown = try XCTUnwrap(StellarAccountID.wallet(of: owner, session: seedSession))
         XCTAssertEqual(shown.kind, .account)
         XCTAssertEqual(shown.checksummed, address)
@@ -450,39 +446,138 @@ final class StellarProfileTests: XCTestCase {
         return (phrase.split(separator: " ").map(String.init), wallet)
     }
 
-    /// Stellar's Export Recovery Phrase is Monad's page said of the account's Stellar wallet: its footer names the G…
-    /// address and its lines Stellar's wallet apps, never the Monad wallet's address or EVM wallets (the owner's report:
-    /// "EVM address instead of Stellar address"), though the session has one. Monad's page, with no Stellar wallet, is
-    /// build 23's, and names that address.
+    /// Stellar's Export Recovery Phrase is Monad's page said of what is true on Stellar: its footer names the G… address,
+    /// and its lines say the words open this account's Stellar wallet again in DyorHQ through Import a wallet (a new
+    /// imported account with that wallet, never the passkey account itself, so never that they restore the DyorHQ
+    /// account). They name no Monad and no wallet app (no EVM wallet, nor a Stellar one: nothing here checks that another
+    /// app restores the wallet from these words), and never the Monad wallet's address (the owner's report: "EVM address
+    /// instead of Stellar address"), though the session has one. Opened without a Stellar wallet (Delete Account before
+    /// this iPhone has the account's Stellar address, the Monad wallet's Export Key), the Stellar build's page says the
+    /// same, its footer naming no address.
     func testOnStellarAPasskeyAccountsRecoveryPhraseSpeaksOfItsStellarWallet() async throws {
         let wallet = try XCTUnwrap(StellarAccountID(Self.shownWallet))
         let session = try sessionWithAnAddress()
         // The session's 0x… address as Vision reads it: its short form after "0x", which Vision may read "Ox".
         let monadAddress = String(try XCTUnwrap(session.address).short.dropFirst(2))
+        let lines = ["again in DyorHQ through Import a wallet, even without your passkey.",
+                     "full control of your funds, on Stellar and on every other network.",
+                     "Only enter them into DyorHQ or a wallet you trust. A hardware wallet is safest."]
+        let never = ["Monad", "MetaMask", "Rabby", "OKX", "Freighter", "LOBSTR", "xBull", "0x", "Ox", monadAddress, String(monadAddress.suffix(4)),
+                     "DyorHQ account", "restore this"]
 
         let stellar = try await screenText(NavigationStack { RecoveryPhraseView(stellarWallet: wallet) }.environment(session))
-        for line in ["This is the phrase for \(wallet.short). DyorHQ never stores it.",
-                     "they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey.",
-                     "full control of your funds, on Stellar, on Monad and on every other chain.",
-                     "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest."] {
+        for line in lines + ["This is the phrase for \(wallet.short). DyorHQ never stores it."] {
             XCTAssertTrue(stellar.contains(line), "shows: \(line)\nshown: \(stellar)")
         }
-        for monad in ["MetaMask", "Rabby", "OKX", "0x", "Ox", monadAddress, String(monadAddress.suffix(4)), "for your wallet"] {
+        for monad in never + ["for your wallet"] {
             XCTAssertFalse(stellar.contains(monad), "never on Stellar: \(monad)\nshown: \(stellar)")
         }
-        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.trustedWallets), "Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.")
-        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.fullControl), "Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them.")
-        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.about(promptName: "your passkey")), "Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for your passkey, and they hide after a minute unless you keep them showing.")
+        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.trustedWallets), "Only enter them into DyorHQ or a wallet you trust. A hardware wallet is safest.")
+        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.fullControl), "Anyone with these words has full control of your funds, on Stellar and on every other network. Never share them — DyorHQ support will never ask for them.")
+        XCTAssertEqual(liteTr(StellarRecoveryPhraseWarning.about(promptName: "your passkey")), "Your passkey is this wallet's key. These 24 words are a second way in: they open this account's Stellar wallet (its address and what it holds) again in DyorHQ through Import a wallet, even without your passkey. Showing them always asks for your passkey, and they hide after a minute unless you keep them showing.")
 
-        // Monad's page, with no Stellar wallet, is build 23's: its footer names the session's 0x… address, the one Stellar's
-        // must never show.
-        let monad = try await screenText(NavigationStack { RecoveryPhraseView() }.environment(session))
-        for line in ["they restore the same wallet in MetaMask, Rabby or any wallet that takes a recovery phrase",
-                     "Only enter them into a wallet you trust (MetaMask, Rabby, OKX…). A hardware wallet is safest.",
-                     "\(monadAddress). DyorHQ never stores it."] {
-            XCTAssertTrue(monad.contains(line), "shows: \(line)\nshown: \(monad)")
+        // Without a Stellar wallet, the Stellar build's page says the same, never Monad's words or its 0x… address.
+        let unnamed = try await screenText(NavigationStack { RecoveryPhraseView() }.environment(session))
+        for line in lines + ["This is the phrase for your wallet. DyorHQ never stores it."] {
+            XCTAssertTrue(unnamed.contains(line), "shows: \(line)\nshown: \(unnamed)")
         }
-        XCTAssertFalse(monad.contains("Freighter"), monad)
+        for monad in never {
+            XCTAssertFalse(unnamed.contains(monad), "never on Stellar: \(monad)\nshown: \(unnamed)")
+        }
+    }
+
+    /// The Stellar build's recovery phrase page names no Monad and no wallet app other than DyorHQ (no MetaMask, Rabby or
+    /// OKX) in any of the five languages, and each of its texts is in all five: every key the page writes in that build,
+    /// read from its code (Monad's warning and footer, written outside `#if STELLAR_LITE` so their keys stay in use, are
+    /// left out, and the build never shows them), and Stellar's warning and footers. The Stellar warning's own text speaks
+    /// Korean in the app's friendly tone.
+    func testOnStellarTheRecoveryPhrasePageNamesNoMonadOrOtherWalletInAnyLanguage() throws {
+        var ios = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { ios.deleteLastPathComponent() } // StellarProfileTests.swift → Tests → Internal → ios
+        func source(_ path: String) throws -> String { try String(contentsOf: ios.appendingPathComponent(path), encoding: .utf8) }
+        /// `text` without the declaration that starts with `declaration`, up to its closing brace at the type's indentation.
+        func removing(_ declaration: String, from text: String) throws -> String {
+            let start = try XCTUnwrap(text.range(of: declaration), declaration)
+            let end = try XCTUnwrap(text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex), declaration)
+            return String(text[..<start.lowerBound] + text[end.upperBound...])
+        }
+        var page = StellarPublicProfileTests.stellarCode(try source("DyorHQ/Wallet/Mera/RecoveryPhraseView.swift"))
+        page = try removing("    private var warningSection: some View {", from: page)
+        page = try removing("    private var monadAbout: some View {", from: page)
+        for monad in ["warningSection", "monadAbout"] {
+            XCTAssertFalse(page.contains(monad), "\(monad): Monad's, never shown in the Stellar build")
+        }
+        XCTAssertTrue(page.contains("StellarRecoveryPhraseWarning(wallet: stellarWallet)"))
+        XCTAssertTrue(page.contains("else { Paragraph(StellarRecoveryPhraseWarning.about(promptName: BiometricGate.promptName)) }"))
+        let wallets = try source("DyorHQ/Lite/Profile/StellarManageWalletsView.swift")
+        let warning = try XCTUnwrap(wallets.components(separatedBy: "struct StellarRecoveryPhraseWarning: View {").dropFirst().first?
+            .components(separatedBy: "\n}\n").first, "StellarRecoveryPhraseWarning")
+
+        var catalogs: [String: [String: Any]] = [:]
+        for (table, path) in [("Localizable", "DyorHQ/Resources/Localizable.xcstrings"), ("StellarProfile", "Internal/Resources/StellarProfile.xcstrings")] {
+            let catalog = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: ios.appendingPathComponent(path))) as? [String: Any])
+            catalogs[table] = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        }
+        let literal = try NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
+        let named = try NSRegularExpression(pattern: #"(?<![A-Za-z])MON(?![A-Za-z])|Monad|MetaMask|Rabby|OKX|EVM|Freighter|LOBSTR|xBull"#)
+        let formal = try NSRegularExpression(pattern: #"십시오|니다(?=$|[\s.!?:(])"#)
+        var checked: [String: Int] = [:]
+        for code in [page, warning] {
+            for match in literal.matches(in: code, range: NSRange(code.startIndex..., in: code)) {
+                guard let range = Range(match.range(at: 1), in: code) else { continue }
+                for table in ["Localizable", "StellarProfile"] {
+                    // An interpolation is a %@ in the key, or a %lld for a whole number.
+                    let found = ["%@", "%lld"].lazy.compactMap { specifier -> (String, [String: Any])? in
+                        let key = Self.catalogKey(String(code[range]), specifier: specifier)
+                        return (catalogs[table]?[key] as? [String: Any]).map { (key, $0) }
+                    }.first
+                    guard let found else { continue }
+                    let (key, entry) = found
+                    checked[table, default: 0] += 1
+                    var values = ["en": key]
+                    for (language, localization) in entry["localizations"] as? [String: Any] ?? [:] {
+                        // A plain value, or each of a plural's or a device's variants.
+                        func units(_ node: Any?) -> [String] {
+                            guard let node = node as? [String: Any] else { return [] }
+                            if let value = (node["stringUnit"] as? [String: Any])?["value"] as? String { return [value] }
+                            return (node["variations"] as? [String: Any] ?? [:]).values.flatMap { axis in
+                                (axis as? [String: Any] ?? [:]).values.flatMap { units($0) }
+                            }
+                        }
+                        let found = units(localization)
+                        if !found.isEmpty { values[language] = found.sorted().joined(separator: "\n") }
+                    }
+                    for language in ["en", "es", "fr", "ko", "zh-Hans"] {
+                        let value = try XCTUnwrap(values[language], "\(key) [\(language)]")
+                        XCTAssertFalse(value.isEmpty, "\(key) [\(language)]")
+                        XCTAssertNil(named.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)), "\(key) [\(language)]: \(value)")
+                    }
+                    if table == "StellarProfile", let ko = values["ko"] {
+                        XCTAssertNil(formal.firstMatch(in: ko, range: NSRange(ko.startIndex..., in: ko)), "\(key) [ko]: \(ko)")
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(checked["StellarProfile"], 3, "Stellar's three lines: what the words restore, who controls the funds, where to enter them")
+        XCTAssertGreaterThanOrEqual(checked["Localizable", default: 0], 20, "the page's own text and its footers: \(checked)")
+    }
+
+    /// The catalog key a Swift literal names: each interpolation `specifier`, escaped quotes as quotes.
+    private static func catalogKey(_ literal: String, specifier: String) -> String {
+        var key = ""
+        var rest = Substring(literal)
+        while let start = rest.range(of: #"\("#) {
+            key += rest[..<start.lowerBound]
+            var depth = 1
+            var index = start.upperBound
+            while index < rest.endIndex, depth > 0 {
+                if rest[index] == "(" { depth += 1 } else if rest[index] == ")" { depth -= 1 }
+                index = rest.index(after: index)
+            }
+            key += specifier
+            rest = rest[index...]
+        }
+        return (key + rest).replacingOccurrences(of: #"\""#, with: "\"")
     }
 
     /// A session with an account's address, as a signed-in one has (a watched address: the session's only way in without a
@@ -520,8 +615,8 @@ final class StellarProfileTests: XCTestCase {
                                                   "if let stellarWallet, !stellarWallet.isRestored(byPhrase: words) { throw MeraSession.Failure.phraseUnavailable }",
                                                   "#endif"]),
                       "checked before anything shows")
-        XCTAssertTrue(Self.contains(page, lines: ["#if STELLAR_LITE", "if let stellarWallet { StellarRecoveryPhraseWarning(wallet: stellarWallet) } else { warningSection }",
-                                                  "#else", "warningSection", "#endif"]))
+        XCTAssertTrue(Self.contains(page, lines: ["#if STELLAR_LITE", "// Stellar's warning, with or without the Stellar wallet the page is for: never Monad's.",
+                                                  "StellarRecoveryPhraseWarning(wallet: stellarWallet)", "#else", "warningSection", "#endif"]))
     }
 
     /// Stellar's key export has Monad's sections: the "Private Key" header over the button, then both warning lines, the
@@ -529,8 +624,8 @@ final class StellarProfileTests: XCTestCase {
     func testTheStellarSecretKeySectionHasMonadsHeaderAndWarnings() async throws {
         let (seed, _) = try newSeed()
         // Nothing is revealed: only the address the section names matters, so it is one Vision reads without doubt.
-        let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: Self.shownWallet, monad: nil,
-                                  keys: seedKeys(seed: seed, address: Self.shownWallet, appLock: false, asked: Asked()))
+        let session = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: Self.shownWallet,
+                                  keys: seedKeys(seed: seed, address: Self.shownWallet, asked: Asked()))
         let wallet = try XCTUnwrap(StellarAccountID(Self.shownWallet))
         let shown = try await screenText(List { StellarSecretKeySection(session: session) })
         for line in ["Private Key", "Show Stellar secret key", "Never share it — DyorHQ support will never ask for it.",
@@ -548,8 +643,8 @@ final class StellarProfileTests: XCTestCase {
     func testStellarsExportWalletWarnsOfAPrivyKeyAsMonadsDoes() async throws {
         let wallet = try XCTUnwrap(StellarAccountID(Self.shownWallet))
         let session = try sessionWithAnAddress()
-        let privy = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: nil, monad: nil,
-                                keys: RemoteKeyProvider(signer: try StellarSigner(seed: try newSeed().seed), methodLabel: "Google") { _ in })
+        let privy = LiteSession(env: ProfileServer.unusedEnv, stellarAddress: nil,
+                                keys: RemoteKeyProvider(signer: try StellarSigner(seed: try newSeed().seed), methodLabel: "Google", owner: LiteOwnerCheck(canAuthenticate: { true }, authenticate: { _ in })))
         XCTAssertFalse(privy.canExportSecret)
         let shown = try await screenText(NavigationStack { StellarWalletExportView(wallet: wallet) }
             .environment(session).environment(\.stellarSession, privy))

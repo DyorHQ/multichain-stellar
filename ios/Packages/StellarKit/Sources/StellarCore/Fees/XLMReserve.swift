@@ -2,22 +2,28 @@ import Foundation
 
 /// Stellar's minimum balance, and what an account can spend and send (docs/DESIGN-stellar-parity.md §4.5). The server
 /// works out the same figures (`_shared/fees.ts`); the phone recomputes them from the parts it is sent, so it never
-/// trusts a total or hard-codes a reserve. Every amount is in stroops. DyorHQ pays every network fee and sponsors the
-/// reserves of an account's setup and trustlines (docs/DESIGN-stellar-native.md §2.3, §2.4), so an account with 0 XLM is
-/// a normal one and Max keeps nothing back.
+/// trusts a total. The base reserve is the account view's (from the ledger header), except for the starter's read of
+/// the account's own entry, which uses the pinned one (`FeePolicy.baseReserve`, `ContractInspector.reserve(of:pinned:)`).
+/// Every amount is in stroops.
 ///
 ///     minBalance = max(0, 2 + subentries + sponsoring − sponsored) × baseReserve
 ///     spendable  = max(0, balance − minBalance − sellingLiabilities)
-///     maxSend    = spendable
+///     maxSend    = max(0, spendable − fees − newReserves × baseReserve)
+///
+/// `fees` is what the phone keeps back for the plan's steps (`LiteStore.feeKeepBack`, `LiteStore.maxAmount`): on
+/// testnet twice each transaction's estimate, with ceilings each step at its kind's ceiling. With ceilings that is at
+/// least what the server counts before anyone signs (plans.ts `assertPlanAffordable`); on testnet the server counts a
+/// step built with the plan at its own fee, which may be more, and then refuses before anything is signed.
 public struct XLMReserve: Equatable, Sendable {
     public let balance: Int64
-    /// The ledger's base reserve (0.5 XLM today), from the ledger header: never assumed.
+    /// The ledger's base reserve (0.5 XLM today): from the ledger header in the account view, or pinned
+    /// (`FeePolicy.baseReserve`) where the starter reads the account's own entry.
     public let baseReserve: Int64
     /// Trustlines, offers, data entries and signers.
     public let subentries: Int
     /// Reserves this account pays for others.
     public let sponsoring: Int
-    /// Reserves others pay for this account (DyorHQ's sponsored setup and trustlines).
+    /// Reserves others pay for this account (DyorHQ's sponsored setup on mainnet).
     public let sponsored: Int
     /// XLM held by the account's open offers.
     public let sellingLiabilities: Int64
@@ -42,9 +48,12 @@ public struct XLMReserve: Equatable, Sendable {
         max(0, balance.subtractingSaturated(minBalance).subtractingSaturated(sellingLiabilities))
     }
 
-    /// The most XLM an action can send: Max on an XLM amount. Everything the account can spend: the action's network
-    /// fee and the reserves of the trustlines it adds are DyorHQ's, so nothing is kept back for them.
-    public var maxSend: Int64 { spendable }
+    /// The most XLM an action can send and still pay its steps' fees and hold the reserves it adds: Max on an XLM
+    /// amount. `fees` is what the plan's steps may cost together, as the server counts them (each step at its kind's
+    /// ceiling), kept back exactly; `newReserves` is what the plan's new trustlines hold back.
+    public func maxSend(keeping fees: Int64, newReserves: Int = 0) -> Int64 {
+        max(0, spendable.subtractingSaturated(max(0, fees)).subtractingSaturated(reserves(newReserves)))
+    }
 
     /// What `count` base reserves hold back.
     public func reserves(_ count: Int) -> Int64 {

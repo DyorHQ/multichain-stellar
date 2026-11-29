@@ -23,7 +23,7 @@
     "@blend-capital/blend-sdk@3.3.1": {
       "integrity": "sha512-rfSZd3GkhJ1lisa2f96e0X/BpqzzSI0FaGQyUQz2s0n/VYJiUTPz1s1PKYBk9U4Duo8NftDXjjqTJablB4KOBg==",
       "dependencies": [
-        "@stellar/stellar-sdk@16.3.0",
+        "@stellar/stellar-sdk",
         "buffer",
         "follow-redirects"
       ]
@@ -40,31 +40,13 @@
     "@stellar/js-xdr@4.0.0": {
       "integrity": "sha512-+NmNa7Tk5BI5XFdy/6xGTqAN4J9a9KgCrCGhj2uEUTCBhLkch0M+QbKzNH8zEnejWe0p8w+0q5hUVX6L3OzoVA=="
     },
-    "@stellar/stellar-sdk@16.3.0": {
-      "integrity": "sha512-pnB1t4bdnkN8M7tRIcLXnNboq+Hof62NzPMnQrl5MWBNC/d1vUbdrzXgy7yw8I+0hbfz5YN64uVb84BqzIpYiQ==",
-      "dependencies": [
-        "@noble/ed25519",
-        "@noble/hashes@2.4.0",
-        "@stellar/js-xdr",
-        "axios@1.18.0",
-        "base32.js",
-        "bignumber.js",
-        "buffer",
-        "commander",
-        "eventsource",
-        "feaxios",
-        "smol-toml",
-        "uint8array-extras"
-      ],
-      "bin": true
-    },
     "@stellar/stellar-sdk@16.4.1": {
       "integrity": "sha512-0kT+ShOUE6dc0smLEsajuizss1hvlGDsCooM88FqgxNOCKpY8IuQPzCs75RNKMSMITz+dX7KZ5qGhQ2EWGMTTg==",
       "dependencies": [
         "@noble/ed25519",
         "@noble/hashes@2.4.0",
         "@stellar/js-xdr",
-        "axios@1.20.0",
+        "axios",
         "base32.js",
         "bignumber.js",
         "buffer",
@@ -84,15 +66,6 @@
     },
     "asynckit@0.4.0": {
       "integrity": "sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q=="
-    },
-    "axios@1.18.0": {
-      "integrity": "sha512-E32NzpYKp++W7XRe52rHiXV2ehxmh3wbdgO7MHeFM+vqxLBYHzt0ElkiImtOBxtOmyp0yoC8C6uESVV84Y2/hw==",
-      "dependencies": [
-        "follow-redirects",
-        "form-data",
-        "https-proxy-agent",
-        "proxy-from-env"
-      ]
     },
     "axios@1.20.0": {
       "integrity": "sha512-r8aOh8j9cGKpgQAqpzrUHnSIc6a59Y3Xf/cv8sy1DrHCkZHzQGEuoq1tARk6qSyDdtQGSDgpb9kFlruzPvrgwg==",
@@ -188,8 +161,8 @@
         "is-retry-allowed"
       ]
     },
-    "follow-redirects@1.16.1": {
-      "integrity": "sha512-FNvFGzoMLWmE6Yj9spb/zjd7yiNCHiAW9/Tg9CXrQ8wuu32HtlJOwWO11OJafl5FfY3DxTdQ0vj42zU1kvv5jg=="
+    "follow-redirects@1.16.3": {
+      "integrity": "sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A=="
     },
     "form-data@4.0.6": {
       "integrity": "sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==",
@@ -291,6 +264,12 @@
       "npm:@noble/hashes@1.8.0",
       "npm:@stellar/stellar-sdk@16.4.1",
       "npm:postgres@3.4.7"
-    ]
+    ],
+    "packageJson": {
+      "overrides": {
+        "@stellar/stellar-sdk": "16.4.1",
+        "follow-redirects": "1.16.3"
+      }
+    }
   }
 }

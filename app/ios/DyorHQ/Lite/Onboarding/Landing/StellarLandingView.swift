@@ -1,5 +1,6 @@
 // Landing (the approved "Trailhead" spec): the wordmark, the trail hero, the network line and its testnet note, DyorHQ's
-// tagline and what it does, then the doors (Apple, Google, a passkey) and More options in the thumb zone, on the canvas.
+// tagline and what it does, then the doors (Apple, Google, email, a passkey) and More options in the thumb zone, on the
+// canvas.
 // One sign-in at a time: the tapped door shows a spinner while the system's own sign-in UI is up, a closed sheet says
 // nothing, a failure says why in a card above the doors once that UI has gone. Landing owns the navigation stack that
 // Import, Watch and Email are pushed on, and More options' sheet. Internal builds only (STELLAR_LITE).
@@ -37,6 +38,9 @@ struct StellarLandingView: View {
     @State private var handingOff = false
     @State private var sheetOpen = false
     @State private var popover = false
+    /// The passkey sheet was closed: Landing offers a new account, or a passkey from another device (never a silent
+    /// new account).
+    @State private var passkeyChoice = false
     @State private var appeared: Bool
     @AccessibilityFocusState private var focus: Focus?
     /// The network line's info glyph and the error card's triangle and close glyph: the spec's sizes at the default
@@ -61,6 +65,25 @@ struct StellarLandingView: View {
         NavigationStack(path: $path) {
             content
                 .toolbar(.hidden, for: .navigationBar)
+                // On the content, not a column: the accessibility sizes' column presents it too.
+                .confirmationDialog(Text("Continue with a passkey", tableName: "StellarOnboarding", comment: "Onboarding's first screen: the main sign-in button, which signs in with a DyorHQ passkey already on this iPhone or, with none, makes a new passkey account (Face ID or Touch ID, no recovery phrase to write down); also the title of the choice shown after its passkey sheet was closed. The label wraps onto more lines, never cut. DyorHQ, Face ID and Touch ID are never translated"),
+                                    isPresented: $passkeyChoice, titleVisibility: .visible) {
+                    Button {
+                        createPasskeyAccount()
+                    } label: {
+                        Text("Create a new account", tableName: "StellarOnboarding", comment: "Onboarding's first screen, the choice after the passkey sheet was closed: makes a new DyorHQ account with a new passkey. DyorHQ is never translated")
+                    }
+                    Button {
+                        usePasskeyFromAnotherDevice()
+                    } label: {
+                        Text("Use a passkey from another device", tableName: "StellarOnboarding", comment: "Onboarding's first screen, the choice after the passkey sheet was closed: signs in with a DyorHQ passkey kept on another phone, tablet or computer (the system's sheet shows a QR code to scan with it)")
+                    }
+                    Button(role: .cancel) {
+                        focus = .door(.passkey)
+                    } label: {
+                        Text("Cancel")
+                    }
+                }
                 .navigationDestination(for: StellarOnboardingRoute.self) { route in
                     destination(route)
                         .toolbarRole(.editor)
@@ -84,21 +107,29 @@ struct StellarLandingView: View {
 
     // MARK: - What this build offers
 
-    /// The doors, from the build's configuration: constant while the app runs, so the first frame has them all.
-    private var doors: [StellarLandingDoor] {
-        StellarLandingDoor.available(socialLogins: session.hasSocialLogins, passkeys: session.hasMera)
+    /// Every way in this build offers, from its configuration: constant while the app runs, so the first frame has
+    /// them all.
+    private var waysIn: StellarWaysIn {
+        .offered(privy: session.hasPrivy, socialLogins: session.hasSocialLogins, passkeys: session.hasMera)
     }
 
+    /// The doors, top to bottom.
+    private var doors: [StellarLandingDoor] { waysIn.doors }
+
     /// More options' ways in.
-    private var options: [StellarMoreOption] {
-        StellarMoreOption.available(passkeys: session.hasMera, email: session.hasPrivy)
-    }
+    private var options: [StellarMoreOption] { waysIn.moreOptions }
 
     @ViewBuilder private func destination(_ route: StellarOnboardingRoute) -> some View {
         switch route {
         case .importWallet: StellarImportView(model: model)
         case .watch: StellarWatchView()
         case .email: StellarEmailSignInView(model: model)
+        case .emailCode:
+            StellarEmailCodeView(model: model) { address in
+                // In place of Continue with email, so Back returns to Landing.
+                path = [.emailPassword(prefilled: address)]
+            }
+        case .emailPassword(let address): StellarEmailSignInView(model: model, email: address)
         }
     }
 
@@ -119,7 +150,9 @@ struct StellarLandingView: View {
             ScrollView {
                 LandingColumnLayout(viewport: geometry.size.height) {
                     wordmark
-                    StellarTrailHero(playsEntrance: playsEntrance, isEnabled: busy == nil, reportsFlight: path.isEmpty && !sheetOpen)
+                    StellarTrailHero(playsEntrance: playsEntrance, isEnabled: busy == nil, reportsFlight: path.isEmpty && !sheetOpen,
+                                     tours: path.isEmpty && !sheetOpen && !popover && !passkeyChoice && busy == nil,
+                                     squeezed: issue != nil || (slow && busy != nil))
                     networkLine
                     headline
                     descriptor
@@ -134,7 +167,7 @@ struct StellarLandingView: View {
     }
 
     /// At accessibility text sizes: one scrolling column with no hero, the doors right after the tagline so the first
-    /// one is on the first screenful, and the descriptor last. Nothing is pinned here, so a build with no door keeps no
+    /// one is on the first screenful, then the descriptor and the hero's four stops, each with its line, still. Nothing is pinned here, so a build with no door keeps no
     /// empty slot for More options.
     private var accessibleColumn: some View {
         ScrollView {
@@ -148,6 +181,8 @@ struct StellarLandingView: View {
                     secondarySlot
                 }
                 descriptor
+                StellarTrailStopList()
+                    .onboardingEntrance(appeared, plays: playsEntrance, rise: LandingEntrance.lineRise, delay: LandingEntrance.descriptor)
             }
             .padding(.horizontal, Space.gutter)
             .padding(.top, OnboardingLayout.wordmarkTop)
@@ -323,8 +358,8 @@ struct StellarLandingView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The doors, 12 apart, Apple then Google then a passkey; with none, the one button that opens the ways in. The
-    /// busy door keeps its label with a spinner for its glyph; the others dim and take no touches.
+    /// The doors, 12 apart, Apple then Google then email then a passkey; with none, the one button that opens the ways
+    /// in. The busy door keeps its label with a spinner for its glyph; the others dim and take no touches.
     @ViewBuilder private var doorStack: some View {
         let available = doors
         VStack(spacing: Space.close) {
@@ -413,6 +448,8 @@ struct StellarLandingView: View {
     /// Pushes one form, never a second on top of it.
     private func push(_ route: StellarOnboardingRoute) {
         guard busy == nil, path.isEmpty else { return }
+        // A door's error card goes with it, as it goes when More options opens.
+        withAnimation(OnboardingMotion.settle(reduceMotion)) { issue = nil }
         path.append(route)
     }
 
@@ -424,18 +461,36 @@ struct StellarLandingView: View {
         switch door {
         case .apple: signIn(.apple) { try await session.signInWithApple() }
         case .google: signIn(.google) { try await session.signInWithGoogle() }
+        case .email: push(.emailCode)
         case .passkey: continueWithPasskey()
         }
     }
 
-    /// What "Continue with a passkey" does: it always makes a new passkey account, and a passkey made before is used
-    /// from More options ("I already have a passkey", `choose(.existingPasskey)`). This is the single place to change
-    /// if the door should offer a passkey made before first: the door's tap reaches the session only
-    /// through here. Its VoiceOver hint ("Makes a new passkey for DyorHQ.", `DoorButton`) describes this behaviour and
-    /// changes with it.
+    /// What "Continue with a passkey" does (`StellarPasskeyDoor`): a DyorHQ passkey already on this iPhone (or its
+    /// iCloud Keychain) signs in to its account; with none, and nothing shown, a new passkey account is made; a passkey
+    /// sheet the person closed offers the choice (`passkeyChoice`). "I already have a passkey" stays in More options. Its
+    /// VoiceOver hint (`DoorButton`) says this.
     private func continueWithPasskey() {
         let session = session
+        signIn(.newPasskey) {
+            let outcome = try await StellarPasskeyDoor.run(
+                signIn: { try await session.signInWithMera(create: false, onDeviceOnly: true) },
+                create: { try await session.signInWithMera(create: true) })
+            if outcome == .choose { throw StellarPasskeyDoor.Choice() }
+        }
+    }
+
+    /// The choice after a closed passkey sheet: a new passkey account.
+    private func createPasskeyAccount() {
+        let session = session
         signIn(.newPasskey) { try await session.signInWithMera(create: true) }
+    }
+
+    /// The choice after a closed passkey sheet: the system's passkey sheet with no device limit, which offers a passkey
+    /// on another device (its QR code) as "I already have a passkey" does.
+    private func usePasskeyFromAnotherDevice() {
+        let session = session
+        signIn(.passkeyFromAnotherDevice) { try await session.signInWithMera(create: false) }
     }
 
     /// One sign-in at a time. The waiting line comes 3 s in (at once for a passkey made before) and is announced once;
@@ -451,7 +506,7 @@ struct StellarLandingView: View {
         withAnimation(OnboardingMotion.settle(rm)) {
             busy = attempt
             issue = nil
-            slow = attempt == .existingPasskey
+            slow = attempt == .existingPasskey || attempt == .passkeyFromAnotherDevice
         }
         slowTask?.cancel()
         let waiting = Task {
@@ -464,6 +519,8 @@ struct StellarLandingView: View {
             do {
                 try await work()
                 waiting.cancel()
+                // The system's sign-in has answered: no "Waiting for…" line while the account is read, only the spinner.
+                withAnimation(OnboardingMotion.settle(rm)) { slow = false }
                 handingOff = true
                 Haptics.success()
                 // Signed out again before this returned: the doors come back now, as they would after it.
@@ -475,8 +532,20 @@ struct StellarLandingView: View {
         }
     }
 
-    /// After a sign-in that didn't go through: silent for a cancel, the card for a failure.
+    /// After a sign-in that didn't go through: the choice after a closed passkey sheet, silent for any other cancel, the
+    /// card for a failure.
     private func handleFailure(of attempt: StellarSignInAttempt, _ error: Error, reduceMotion rm: Bool, session: Session) async {
+        if error is StellarPasskeyDoor.Choice {
+            withAnimation(OnboardingMotion.settle(rm)) {
+                busy = nil
+                slow = false
+            }
+            // Once the system's sheet is gone, unless another sign-in has started.
+            guard await OnboardingTiming.afterSystemUI(isPrompting: { session.mera.isPrompting }),
+                  busy == nil, !sheetOpen, !popover, path.isEmpty else { return }
+            passkeyChoice = true
+            return
+        }
         guard let found = StellarSignInIssue.classify(error, attempt: attempt) else {
             withAnimation(OnboardingMotion.settle(rm)) {
                 busy = nil
@@ -558,7 +627,7 @@ struct StellarLandingView: View {
             LocalizedStringResource("Waiting for Apple. This can take a few seconds.", table: "StellarOnboarding", comment: "Onboarding's first screen, above the sign-in buttons, when Sign in with Apple hasn't answered after a few seconds: it is still working. Apple is never translated")
         case .google:
             LocalizedStringResource("Waiting for Google. This can take a few seconds.", table: "StellarOnboarding", comment: "Onboarding's first screen, above the sign-in buttons, when the Google sign-in hasn't answered after a few seconds: it is still working. Google is never translated")
-        case .newPasskey, .existingPasskey:
+        case .newPasskey, .existingPasskey, .passkeyFromAnotherDevice:
             LocalizedStringResource("Waiting for your passkey.", table: "StellarOnboarding", comment: "Onboarding's first screen, above the sign-in buttons: waiting for the user's passkey (Face ID, Touch ID or the passkey's own screen). Shown at once for I already have a passkey, and after a few seconds for Continue with a passkey. Face ID and Touch ID are never translated")
         }
     }
@@ -566,14 +635,28 @@ struct StellarLandingView: View {
 
 // MARK: - Doors, ways in and sign-in errors
 
+/// Every way in a build offers: Landing's doors and More options' rows, from what the build carries. `privy`: its Privy
+/// app and client ids (Apple, Google and email sign-in, and the email-and-password accounts made before);
+/// `socialLogins`: the social-logins setting (Apple and Google, with Privy); `passkeys`: passkey accounts. A TestFlight
+/// build carries all three (the release gate refuses one that doesn't), so it offers every way in.
+struct StellarWaysIn: Equatable {
+    let doors: [StellarLandingDoor]
+    let moreOptions: [StellarMoreOption]
+
+    static func offered(privy: Bool, socialLogins: Bool, passkeys: Bool) -> StellarWaysIn {
+        StellarWaysIn(doors: StellarLandingDoor.available(socialLogins: privy && socialLogins, email: privy, passkeys: passkeys),
+                      moreOptions: StellarMoreOption.available(passkeys: passkeys, email: privy))
+    }
+}
+
 /// A sign-in button on Landing, in its order top to bottom.
 enum StellarLandingDoor: Hashable {
-    case apple, google, passkey
+    case apple, google, email, passkey
 
-    /// The doors this build offers, in order: Apple and Google where it has social logins, a passkey where it has
-    /// passkey accounts.
-    static func available(socialLogins: Bool, passkeys: Bool) -> [StellarLandingDoor] {
-        (socialLogins ? [.apple, .google] : []) + (passkeys ? [.passkey] : [])
+    /// The doors this build offers, in order: Apple and Google where it has social logins, email where it has Privy,
+    /// a passkey where it has passkey accounts.
+    static func available(socialLogins: Bool, email: Bool, passkeys: Bool) -> [StellarLandingDoor] {
+        (socialLogins ? [.apple, .google] : []) + (email ? [.email] : []) + (passkeys ? [.passkey] : [])
     }
 }
 
@@ -585,16 +668,48 @@ extension StellarMoreOption {
     }
 }
 
-/// A sign-in Landing starts: one of its doors, or the passkey made before (from More options).
+/// What Landing's passkey door does: a DyorHQ passkey already on this iPhone (or its iCloud Keychain) signs in to its
+/// account and nothing is made; with none, and nothing shown, a new passkey account is made; a passkey sheet the
+/// person closed (the picker, or the new passkey's own sheet) asks (`choose`), never making an account on its own. Any
+/// other failure of either step goes on as it is.
+@MainActor
+enum StellarPasskeyDoor {
+    enum Outcome: Equatable {
+        case signedIn, created, choose
+    }
+
+    /// The passkey sheet was closed: Landing offers a new account or a passkey from another device.
+    struct Choice: Error {}
+
+    static func run(signIn: () async throws -> Void, create: () async throws -> Void) async throws -> Outcome {
+        do {
+            try await signIn()
+            return .signedIn
+        } catch PasskeyCeremony.Failure.noCredential {
+            // A returning person whose passkey isn't on this phone sees the new passkey's sheet: closing it asks too.
+            do {
+                try await create()
+            } catch PasskeyCeremony.Failure.cancelled {
+                return .choose
+            }
+            return .created
+        } catch PasskeyCeremony.Failure.cancelled {
+            return .choose
+        }
+    }
+}
+
+/// A sign-in Landing starts: one of its doors, the passkey made before (from More options), or a passkey on another
+/// device (the passkey door's choice).
 enum StellarSignInAttempt: Hashable {
-    case apple, google, newPasskey, existingPasskey
+    case apple, google, newPasskey, existingPasskey, passkeyFromAnotherDevice
 
     /// The door it started from; nil for the passkey made before.
     var door: StellarLandingDoor? {
         switch self {
         case .apple: .apple
         case .google: .google
-        case .newPasskey: .passkey
+        case .newPasskey, .passkeyFromAnotherDevice: .passkey
         case .existingPasskey: nil
         }
     }
@@ -619,7 +734,7 @@ enum StellarSignInIssue: Equatable {
         switch attempt {
         case .apple: return .apple
         case .google: return .google
-        case .newPasskey, .existingPasskey: return .passkey
+        case .newPasskey, .existingPasskey, .passkeyFromAnotherDevice: return .passkey
         }
     }
 
@@ -870,7 +985,7 @@ private struct DoorButton: View {
         .disabled(isDimmed)
         .allowsHitTesting(!isBusy)
         .accessibilityValue(isBusy ? Text("Signing in", tableName: "StellarOnboarding", comment: "Onboarding's first screen, VoiceOver: the value of the sign-in button that is working while Apple's, Google's or the passkey's own screen is up (the button keeps its label)") : Text(verbatim: ""))
-        .accessibilityHint(door == .passkey ? Text("Makes a new passkey for DyorHQ.", tableName: "StellarOnboarding", comment: "Onboarding's first screen, VoiceOver: the hint of Continue with a passkey, which makes a new passkey for this app. It names no passkey app, because iOS may save the passkey in another one. DyorHQ is never translated") : Text(verbatim: ""))
+        .accessibilityHint(door == .passkey ? Text("Uses your DyorHQ passkey on this iPhone, or makes a new one.", tableName: "StellarOnboarding", comment: "Onboarding's first screen, VoiceOver: the hint of Continue with a passkey, which signs in with a DyorHQ passkey already on this iPhone or, with none, makes a new passkey account. It names no passkey app, because the passkey may be kept in another one. DyorHQ is never translated") : Text(verbatim: ""))
     }
 
     @ViewBuilder private var glyphSlot: some View {
@@ -883,6 +998,7 @@ private struct DoorButton: View {
                 switch door {
                 case .apple: Image(systemName: "apple.logo").resizable()
                 case .google: Image("GoogleG").resizable()
+                case .email: Image(systemName: "envelope.fill").resizable()
                 case .passkey: Image(systemName: "person.badge.key.fill").resizable()
                 }
             }
@@ -900,8 +1016,10 @@ private struct DoorButton: View {
             Text(verbatim: label)
                 .font(GoogleButtonFont.usesGoogleSans(label, language: language)
                       ? .custom(LandingMetrics.googleFont, size: LandingMetrics.googleFontSize, relativeTo: .body) : .body.weight(.medium))
+        case .email:
+            OnboardingCopy.text(OnboardingCopy.continueWithEmail)
         case .passkey:
-            Text("Continue with a passkey", tableName: "StellarOnboarding", comment: "Onboarding's first screen: the main sign-in button, which makes a DyorHQ account protected by a new passkey (Face ID or Touch ID), with no recovery phrase to write down. The label wraps onto more lines, never cut. DyorHQ, Face ID and Touch ID are never translated")
+            Text("Continue with a passkey", tableName: "StellarOnboarding", comment: "Onboarding's first screen: the main sign-in button, which signs in with a DyorHQ passkey already on this iPhone or, with none, makes a new passkey account (Face ID or Touch ID, no recovery phrase to write down); also the title of the choice shown after its passkey sheet was closed. The label wraps onto more lines, never cut. DyorHQ, Face ID and Touch ID are never translated")
         }
     }
 
@@ -909,6 +1027,7 @@ private struct DoorButton: View {
         switch door {
         case .apple: .apple
         case .google: .google
+        case .email: .neutral
         case .passkey: .brand
         }
     }
@@ -917,6 +1036,7 @@ private struct DoorButton: View {
         switch door {
         case .apple: OnboardingColor.appleLabel
         case .google: OnboardingColor.googleLabel
+        case .email: OnboardingColor.textPrimary
         case .passkey: OnboardingColor.onBrandAct
         }
     }

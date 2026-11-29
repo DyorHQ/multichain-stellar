@@ -54,12 +54,21 @@ do $$
 declare n int; r record;
 begin
   execute 'set local role lite_api';
-  select * into r from lite.reserve_sponsorship('G' || repeat('R', 55), 'activate', repeat('0', 64), 1, 3, 10, 10, 5);
+  -- Limits no day's sponsorships reach: local-stack.sh runs this file on a stack's own database after new migrations,
+  -- where today's activations already count against the per-day, fee and IP limits.
+  select * into r from lite.reserve_sponsorship('G' || repeat('R', 55), 'activate', repeat('0', 64), 1, 3,
+                                                2147483647, 1000000000000000, 2147483647);
   if r.id is null then raise exception 'lite_api: sponsorship reservation refused (%)', r.refusal; end if;
   select count(*) into n from lite.sponsorships where id = r.id;
   if n <> 1 then raise exception 'lite_api: cannot read its own sponsorship row'; end if;
-  delete from lite.sponsorships where id = r.id;
+  -- Nothing deletes a sponsorship: lite_api may not (migration 20261121000021). The row goes with the rollback.
+  begin
+    delete from lite.sponsorships where id = r.id;
+    raise exception 'lite_api could delete a sponsorship';
+  exception when insufficient_privilege then null;
+  end;
   perform 1 from lite.app_config where key = 'lite';
+  -- A reset's truncate, which it may.
   truncate lite.indexer_cursors;
   begin
     perform 1 from public.lite_api_sentinel;
@@ -67,7 +76,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   execute 'reset role';
-  raise notice 'ok: lite_api works in lite and is refused outside it';
+  raise notice 'ok: lite_api works in lite, deletes only where it may, and is refused outside lite';
 end $$;
 drop table public.lite_api_sentinel;
 

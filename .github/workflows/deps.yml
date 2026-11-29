@@ -1,0 +1,201 @@
+# Dependencies: the workflows pin every action, and the locked packages carry no known vulnerability.
+# - workflows: every `uses:` names a full 40-character commit SHA, with the version it stands for in a comment
+#   (Dependabot moves both together, .github/dependabot.yml); every job's container and service images name a digest
+#   (@sha256:…), since a tag can be moved to other contents; and every workflow's top-level permissions are read-only
+#   (a job that needs more sets its own).
+# - deno: deno audit on backend/supabase/functions/deno.lock, the packages the functions run on. It fails at moderate:
+#   the axios and follow-redirects versions this lock used to carry had moderate advisories as well as high ones.
+# - cargo: cargo audit (RustSec) on the contracts' two lockfiles.
+# The audits ask the npm registry and the RustSec database, so an outage of either fails the job rather than passing it.
+# The weekly run catches advisories published after the last change to a lockfile.
+name: dependencies
+on:
+  push:
+    paths:
+      - backend/supabase/functions/deno.json
+      - backend/supabase/functions/deno.lock
+      - backend/supabase/functions/package.json
+      - contracts/Cargo.toml
+      - contracts/Cargo.lock
+      - contracts/**/Cargo.toml
+      - contracts/**/Cargo.lock
+      - contracts/.cargo/**
+      - .github/workflows/**
+      - .github/dependabot.yml
+  pull_request:
+    paths:
+      - backend/supabase/functions/deno.json
+      - backend/supabase/functions/deno.lock
+      - backend/supabase/functions/package.json
+      - contracts/Cargo.toml
+      - contracts/Cargo.lock
+      - contracts/**/Cargo.toml
+      - contracts/**/Cargo.lock
+      - contracts/.cargo/**
+      - .github/workflows/**
+      - .github/dependabot.yml
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      # Ruby (on the runner image) reads each workflow as YAML, the way GitHub does, so a flow mapping
+      # (`steps: [{uses: …}]`), a quoted key, a value on the line after `uses:` or an alias counts the same as the
+      # plain block form. The `uses:` GitHub runs are a job's own (a reusable workflow) and each step's. One passes
+      # when it names a local action (./…), an image by digest (docker://…@sha256:…), or a full commit SHA with a
+      # comment after it on the same line (the version the SHA stands for; the comment isn't part of the parsed value,
+      # so it is read from the file's line). The top-level permissions must be read-all, {} or a mapping of read and
+      # none only; a job that needs more sets its own block, as leak-guard.yml's report job does. Keys are compared
+      # without case, and anything the check can't follow (a merge key, an anchor defined twice, steps that aren't a
+      # list) fails. A job's `container:` (a value, or a mapping's `image:`) and each of its `services:` images must
+      # name a digest (`name:tag@sha256:…`; the tag before it is only for the reader).
+      - name: Every action pinned to a commit SHA, every image to a digest, top-level permissions read-only
+        shell: ruby {0}
+        run: |
+          require "psych"
+
+          SHA = /\A[^@\s]+@[0-9a-f]{40}\z/
+          DIGEST = %r{\Adocker://[^@\s]+@sha256:[0-9a-f]{64}\z}
+          IMAGE = /\A[^@\s]+@sha256:[0-9a-f]{64}\z/
+          COMMENT = /\A[\s,\]}]*#\s*\S/
+          Nodes = Psych::Nodes
+
+          files = Dir.glob(".github/workflows/*.{yml,yaml}").sort
+          (puts "::error::No workflow files found."; exit 1) if files.empty?
+          errors = []
+
+          files.each do |file|
+            text = File.read(file, encoding: "UTF-8")
+            lines = text.lines
+            report = ->(node, msg) { errors << "::error file=#{file},line=#{node ? node.start_line + 1 : 1}::#{msg}" }
+            docs = begin
+              Psych.parse_stream(text, filename: file).children
+            rescue Psych::SyntaxError => e
+              report.(nil, "Not valid YAML: #{e.message}")
+              next
+            end
+            unless docs.size == 1 && docs[0].root.is_a?(Nodes::Mapping)
+              report.(nil, "Not one YAML mapping.")
+              next
+            end
+            root = docs[0].root
+
+            anchors = {}
+            root.each do |n|
+              next if n.is_a?(Nodes::Alias) || !n.respond_to?(:anchor) || n.anchor.nil?
+              report.(n, "The anchor &#{n.anchor} is defined twice.") if anchors.key?(n.anchor)
+              anchors[n.anchor] = n
+            end
+            resolve = ->(n) { n.is_a?(Nodes::Alias) ? anchors[n.anchor] : n }
+            pairs = lambda do |map|
+              map.children.each_slice(2).map do |k, v|
+                k = resolve.(k)
+                key = k.is_a?(Nodes::Scalar) ? k.value.downcase : nil
+                report.(k, "A merge key (<<) hides what it brings in.") if key == "<<"
+                [key, v]
+              end
+            end
+            values = ->(map, key) { pairs.(map).select { |k, _| k == key }.map { |_, v| resolve.(v) } }
+
+            perms = values.(root, "permissions")
+            report.(nil, "No top-level permissions block.") if perms.empty?
+            perms.each do |p|
+              read_only =
+                case p
+                when Nodes::Scalar then p.value == "read-all"
+                when Nodes::Mapping
+                  pairs.(p).all? { |_, v| (v = resolve.(v)).is_a?(Nodes::Scalar) && %w[read none].include?(v.value) }
+                else false
+                end
+              next if read_only
+              report.(p, "The top-level permissions grant more than read; a job that needs more sets its own.")
+            end
+
+            check = lambda do |u|
+              next report.(u, "A uses: that isn't a single value.") unless u.is_a?(Nodes::Scalar)
+              v = u.value
+              next if v.start_with?("./") || DIGEST.match?(v)
+              next report.(u, "#{v} isn't pinned to a full commit SHA.") unless SHA.match?(v)
+              rest = lines[u.end_line].to_s[u.end_column..].to_s
+              report.(u, "#{v} has no comment naming the version its SHA stands for.") unless COMMENT.match?(rest)
+            end
+
+            jobs = values.(root, "jobs")
+            report.(nil, "No jobs.") if jobs.empty?
+            jobs.each do |js|
+              next report.(js, "jobs: isn't a mapping.") unless js.is_a?(Nodes::Mapping)
+              pairs.(js).each do |id, job|
+                job = resolve.(job)
+                next report.(job, "The job #{id} isn't a mapping.") unless job.is_a?(Nodes::Mapping)
+                values.(job, "uses").each { |u| check.(u) }
+                pinned = lambda do |n, what|
+                  next report.(n, "#{what} isn't a single value.") unless n.is_a?(Nodes::Scalar)
+                  report.(n, "#{what} (#{n.value}) isn't pinned to a digest (@sha256:...).") unless IMAGE.match?(n.value)
+                end
+                values.(job, "container").each do |c|
+                  if c.is_a?(Nodes::Mapping)
+                    values.(c, "image").each { |i| pinned.(resolve.(i), "The container image of #{id}") }
+                  else
+                    pinned.(c, "The container of #{id}")
+                  end
+                end
+                values.(job, "services").each do |services|
+                  next report.(services, "The services of #{id} aren't a mapping.") unless services.is_a?(Nodes::Mapping)
+                  pairs.(services).each do |name, service|
+                    service = resolve.(service)
+                    next pinned.(service, "The service #{name} of #{id}") unless service.is_a?(Nodes::Mapping)
+                    values.(service, "image").each { |i| pinned.(resolve.(i), "The image of service #{name} of #{id}") }
+                  end
+                end
+                values.(job, "steps").each do |steps|
+                  next report.(steps, "The steps of #{id} aren't a list.") unless steps.is_a?(Nodes::Sequence)
+                  steps.children.each do |step|
+                    step = resolve.(step)
+                    next report.(step, "A step of #{id} isn't a mapping.") unless step.is_a?(Nodes::Mapping)
+                    values.(step, "uses").each { |u| check.(u) }
+                  end
+                end
+              end
+            end
+          end
+
+          (puts errors.uniq; exit 1) unless errors.empty?
+          puts "#{files.size} workflows: every action pinned to a commit SHA, every image to a digest, top-level permissions read-only."
+
+  deno:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults: { run: { working-directory: backend/supabase/functions } }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with: { deno-version: v2.9.7 }
+      # --frozen-lockfile: a lock that doesn't match deno.json and package.json fails too. Registry errors fail the step.
+      - name: deno audit (the functions' npm packages)
+        run: deno audit --frozen-lockfile --level moderate
+
+  cargo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      # cargo-audit 0.23.0 exactly, built by the runner's own cargo from the release's own lockfile (--locked), so every
+      # run audits with the same tool. Dependabot doesn't read this line: the version moves by hand, and must when the
+      # advisory database changes its format (an older cargo-audit then fails to read it, and the job fails). It reads
+      # contracts/.cargo/audit.toml when one exists, since it runs from contracts/.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      - name: cargo audit (the contracts and the spec-shake tool)
+        working-directory: contracts
+        run: |
+          cargo audit --file Cargo.lock
+          cargo audit --file tools/spec-shake/Cargo.lock

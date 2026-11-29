@@ -23,7 +23,7 @@ import DyorLite
 import StellarKit
 import SwiftUI
 
-/// Earn, under the Earn tab's Swap | Earn switch, as Monad's Perps under Trade's: a single screen for the market on show
+/// Earn, a tab of its own, as Monad's Perps under Trade: a single screen for the market on show
 /// (`StellarEarnMarketView`), whose header's chevron switches markets in place through Select Market. The market shown is
 /// the one a Stellar destination named (`stellar:earn/<id>`), else the account's largest position, else the pool's USDC
 /// market, else the first; once the account's positions are known it stays put until the user picks another. Blend's
@@ -91,7 +91,6 @@ struct StellarEarnView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) { StellarTradeModeSwitcher() }
             .task(id: polling) {
                 guard polling.active, let store else { return }
                 await model.poll(store: store)
@@ -258,6 +257,8 @@ struct StellarEarnMarketView: View {
                 if focused { withAnimation { proxy.scrollTo(ScrollTarget.ticket, anchor: .top) } }
             }
         }
+        // An account a History row names (`StellarActivityRow`): Report, and Block or Unblock, on someone else's.
+        .stellarModeration()
         .background(Color(.systemBackground))
         .toolbar(.hidden, for: .navigationBar)
         .keyboardDoneButton()

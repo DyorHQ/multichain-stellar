@@ -51,6 +51,24 @@ final class StellarLaunchTests: XCTestCase {
 
     // MARK: - The launch page
 
+    /// A curve buy's Max and its shortfall are one figure (`buyLimit`), from the kind the buy is built as (launchpad v2's
+    /// buy): the two never disagree on what the account can spend.
+    func testABuysMaxAndShortfallKeepTheSameKindsFee() {
+        XCTAssertEqual(StellarLaunchDetailView.buyStepKind, "launch_v2_buy")
+        XCTAssertNotNil(StellarFeeDefaults.estimate(StellarLaunchDetailView.buyStepKind))
+        var asked: [String] = []
+        let xlm = StellarLaunchDetailView.buyLimit(quoteIsXLM: true, quoteID: "CQUOTE") { asset, kind in
+            asked.append("\(asset) \(kind)")
+            return 42
+        }
+        let other = StellarLaunchDetailView.buyLimit(quoteIsXLM: false, quoteID: "CQUOTE") { asset, kind in
+            asked.append("\(asset) \(kind)")
+            return 7
+        }
+        XCTAssertEqual([xlm, other], [42, 7])
+        XCTAssertEqual(asked, ["XLM launch_v2_buy", "CQUOTE launch_v2_buy"])
+    }
+
     func testEachV2PhaseReadsAsMonadsSections() throws {
         XCTAssertEqual(StellarLaunchDetailView.phase(try status("curve"), coin: nil), .bonding)
         XCTAssertEqual(StellarLaunchDetailView.phase(try status("completed"), coin: nil), .graduating)
@@ -935,9 +953,8 @@ final class StellarLaunchTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: activated)
             UserDefaults.standard.removeObject(forKey: signedOut)
         }
-        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", appLockApplies: { false },
-                                        seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
-        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: pinned, buildNumber: 1_000_000), stellarAddress: address, monad: nil,
+        let keys = GatedSeedKeyProvider(address: address, methodLabel: "Email & Password", network: "testnet", seed: { seed }, ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
+        let session = LiteSession(env: LiteEnvironment(apiURL: base, pinned: pinned, buildNumber: 1_000_000), stellarAddress: address,
                                   keys: keys)
         await session.run()
         XCTAssertEqual(session.state, .waiting(.setUp))

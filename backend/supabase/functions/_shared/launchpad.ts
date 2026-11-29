@@ -34,10 +34,11 @@ import type {
 import { num, sql } from "./db.ts";
 import { QUOTES } from "./economics.ts";
 import { env } from "./env.ts";
-import { ApiError, bad, notFound } from "./http.ts";
+import { ApiError, bad, errorText, notFound } from "./http.ts";
 import { checkLaunchUri, launchName, launchSymbol, linksOf } from "./launch_metadata.ts";
 import { assetById, AssetInfo, NetworkConfig, PriceRef } from "./networks.ts";
 import { Builder, createPlan, PlanView, registerBuilder } from "./plans.ts";
+import type { LiveCount } from "./ratelimit.ts";
 import { referencePrices, RefPrice, REFS } from "./refprices.ts";
 import { fromStroops, invoke, isContractId, requireAccount, sv, view } from "./stellar.ts";
 import { imitates } from "./symbols.ts";
@@ -469,6 +470,24 @@ export function curveFromV2(c: Row): Row {
   return { ...c, completed: phase >= 1, graduated: phase === 2, pair: c.pool ?? null };
 }
 
+/** The launchpad a launch of `generation` lives on (v1's, or launchpad-v2 for 2), or null where it isn't deployed. */
+function launchpadOf(generation: 1 | 2): string | null {
+  return (generation === 2 ? env.network.contracts.launchpadV2 : env.network.contracts.launchpad) ?? null;
+}
+
+/** The read of `token`'s curve this isolate kept, when it is younger than `maxAgeMs` (and, with `record`, kept beside
+ *  that same record); null otherwise. */
+function keptCurve(token: string, now: number, maxAgeMs: number, record?: string): Row | null {
+  const hit = curves.get(token);
+  return hit && now - hit.at < maxAgeMs && now >= hit.at && (record === undefined || hit.record === record) ? hit.curve : null;
+}
+
+/** Whether liveCurve(token, now, maxAgeMs, generation) would read the curve over RPC: the launch's launchpad is
+ *  deployed and this isolate kept no read of it younger than `maxAgeMs`. */
+function curveNeedsRead(token: string, now: number, maxAgeMs: number, generation: 1 | 2): boolean {
+  return launchpadOf(generation) !== null && keptCurve(token, now, maxAgeMs) === null;
+}
+
 /** The get_curve(token) of the launch's own launchpad (v1's, or launchpad-v2 for `generation` 2, read as v1's);
  *  null when it can't be read. A read younger than `maxAgeMs` is answered from the isolate: 5 s for a launch's page in
  *  the public view, 30 s for My Launchpad, none (a fresh read) for an owner's page, quotes and plans, which must see a
@@ -481,10 +500,10 @@ async function liveCurve(
   generation: 1 | 2 = 1,
   record?: string,
 ): Promise<Row | null> {
-  const pad = generation === 2 ? env.network.contracts.launchpadV2 : env.network.contracts.launchpad;
+  const pad = launchpadOf(generation);
   if (!pad) return null;
-  const hit = curves.get(token);
-  if (hit && now - hit.at < maxAgeMs && now >= hit.at && (record === undefined || hit.record === record)) return hit.curve;
+  const kept = keptCurve(token, now, maxAgeMs, record);
+  if (kept) return kept;
   try {
     const read = await view(pad, "get_curve", [sv.addr(token)]);
     const curve = generation === 2 ? curveFromV2(read) : read;
@@ -1081,7 +1100,7 @@ export async function launchMarketRows(now: number = Date.now()): Promise<Record
     marketCache = { at: now, rows: out };
     return out;
   } catch (err) {
-    console.warn("launchMarketRows: launches left out of the markets", String((err as Error).message ?? err).slice(0, 200));
+    console.warn("launchMarketRows: launches left out of the markets", errorText(err, 200));
     return [];
   }
 }
@@ -1115,7 +1134,7 @@ export async function launchHistory(token: string, range: "day" | "week" | "mont
        order by b.bucket`;
     return points.flatMap((p) => (known(p.price) && known(p.quote_usd) ? [{ t: iso(p.bucket)!, usd: usdPrice(Number(num(p.price)) * Number(num(p.quote_usd))) }] : []));
   } catch (err) {
-    console.warn("launchHistory: no points", String((err as Error).message ?? err).slice(0, 200));
+    console.warn("launchHistory: no points", errorText(err, 200));
     return [];
   }
 }
@@ -1139,7 +1158,7 @@ export async function launchSearch(q: string): Promise<Record<string, unknown>[]
       ...imitates(String(r.symbol), r.look_alike === true), phase: phaseOf(r), creator: String(r.creator), generation: generationOf(r),
     }));
   } catch (err) {
-    console.warn("launchSearch: none found", String((err as Error).message ?? err).slice(0, 200));
+    console.warn("launchSearch: none found", errorText(err, 200));
     return [];
   }
 }
@@ -1150,8 +1169,12 @@ export async function launchSearch(q: string): Promise<Record<string, unknown>[]
  *  launches created with their creator fees (unclaimed read live, from each launch's own launchpad), fees by quote
  *  asset, and the launch activity. Both generations, each launch with its own. A quote asset's `received` counts the
  *  creator fees claimed on the launches created and the fees launchpad-v2 owed the user from before a recipient change
- *  and paid it (owed_claim): both are creator fees the user claimed, as the app's Claimable counted the owed ones. */
-export async function myLaunchpad(user: string, now: number = Date.now()): Promise<MyLaunchpad> {
+ *  and paid it (owed_claim): both are creator fees the user claimed, as the app's Claimable counted the owed ones.
+ *  The only reads of the chain are the created launches' curves (one get_curve each, kept CURVE_TTL_MS, 30 s, per
+ *  isolate): `opts.count` (the route's: ratelimit.ts liveCount) is called once, after the database's reads and before
+ *  those, when at least one created launch's curve isn't kept; never when every one is (or the user created none).
+ *  What it throws (429 rate_limited) ends the call before any curve is read. */
+export async function myLaunchpad(user: string, now: number = Date.now(), opts: { count?: LiveCount } = {}): Promise<MyLaunchpad> {
   const net = env.network;
   const dayAgo = new Date(now - DAY);
   const order = sql()`order by l.created_at desc, l.token`;
@@ -1164,6 +1187,7 @@ export async function myLaunchpad(user: string, now: number = Date.now()): Promi
   ]);
   const p = await priceContext([...held, ...created], net, now);
   const balance = new Map(balances.map((b) => [String(b.token), big(b.balance)]));
+  if (created.some((r) => curveNeedsRead(String(r.token), now, CURVE_TTL_MS, generationOf(r)))) await opts.count?.();
   const [fills, live, activity] = await Promise.all([
     fillsOf(user, held.map((r) => String(r.token))),
     Promise.all(created.map((r) => liveCurve(String(r.token), now, CURVE_TTL_MS, generationOf(r)))),

@@ -2,8 +2,7 @@
 import PackageDescription
 
 // DyorLite: DyorHQ's Stellar screens and session. SwiftUI, iOS 17+. The host app (DyorHQ, or LiteHarness for internal
-// testing) owns a `LiteSession` per account, unlocks the account's Stellar key for it and, optionally, signs Monad
-// transactions for the bridge.
+// testing) owns a `LiteSession` per account and unlocks the account's Stellar key for it.
 let package = Package(
     name: "DyorLite",
     // The package's own text is in English in code and translated in Resources/Localizable.xcstrings (LiteL10n).

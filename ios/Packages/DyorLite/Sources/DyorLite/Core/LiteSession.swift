@@ -10,13 +10,14 @@ import StellarKit
 /// viewer routes answer the public view of the account. The session renews itself in the background (§6.18): its
 /// refresh token first, then, for a seed account (its Stellar seed is in this iPhone's Keychain), a silent sign-in that
 /// signs only the sign-in challenge (§5.8); a passkey account with neither reads in the public view until the user
-/// starts an action or taps Sign in. Prompts come only with a signature: the setup's, an action's (App Lock once when it
-/// applies, or the passkey), or showing the secret key.
+/// starts an action or taps Sign in. Prompts come only with a signature: the setup's, an action's (one per action: the
+/// device owner's check for a seed or Privy account, whatever App Lock says, or the passkey), or showing the secret key.
 ///
 /// The setup run (§8.14) goes: a silent check of the server's config (a paused service, a build too old for it or
 /// another sponsor fail here, before any prompt), then
 /// - a seed account: sign in (silent) → the invite code when the server asks for one (nothing is held while it waits)
-///   → the account → the Set Up tap, which is the consent to the write → App Lock when it applies → activate and enable;
+///   → the account → the Set Up tap, which is the consent to the write → the device owner's check once, whatever App
+///   Lock says → activate and enable;
 /// - a passkey account: the Set Up tap first (with the invite code on a first sign-in, where one is needed) → one
 ///   passkey ceremony, whose signer signs the sign-in and, with no wait on the user in between, the account's setup, and
 ///   is dropped. Going to the background ends such a run ("Not finished. Try again."). One set up on this iPhone and
@@ -107,10 +108,23 @@ public final class LiteSession {
     // MARK: - What the host reads
 
     public private(set) var state: State = .idle
+    /// How the run's first read found the account, before anything was written: set up already, on the ledger without
+    /// USDC, or not on it yet; `unknown` until a run has read it. Set by the session's first read, kept by every later
+    /// read and run in the same sign-in (so a Continue after a cancel, which runs again, still knows this account was
+    /// new), and cleared by `signOut()`. The host decides from it whether the account needs its setup
+    /// screens at all: a returning account goes straight to its app, wherever it signs in again.
+    public private(set) var ledgerStart: LedgerStart = .unknown
+
+    /// The account as the run first found it (`ledgerStart`).
+    public enum LedgerStart: Equatable, Sendable {
+        case unknown, setUp, existsWithoutUSDC, missing
+    }
     /// The setup run's checklist: `plan()`'s steps, each with its status.
     public private(set) var steps: [StepRow] = []
     /// The account's figures and actions: made once the account's address is known, kept across network switches.
     public private(set) var store: LiteStore?
+    /// The store's public profiles (`LiteStore.profiles`): nil while there is no store.
+    public var profiles: ProfileStore? { store?.profiles }
     /// True while the setup transaction is being sent: the sheet's ✕ and swipe-down stay off, and `cancel()` waits.
     public private(set) var isSending = false
     public private(set) var home: HomePhase = .loading
@@ -143,7 +157,6 @@ public final class LiteSession {
 
     // MARK: - Inside
 
-    let monad: LiteMonadBridge?
     /// The account's key provider: the host's, or the one a passkey account's first setup ceremony gave. Never a key:
     /// it names the method and signs on demand.
     private(set) var keys: LiteKeyProvider?
@@ -166,16 +179,32 @@ public final class LiteSession {
     @ObservationIgnored private var refreshHeld = false
     /// Bumped by every run, `cancel()` and `signOut()`: work that comes back to an older one changes nothing.
     @ObservationIgnored private var generation = 0
+    /// `forgetSetUpIfGone()` has read the account this launch.
+    @ObservationIgnored private var ledgerChecked = false
     /// Bumped by `signOut()`: a sign-in or a refresh that started before it keeps nothing.
     @ObservationIgnored private var sessionEpoch = 0
     @ObservationIgnored private var lastAction: Action = .run
     @ObservationIgnored private var renewal: Task<Void, Error>?
     @ObservationIgnored private var renewalTimer: Task<Void, Never>?
     @ObservationIgnored private var isActive = true
+    /// The signing of actions under way (`approve`, a seed account's setup), weakly: going to the background ends them
+    /// after `backgroundGrace`.
+    @ObservationIgnored private var liveSignings: [LiveSigning] = []
+    /// Ends the signings under way once the app has been in the background for `backgroundGrace`.
+    @ObservationIgnored private var backgroundEnd: Task<Void, Never>?
+    /// When the app went to the background, and the grace it has there, behind a lock: a suspended app runs no timer, so
+    /// coming back checks the time itself, and every signature checks it too, on whatever thread signs
+    /// (`PlanApproval`'s `live`), so a run that resumes before the main actor hears the app came back signs nothing.
+    @ObservationIgnored let backgroundClock = BackgroundClock()
+    /// How long the app may stay in the background before an action's signing ends: a step already signed goes on and
+    /// reads its outcome; the next asks again.
+    @ObservationIgnored var backgroundGrace: Duration = .seconds(30)
     @ObservationIgnored private var apiReady = false
     /// A passkey account's setup run's signer, while that run lasts. Memory only.
     @ObservationIgnored private var runSigner: SignerBox?
-    @ObservationIgnored var now: () -> Date = Date.init
+    @ObservationIgnored var now: @Sendable () -> Date = { Date() } {
+        didSet { backgroundClock.now = now }
+    }
 
     private enum Action { case run, join(String), setUp(String?) }
 
@@ -189,12 +218,14 @@ public final class LiteSession {
     static let renewalFloor: TimeInterval = 30
     /// Reads made while someone watches the checklist: offline after this long (spec §4).
     static let readTimeout: TimeInterval = 10
+    /// The classic operations the account's setup may hold (`PlanBindings.ops`): DyorHQ's sponsored activation (the
+    /// sponsor's sandwich around the account it creates) and USDC's sponsored trustline.
+    static let setupOps: Set<PlanBindings.Op> = [.beginSponsoringFutureReserves, .createAccount, .changeTrust, .endSponsoringFutureReserves]
     /// A sign-in or a refresh: a little longer, they are two requests or one that rotates.
     static let authTimeout: TimeInterval = 20
     /// - Parameters:
     ///   - stellarAddress: the account's Stellar address when the host knows it (stored at a sign-in, an import or a
     ///     past setup); nil for a passkey account before its first setup ceremony derives it.
-    ///   - monad: the account's Monad wallet, for the bridge.
     ///   - keys: the account's key provider, when the host can make one without a prompt.
     ///   - setupKey: a passkey account's setup ceremony: one passkey prompt, returning the provider and a signer for
     ///     this address, which signs the sign-in and the account's setup and is then dropped. `reason` is in the current
@@ -204,10 +235,10 @@ public final class LiteSession {
     ///     Stellar wallet found or made at Privy by the host itself, and checked to be only the user's, with no prompt.
     ///     Asked only where the server lets Privy accounts in (`LiteConfig.privyWallets`); the run then goes on as a
     ///     seed account's.
-    public convenience init(env: LiteEnvironment, stellarAddress: String?, monad: LiteMonadBridge?, keys: LiteKeyProvider?,
+    public convenience init(env: LiteEnvironment, stellarAddress: String?, keys: LiteKeyProvider?,
                             setupKey: (@Sendable (_ reason: String) async throws -> UnlockResult)? = nil,
                             resolveKeys: (@Sendable () async throws -> LiteKeyProvider)? = nil) {
-        self.init(env: env, stellarAddress: stellarAddress, monad: monad, keys: keys, setupKey: setupKey, resolveKeys: resolveKeys,
+        self.init(env: env, stellarAddress: stellarAddress, keys: keys, setupKey: setupKey, resolveKeys: resolveKeys,
                   backend: LiveBackend(api: LiteAPI(baseURL: env.apiURL, network: env.pinned.network.name), pinned: env.pinned),
                   vault: KeychainSessionVault(), defaults: .standard)
     }
@@ -215,16 +246,15 @@ public final class LiteSession {
     /// The session as hosts made it before decision 6: `unlock` was every account's one prompt per setup run. It is now
     /// the setup ceremony of an account whose provider can't sign by itself.
     @available(*, deprecated, message: "Pass a passkey account's setup ceremony as setupKey (decision 6).")
-    public convenience init(env: LiteEnvironment, stellarAddress: String?, monad: LiteMonadBridge?, keys: LiteKeyProvider? = nil,
+    public convenience init(env: LiteEnvironment, stellarAddress: String?, keys: LiteKeyProvider? = nil,
                             unlock: @escaping @Sendable (_ reason: String) async throws -> UnlockResult) {
-        self.init(env: env, stellarAddress: stellarAddress, monad: monad, keys: keys, setupKey: unlock)
+        self.init(env: env, stellarAddress: stellarAddress, keys: keys, setupKey: unlock)
     }
 
-    init(env: LiteEnvironment, stellarAddress: String?, monad: LiteMonadBridge?, keys: LiteKeyProvider?,
+    init(env: LiteEnvironment, stellarAddress: String?, keys: LiteKeyProvider?,
          setupKey: (@Sendable (String) async throws -> UnlockResult)?, resolveKeys: (@Sendable () async throws -> LiteKeyProvider)? = nil,
          backend: LiteBackend, vault: LiteSessionVault, defaults: UserDefaults) {
         self.env = env
-        self.monad = monad
         self.keys = keys
         self.setupKey = setupKey
         self.resolveKeys = resolveKeys
@@ -269,8 +299,9 @@ public final class LiteSession {
         }
     }
 
-    /// The Set Up tap, which is the consent to the write: a seed account's App Lock when it applies, then the account's
-    /// activation and Enable USDC; a passkey account's one ceremony, its sign-in and then the same, with no wait between.
+    /// The Set Up tap, which is the consent to the write: for an account signed in already, the device owner's check
+    /// once (whatever App Lock says) or the passkey once, then the account's activation and Enable USDC; for a passkey
+    /// account that isn't, its one ceremony, its sign-in and then the same, with no wait between.
     public func setUp() async {
         await setUp(invite: nil)
     }
@@ -341,6 +372,27 @@ public final class LiteSession {
         await renewIfDue()
     }
 
+    /// An account set up on this iPhone may be gone from the ledger: testnet resets remove every account. Once per
+    /// launch, for a session that is ready from this iPhone's note and hasn't read the account yet, one read: when the
+    /// server says the account doesn't exist (a definite answer, never an error or a timeout), the note goes and the
+    /// session goes back to `.idle`, so the host runs the setup again. True when that happened. Never for a session that
+    /// can't set an account up (a watched address: nothing signs, and its note means only "nothing to set up").
+    public func forgetSetUpIfGone() async -> Bool {
+        guard canSetUp, !ledgerChecked, ledgerStart == .unknown, state == .ready, let address, isActivated(address) else { return false }
+        ledgerChecked = true
+        let gen = generation
+        guard let account = try? await api.account(timeout: Self.readTimeout), gen == generation, state == .ready,
+              !account.exists else { return false }
+        generation += 1
+        defaults.removeObject(forKey: Self.activatedKey(address))
+        renewalTimer?.cancel()
+        renewalTimer = nil
+        steps = []
+        state = .idle
+        home = .loading
+        return true
+    }
+
     /// Signs in: a seed account silently (§5.8), a passkey account with one ceremony used for the sign-in only. Called
     /// when a passkey account with no session starts an action, or taps a history part's "Sign in with your passkey".
     public func signIn() async throws {
@@ -361,23 +413,43 @@ public final class LiteSession {
 
     /// The app came to the front (the host calls this on `scenePhase == .active`): the session renews if it is gone or
     /// ends within 10 minutes (half a token's lifetime, for a token that lasts less than 20), and the renewal timer runs
-    /// again. Never a prompt.
+    /// again. Never a prompt. Back after `backgroundGrace` or longer, every action's signing under way ends first, by the
+    /// clock, though the grace's timer didn't run while the app was suspended.
     public func appDidBecomeActive() {
         isActive = true
+        // Away for the grace or longer, whether or not its timer ran (iOS runs none while the app is suspended): the
+        // signings under way end before anything else resumes.
+        if backgroundClock.isPastGrace { endLiveSignings() }
+        backgroundClock.returned()
+        backgroundEnd?.cancel()
+        backgroundEnd = nil
         guard home == .ready else { return }
         Task { await renewIfDue() }
     }
 
     /// The app went to the background (the host calls this on `scenePhase == .background`): the renewal timer stops,
-    /// and a passkey account's setup run ends with its signer ("Not finished. Try again."). Nothing else is held.
+    /// and a passkey account's setup run lets its signer go. A setup that hasn't signed its transaction yet ends there
+    /// ("Not finished. Try again."); one that has may be on the network already, so it goes on and reads what became of
+    /// it rather than being called cancelled. After `backgroundGrace` in the background, every action's signing under way
+    /// ends too (a passkey account's key with it): a step already signed goes on and reads its outcome, and the next is
+    /// refused rather than signed with no prompt when the app comes back.
     public func appDidEnterBackground() {
         isActive = false
+        backgroundClock.enteredBackground(grace: Self.seconds(backgroundGrace))
         renewalTimer?.cancel()
         renewalTimer = nil
+        backgroundEnd?.cancel()
+        backgroundEnd = Task { [weak self, grace = backgroundGrace] in
+            try? await Task.sleep(for: grace)
+            guard !Task.isCancelled, let self, !self.isActive else { return }
+            self.endLiveSignings()
+        }
         guard let box = runSigner, box.holdsSigner else { return }
         dropRunSigner()
         // A sign-in outside the setup run only loses its signer (it then throws `.cancelled`).
         guard state == .running else { return }
+        // Signed: its outcome is the network's now, and `activate` reads it (the account, once it lands).
+        if setupSigned?.value == true { return }
         generation += 1
         isSending = false
         let step = steps.first { $0.status == .running }?.step ?? .setUp
@@ -412,12 +484,16 @@ public final class LiteSession {
     }
 
     /// Ends the Stellar session on this iPhone: the refresh token's family is revoked (best effort), the saved session
-    /// goes and the figures with it, and the next switch signs in again (silently for a seed account, one passkey
-    /// prompt for a passkey account). The Stellar key stays where the account keeps it, and the account stays set up.
+    /// goes and the figures with it (the own profile this iPhone saved too), and the next switch signs in again
+    /// (silently for a seed account, one passkey prompt for a passkey account). The Stellar key stays where the account
+    /// keeps it, and the account stays set up. An action's signing under way ends too: a step already signed goes on,
+    /// and nothing more is signed.
     public func signOut() async {
         generation += 1
         sessionEpoch += 1
         dropRunSigner()
+        // An action under way signs nothing more: its approval, and a passkey account's key with it, end here.
+        endLiveSignings()
         isSending = false
         renewalTimer?.cancel()
         renewalTimer = nil
@@ -428,8 +504,13 @@ public final class LiteSession {
         issuedAt = nil
         refreshHeld = false
         access = .publicView
+        // The own profile, the blocks and every profile read go with the store, and what this iPhone saved of them too;
+        // an answer still under way changes nothing once they are forgotten (`ProfileStore.forget()`).
+        store?.profiles.forget()
+        if let address { defaults.removeObject(forKey: ProfileStore.savedKey(address)) }
         store = nil
         steps = []
+        ledgerStart = .unknown
         state = .idle
         home = .loading
         // That renewal ends before the API's session goes, so whatever it rotated or signed in goes with it.
@@ -439,6 +520,8 @@ public final class LiteSession {
         await api.signOut()
         if let refresh { await api.revoke(refreshToken: refresh) }
         if let address {
+            // Once more now that the session's token is gone: nothing that was under way can save the profile again.
+            defaults.removeObject(forKey: ProfileStore.savedKey(address))
             vault.erase(account: address, network: network)
             onSignOut?(address)
         }
@@ -663,12 +746,13 @@ public final class LiteSession {
             release(box)
             await waitForSetUpTap(gen)
         } else {
-            await activate(signer: { try box.signer() }, gen)
+            await activate(run: BoxRun(box), reason: tr("Set up your Stellar account"), gen)
         }
     }
 
-    /// A seed account's Set Up: App Lock when it applies (as a Monad Confirm), then the activation and Enable USDC, each
-    /// signature read from the Keychain for itself.
+    /// The Set Up of an account signed in already (a seed or Privy account, or a passkey account with a saved session):
+    /// one signing run, the device owner's check once (whatever App Lock says) or the passkey once, then the activation
+    /// and Enable USDC under it. The run ends at the setup's signature.
     private func seedSetUp(_ gen: Int) async {
         set(.setUp, .running)
         let run: LiteSigningRun
@@ -680,15 +764,21 @@ public final class LiteSession {
             return
         }
         defer { run.end() }
+        if let signing = run as? AnyObject & PlanSigning { track(signing) }
         guard gen == generation else { return }
-        await activate(signer: { try await run.signer(reason: tr("Enable USDC")) }, gen)
+        await activate(run: run, reason: tr("Enable USDC"), gen)
     }
 
     /// Runs the account's setup plan (DyorHQ's sponsored account with 0 XLM and USDC, one signature; USDC's sponsored
     /// trustline alone for an account that exists), at no more than what was shown before the tap; then the account must
     /// read as set up. Without a price shown, nothing is asked of the server: Try again reads the price first. Testnet's
     /// one claim of Friendbot's test XLM is never made here: it is the user's own first task (`LiteStore.faucet()`).
-    private func activate(signer: @escaping @Sendable () async throws -> any StellarHashSigner, _ gen: Int) async {
+    ///
+    /// `run` signs it through one approval of the plan (`PlanApproval`), as an action's does: one signer per step, each
+    /// signing once and keeping nothing of the key after, the run (and a passkey account's key with it) ended right after
+    /// the last signature, not after the account read that follows, and nothing signed once the app has been away past
+    /// its grace. `reason` names the step in a prompt, if one is asked.
+    private func activate(run: any PlanSigning, reason: String, _ gen: Int) async {
         guard let address else { return }
         guard let confirmed = setupFee else {
             fail(nil, .setUpFailed)
@@ -698,6 +788,9 @@ public final class LiteSession {
         isSending = true
         defer { isSending = false }
         let sent = SentFlag()
+        let signed = SentFlag()
+        setupSigned = signed
+        defer { if setupSigned === signed { setupSigned = nil } }
         do {
             // A stack that activates through Friendbot can take 20 s: the activation keeps the API's long timeout.
             let result = try await api.activate()
@@ -707,13 +800,29 @@ public final class LiteSession {
                 guard gen == generation else { return }
                 // The step's own figure once it exists (its decoded fee when built), never above the one shown.
                 setupFee = fees
-                _ = try await backend.run(plan, user: address, limits: [:], bindings: .none, fees: fees, signer: signer, onEvent: { event in
-                    if case .submitted = event { sent.mark() }
+                // The setup's trustline is DyorHQ's (its reserve sponsored, its fee 0: `fees`, confirmed above), and of
+                // the one asset the build pins for it (the network's USDC), never one the server picked.
+                let setup = PlanBindings(enabling: [env.pinned.setupAsset], classes: [.classic], ops: Self.setupOps)
+                let approval = PlanApproval(plan: plan, run: run, live: { [clock = backgroundClock] in !clock.isPastGrace })
+                track(approval)
+                defer { approval.end() }
+                _ = try await backend.run(plan, user: address, limits: [:], bindings: setup, fees: fees,
+                                          signer: { try await approval.signer(reason: reason) }, onEvent: { event in
+                    switch event {
+                    case .signed:
+                        signed.mark()
+                    case .submitted:
+                        signed.mark()
+                        sent.mark()
+                    default: break
+                    }
                 })
             }
+            // Timed when it was asked, as `refreshAccount`'s reads are: a read asked earlier that lands later replaces nothing.
+            let asked = Date()
             let account = try await api.account(timeout: Self.readTimeout)
             guard gen == generation else { return }
-            store?.adopt(account: account)
+            store?.adopt(account: account, askedAt: asked)
             guard Self.isSetUp(account) else { throw Failure.setUpFailed }
             completeSetUp()
         } catch {
@@ -744,10 +853,13 @@ public final class LiteSession {
     /// The account read during the run; nil when the read failed (the run failed) or the run moved on.
     private func setupAccount(_ gen: Int) async -> AccountView? {
         do {
+            let asked = Date()
             let account = try await api.account(timeout: Self.readTimeout)
             guard gen == generation else { return nil }
+            // The run's first read, before any write (both callers read before they activate): how it found the account.
+            if ledgerStart == .unknown { ledgerStart = Self.ledgerStart(of: account) }
             makeStore()
-            store?.adopt(account: account)
+            store?.adopt(account: account, askedAt: asked)
             return account
         } catch {
             guard gen == generation else { return nil }
@@ -817,6 +929,10 @@ public final class LiteSession {
         if runSigner === box { runSigner = nil }
     }
 
+    /// Whether the setup under way has signed its transaction (`activate`): from then on it may be on the network, and
+    /// going to the background doesn't end it.
+    private var setupSigned: SentFlag?
+
     private func dropRunSigner() {
         runSigner?.drop()
         runSigner = nil
@@ -827,9 +943,44 @@ public final class LiteSession {
 
     // MARK: - Signing an action
 
-    /// The signing of one confirmed action (`LiteStore.run`): the provider's run, where App Lock is asked once when it
-    /// applies (seed accounts) and the passkey once per signature (passkey accounts). Every signer it gives is checked
-    /// to be the account's.
+    /// The user's one approval of `plan` (`LiteStore.run`; docs/DESIGN-stellar-native.md §2.4): the device owner's check
+    /// once (seed and Privy accounts, whatever App Lock says; nothing on a phone without a passcode), or the passkey once
+    /// at the plan's first signature (passkey accounts). It signs each of the plan's steps once and nothing more, the
+    /// provider's run ends at the last signature, and the next action asks again.
+    public func approve(_ plan: PlanView, reason: String) async throws -> PlanApproval {
+        let approval = PlanApproval(plan: plan, run: try await beginSigning(reason: reason), live: { [clock = backgroundClock] in !clock.isPastGrace })
+        track(approval)
+        return approval
+    }
+
+    /// Keeps `signing` (an approval, a setup's run) among the signings going to the background ends.
+    func track(_ signing: AnyObject & PlanSigning) {
+        liveSignings.removeAll { $0.signing == nil }
+        liveSignings.append(LiveSigning(signing))
+    }
+
+    /// A duration in seconds.
+    static func seconds(_ duration: Duration) -> TimeInterval {
+        TimeInterval(duration.components.seconds) + TimeInterval(duration.components.attoseconds) / 1e18
+    }
+
+    /// Ends every signing under way: a step already signed goes on; nothing more is signed under them.
+    func endLiveSignings() {
+        for live in liveSignings { live.signing?.end() }
+        liveSignings.removeAll()
+    }
+
+    /// Whether an action's approval will ask the user (Face ID, Touch ID or the passcode; a passkey): a screen may run an
+    /// action on its tap only then, and otherwise shows the review and waits for Confirm (a phone with no passcode, a
+    /// watched account).
+    public var approvalAuthenticates: Bool {
+        guard let keys, keys.canSign else { return false }
+        return keys.approvalAuthenticates
+    }
+
+    /// The provider's run for one confirmed action (`approve`, the setup): the device owner's check once, whatever App
+    /// Lock says, where the iPhone can make it (seed and Privy accounts), the passkey at its first signature (passkey
+    /// accounts). Every signer it gives is checked to be the account's.
     func beginSigning(reason: String) async throws -> LiteSigningRun {
         guard let keys, let address else { throw Failure.keyNotOnDevice }
         guard keys.canSign else { throw KeyError.badSeed }
@@ -864,6 +1015,10 @@ public final class LiteSession {
     var canRenewSilently: Bool { refreshHeld || signsInSilently }
 
     private var signsInSilently: Bool { keys?.signsInSilently ?? false }
+
+    /// Whether this session can set an account up: a key that signs, a passkey ceremony, or a Privy wallet to find. A
+    /// watched address has none of them.
+    private var canSetUp: Bool { (keys?.canSign ?? false) || setupKey != nil || resolveKeys != nil }
 
     /// How long before its access token ends the session renews: 10 minutes, or half the token's lifetime when it lasts
     /// less than 20 (QA's 120-second tokens, §6.14), so that a fresh token is never due at once. A token a past launch
@@ -1116,9 +1271,14 @@ public final class LiteSession {
         account.exists && (account.balances.first { $0.asset == "USDC" }?.enabled ?? false)
     }
 
+    /// How `account` reads before its setup: set up, on the ledger without USDC, or not on it.
+    nonisolated static func ledgerStart(of account: AccountView) -> LedgerStart {
+        isSetUp(account) ? .setUp : (account.exists ? .existsWithoutUSDC : .missing)
+    }
+
     private func makeStore() {
         guard store == nil, let address else { return }
-        let store = LiteStore(env: env, backend: backend, address: address, monad: monad, config: config)
+        let store = LiteStore(env: env, backend: backend, address: address, config: config, defaults: defaults)
         store.session = self
         if let fees { store.adopt(fees: fees) }
         self.store = store
@@ -1157,7 +1317,7 @@ public final class LiteSession {
             ["id": "activate", "label": "Create your account", "status": "pending", "stepKind": "activate",
              "maxFee": String(pinned.feePolicy.maxFee), "feePayer": "sponsor", "sponsorReason": "setup", "reserveDelta": 0],
             ["id": "trust", "label": "Enable USDC", "status": "pending", "stepKind": "trust",
-             "maxFee": "0", "feePayer": "sponsor", "sponsorReason": "network_fee", "reserveDelta": 0],
+             "maxFee": "0", "feePayer": "sponsor", "sponsorReason": "setup", "reserveDelta": 0],
         ]
         let plan: [String: Any] = ["planId": "setup", "kind": "activate", "expiresAt": "", "steps": steps]
         guard let data = try? JSONSerialization.data(withJSONObject: plan),
@@ -1170,9 +1330,9 @@ public final class LiteSession {
     /// must fit the figure that was shown.
     nonisolated static func confirmed(_ priced: PlanFees, plan: PlanView, by shown: PlanFees, pinned: PinnedContracts) throws -> PlanFees {
         // Shown as DyorHQ's to pay, it stays DyorHQ's: a step that would cost the user anything, whatever kind the
-        // server calls it, is refused before anything is signed.
+        // server calls it, is refused before anything is signed, as a change of payer on every network.
         if shown.paidByDyorHQ, let mine = priced.steps.first(where: { $0.payer == .user }) {
-            throw PlanRunner.Failure.feeAboveConfirmed(step: plan.steps.first { $0.id == mine.id }?.label ?? mine.id)
+            throw PlanRunner.Failure.payerNotConfirmed(step: plan.steps.first { $0.id == mine.id }?.label ?? mine.id)
         }
         let cap: (String?) -> Int64? = { kind in kind.flatMap { k in shown.steps.first { $0.stepKind == k }?.maxFee } }
         for step in priced.steps where step.built {
@@ -1212,7 +1372,8 @@ public final class LiteSession {
             case .notSignedIn, .decoding: return .server(LiteErrorText.describe(api))
             }
         }
-        if error is CancellationError { return .cancelled }
+        // A signer asked for after the action's approval ended: nothing more was signed.
+        if error is CancellationError || error is PlanApproval.Refusal { return .cancelled }
         // A Privy account's wallet and signatures, which the phone asks Privy for itself: in this build's words.
         if let privy = error as? PrivyAPIError, case .transport = privy { return .offline }
         if error is StellarSigningError || error is PrivyAPIError || error is PrivyWalletCheck.Failure {
@@ -1238,7 +1399,7 @@ public final class LiteSession {
         case let runner as PlanRunner.Failure:
             switch runner {
             case .failedOnChain, .timedOut: return .server(LiteErrorText.describe(runner))
-            case .refused, .overLimit, .feeAboveConfirmed, .minimumNotConfirmed, .destinationNotConfirmed, .settingsNotConfirmed:
+            case .refused, .overLimit, .feeAboveConfirmed, .payerNotConfirmed, .minimumNotConfirmed, .destinationNotConfirmed, .settingsNotConfirmed:
                 return sent ? .server(LiteErrorText.describe(runner)) : .setUpFailed
             }
         case LiteAPIError.decoding:
@@ -1279,13 +1440,62 @@ final class SignerBox: @unchecked Sendable {
     func drop() { lock.withLock { held = nil } }
 }
 
-/// Whether a run sent a step (`PlanRunner.Event.submitted`): from then on its fee may be spent.
+/// Whether a run reached a point it can't take back: a step signed (`PlanRunner.Event.signed`), or sent (`.submitted`),
+/// after which its fee may be spent.
 private final class SentFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var sent = false
 
     var value: Bool { lock.withLock { sent } }
     func mark() { lock.withLock { sent = true } }
+}
+
+/// A passkey account's setup run as a signing run (`PlanSigning`), so its setup signs through a `PlanApproval` like any
+/// action: the ceremony's key, until the run lets it go (at the setup's last signature, or when the run ends).
+final class BoxRun: PlanSigning, @unchecked Sendable {
+    private let box: SignerBox
+
+    init(_ box: SignerBox) { self.box = box }
+
+    func signer(reason: String) async throws -> any StellarHashSigner { try box.signer() }
+    func end() { box.drop() }
+}
+
+/// When the app went to the background and how long it may stay there before the signings under way end, behind a
+/// lock (`LiteSession.backgroundClock`): an action's or a setup's run reads it at every signature, on whatever thread
+/// signs (`PlanApproval`'s `live`), so a run that resumes before the main actor hears the app came back signs nothing
+/// once the grace has passed by the clock.
+final class BackgroundClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var deadline: Date?
+    private var clock: @Sendable () -> Date = { Date() }
+
+    /// The time the deadline is read against (the session's `now`).
+    var now: @Sendable () -> Date {
+        get { lock.withLock { clock } }
+        set { lock.withLock { clock = newValue } }
+    }
+
+    /// The app went to the background: the signings under way may go on for `grace` seconds from now.
+    func enteredBackground(grace: TimeInterval) {
+        lock.withLock { deadline = clock().addingTimeInterval(grace) }
+    }
+
+    /// The app came back (after the session ended whatever was past its grace).
+    func returned() {
+        lock.withLock { deadline = nil }
+    }
+
+    /// Whether the app is away and has been past its grace.
+    var isPastGrace: Bool {
+        lock.withLock { deadline.map { clock() >= $0 } ?? false }
+    }
+}
+
+/// A signing under way, held weakly: going to the background ends it (`LiteSession.endLiveSignings`).
+final class LiveSigning {
+    weak var signing: (AnyObject & PlanSigning)?
+    init(_ signing: AnyObject & PlanSigning) { self.signing = signing }
 }
 
 /// A run for a provider written before signing runs: the host's setup ceremony once per signature (transitional).
@@ -1335,6 +1545,9 @@ protocol LiteBackend: Sendable {
     /// memo) and the `fees` the user confirmed.
     func run(_ plan: PlanView, user: String, limits: [String: Int64], bindings: PlanBindings, fees: PlanFees,
              signer: @Sendable () async throws -> any StellarHashSigner, onEvent: @Sendable (PlanRunner.Event) -> Void) async throws -> [TxStatus]
+    /// `account`'s XLM position from its own ledger entry, read through the build's pinned RPC (never the server's account
+    /// view), at the pinned base reserve; nil when the account doesn't exist.
+    func reserve(of account: String) async throws -> XLMReserve?
 }
 
 struct LiveBackend: LiteBackend {
@@ -1346,6 +1559,10 @@ struct LiveBackend: LiteBackend {
              signer: @Sendable () async throws -> any StellarHashSigner, onEvent: @Sendable (PlanRunner.Event) -> Void) async throws -> [TxStatus] {
         let runner = PlanRunner(api: api, user: user, pinned: pinned, inspector: ContractInspector(pinned: pinned))
         return try await runner.run(plan, limits: limits, bindings: bindings, fees: fees, signer: signer, onEvent: onEvent)
+    }
+
+    func reserve(of account: String) async throws -> XLMReserve? {
+        try await ContractInspector(pinned: pinned).reserve(of: account, pinned: pinned)
     }
 }
 

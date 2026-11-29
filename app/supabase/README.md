@@ -75,6 +75,7 @@ root (the CLI bundles `functions/_shared/`). Never run `supabase config push` fr
 |---|---|---|---|
 | `wallet-auth` | false | a wallet signature over a server nonce (EIP-4361, or the legacy template until switched off) | single-use nonce; a first sign-in: `edge_rate_gate` per network (IPv6 /48) |
 | `email-pepper` | false | nothing, or a Privy email token for the verified budget | per email, per network, per Privy user |
+| `email-account-check` (not deployed) | false | nothing: it receives only an email's hash (email-pepper's `e`) and answers whether an older email-and-password account holds it (migration 34) | `edge_rate_gate` per hash (5 / 15 min), network (IPv6 /48: 10 / 15 min, 30 / day) and overall (2,000 / day); the app sends the code anyway on any refusal |
 | `email-rebind` | false | a Privy email token (≤ 15 min old) + the new wallet's signature; `replace` to move a binding once `REBIND_REQUIRE_REPLACE=on` | per Privy user |
 | `delete-account` | false | a Privy token (≤ 1 h old unless `DELETE_ACCOUNT_TOKEN_MAX_AGE_S` tightens it), or the wallet session with `{"method":"email-password"}` | per Privy user / wallet |
 | `pin-media` | true | a wallet session, verified in code too | `edge_rate_gate` per wallet, network and overall; 20 s budget |

@@ -12,7 +12,7 @@ import XCTest
 /// TEST_RUNNER_ prefix):
 ///   TEST_RUNNER_LITE_API=http://127.0.0.1:8000/lite xcodebuild test -scheme DyorLite -only-testing:DyorLiteTests/LiteSessionJourneyTests …
 /// A fresh seed account through the setup run as the app drives it (a silent sign-in, no invite on testnet, the Set Up
-/// tap with App Lock on: one prompt), then a cold launch on a new session that is ready at once with no prompt. It spends
+/// tap: one owner prompt), then a cold launch on a new session that is ready at once with no prompt. It spends
 /// a testnet account's activation (Friendbot) and a trustline's fee from that account's own test XLM.
 @MainActor
 final class LiteSessionJourneyTests: XCTestCase {
@@ -74,8 +74,8 @@ final class LiteSessionJourneyTests: XCTestCase {
         let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
         let address = try StellarSigner(seed: seed).address
         let tally = Tally()
-        let keys = StoredSeedKeyProvider(address: address, methodLabel: "Test", network: "testnet", appLock: { true },
-                                         seed: { tally.add("seedRead"); return seed }, authenticate: { _ in tally.add("appLock") })
+        let keys = StoredSeedKeyProvider(address: address, methodLabel: "Test", network: "testnet", seed: { tally.add("seedRead"); return seed },
+                                         owner: LiteOwnerCheck(canAuthenticate: { true }, authenticate: { _ in tally.add("owner") }))
         // A build number no server minimum refuses.
         let env = LiteEnvironment(apiURL: base, pinned: .testnet, buildNumber: 1_000_000)
         defer {
@@ -90,9 +90,9 @@ final class LiteSessionJourneyTests: XCTestCase {
         #endif
         let shared = MemoryVault()
         func makeSession() -> LiteSession {
-            if keychain { return LiteSession(env: env, stellarAddress: address, monad: nil, keys: keys) }
+            if keychain { return LiteSession(env: env, stellarAddress: address, keys: keys) }
             let api = LiteAPI(baseURL: env.apiURL, network: "testnet")
-            return LiteSession(env: env, stellarAddress: address, monad: nil, keys: keys, setupKey: nil,
+            return LiteSession(env: env, stellarAddress: address, keys: keys, setupKey: nil,
                                backend: LiveBackend(api: api, pinned: env.pinned), vault: shared, defaults: .standard)
         }
         if !keychain { print("LiteSessionJourneyTests: no Keychain in this test runner; the sessions share an in-memory vault") }
@@ -106,7 +106,7 @@ final class LiteSessionJourneyTests: XCTestCase {
         await session.setUp()
         XCTAssertEqual(session.state, .ready, "steps: \(session.steps)")
         XCTAssertEqual(session.plan(), .instant)
-        XCTAssertEqual(tally("appLock"), 1, "App Lock once, at the Set Up tap")
+        XCTAssertEqual(tally("owner"), 1, "Face ID or the passcode once, at the Set Up tap")
 
         // A cold launch: a new session for the same account, from what this iPhone saved; ready at once.
         let relaunched = makeSession()

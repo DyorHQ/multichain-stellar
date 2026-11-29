@@ -18,15 +18,28 @@
 //   classic asset's SAC as that asset, by the same rule). A launch the launchpad lists no more (a deployment's smoke
 //   launch) is never found (§9).
 // With no q: the registry, and the account's other trustlines.
+// A search that reads the chain in any way counts against a ceiling over every caller (ratelimit.ts liveCount: `live`
+// with a session, `live_public` without one), once a request, just before its first such read: the account's balances
+// and trustlines on Horizon (every search with an account, a session's or a public view's ?address=, an empty q
+// included), an issuer's listing and its own word of its assets (q a G…: its pages, its stellar.toml, its operations,
+// each asset's supply), an exact CODE:G…'s supply, the directory's lookups of names it hasn't kept (an issuer's
+// stellar.toml), and for an exact C… the contract's own three reads when this isolate hasn't kept them, a token
+// contract's balance() for the account, or a classic asset's supply. Only a search that reads none of these counts
+// nothing: one with no account whose q is text (a code or a name), or a C… the registry, the listed launches or the
+// launch index answer, or a token contract whose name this isolate kept (a classic asset's contract still reads its
+// supply, unless it is one of the account's trustlines, and a search with an account has read those). Refused (429
+// rate_limited: over the ceiling, at 0, or with the counter down), the search reads nothing of the chain; the database
+// reads that run beside the first one (the launch index, the account's indexed balances) may have run.
 import type { Horizon } from "@stellar/stellar-sdk";
 import { classicAssetInfo, classicSpec, resolveAsset } from "../../_shared/assets.ts";
 import type { AssetResult, AssetSearch } from "../../_shared/contract.ts";
 import { sql } from "../../_shared/db.ts";
 import { directory, publishedBy } from "../../_shared/directory.ts";
 import { env } from "../../_shared/env.ts";
-import { bad, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
+import { ApiError, bad, clientIp, errorText, json, PUBLIC_VIEW_CACHE, Router } from "../../_shared/http.ts";
 import { launchSearch } from "../../_shared/launchpad.ts";
 import { AssetInfo } from "../../_shared/networks.ts";
+import { LiveCount, liveCount } from "../../_shared/ratelimit.ts";
 import { ClassicAccount, classicBalances, horizon, isAccountId, isContractId, sv, toStroops, view } from "../../_shared/stellar.ts";
 import { imitates, symbolLooksReserved } from "../../_shared/symbols.ts";
 import { viewer } from "./auth.ts";
@@ -69,7 +82,7 @@ async function balancesOf(account: string): Promise<ClassicAccount | null> {
   try {
     return await classicBalances(account);
   } catch (err) {
-    console.warn("assets: the account couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    console.warn("assets: the account couldn't be read", errorText(err, 200));
     return null;
   }
 }
@@ -131,7 +144,7 @@ async function listedBy(issuer: string): Promise<{ records: Horizon.ServerApi.As
     }
     return { records, complete: page.records.length < ISSUED_PAGE };
   } catch (err) {
-    console.warn("assets: the issuer's assets couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    console.warn("assets: the issuer's assets couldn't be read", errorText(err, 200));
     return { records, complete: false };
   }
 }
@@ -155,7 +168,7 @@ async function namedBy(issuer: string): Promise<string[]> {
       const page = await horizon().operations().forAccount(issuer).order(order).limit(ISSUED_PAGE).call();
       return page.records.flatMap((record) => ownAssets(record as unknown as Record<string, unknown>, issuer));
     } catch (err) {
-      console.warn("assets: the issuer's operations couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+      console.warn("assets: the issuer's operations couldn't be read", errorText(err, 200));
       return [];
     }
   };
@@ -192,7 +205,7 @@ async function supplyOf(asset: string): Promise<bigint> {
     const record = page.records.find((r) => r.asset_code === spec.code && r.asset_issuer === spec.issuer);
     return record ? issuedSupply(record) : 0n;
   } catch (err) {
-    console.warn("assets: the asset's supply couldn't be read", String((err as Error)?.message ?? err).slice(0, 200));
+    console.warn("assets: the asset's supply couldn't be read", errorText(err, 200));
     return 0n;
   }
 }
@@ -202,7 +215,11 @@ export async function isIssued(asset: string): Promise<boolean> {
   return (await supplyOf(asset)) > 0n;
 }
 
-export async function searchAssets(raw: string, account: string | null): Promise<AssetResult[]> {
+/** GET /v1/assets' results for `raw` (the module's comment). `opts.count` is the request's count against its live-read
+ *  ceiling (ratelimit.ts liveCount), called just before each read of the chain (RPC, Horizon, an issuer's stellar.toml)
+ *  and only then: the request is counted once, at the first, and later calls answer what it did. What it throws (429
+ *  rate_limited) is the request's answer, with nothing read on the chain. */
+export async function searchAssets(raw: string, account: string | null, opts: { count?: LiveCount } = {}): Promise<AssetResult[]> {
   const net = env.network;
   const q = searchText(raw);
   const lower = q.toLowerCase();
@@ -210,12 +227,20 @@ export async function searchAssets(raw: string, account: string | null): Promise
   const issuer = isAccountId(q) ? q : null;
   const registered = (asset: string) => net.assets.some((a) => a.classic === asset);
   const exactClassic = classicSpec(q) && !registered(q) ? q : null;
+  // The request counts once, before whichever read below reaches the chain first (liveCount answers a second call as it
+  // answered the first): the reads that start together here wait on the same count, so a refusal stops every one of
+  // them before it reads anything.
+  const count = opts.count ?? (() => Promise.resolve());
+  const counted = async <T>(read: () => Promise<T>): Promise<T> => {
+    await count();
+    return await read();
+  };
   const [acct, launches, heldLaunches, issued, exactIssued] = await Promise.all([
-    account ? balancesOf(account) : Promise.resolve(null),
+    account ? counted(() => balancesOf(account)) : Promise.resolve(null),
     launchSearch(q),
     account && q ? sql()`select token from lite.token_balances where address = ${account} and balance > 0` : Promise.resolve([]),
-    issuer ? issuedBy(issuer) : Promise.resolve([]),
-    exactClassic ? isIssued(exactClassic) : Promise.resolve(false),
+    issuer ? counted(() => issuedBy(issuer)) : Promise.resolve([]),
+    exactClassic ? counted(() => isIssued(exactClassic)) : Promise.resolve(false),
   ]);
   const balance = (classic: string | null) => BigInt(acct?.balances.find((b) => b.asset === classic)?.balance ?? "0");
   const out: AssetResult[] = [];
@@ -236,26 +261,30 @@ export async function searchAssets(raw: string, account: string | null): Promise
   const exact = exactClassic && (exactIssued || lines.includes(exactClassic)) ? [exactClassic] : [];
   const others = issued.filter((asset) => !registered(asset));
   if (lines.length || exact.length || others.length) {
-    const names = await directory([...lines, ...exact, ...others], net);
+    const names = await directory([...lines, ...exact, ...others], net, { count });
     const name = (asset: string) => names.get(asset)?.name ?? null;
     const found = lines.filter((asset) => !q || contains(asset.split(":")[0]) || contains(name(asset)) || issuerOf(asset) === q);
     for (const asset of new Set([...found, ...exact, ...others])) add(classicResult(asset, name(asset), balance(asset) > 0n));
   }
 
   if (isContractId(q) && !out.some((r) => r.contract === q)) {
-    // A launch is found above when it is listed; resolveAsset names any other contract as it names itself.
-    const asset = await resolveAsset(q).catch(() => null);
+    // A launch is found above when it is listed; resolveAsset names any other contract as it names itself. Its count's
+    // refusal is the request's answer; anything else it throws finds nothing, as before.
+    const asset = await resolveAsset(q, { count }).catch((err) => {
+      if (err instanceof ApiError && err.code === "rate_limited") throw err;
+      return null;
+    });
     if (asset && asset.kind === "sac") {
       add({
         id: asset.id, kind: "contract", code: asset.code, name: asset.name, contract: asset.contract, classic: null, verified: false,
-        held: account ? await holdsToken(q, account) : false, decimals: asset.decimals,
+        held: account ? await counted(() => holdsToken(q, account)) : false, decimals: asset.decimals,
       });
     } else if (asset && asset.kind !== "launch") {
       const registry = net.assets.find((a) => a.contract === asset.contract);
       const classic = asset.classic!;
       if (registry) add(registryResult(registry, balance(registry.classic) > 0n));
-      else if (lines.includes(classic) || await isIssued(classic)) {
-        add(classicResult(classic, (await directory([classic], net)).get(classic)?.name ?? null, balance(classic) > 0n));
+      else if (lines.includes(classic) || await counted(() => isIssued(classic))) {
+        add(classicResult(classic, (await directory([classic], net, { count })).get(classic)?.name ?? null, balance(classic) > 0n));
       }
     }
   }
@@ -267,7 +296,8 @@ export function register(router: Router): void {
     const v = await viewer(req);
     const q = (url.searchParams.get("q") ?? "").trim();
     if (q.length > Q_MAX) throw bad("bad_arg", `q is at most ${Q_MAX} characters.`);
-    const body: AssetSearch = { results: await searchAssets(q, v.address), view: v.scope };
+    const count = liveCount(v.scope === "owner", clientIp(req));
+    const body: AssetSearch = { results: await searchAssets(q, v.address, { count }), view: v.scope };
     return v.scope === "public" ? json(body, 200, PUBLIC_VIEW_CACHE) : json(body);
   });
 }

@@ -14,9 +14,9 @@
 import type postgres from "postgres";
 import { sql } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
-import { metadataFor } from "../../_shared/launch_metadata.ts";
+import { metadataFor, ownUploadPath } from "../../_shared/launch_metadata.ts";
 import { ratio, SOROSWAP_POOL_FEE_BPS } from "../../_shared/launchpad.ts";
-import { mediaBase } from "../../_shared/media.ts";
+import { lockUpload, mediaBase, uploadRejected } from "../../_shared/media.ts";
 import { NetworkConfig } from "../../_shared/networks.ts";
 import { sv, view } from "../../_shared/stellar.ts";
 import { symbolLooksReserved } from "../../_shared/symbols.ts";
@@ -130,7 +130,12 @@ export function decodeClaim({ topics, data }: Decodable): Claimed {
  *  wrote it for this name and ticker (metadataFor). Listed only on its creator's own metadata or picture (metadataFor's
  *  `own`): a launch made on the shared
  *  launchpad directly with another launch's URI (the board serves them) is never listed; nor is one off this
- *  deployment's media base (onOwnMedia), or a smoke launch of the deployment. */
+ *  deployment's media base (onOwnMedia), or a smoke launch of the deployment. `imageUnknown`: the launch is on its
+ *  creator's own picture and whether that picture is verified couldn't be read, so `image` is null for now and a launch
+ *  already showing the picture keeps it (recordLaunch's row read again, jobs/watch.ts takeUp); one recorded now with no
+ *  image gets it from the media job once the picture is verified (_shared/media.ts repairLaunchImages). `upload`: the
+ *  storage path of the picture the URI is, when it is its creator's own upload (launch_metadata.ts ownUploadPath), else
+ *  null; a launch's row is written under that upload's lock (underUploadLock). */
 export async function launchFacts(l: Pick<Launched, "token" | "creator" | "name" | "symbol" | "uri">, net: NetworkConfig = env.network) {
   const smoke = net.deployment?.smoke?.launches ?? [];
   const meta = await metadataFor(l.uri, l);
@@ -138,9 +143,29 @@ export async function launchFacts(l: Pick<Launched, "token" | "creator" | "name"
     listed: meta.own && onOwnMedia(l.uri) && !smoke.includes(l.token),
     lookAlike: symbolLooksReserved(l.symbol, net),
     image: meta.image,
+    imageUnknown: meta.imageUnknown,
     description: meta.description,
     links: meta.links,
+    upload: ownUploadPath(l.uri, l.creator),
   };
+}
+
+export type LaunchFacts = Awaited<ReturnType<typeof launchFacts>>;
+
+/** `facts` as a new launch's row records them, in `tx`, the transaction that writes the row (recordLaunch; v2_events.ts
+ *  launchpadV2Event). A launch on its creator's own upload (`facts.upload`) first waits for that upload's lock
+ *  (_shared/media.ts lockUpload) and reads its ticket once more (uploadRejected): the check launchFacts made ran before
+ *  the transaction, and the owner may have given the picture up as their profile photo since (media.ts
+ *  deleteOwnUpload), which marks it rejected under the same lock only when no launch row of theirs names it yet, then
+ *  deletes the file, whose upload URL may still store another. Marked rejected by now, the launch is recorded as
+ *  launch_metadata.ts metadataFor answers for a rejected upload: not listed, and with no image (imageUnknown cleared,
+ *  so a row read again doesn't keep one either). Otherwise the facts stand, and the row commits before any later mark,
+ *  which then finds the launch's URI naming the upload and leaves it. Any other launch takes no lock. */
+export async function underUploadLock(tx: postgres.Sql | postgres.TransactionSql, facts: LaunchFacts): Promise<LaunchFacts> {
+  if (facts.upload === null) return facts;
+  await lockUpload(tx, facts.upload);
+  if (!(await uploadRejected(tx, facts.upload))) return facts;
+  return { ...facts, listed: false, image: null, imageUnknown: false, description: null, links: null };
 }
 
 /** Whether a launch's URI is on this deployment's own media base (media.ts), where the API writes the metadata every
@@ -182,9 +207,16 @@ export async function watchContract(q: postgres.Sql, contract: string, role: "to
 
 // ------------------------------------------------------------------------------------------------ recording
 
+/** A launch's row, from its event and launchFacts. A row read again (the event read twice, or a cursor moved back) is
+ *  updated with the facts read now: an unlisting is kept, fee terms already read are kept, and so is the image the row
+ *  shows when the picture's check can't be read right now (launchFacts' imageUnknown), so a verified picture never
+ *  disappears for one failed read; any other answer sets the image it gives (none while the upload is still to
+ *  come). A launch on its creator's own upload is written under that upload's lock, its ticket read again first
+ *  (underUploadLock), in the same transaction as the row. */
 async function recordLaunch(l: Launched, ledger: number, ts: Date): Promise<void> {
-  const [facts, terms] = await Promise.all([launchFacts(l), launchTerms(l.token)]);
+  const [read, terms] = await Promise.all([launchFacts(l), launchTerms(l.token)]);
   await sql().begin(async (tx) => {
+    const facts = await underUploadLock(tx, read);
     await tx`
       insert into lite.launches (token, creator, quote, name, symbol, uri, launch_index, supply, phantom, threshold, creator_fee_bps,
                                  quote_reserve, token_reserve, created_ledger, created_at, fee_bps, protocol_share_bps, listed,
@@ -193,7 +225,8 @@ async function recordLaunch(l: Launched, ledger: number, ts: Date): Promise<void
               ${l.phantom.toString()}, ${l.threshold.toString()}, ${l.creatorFeeBps}, ${l.phantom.toString()}, ${l.supply.toString()},
               ${ledger}, ${ts}, ${terms?.feeBps ?? null}, ${terms?.protocolShareBps ?? null}, ${facts.listed}, ${facts.lookAlike},
               ${facts.image}, ${facts.description}, ${facts.links === null ? null : tx.json(facts.links)})
-      on conflict (token) do update set listed = lite.launches.listed and excluded.listed, look_alike = excluded.look_alike, image_url = excluded.image_url,
+      on conflict (token) do update set listed = lite.launches.listed and excluded.listed, look_alike = excluded.look_alike,
+        image_url = case when ${facts.imageUnknown}::boolean then lite.launches.image_url else excluded.image_url end,
         description = excluded.description, links = excluded.links,
         fee_bps = coalesce(lite.launches.fee_bps, excluded.fee_bps),
         protocol_share_bps = coalesce(lite.launches.protocol_share_bps, excluded.protocol_share_bps)`;

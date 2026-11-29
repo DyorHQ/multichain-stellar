@@ -3,7 +3,7 @@ import StellarKit
 import XCTest
 
 /// The key providers (decision 6, §7.2): a passkey (phrase) account is never silent and asks for its passkey once per
-/// signature; a seed account signs the sign-in with no prompt and asks App Lock once per action, only when it applies;
+/// signature; a seed account signs the sign-in with no prompt and asks the device owner once per action, whatever App Lock says;
 /// showing the secret always asks; watch-only refuses everything; a run gives no signer once it has ended.
 final class KeyProviderTests: XCTestCase {
     private let phrase = "illness spike retreat truth genius clock brain pass fit cave bargain toe"
@@ -58,52 +58,55 @@ final class KeyProviderTests: XCTestCase {
         }
     }
 
-    func testASeedProviderSignsTheSignInSilentlyAndAsksAppLockOncePerActionOnlyWhenItApplies() async throws {
+    @MainActor
+    func testASeedProviderSignsTheSignInSilentlyAndAsksTheOwnerOncePerAction() async throws {
         let tally = Tally()
         let seed = TestAccount.seed
-        let appLock = Setting(true)
-        let p = StoredSeedKeyProvider(address: TestAccount.seedSigner.address, methodLabel: "Test", network: "testnet", appLock: { appLock.value },
-                                      seed: { tally.add("seedRead"); return seed }, authenticate: { _ in tally.add("appLock") })
+        let passcode = Setting(true)
+        let p = StoredSeedKeyProvider(address: TestAccount.seedSigner.address, methodLabel: "Test", network: "testnet", seed: { tally.add("seedRead"); return seed },
+                                      owner: LiteOwnerCheck(canAuthenticate: { passcode.value }, authenticate: { _ in tally.add("owner") }))
         XCTAssertTrue(p.signsInSilently)
+        XCTAssertTrue(p.approvalAuthenticates)
         let signature = try await p.signInSignature(for: challenge)
         XCTAssertTrue(StellarSigner.verifyMessage(challenge, signature: signature, address: TestAccount.seedSigner.address), "a SEP-53 signature")
-        XCTAssertEqual(tally("appLock"), 0, "the sign-in never prompts")
+        XCTAssertEqual(tally("owner"), 0, "the sign-in never prompts")
         XCTAssertEqual(tally("seedRead"), 1)
 
         let run = try await p.beginSigning(reason: "Confirm Swap")
-        XCTAssertEqual(tally("appLock"), 1, "App Lock once, at the start of the action")
+        XCTAssertEqual(tally("owner"), 1, "Face ID or the passcode once, at the start of the action")
         _ = try await run.signer(reason: "Enable USDC")
         _ = try await run.signer(reason: "Swap")
-        XCTAssertEqual(tally("appLock"), 1, "and never per step")
+        XCTAssertEqual(tally("owner"), 1, "and never per step")
         XCTAssertEqual(tally("seedRead"), 3, "each step reads the seed for itself")
         run.end()
 
-        // The setting is read when Confirm is tapped: turned off in Profile › Security, the same provider asks nothing at
-        // the next action, and asks again once it is back on.
-        appLock.value = false
-        _ = try await p.beginSigning(reason: "Confirm Swap").signer(reason: "Swap")
-        XCTAssertEqual(tally("appLock"), 1, "App Lock off: no prompt")
-        appLock.value = true
-        _ = try await p.beginSigning(reason: "Confirm Swap").signer(reason: "Swap")
-        XCTAssertEqual(tally("appLock"), 2, "App Lock on again: one prompt at the next Confirm")
+        // The next action asks again: nothing is kept between actions, and App Lock isn't read at all.
+        _ = try await p.beginSigning(reason: "Confirm Send").signer(reason: "Send")
+        XCTAssertEqual(tally("owner"), 2)
 
-        appLock.value = false
+        // A phone with no passcode can't check its owner: the action signs on its Confirm, and the provider says so.
+        passcode.value = false
+        XCTAssertFalse(p.approvalAuthenticates)
+        _ = try await p.beginSigning(reason: "Confirm Swap").signer(reason: "Swap")
+        XCTAssertEqual(tally("owner"), 2, "no prompt to show")
+
+        passcode.value = true
         let secret = try await p.revealSecret(reason: "Show your Stellar secret key")
         XCTAssertEqual(secret, TestAccount.seedSigner.secret)
-        XCTAssertEqual(tally("appLock"), 3, "showing the secret always asks, App Lock or not")
+        XCTAssertEqual(tally("owner"), 3, "showing the secret always asks")
     }
 
     func testASeedProviderWithoutItsSeedSignsNothing() async throws {
-        let p = StoredSeedKeyProvider(address: TestAccount.seedSigner.address, methodLabel: "Test", network: "testnet", appLock: { false },
-                                      seed: { nil }, authenticate: { _ in })
+        let p = StoredSeedKeyProvider(address: TestAccount.seedSigner.address, methodLabel: "Test", network: "testnet", seed: { nil },
+                                      owner: LiteOwnerCheck(canAuthenticate: { true }, authenticate: { _ in }))
         do {
             _ = try await p.signInSignature(for: challenge)
             XCTFail("signed without a seed")
         } catch {
             XCTAssertEqual(error as? KeyError, .badSeed)
         }
-        let other = StoredSeedKeyProvider(address: TestAccount.passkeyAddress, methodLabel: "Test", network: "testnet", appLock: { false },
-                                          seed: { TestAccount.seed }, authenticate: { _ in })
+        let other = StoredSeedKeyProvider(address: TestAccount.passkeyAddress, methodLabel: "Test", network: "testnet", seed: { TestAccount.seed },
+                                          owner: LiteOwnerCheck(canAuthenticate: { true }, authenticate: { _ in }))
         do {
             _ = try await other.beginSigning(reason: "x").signer(reason: "x")
             XCTFail("signed with another account's seed")
@@ -129,7 +132,7 @@ final class KeyProviderTests: XCTestCase {
     @MainActor
     func testLimitsMapAssetIdsToContracts() throws {
         let env = LiteEnvironment(apiURL: URL(string: "https://example.invalid/lite")!, buildNumber: 1)
-        let store = LiteStore(env: env, backend: TestBackend(api: LiteAPI(baseURL: env.apiURL)), address: address, monad: nil, config: nil)
+        let store = LiteStore(env: env, backend: TestBackend(api: LiteAPI(baseURL: env.apiURL)), address: address, config: nil)
         // A coin's contract is capped by that contract, named as the screen named it.
         let coin = StrKey.contractID([UInt8](repeating: 41, count: 32))
         XCTAssertEqual(try store.limit(.token(contract: coin, code: "ECAT", decimals: 7), "10", step: "Send").limits, [coin: 10])
@@ -163,15 +166,5 @@ final class KeyProviderTests: XCTestCase {
         XCTAssertEqual(settled.section, .spot)
         XCTAssertEqual(settled.reference, "stellar:swap")
         XCTAssertEqual(settled.at, at)
-    }
-
-    /// A Monad wallet written before previews prices nothing: the bridge review shows no Monad fee.
-    func testAMonadBridgeWithoutPreviewsPricesNothing() async throws {
-        struct OldBridge: LiteMonadBridge {
-            let monadAddress = "0x0000000000000000000000000000000000000001"
-            func send(_ steps: [EvmStep]) async throws -> String { "0x" }
-        }
-        let preview = try await OldBridge().preview([])
-        XCTAssertNil(preview)
     }
 }

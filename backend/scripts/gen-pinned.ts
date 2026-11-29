@@ -18,7 +18,7 @@
 // deployed ones, so the table names the errors of the contracts the app is pinned to. It refuses a v2 file the
 // functions don't serve (testnet-v2.json not yet imported into deployments/index.ts). --errors rewrites v2_errors.ts
 // alone. The output depends only on its inputs, so running it again changes nothing.
-import { StrKey } from "@stellar/stellar-sdk";
+import { Asset, StrKey } from "@stellar/stellar-sdk";
 import {
   DEPLOYMENT_NETWORKS,
   type DeploymentV2,
@@ -26,7 +26,9 @@ import {
   V2_FILES,
 } from "../supabase/functions/_shared/deployments/index.ts";
 import {
+  assetById,
   contractAllowlist,
+  FEE_CLASSES,
   networkByName,
   type NetworkConfig,
   withDeployment,
@@ -64,6 +66,15 @@ export function renderPins(net: NetworkConfig, name: string, sponsor: string): s
   const v2 = net.deploymentV2;
   if (!v1 && !v2) throw new Error(`deployment "${name}" has no contracts yet`);
   if (!net.phoneRpcUrl) throw new Error(`networks.ts: ${net.name}'s phoneRpcUrl is missing.`);
+  // The one asset DyorHQ's setup trusts (account.ts usdcAsset): the phone binds the setup's trustline to it.
+  const setup = assetById(net, "USDC");
+  const setupAsset = setup?.contract;
+  if (!setupAsset) throw new Error(`networks.ts: ${net.name} has no USDC asset for the setup's trustline.`);
+  // The contract the phone binds the setup to is the SAC of the classic asset the server trusts, never another.
+  const [setupCode, setupIssuer] = (setup?.classic ?? "").split(":");
+  if (!setupCode || !setupIssuer || new Asset(setupCode, setupIssuer).contractId(net.passphrase) !== setupAsset) {
+    throw new Error(`networks.ts: ${net.name}'s USDC contract ${setupAsset} isn't the SAC of its classic asset ${setup?.classic}.`);
+  }
   const allow = contractAllowlist(net);
   const qa = new Set(Object.values(v2?.qa ?? {}));
   const leaked = Object.entries(allow).filter(([, ids]) => ids.some((id) => qa.has(id))).map(([role]) => role);
@@ -87,7 +98,24 @@ export function renderPins(net: NetworkConfig, name: string, sponsor: string): s
     "        roles: [",
     roles,
     "        ],",
-    `        feePolicy: FeePolicy(maxFee: ${grouped(fees.maxFee)}, maxInclusionFeePerOp: ${grouped(fees.maxInclusionPerOp)}),`,
+    `        setupAsset: "${setupAsset}",`,
+    `        feePolicy: FeePolicy(`,
+    `            maxFee: ${grouped(fees.maxFee)}, maxInclusionFeePerOp: ${grouped(fees.maxInclusionPerOp)},`,
+    // A network without user fee ceilings (userCaps null: testnet) pins none: the phone checks a user-paid step for what
+    // it calls only (FeePolicy.userCeilings false).
+    ...(fees.userCaps
+      ? [
+        "            caps: [",
+        ...FEE_CLASSES.map((c) => `                .${c}: FeeCap(maxFee: ${grouped(fees.userCaps![c].maxFee)}, maxResourceFee: ${grouped(fees.userCaps![c].maxResourceFee)}),`),
+        "            ],",
+        `            planMaxFee: ${grouped(fees.planMaxFee ?? 0n)},`,
+      ]
+      : []),
+    `            activationMaxFee: ${grouped(fees.activationMaxFee)},`,
+    `            starterThreshold: ${grouped(fees.starterThreshold)},`,
+    `            baseReserve: ${grouped(fees.baseReserve)}${fees.userCaps ? "" : ","}`,
+    ...(fees.userCaps ? [] : ["            userCeilings: false"]),
+    "        ),",
     `        rpcURL: URL(string: "${net.phoneRpcUrl}")!${v2 ? "," : ""}`,
   ];
   if (v2) {

@@ -1,7 +1,6 @@
 import Foundation
 
-// The account's XLM, the network fees and the checks before a send or a bridge (docs/API-lite.md: fees, account,
-// recipient, bridge). Stroops are base-unit strings, as everywhere.
+// The account's XLM, the network fees and the checks before a send (docs/API-lite.md: fees, account, recipient). Stroops are base-unit strings, as everywhere.
 
 /// `GET /v1/fees` (public): what a step of each kind may cost, so a review can price the steps not built yet.
 public struct StellarFees: Codable, Equatable, Sendable {
@@ -20,10 +19,16 @@ public struct StellarFees: Codable, Equatable, Sendable {
     public let estimates: [String: String]
     /// Where each estimate comes from: "history" (the last 7 days' fees) or "default".
     public let estimateBasis: [String: String]
+    /// The most an unbuilt step of each kind may cost now (fees.ts `feeCeiling`): what a plan advertises for a later
+    /// step and what the server counts for it before anyone signs. Max keeps it back. Nil from servers before it.
+    public let ceilings: [String: String]?
     public let updatedAt: String?
 
     /// The estimate for a step kind, in stroops.
     public func estimate(_ stepKind: String) -> Int64? { estimates[stepKind].flatMap { Int64($0) } }
+
+    /// The ceiling for a step kind, in stroops, as the server serves it.
+    public func ceiling(_ stepKind: String) -> Int64? { ceilings?[stepKind].flatMap { Int64($0) } }
 }
 
 /// The account's XLM: its balance and the minimum balance Stellar keeps in it. `spendable` is what can leave.
@@ -57,6 +62,9 @@ public struct StellarFirstFunding: Codable, Equatable, Sendable {
     public let needsXlm: Bool
     /// How much XLM to send, in stroops.
     public let suggestXlm: String
+    /// The mainnet starter swap: "available", "used" or "unavailable"; nil in the public view (DyorHQ's records, not
+    /// the ledger's) and from servers before it.
+    public let starterSwap: String?
     /// Nil off testnet.
     public let faucet: Faucet?
 }
@@ -99,23 +107,3 @@ public struct StellarDisperseCheck: Codable, Equatable, Sendable {
     }
 }
 
-/// `POST /v1/bridge/quote`: what a bridge transfer delivers, its fee and how long transfers have been taking.
-public struct StellarBridgeQuote: Codable, Equatable, Sendable {
-    /// "cctp" (testnet) or "oneclick".
-    public let route: String
-    /// "monad_to_stellar" or "stellar_to_monad".
-    public let direction: String
-    /// In the sending side's base units (6 decimals on Monad, 7 on Stellar).
-    public let amountIn: String
-    /// In the receiving side's base units.
-    public let amountOut: String
-    /// The bridge's own fee, in the sending side's base units.
-    public let fee: String?
-    /// "circle-iris" when Circle's fee API priced it.
-    public let feeSource: String?
-    /// The median of recent transfers in this direction, or nil while there are too few to say.
-    public let etaSeconds: Int?
-    /// How many completed transfers the median is over.
-    public let etaBasis: Int?
-    public let note: String?
-}

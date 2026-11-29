@@ -153,4 +153,58 @@ final class MeraAccountDeletionTests: XCTestCase {
             XCTAssertTrue(done.passkeyRemains)
         }
     }
+
+    /// The deletion's text speaks Korean in the app's friendly tone (해요체), as Delete Account does: no Korean of any key
+    /// MeraAccountDeletion.swift writes (what stops the deletion, and the "Account deleted." screen's title, note, headings
+    /// and steps) ends a sentence in the formal -ㅂ니다 or -십시오, and each keeps the English's placeholders.
+    func testTheDeletionsKoreanIsInTheAppsFriendlyTone() throws {
+        var kit = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { kit.deleteLastPathComponent() } // MeraAccountDeletionTests.swift → DyorKitTests → Tests → DyorKit
+        let deletion = try String(contentsOf: kit.appendingPathComponent("Sources/DyorKit/Services/Mera/MeraAccountDeletion.swift"), encoding: .utf8)
+        let catalog = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: kit.appendingPathComponent("Sources/DyorKit/Resources/Localizable.xcstrings"))) as? [String: Any])
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        let written = try NSRegularExpression(pattern: #"(?:L10n\.tr|LocalizedStringResource)\("((?:[^"\\]|\\.)*)""#)
+        let formal = try NSRegularExpression(pattern: #"십시오|니다(?=$|[\s.!?:(])"#)
+        let keys = written.matches(in: deletion, range: NSRange(deletion.startIndex..., in: deletion)).compactMap { match in
+            Range(match.range(at: 1), in: deletion).map { Self.catalogKey(String(deletion[$0])) }
+        }
+        XCTAssertEqual(Set(keys), [
+            "That passkey belongs to %@, not to this account (%@). Nothing was deleted.",
+            "Couldn't delete your data. Nothing on this phone was changed. Try again.",
+            "Open the Passwords app › Passkeys › search \"dyorhq\" › tap the DyorHQ passkey › Edit › Delete.",
+            "If your passkey is in 1Password or another app, delete it there.",
+            "If you signed in with a passkey from another phone, delete it on that phone.",
+            "Account deleted.",
+            "If your passkey is in iCloud Keychain, Passwords may keep it in Deleted for up to 30 days.",
+            "If your passkey still shows up",
+            "One step left: delete the passkey yourself",
+        ], "every text the deletion and its last screen show")
+        for key in keys {
+            let unit = ((((strings[key] as? [String: Any])?["localizations"] as? [String: Any])?["ko"] as? [String: Any])?["stringUnit"] as? [String: Any])
+            let ko = try XCTUnwrap(unit?["value"] as? String, "\(key) [ko]")
+            XCTAssertEqual(unit?["state"] as? String, "translated", key)
+            XCTAssertNil(formal.firstMatch(in: ko, range: NSRange(ko.startIndex..., in: ko)), "\(key) [ko]: \(ko)")
+            let placeholders = try NSRegularExpression(pattern: #"%(?:\d+\$)?@"#)
+            XCTAssertEqual(placeholders.numberOfMatches(in: ko, range: NSRange(ko.startIndex..., in: ko)),
+                           placeholders.numberOfMatches(in: key, range: NSRange(key.startIndex..., in: key)), "\(key) [ko]: \(ko)")
+        }
+    }
+
+    /// The catalog key a Swift literal names: each interpolation a %@, escaped quotes as quotes.
+    private static func catalogKey(_ literal: String) -> String {
+        var key = ""
+        var rest = Substring(literal)
+        while let start = rest.range(of: #"\("#) {
+            key += rest[..<start.lowerBound]
+            var depth = 1
+            var index = start.upperBound
+            while index < rest.endIndex, depth > 0 {
+                if rest[index] == "(" { depth += 1 } else if rest[index] == ")" { depth -= 1 }
+                index = rest.index(after: index)
+            }
+            key += "%@"
+            rest = rest[index...]
+        }
+        return (key + rest).replacingOccurrences(of: #"\""#, with: "\"")
+    }
 }

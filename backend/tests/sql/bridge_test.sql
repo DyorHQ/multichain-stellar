@@ -109,8 +109,10 @@ begin
   if (select relay_day from lite.bridge_transfers where id = out_id) is not null then
     raise exception 'a transfer to Monad got a relay day';
   end if;
-  delete from lite.bridge_transfers where address in (me, other);
+  -- Nothing deletes a transfer, so lite_api may not (migration 20261121000021): the test's rows go as the migrations'
+  -- role.
   execute 'reset role';
+  delete from lite.bridge_transfers where address in (me, other);
   raise notice 'ok: the relay day and the relay cap';
 end $$;
 
@@ -143,8 +145,8 @@ begin
   -- What relayInbound records instead: the transfer fails, unrelayed.
   update lite.bridge_transfers set error = 'Not relayed: its burn was relayed for another transfer.', status = 'failed',
          updated_at = now() where id = second_id;
-  delete from lite.bridge_transfers where address = me;
   execute 'reset role';
+  delete from lite.bridge_transfers where address = me;
   raise notice 'ok: one burn, one relay';
 end $$;
 

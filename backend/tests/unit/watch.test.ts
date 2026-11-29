@@ -14,12 +14,15 @@
 //   in one run; a refused request is retried once, a group still refused is left for the next run while the others
 //   are read, and a run where every group fails fails;
 // - the take-up of launches indexed before migration 07, the smoke launches unlisted, and every launch whose metadata
-//   isn't on the deployment's own media base unlisted, none listed again;
+//   isn't on the deployment's own media base unlisted, none listed again; an older app's launch on its creator's
+//   picture unlisted once that picture is rejected against its upload ticket, never while Storage can't check it, and
+//   shown only once it is verified (taken off while its upload is still to come, kept while Storage can't check it);
 // - reconcile: each balance read live is handed to lite.reconcile_balance with the ledger it was read at, and counted
 //   by what that answers.
 import { Address, Keypair, nativeToScVal, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { fakeSql, type Row, setTestEnv } from "../fixtures/routes/harness.ts";
+import { storageObject, TICKET } from "../fixtures/storage.ts";
 
 setTestEnv();
 const STORAGE = "https://example.supabase.co";
@@ -367,7 +370,7 @@ function groupRows(groups: { id: number; start: number; cursor?: string; members
 function watchDatabase(rows: Row[]) {
   const writes: [string, unknown[]][] = [];
   replaceSql(fakeSql((q, p) => {
-    if (q.startsWith("select l.token, l.creator") || q.startsWith("select token, creator, name, symbol, uri from lite.launches")) return [];
+    if (q.startsWith("select l.token, l.creator") || q.startsWith("select token, creator, name, symbol, uri, image_url from lite.launches")) return [];
     if (q.startsWith("select contract, from_ledger from lite.watch_contracts")) return [];
     if (q.startsWith("select g.id, g.start_ledger")) return rows;
     if (q.startsWith("select lite.record_token_event(")) {
@@ -500,7 +503,7 @@ Deno.test("take-up: launches indexed before migration 07 get their terms, facts 
     if (q.startsWith("select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?")) {
       return p[0] === uri ? [{ address: creator, name: "E2E Cat", symbol: "ECAT", image, description: "A cat.", links: {} }] : [];
     }
-    if (q.startsWith("select token, creator, name, symbol, uri from lite.launches l where listed and not exists")) return [];
+    if (q.startsWith("select token, creator, name, symbol, uri, image_url from lite.launches l where listed and not exists")) return [];
     if (/^(update|insert)/.test(q)) {
       writes.push([q, p]);
       return [];
@@ -540,7 +543,11 @@ Deno.test("take-up: launches indexed before migration 07 get their terms, facts 
   assert(!writes.some(([, p]) => p.includes(UNREADABLE) && !Array.isArray(p[0])), "the launch whose terms can't be read waits");
 });
 
-Deno.test("take-up: a launch listed on its media base with no metadata of its creator's for its name and ticker is unlisted; its creator's own stays listed", async () => {
+/** The take-up of three listed launches whose URI is no metadata their creator wrote for their name and ticker: a
+ *  stranger's launch on VHV's URI, one on the creator's picture, and an older app's launch whose URI is its creator's
+ *  own picture, whose upload ticket is `ticket` (null: none) and which is recorded with `shownImage` as its image (null:
+ *  none). Answers the writes, the launches, the picture and the statement that found them. */
+async function takeUpOfPicture(ticket: Row | null, shownImage: "picture" | null = null) {
   const creator = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(5) as any).publicKey();
   const stranger = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(6) as any).publicKey();
   const base = `${STORAGE}/storage/v1/object/public/lite-media/`;
@@ -553,17 +560,20 @@ Deno.test("take-up: a launch listed on its media base with no metadata of its cr
     // What the database answers for the launches still listed whose URI is no metadata their creator wrote for their
     // name and ticker: a stranger's launch on VHV's URI, one on the creator's picture, and an older app's launch whose
     // URI is its creator's own picture.
-    if (q.startsWith("select token, creator, name, symbol, uri from lite.launches l where listed and not exists")) {
+    if (q.startsWith("select token, creator, name, symbol, uri, image_url from lite.launches l where listed and not exists")) {
       checked = q;
       return [
-        { token: COPY, creator: stranger, name: "Not VHV", symbol: "NOTVHV", uri: vhv },
-        { token: PICTURE_COPY, creator: stranger, name: "Not VHV", symbol: "NOTVHV", uri: picture },
-        { token: OLDER_APP, creator, name: "Gig", symbol: "VHV", uri: picture },
+        { token: COPY, creator: stranger, name: "Not VHV", symbol: "NOTVHV", uri: vhv, image_url: null },
+        { token: PICTURE_COPY, creator: stranger, name: "Not VHV", symbol: "NOTVHV", uri: picture, image_url: null },
+        { token: OLDER_APP, creator, name: "Gig", symbol: "VHV", uri: picture, image_url: shownImage === "picture" ? picture : null },
       ];
     }
     if (q.startsWith("select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?")) {
       return p[0] === vhv ? [{ address: creator, name: "Gig", symbol: "VHV", image: picture, description: null, links: {} }] : [];
     }
+    // The picture's upload ticket (media.ts checkUpload); a ticket `{throws: true}` is a read that fails.
+    if (q === TICKET && ticket?.throws) throw new Error("canceling statement due to statement timeout");
+    if (q === TICKET) return p[1] === picture.slice(base.length) && ticket ? [ticket] : [];
     if (q.startsWith("select l.token, l.creator")) return [];
     if (/^(update|insert)/.test(q)) {
       writes.push([q, p]);
@@ -573,15 +583,122 @@ Deno.test("take-up: a launch listed on its media base with no metadata of its cr
   }));
   const noSmoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [] } } };
   assertEquals(await w.takeUp(noSmoke), 0);
+  return { writes, base, checked, picture, launches: { COPY, PICTURE_COPY, OLDER_APP } };
+}
+
+/** The writes that set or clear a launch's image. */
+const imageWrites = (writes: [string, unknown[]][]) => writes.filter(([q]) => q.startsWith("update lite.launches set image_url"));
+
+Deno.test("take-up: a launch listed on its media base with no metadata of its creator's for its name and ticker is unlisted; its creator's own stays listed", async () => {
+  const verified = { content_type: "image/png", bytes: 1000, status: "verified", expired: false };
+  const { writes, base, checked, launches: { COPY, PICTURE_COPY } } = await takeUpOfPicture(verified, "picture");
   assertEquals(
     checked,
-    "select token, creator, name, symbol, uri from lite.launches l where listed and not exists (select 1 from lite.launch_metadata m where m.uri = l.uri and m.address = l.creator and m.name = l.name and m.symbol = l.symbol)",
+    "select token, creator, name, symbol, uri, image_url from lite.launches l where listed and not exists (select 1 from lite.launch_metadata m where m.uri = l.uri and m.address = l.creator and m.name = l.name and m.symbol = l.symbol)",
   );
-  // Off the media base first, as before; then the two launches that carry what isn't theirs, never the older app's.
+  // Off the media base first, as before; then the two launches that carry what isn't theirs, never the older app's,
+  // whose picture fit its upload ticket and is shown already.
   assertEquals(writes.map(([q, p]) => [q, p]), [
     ["update lite.launches set listed = false where listed and not starts_with(coalesce(uri, ''), ?)", [base]],
     ["update lite.launches set listed = false where listed and token = any(?::text[])", [[COPY, PICTURE_COPY]]],
   ]);
+});
+
+/** Runs `f` with Storage reachable (the service key set) and answering that nothing is stored at any path. */
+async function withNothingStored<T>(f: () => Promise<T>): Promise<T> {
+  const realFetch = globalThis.fetch;
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "service-role-for-unit-tests");
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
+    new URL(input instanceof Request ? input.url : String(input)).origin === STORAGE
+      ? Promise.resolve(storageObject(undefined, null))
+      : realFetch(input, init)) as typeof fetch;
+  try {
+    return await f();
+  } finally {
+    globalThis.fetch = realFetch;
+    Deno.env.delete("SUPABASE_SERVICE_ROLE_KEY");
+  }
+}
+
+Deno.test("take-up: a launch listed on its creator's own picture with no image gets it at the first run after the picture is verified; one recorded with it while its upload is still to come loses it, one Storage can't check keeps it; a rejected one never gets it", async () => {
+  const ticket = (status: string) => ({ content_type: "image/png", bytes: 1000, status, expired: false });
+  const setImage = "update lite.launches set image_url = ?, updated_at = now() where token = ? and listed";
+  // Verified since the launch was recorded with no image (a write that failed, say; the check that verifies a picture
+  // sets it itself, media.ts settle): set, on that launch only, while it is listed.
+  const verified = await takeUpOfPicture(ticket("verified"));
+  const { OLDER_APP } = verified.launches;
+  assertEquals(imageWrites(verified.writes), [[setImage, [verified.picture, OLDER_APP]]]);
+  // Still to come (Storage answers that nothing is stored yet): no image, and one recorded with the picture before this
+  // rule is taken off until a check verifies it.
+  assertEquals(imageWrites((await withNothingStored(() => takeUpOfPicture(ticket("issued")))).writes), [], "nothing to change");
+  const pending = await withNothingStored(() => takeUpOfPicture(ticket("issued"), "picture"));
+  assertEquals(imageWrites(pending.writes), [[setImage, [null, OLDER_APP]]]);
+  assert(pending.writes.some(([q]) => q.startsWith("update lite.media_uploads set checked_at = now()")), "Storage answered: nothing stored yet");
+  // Storage out of reach (no service key here): whether the picture is verified isn't known, so nothing changes, and a
+  // picture already shown stays (a failed read never takes a verified picture off).
+  assertEquals(imageWrites((await takeUpOfPicture(ticket("issued"))).writes), [], "unknown, no image: none set");
+  assertEquals(imageWrites((await takeUpOfPicture(ticket("issued"), "picture")).writes), [], "unknown, shown: kept");
+  // The ticket can't be read either (the database answers the take-up's other reads): the same.
+  const unreadable = await takeUpOfPicture({ throws: true } as Row, "picture");
+  assertEquals(imageWrites(unreadable.writes), [], "ticket unreadable, shown: kept");
+  assertEquals(unreadable.writes.at(-1)?.[1], [[unreadable.launches.COPY, unreadable.launches.PICTURE_COPY]], "and still listed");
+  // Rejected or never stored: unlisted, and never given the picture.
+  for (const status of ["rejected", "missing"]) {
+    const out = await takeUpOfPicture(ticket(status));
+    assertEquals(imageWrites(out.writes), [], status);
+    assertEquals(out.writes.at(-1)?.[1], [[out.launches.COPY, out.launches.PICTURE_COPY, OLDER_APP]], status);
+  }
+});
+
+Deno.test("take-up: a launch indexed before migration 07 on its creator's own picture keeps the image it shows while Storage can't check that picture, and loses it while its upload is still to come", async () => {
+  const OLD = token(25);
+  const creator = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(5) as any).publicKey();
+  const picture = `${STORAGE}/storage/v1/object/public/lite-media/uploads/${creator}/b4e32bb4-0296-4ba8-a4c8-9ebd74f07d5e.png`;
+  /** The image the facts write gives the launch, recorded showing its picture, with Storage as `around` makes it. */
+  const imageWritten = async (around: <T>(f: () => Promise<T>) => Promise<T>) => {
+    const writes: [string, unknown[]][] = [];
+    replaceSql(fakeSql((q, p) => {
+      if (q.startsWith("select l.token, l.creator")) {
+        return [{
+          token: OLD, creator, name: "Gig", symbol: "VHV", uri: picture, image_url: picture, created_ledger: 100, graduated: false, pair: null,
+          graduated_ledger: null, pair_token0_is_launch: null, watched: false,
+        }];
+      }
+      if (q.startsWith("select address, name, symbol, image, description, links from lite.launch_metadata where uri = ?")) return [];
+      if (q.startsWith("select token, creator, name, symbol, uri, image_url from lite.launches l where listed and not exists")) return [];
+      if (q === TICKET) return [{ content_type: "image/png", bytes: 1000, status: "issued", expired: false }];
+      if (/^(update|insert)/.test(q)) {
+        writes.push([q, p]);
+        return [];
+      }
+      throw new Error(`unexpected query: ${q}`);
+    }));
+    rpcAnswer = (method, params) => {
+      if (method !== "simulateTransaction") throw new Error(`no ${method} in this test`);
+      return simulation(params, (contract, fn) => (contract === PAD && fn === "get_launch" ? struct({ fee_bps: u32(100), protocol_share_bps: u32(5000) }) : { error: "HostError: Error(Contract, #1)" }));
+    };
+    const noSmoke = { ...TESTNET, deployment: { ...TESTNET.deployment!, smoke: { launches: [] } } };
+    assertEquals(await around(() => w.takeUp(noSmoke)), 1);
+    const facts = writes.filter(([q]) => q.includes("set listed = listed and ?")).map(([, p]) => p);
+    assertEquals(facts.length, 1);
+    // listed, look_alike, then the image.
+    return facts[0].slice(0, 3);
+  };
+  // Storage out of reach (no service key here): the picture it shows stays, and it stays listed.
+  assertEquals(await imageWritten((f) => f()), [true, false, picture]);
+  // Storage answers that nothing is stored there yet: listed, with no image until a check verifies one.
+  assertEquals(await imageWritten(withNothingStored), [true, false, null]);
+});
+
+Deno.test("take-up: an older app's launch whose picture was rejected against its ticket is unlisted; one Storage can't check right now stays listed", async () => {
+  const rejected = await takeUpOfPicture({ content_type: "image/png", bytes: 1000, status: "rejected", expired: false });
+  const { COPY, PICTURE_COPY, OLDER_APP } = rejected.launches;
+  assertEquals(rejected.writes.at(-1), ["update lite.launches set listed = false where listed and token = any(?::text[])", [[COPY, PICTURE_COPY, OLDER_APP]]]);
+  // A ticket still to check, and no way to reach Storage (no service key here): an unlisting is for good, so the launch
+  // stays listed until a check gives a clear answer.
+  const unchecked = await takeUpOfPicture({ content_type: "image/png", bytes: 1000, status: "issued", expired: false });
+  assertEquals(unchecked.writes.at(-1), ["update lite.launches set listed = false where listed and token = any(?::text[])", [[COPY, PICTURE_COPY]]]);
+  assert(!unchecked.writes.some(([q]) => q.startsWith("update lite.media_uploads")), "nothing marked without an answer");
 });
 
 // ------------------------------------------------------------------------------------------------ reconcile

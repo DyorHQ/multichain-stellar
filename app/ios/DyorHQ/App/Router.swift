@@ -44,6 +44,10 @@ enum TradeMode: String, CaseIterable, Identifiable {
 /// their own navigation stack and a Close control.
 enum PresentedScreen: String, Identifiable {
     case portfolio, news, help, profile, notifications
+    #if STELLAR_LITE
+    /// Stellar's Disperse, over the tabs (its list is the shell's: `StellarDisperseModel`, one per account).
+    case disperse
+    #endif
     var id: String { rawValue }
 }
 
@@ -94,8 +98,6 @@ final class Router {
     #if STELLAR_LITE
     /// Stellar's tab: its tab bar and the side menu's rows.
     var stellarTab: StellarTab = .home
-    /// Which side of Stellar's Earn tab is shown (Swap vs Earn): it opens on Earn, and the side stays through tab switches.
-    var stellarTradeMode: StellarTradeMode = .earn
     /// What Stellar's tab opens once it is on screen (a swap's pair, a market, a launch), set by `openStellar`
     /// and cleared by the screen that opens it.
     var pendingStellar: StellarDestination?
@@ -265,7 +267,7 @@ final class Router {
         case .news: presented = .news
         case .help: presented = .help
         #if STELLAR_LITE
-        case .earn, .disperse: break // Stellar's tabs, opened above
+        case .earn, .disperse: break // Stellar's, opened above
         #endif
         }
     }
@@ -323,7 +325,7 @@ enum MenuItem: String, CaseIterable, Identifiable {
     #if STELLAR_LITE
     /// Stellar's Earn tab, lending on Blend (`stellarItems`).
     case earn
-    /// Stellar's Disperse tab: pay many addresses in one confirmation (`stellarItems`).
+    /// Stellar's Disperse: pay many addresses in one confirmation (`stellarItems`), a full-screen cover over the tabs.
     case disperse
     #endif
     var id: String { rawValue }
@@ -387,15 +389,15 @@ extension MenuItem {
     /// Help, which present a screen.
     static let stellarItems: [MenuItem] = [.home, .spot, .earn, .launch, .disperse, .portfolio, .help]
 
-    /// The Stellar tab the row opens: Spot and Earn both open the Earn tab, on its Swap and Earn sides. Nil for a row
-    /// that presents a screen (Portfolio, Get Help), or isn't listed (Perps, Moments, News).
+    /// The Stellar tab the row opens: Spot the Swap tab, Earn the Earn tab. Nil for a row that presents a screen
+    /// (Disperse, Portfolio, Get Help), or isn't listed (Perps, Moments, News).
     var stellarTab: StellarTab? {
         switch self {
         case .home: return .home
-        case .spot, .earn: return .earn
+        case .spot: return .swap
+        case .earn: return .earn
         case .launch: return .launch
-        case .disperse: return .disperse
-        case .perps, .moments, .news, .portfolio, .help: return nil
+        case .disperse, .perps, .moments, .news, .portfolio, .help: return nil
         }
     }
 

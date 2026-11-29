@@ -1,10 +1,12 @@
 // The local media stand-in (docs/DESIGN-stellar-parity.md §6.9, §6.17, §12.5; docs/API-lite.md §12; WP-16): it answers
 // on testnet with LITE_LOCAL_STORAGE_DIR only, and is refused on mainnet; an upload's token is an HMAC of its path, size
 // and expiry under LITE_JWT_SECRET, valid 10 minutes; a path takes one file; the content type must be the path's and
-// the size at most the ticket's; reads answer the stored bytes and their type, and nothing outside the directory. The
-// routes run through the API's own handler, without a session.
+// the size at most the ticket's; reads answer the stored bytes and their type with nosniff, and nothing outside the
+// directory; a stored file is checked against its ticket as on Storage (an SVG sent as a PNG is rejected and deleted).
+// The routes run through the API's own handler, without a session.
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { fakeSql, goOffline, JWT_SECRET, setTestEnv, USER } from "../fixtures/routes/harness.ts";
+import { PNG, TICKET } from "../fixtures/storage.ts";
 
 setTestEnv();
 goOffline();
@@ -13,8 +15,32 @@ const PUBLIC_BASE = "http://127.0.0.1:21600/lite";
 Deno.env.set("LITE_LOCAL_STORAGE_DIR", DIR);
 Deno.env.set("LITE_PUBLIC_BASE", PUBLIC_BASE);
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
-replaceSql(fakeSql((q) => {
-  if (q.startsWith("select lite.reserve_media_upload(")) return [{ ok: true }];
+/** lite.media_uploads in memory: each ticket the API reserves, as media.ts reads it back, with the checks' updates. */
+const tickets = new Map<string, { content_type: string; bytes: number; status: string; expired: boolean; actual_bytes: number | null; deleted: boolean }>();
+replaceSql(fakeSql((q, p) => {
+  if (q.startsWith("select lite.reserve_media_upload(")) {
+    tickets.set(String(p[1]), { content_type: String(p[2]), bytes: Number(p[3]), status: "issued", expired: false, actual_bytes: null, deleted: false });
+    return [{ refusal: null }];
+  }
+  if (q === TICKET) {
+    const t = tickets.get(String(p[1]));
+    return t ? [t] : [];
+  }
+  if (q.startsWith("update lite.media_uploads set ")) {
+    // The path is always the last parameter; "and status = 'issued'" changes only a ticket still issued.
+    const t = tickets.get(String(p[p.length - 1]));
+    if (t && (!q.endsWith("and status = 'issued'") || t.status === "issued")) {
+      t.status = /set status = '([a-z]+)'/.exec(q)?.[1] ?? t.status;
+      if (q.includes("actual_bytes = ?")) t.actual_bytes = Number(p[0]);
+      if (q.includes("deleted_at = now()")) t.deleted = true;
+    }
+    return [];
+  }
+  // A rejected picture is taken off any launch and its uploader's profile photo, and a verified one set on a listed
+  // launch made on it: none here.
+  if (q.startsWith("update lite.launch_metadata set image = null") || q.startsWith("update lite.launches set image_url = null")) return [];
+  if (q.startsWith("update lite.profiles set avatar_path = null")) return [];
+  if (q.startsWith("update lite.launches set image_url = ?, updated_at = now() where uri = ? and creator = ? and listed and image_url is null")) return [];
   throw new Error(`unexpected query: ${q}`);
 }));
 const { ApiError } = await import("../../supabase/functions/_shared/http.ts");
@@ -25,7 +51,6 @@ const { handle } = await import("../../supabase/functions/lite/index.ts");
 
 const ME = USER.publicKey();
 const NOW = Date.UTC(2026, 9, 14, 14, 0);
-const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 
 /** Runs `fn` with these variables set (undefined: unset), then puts every one back. */
 async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
@@ -42,12 +67,15 @@ async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Pr
 }
 
 /** A request to the API, as the phone (or the e2e test) sends it to a URL the API handed out. */
-async function send(url: string, init: RequestInit = {}): Promise<{ status: number; type: string | null; cache: string | null; bytes: Uint8Array; error: string | null }> {
+async function send(
+  url: string,
+  init: RequestInit = {},
+): Promise<{ status: number; type: string | null; cache: string | null; sniff: string | null; bytes: Uint8Array; error: string | null }> {
   const res = await handle(new Request(url, init));
   const bytes = new Uint8Array(await res.arrayBuffer());
   const type = res.headers.get("content-type");
   const error = type?.startsWith("application/json") && res.status >= 400 ? JSON.parse(new TextDecoder().decode(bytes)).error.code : null;
-  return { status: res.status, type, cache: res.headers.get("cache-control"), bytes, error };
+  return { status: res.status, type, cache: res.headers.get("cache-control"), sniff: res.headers.get("x-content-type-options"), bytes, error };
 }
 
 const put = (url: string, body: Uint8Array<ArrayBuffer>, type = "image/png") => send(url, { method: "PUT", headers: { "content-type": type }, body });
@@ -108,7 +136,7 @@ Deno.test("an upload ticket on the local stack: URLs on LITE_PUBLIC_BASE; the up
   assertEquals(ticket.publicUrl, `${PUBLIC_BASE}/v1/local-media/lite-media/${ticket.path}`);
   assertEquals((await put(ticket.uploadUrl, PNG)).status, 204);
   const read = await send(ticket.publicUrl);
-  assertEquals([read.status, read.type, read.cache], [200, "image/png", "public, max-age=31536000, immutable"]);
+  assertEquals([read.status, read.type, read.cache, read.sniff], [200, "image/png", "public, max-age=31536000, immutable", "nosniff"]);
   assertEquals(read.bytes, PNG);
   // Write-once: a second PUT to the same path is refused, and the first file stays.
   const again = await put(ticket.uploadUrl, PNG.slice(0, 20));
@@ -138,6 +166,40 @@ Deno.test("an upload must name the path's content type and fit the ticket's size
   const dir = `${DIR}/uploads/${ME}`;
   const files = (await Array.fromAsync(Deno.readDir(dir))).map((e) => e.name);
   assert(files.every((f) => !f.endsWith(".part")), `no partial file is left: ${files.join(", ")}`);
+});
+
+Deno.test("an upload that isn't what its ticket said lands (the upload checks only the declared type and size), then is rejected when checked: deleted and no longer served", async () => {
+  const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const ticket = await media.signedUpload(ME, "image/png", svg.length);
+  assertEquals((await put(ticket.uploadUrl, svg, "image/png")).status, 204);
+  assertEquals(await media.checkUpload(ticket.path), "rejected");
+  assertEquals([tickets.get(ticket.path)?.status, tickets.get(ticket.path)?.actual_bytes, tickets.get(ticket.path)?.deleted], ["rejected", svg.length, true]);
+  assertEquals((await send(ticket.publicUrl)).error, "not_found");
+  // Settled: asked again, it stays rejected, even with a real PNG stored at the path since.
+  await Deno.writeFile(`${DIR}/${ticket.path}`, PNG);
+  assertEquals(await media.checkUpload(ticket.path), "rejected");
+  // A real PNG fits its ticket: verified with its size, and still served.
+  const png = await media.signedUpload(ME, "image/png", PNG.length);
+  assertEquals(await media.checkUpload(png.path), "pending", "nothing uploaded yet");
+  assertEquals(tickets.get(png.path)?.status, "issued", "still open: its link hasn't expired");
+  assertEquals((await put(png.uploadUrl, PNG)).status, 204);
+  assertEquals(await media.checkUpload(png.path), "ok");
+  assertEquals([tickets.get(png.path)?.status, tickets.get(png.path)?.actual_bytes, tickets.get(png.path)?.deleted], ["verified", PNG.length, false]);
+  assertEquals((await send(png.publicUrl)).bytes, PNG);
+  // Deleting where nothing is stored (already deleted, or never uploaded) is already done, as Storage's 404 is.
+  await local.removeLocal(ticket.path);
+  await local.removeLocal(ticket.path);
+  await local.removeLocal(`uploads/${ME}/${crypto.randomUUID()}.png`);
+  assertEquals(await local.inspectLocal(ticket.path), null);
+});
+
+Deno.test("tickets are issued for images only while Moments are off: a video is 400 bad_media, and no ticket is reserved", async () => {
+  for (const type of ["video/mp4", "video/quicktime"]) {
+    const before = tickets.size;
+    const e = await assertRejects(() => media.signedUpload(ME, type, 1_000), ApiError);
+    assertEquals([e.status, e.code], [400, "bad_media"], type);
+    assertEquals(tickets.size, before, type);
+  }
 });
 
 Deno.test("expired or forged upload links: 401 unauthorized, nothing stored", async () => {

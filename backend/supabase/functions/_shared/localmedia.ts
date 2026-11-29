@@ -7,7 +7,10 @@
 //   minutes), signed with HMAC-SHA256 under LITE_JWT_SECRET. No session is needed to use it, as with a signed Storage URL.
 // - Write-once, as the hosted bucket is (migration 09's trigger): a path takes one file. It is written aside, then
 //   linked into place, which fails when something is already there, so two uploads can't both land.
-// - A read answers the stored bytes with the content type of their extension, which is the one the upload had to name.
+// - A read answers the stored bytes with the content type of their extension, which is the one the upload had to name,
+//   and nosniff (routes/media.ts), so a browser never reads a file as another type.
+// - The upload checks only the declared type and the size. As on Storage, media.ts then checks the stored file against
+//   its ticket, first bytes included (inspectLocal), and deletes one that doesn't match (removeLocal).
 import { env } from "./env.ts";
 import { ApiError, bad, unauthorized } from "./http.ts";
 
@@ -186,6 +189,43 @@ export async function receiveUpload(token: string, req: Request, now: number = D
 export async function writeLocal(path: string, bytes: Uint8Array): Promise<void> {
   if (!localMediaEnabled()) throw disabled();
   await storeOnce(path, bytes, env.network.limits.uploadBytes);
+}
+
+/** What media.ts checks an upload by, without reading all of it: the stored size, the content type of its extension
+ *  (the one the upload had to name) and at most its first `headBytes` bytes. Null when nothing is stored there. */
+export async function inspectLocal(path: string, headBytes = 64): Promise<{ size: number; contentType: string; head: Uint8Array } | null> {
+  if (!localMediaEnabled()) throw disabled();
+  const file = fileOf(path);
+  let f: Deno.FsFile;
+  try {
+    f = await Deno.open(file, { read: true });
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) return null;
+    throw err;
+  }
+  try {
+    const { size } = await f.stat();
+    const head = new Uint8Array(Math.min(headBytes, size));
+    let off = 0;
+    while (off < head.length) {
+      const n = await f.read(head.subarray(off));
+      if (n === null) break;
+      off += n;
+    }
+    return { size, contentType: contentTypeOf(path), head: head.subarray(0, off) };
+  } finally {
+    f.close();
+  }
+}
+
+/** Deletes the file at `path`, as the Storage API's delete does: nothing stored there is already done. */
+export async function removeLocal(path: string): Promise<void> {
+  if (!localMediaEnabled()) throw disabled();
+  try {
+    await Deno.remove(fileOf(path));
+  } catch (err) {
+    if (!(err instanceof Deno.errors.NotFound)) throw err;
+  }
 }
 
 /** GET /v1/local-media/lite-media/<path>: the stored bytes and their content type; 404 when nothing is there. */

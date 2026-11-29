@@ -30,9 +30,11 @@ import {
 } from "@stellar/stellar-sdk";
 import postgres from "postgres";
 import { DURATION_SETS_V2, parseDeploymentV2 } from "../../supabase/functions/_shared/deployments/index.ts";
-import { contractAllowlist, NetworkConfig, TESTNET, withDeployment, withDeploymentV2 } from "../../supabase/functions/_shared/networks.ts";
+import { CALL_CLASSES, contractAllowlist, FEE_CLASSES, NetworkConfig, STEP_KIND_CLASSES, TESTNET, V2_ONLY_ROLES, withDeployment, withDeploymentV2 } from "../../supabase/functions/_shared/networks.ts";
+import { DEFAULT_ESTIMATES } from "../../supabase/functions/_shared/fees.ts";
 import { FeeCaps, Intent, runtimeWasmHashOf, V2PinSource, v2Pins, verifyFeePayer, verifyTransaction } from "../../supabase/functions/_shared/verify.ts";
 import { SEP53_PREFIX, sha256 } from "../../supabase/functions/_shared/auth.ts";
+import { tlsOption } from "../../supabase/functions/_shared/db.ts";
 
 const PASS = TESTNET.passphrase;
 const out = new URL("../../../ios/Packages/StellarKit/Tests/StellarCoreTests/Vectors/", import.meta.url).pathname;
@@ -42,8 +44,11 @@ const syntheticOnly = Deno.args.includes("--synthetic-only");
 const FEES: FeeCaps = {
   maxFee: TESTNET.feePolicy.maxFee,
   maxInclusionPerOp: TESTNET.feePolicy.maxInclusionPerOp,
+  activationMaxFee: TESTNET.feePolicy.activationMaxFee,
 };
-const MONAD_DOMAIN = TESTNET.bridge.monad!.domain;
+/** FEES' whole-fee cap and inclusion bid cap per operation, as numbers for the boundary vectors. */
+const FEE_CAP = Number(FEES.maxFee);
+const BID_CAP = Number(FEES.maxInclusionPerOp);
 const WASM = TESTNET.deployment!.launchTokenWasmHash;
 
 interface Step {
@@ -67,8 +72,9 @@ interface Vector {
   /** Launch tokens the phone verified on chain (their WASM is the pinned one). */
   launchTokens: string[];
   launchTokenWasmHash: string;
-  monadDomain: number;
-  feePolicy: { maxFee: string; maxInclusionPerOp: string };
+  feePolicy: { maxFee: string; maxInclusionPerOp: string; activationMaxFee?: string; userCeilings?: false; userCaps?: Record<string, { maxFee: string; maxResourceFee: string }> };
+  /** The pinned contracts by role, which decide a transaction's fee class. */
+  roles: Record<string, string[]>;
   /** v2's pins; null where v2 isn't deployed. */
   v2: VectorV2 | null;
   /** The pinned Disperse contract (PinnedContracts' `disperse` role); null where there is none. */
@@ -78,6 +84,8 @@ interface Vector {
   now: number;
   /** The step's fee-payer flags, when the vector is about who pays. */
   step?: Step;
+  /** The assets (contract ids) a changeTrust may enable, as the phone's form implies them; null binds nothing. */
+  enables: string[] | null;
   expect: {
     ok: boolean;
     reason?: string;
@@ -149,6 +157,8 @@ function decodedOf(tx: Transaction): Vector["decoded"] {
 
 /** What a vector is judged against: the contracts the app pins, v2's pins and the pinned Disperse. */
 interface Pins {
+  /** The pinned contracts by role (contractAllowlist), which decide a transaction's fee class. */
+  roles: Record<string, string[]>;
   allowed: string[];
   v2: VectorV2 | null;
   disperse: string | null;
@@ -159,6 +169,7 @@ interface Pins {
 function pinsOf(net: NetworkConfig): Pins {
   const d = net.deploymentV2;
   return {
+    roles: contractAllowlist(net),
     allowed: Object.values(contractAllowlist(net)).flat(),
     v2: d
       ? {
@@ -183,6 +194,24 @@ interface Judged {
   runtime?: Record<string, string>;
   now: number;
   step?: Step;
+  /** The assets the phone's form lets a changeTrust enable (PlanBindings.enables); absent binds nothing. */
+  enables?: string[];
+  /** Fee caps of the vector's own (a fee class's ceiling); FEES otherwise. */
+  feePolicy?: FeeCaps;
+}
+
+/** A vector's fee caps as JSON: stroops as strings. */
+function policyJson(p: FeeCaps): Vector["feePolicy"] {
+  return {
+    maxFee: p.maxFee.toString(),
+    maxInclusionPerOp: p.maxInclusionPerOp.toString(),
+    ...(p.activationMaxFee !== undefined ? { activationMaxFee: p.activationMaxFee.toString() } : {}),
+    ...(p.userCaps
+      ? { userCaps: Object.fromEntries(Object.entries(p.userCaps).map(([c, cap]) => [c, { maxFee: cap.maxFee.toString(), maxResourceFee: cap.maxResourceFee.toString() }])) }
+      : {}),
+    // No user fee ceilings at all (testnet's policy): FeePolicy.userCeilings false on the phone.
+    ...(p.userCaps === null ? { userCeilings: false } : {}),
+  };
 }
 
 function judge(j: Judged): Vector {
@@ -195,12 +224,14 @@ function judge(j: Judged): Vector {
     passphrase: PASS,
     allowedContracts: new Set([...j.pins.allowed, ...launchTokens]),
     now: j.now,
-    feePolicy: FEES,
+    feePolicy: j.feePolicy ?? FEES,
+    roles: j.pins.roles,
     launchTokenWasmHash: WASM,
-    monadDomain: MONAD_DOMAIN,
     v2: v2 ? v2Pins(v2, BigInt(v2.maxLaunchFeeStroops)) : null,
     runtimeContracts: runtime,
     disperse: j.pins.disperse,
+    enables: j.enables ? new Set(j.enables) : null,
+    launchTokens: new Set(launchTokens),
   };
   let expect: Vector["expect"];
   try {
@@ -225,13 +256,14 @@ function judge(j: Judged): Vector {
     allowed: j.pins.allowed,
     launchTokens,
     launchTokenWasmHash: WASM,
-    monadDomain: MONAD_DOMAIN,
-    feePolicy: { maxFee: FEES.maxFee.toString(), maxInclusionPerOp: FEES.maxInclusionPerOp.toString() },
+    feePolicy: policyJson(j.feePolicy ?? FEES),
+    roles: j.pins.roles,
     v2,
     disperse: j.pins.disperse,
     runtime,
     now: j.now,
     ...(j.step ? { step: j.step } : {}),
+    enables: j.enables ?? null,
     expect,
     decoded: decodedOf(j.tx),
   };
@@ -242,7 +274,8 @@ const vectors: Vector[] = [];
 // ------------------------------------------------------------------------------------------------ real transactions
 const dbUrl = Deno.env.get("LITE_DB_URL");
 if (dbUrl && !syntheticOnly) {
-  const db = postgres(dbUrl, { onnotice: () => {} });
+  // Over TLS unless the database is on this machine, as the functions' own pool (db.ts tlsOption).
+  const db = postgres(dbUrl, { onnotice: () => {}, ...tlsOption(dbUrl) });
   const sponsor = Deno.env.get("SPONSOR_PUBLIC")!;
   const live = pinsOf(withDeployment(TESTNET, Deno.env.get("LITE_DEPLOYMENT") ?? "testnet"));
   const launches = (await db`select token from lite.launches`).map((r) => r.token as string);
@@ -274,7 +307,6 @@ const ROUTER = c.soroswapRouter;
 const AQUARIUS = c.aquariusRouter!;
 const LAUNCHPAD = c.launchpad!;
 const POOL = c.blendPools[0].id;
-const MESSENGER = c.cctp!.tokenMessengerMinter;
 const XLM = Asset.native().contractId(PASS);
 const USDC_ASSET = new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5");
 const USDC = USDC_ASSET.contractId(PASS);
@@ -284,7 +316,6 @@ const EVIL = new Contract("CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC
 const TOKEN = StrKey.encodeContract(Buffer.alloc(32, 0x22));
 /** A Soroswap pair: a contract a swap's footprint names, and nobody pins. */
 const PAIR = StrKey.encodeContract(Buffer.alloc(32, 0x33));
-const MONAD_USER = "0x" + "12".repeat(20);
 const NOW = 1_800_000_000;
 
 function tx(ops: xdr.Operation[], o: { source?: string | MuxedAccount; maxTime?: number; fee?: string; memo?: Memo; soroban?: xdr.SorobanTransactionData } = {}) {
@@ -305,10 +336,10 @@ function withFee(t: Transaction, fee: number): Transaction {
   envelope.v1().tx().fee(fee);
   return new Transaction(envelope, PASS);
 }
-/** The same trustline change with another limit (stellar-sdk won't build a negative one). */
-function withLimit(t: Transaction, limit: bigint): Transaction {
+/** The same trustline change with another limit (stellar-sdk won't build a negative one); `index` is the changeTrust's. */
+function withLimit(t: Transaction, limit: bigint, index = 0): Transaction {
   const envelope = t.toEnvelope();
-  envelope.v1().tx().operations()[0].body().changeTrustOp().limit(xdr.Int64.fromString(limit.toString()));
+  envelope.v1().tx().operations()[index].body().changeTrustOp().limit(xdr.Int64.fromString(limit.toString()));
   return new Transaction(envelope, PASS);
 }
 const resources = (resourceFee: number, readWrite: xdr.LedgerKey[] = []) => new SorobanDataBuilder().setResourceFee(resourceFee).setReadWrite(readWrite).build();
@@ -327,6 +358,16 @@ const str = (s: string) => nativeToScVal(s, { type: "string" });
 const invoke = (ic: xdr.InvokeContractArgs, subs: xdr.SorobanAuthorizedInvocation[] = [], extra: xdr.SorobanAuthorizationEntry[] = []) =>
   Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeInvokeContract(ic), auth: [src(inv(ic, subs)), ...extra] });
 const pull = (token: string, to: string, amount: bigint) => inv(call(token, "transfer", [addr(user), addr(to), i128(amount)]));
+/** A Blend submit's requests (Request { address, amount, request_type }): 0 a deposit, 1 a withdrawal, 4 a borrow; of
+ *  USDC unless a request names another asset. */
+const blendRequests = (...requests: [number, bigint, string?][]) =>
+  xdr.ScVal.scvVec(requests.map(([type, amount, asset = USDC]) =>
+    xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("address"), val: addr(asset) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: i128(amount) }),
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("request_type"), val: u32(type) }),
+    ])
+  ));
 
 // Soroswap: swap_exact_tokens_for_tokens(amount_in, amount_out_min, path, to, deadline).
 function swapCall(amount: bigint, minOut = 1n, to = user, contract = ROUTER) {
@@ -354,10 +395,10 @@ const callIntent = (kind: string, contract: string, fn: string, spend: Record<st
   calls: [{ contract, fn }],
   ...extra,
 });
-const activateOps = (startingBalance = "0") => [
+const activateOps = (startingBalance = "0", asset = USDC_ASSET) => [
   Operation.createAccount({ destination: user, startingBalance }),
   Operation.beginSponsoringFutureReserves({ sponsoredId: user }),
-  Operation.changeTrust({ asset: USDC_ASSET, source: user }),
+  Operation.changeTrust({ asset, source: user }),
   Operation.endSponsoringFutureReserves({ source: user }),
 ];
 const activateIntent: Intent = {
@@ -383,8 +424,58 @@ const balanceKey = (token: string) =>
 const codeKey = (hex: string) => xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.from(hex, "hex") }));
 const restoreIntent = (kind = "restore"): Intent => ({ kind, summary: "", spend: {}, ops: ["restoreFootprint"] });
 const sponsoredTrustIntent: Intent = { ...trustIntent, ops: ["beginSponsoringFutureReserves", "changeTrust", "endSponsoringFutureReserves"] };
-/** A step DyorHQ's fee-bump pays (DESIGN-stellar-native §2.4). */
-const SPONSORED = { step: { feePayer: "sponsor", sponsorReason: "network_fee" } };
+/** Fee caps with a ceiling per fee class (DESIGN-stellar-native §2.4), for the vectors about them: each its own, within
+ *  FEES' whole-fee cap, and 5,000 above its resource fee (within one operation's inclusion cap), so a transaction at a
+ *  ceiling passes every other cap. */
+const CLASS_FEES: FeeCaps = {
+  ...FEES,
+  userCaps: {
+    classic: { maxFee: 1_000n, maxResourceFee: 0n },
+    token: { maxFee: 500_000n, maxResourceFee: 495_000n },
+    swap: { maxFee: 1_000_000n, maxResourceFee: 995_000n },
+    aquarius: { maxFee: 3_905_000n, maxResourceFee: 3_900_000n },
+    earnDeposit: { maxFee: 1_805_000n, maxResourceFee: 1_800_000n },
+    earnWithdraw: { maxFee: 255_000n, maxResourceFee: 250_000n },
+    launchCreate: { maxFee: 5_505_000n, maxResourceFee: 5_500_000n },
+    launchTrade: { maxFee: 855_000n, maxResourceFee: 850_000n },
+    launchGraduate: { maxFee: 5_405_000n, maxResourceFee: 5_400_000n },
+    launchHarvest: { maxFee: 1_105_000n, maxResourceFee: 1_100_000n },
+    launchClaim: { maxFee: 355_000n, maxResourceFee: 350_000n },
+    disperse: { maxFee: 2_005_000n, maxResourceFee: 2_000_000n },
+    restore: { maxFee: 1_705_000n, maxResourceFee: 1_700_000n },
+  },
+};
+
+/** Testnet's policy: no user fee ceilings (userCaps null), the sponsor's caps as FEES'. */
+const NO_CEILINGS: FeeCaps = { ...FEES, userCaps: null };
+
+/** The same transaction declaring another resource fee (its Soroban data) and another fee. */
+function withResourceFee(t: Transaction, resourceFee: bigint, fee: bigint): Transaction {
+  const envelope = t.toEnvelope();
+  const body = envelope.v1().tx();
+  const ext = body.ext();
+  const data = ext.switch() === 1 ? ext.sorobanData() : resources(0);
+  data.resourceFee(xdr.Int64.fromString(resourceFee.toString()));
+  body.ext(new xdr.TransactionExt(1, data));
+  body.fee(Number(fee));
+  return new Transaction(envelope, PASS);
+}
+
+/** A vector of `base`'s transaction at `cls`'s CLASS_FEES ceiling (accepted, as `base` is), and one stroop over it. */
+function atTheCeiling(base: Synthetic, cls: keyof NonNullable<FeeCaps["userCaps"]>): Synthetic[] {
+  const [name, t, intent, extra] = base;
+  const cap = CLASS_FEES.userCaps![cls];
+  const named = `${name.replace(/ ok$/, "")} at the ${cls} ceiling`;
+  return [
+    [`${named} ok`, withResourceFee(t, cap.maxResourceFee, cap.maxFee), intent, { ...extra, ...USER, feePolicy: CLASS_FEES }],
+    [`${named}, one stroop over`, withResourceFee(t, cap.maxResourceFee, cap.maxFee + 1n), intent, { ...extra, ...USER, feePolicy: CLASS_FEES }],
+  ];
+}
+/** A step DyorHQ's fee-bump pays (DESIGN-stellar-native §2.4): a setup trustline, or a mainnet starter swap. */
+const SETUP = { step: { feePayer: "sponsor", sponsorReason: "setup" } };
+const STARTER = { step: { feePayer: "sponsor", sponsorReason: "starter_swap" } };
+/** A step the user pays, at the fee it declares. */
+const USER = { step: { feePayer: "user", sponsorReason: null } };
 
 /** A synthetic vector: judged against SYNTHETIC's pins (v2 pinned), or with `v1Only` against the same contracts without
  *  v2's pins (v1's rules alone, as before v2 was deployed). */
@@ -415,18 +506,29 @@ const syn: Synthetic[] = [
   ["create account for another", tx([Operation.createAccount({ destination: third, startingBalance: "2" })]), { kind: "payment", summary: "", spend: { [XLM]: "20000000" }, ops: ["createAccount"], to: friend }],
 
   // Fee caps (§4.4).
-  ["classic fee at the cap ok", tx([pay("1")], { fee: "200000" }), payIntent("10000000")],
-  ["inclusion over the cap", tx([pay("1")], { fee: "200001" }), payIntent("10000000")],
-  ["two operations at the cap ok", tx([pay("1"), pay("1")], { fee: "200000" }), payIntent("20000000")],
-  ["soroban fee at the caps ok", tx([swapOp(100n, 100n)], { fee: "200000", soroban: resources(29_800_000) }), swapIntent(100n)],
-  ["soroban fee over the cap", tx([swapOp(100n, 100n)], { fee: "200001", soroban: resources(29_800_000) }), swapIntent(100n)],
-  ["soroban inclusion over the cap", tx([swapOp(100n, 100n)], { fee: "200001", soroban: resources(1_000_000) }), swapIntent(100n)],
+  // At and one stroop over the pinned caps (FEES: the testnet policy's whole-fee cap and inclusion bid per operation).
+  ["classic fee at the cap ok", tx([pay("1")], { fee: String(BID_CAP) }), payIntent("10000000")],
+  ["inclusion over the cap", tx([pay("1")], { fee: String(BID_CAP + 1) }), payIntent("10000000")],
+  ["two operations at the cap ok", tx([pay("1"), pay("1")], { fee: String(BID_CAP) }), payIntent("20000000")],
+  ["soroban fee at the caps ok", tx([swapOp(100n, 100n)], { fee: String(BID_CAP), soroban: resources(FEE_CAP - BID_CAP) }), swapIntent(100n)],
+  ["soroban fee over the cap", tx([swapOp(100n, 100n)], { fee: String(BID_CAP + 1), soroban: resources(FEE_CAP - BID_CAP) }), swapIntent(100n)],
+  ["soroban inclusion over the cap", tx([swapOp(100n, 100n)], { fee: String(BID_CAP + 1), soroban: resources(FEE_CAP / 10) }), swapIntent(100n)],
   ["resource fee above fee", withFee(tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), 400_000), swapIntent(100n)],
 
   // The sponsor only in an activation and as a trustline's sponsor (§4.4 rule 4; DESIGN-stellar-native §2.3).
   ["activate ok", tx(activateOps(), { source: sponsor }), activateIntent, { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
   ["activate funds XLM", tx(activateOps("5"), { source: sponsor }), activateIntent],
-  ["sponsored trust ok", withFee(tx(sponsoredTrust(USDC_ASSET)), 0), sponsoredTrustIntent, SPONSORED],
+  // The sponsor's activation is held to activationMaxFee, not a user's classic ceiling: four operations at the
+  // inclusion cap pass under class ceilings that would refuse a user's classic transaction of that fee.
+  ["activate at the inclusion cap per operation ok", tx(activateOps(), { source: sponsor, fee: String(BID_CAP) }), activateIntent, { feePolicy: CLASS_FEES }],
+  ["a user's classic transaction at that fee", tx([pay("1"), pay("1"), pay("1"), pay("1")], { fee: String(BID_CAP) }), payIntent("40000000"), { feePolicy: CLASS_FEES }],
+  ["activate above activationMaxFee", tx(activateOps(), { source: sponsor, fee: String(BID_CAP) }), activateIntent, { feePolicy: { ...CLASS_FEES, activationMaxFee: BigInt(4 * BID_CAP - 1) } }],
+  // Held to activationMaxFee alone: a bid per operation above the user's inclusion cap is DyorHQ's to pay, so the
+  // activation at activationMaxFee passes whatever that is per operation, and one stroop over it doesn't.
+  ["activate at activationMaxFee, above the inclusion cap per operation ok", withFee(tx(activateOps(), { source: sponsor }), Number(FEES.activationMaxFee)), activateIntent, { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
+  ["activate one stroop over activationMaxFee", withFee(tx(activateOps(), { source: sponsor }), Number(FEES.activationMaxFee) + 1), activateIntent],
+  ["setup trust ok", withFee(tx(sponsoredTrust(USDC_ASSET)), 0), sponsoredTrustIntent, SETUP],
+  ["setup trust that declares a fee", tx(sponsoredTrust(USDC_ASSET)), sponsoredTrustIntent, SETUP],
   ["sponsor outside a setup or a trustline", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), pay("1"), Operation.endSponsoringFutureReserves({ source: user })]), { ...payIntent("10000000"), ops: ["beginSponsoringFutureReserves", "payment", "endSponsoringFutureReserves"] }],
   ["sponsor creates an account in a trust", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.createAccount({ destination: user, startingBalance: "0", source: sponsor }), Operation.endSponsoringFutureReserves({ source: user })]), { ...trustIntent, ops: ["beginSponsoringFutureReserves", "createAccount", "endSponsoringFutureReserves"] }],
   ["trust sponsoring another account", tx([Operation.beginSponsoringFutureReserves({ sponsoredId: third, source: sponsor }), Operation.changeTrust({ asset: USDC_ASSET, source: user }), Operation.endSponsoringFutureReserves({ source: user })]), sponsoredTrustIntent],
@@ -435,6 +537,55 @@ const syn: Synthetic[] = [
   ["trust undeclared asset", tx([Operation.changeTrust({ asset: new Asset("EVIL", sponsor) })]), trustIntent],
   ["trust removed", tx([Operation.changeTrust({ asset: USDC_ASSET, limit: "0" })]), trustIntent],
   ["trust with a negative limit", withLimit(tx([Operation.changeTrust({ asset: USDC_ASSET })]), -1n), trustIntent],
+  ["trust with a limit below the maximum", tx([Operation.changeTrust({ asset: USDC_ASSET, limit: "1000" })]), trustIntent],
+  ["trust one stroop below the maximum", withLimit(tx([Operation.changeTrust({ asset: USDC_ASSET })]), 9_223_372_036_854_775_806n), trustIntent],
+  ["setup trust with a limit below the maximum", withLimit(withFee(tx(sponsoredTrust(USDC_ASSET)), 0), 1n, 1), sponsoredTrustIntent, { ...SETUP, enables: [USDC] }],
+
+  // Which asset a trustline may enable: the one the phone's form implies (a swap's bought token, an Earn withdrawal's
+  // asset, the token the user chose to enable), never one the server added; none for a send.
+  ["trust of the asset the action needs", tx([Operation.changeTrust({ asset: USDC_ASSET })]), trustIntent, { ...USER, enables: [USDC] }],
+  ["trust of another asset than the action needs", tx([Operation.changeTrust({ asset: USDC_ASSET })]), trustIntent, { enables: [XLM] }],
+  ["trust in an action that needs none", tx([Operation.changeTrust({ asset: USDC_ASSET })]), trustIntent, { enables: [] }],
+  [
+    "trust the intent declares but the action doesn't need",
+    tx([Operation.changeTrust({ asset: new Asset("SPAM", third) })]),
+    { ...trustIntent, trust: [`SPAM:${third}`] },
+    { enables: [USDC] },
+  ],
+  ["setup trust of the asset the setup needs", withFee(tx(sponsoredTrust(USDC_ASSET)), 0), sponsoredTrustIntent, { ...SETUP, enables: [USDC] }],
+  // The setup is bound to the one asset the build pins for it (the network's USDC): another USDC-coded classic, or any
+  // other asset, is refused, though the sandwich is exact and the intent names it.
+  [
+    "setup trust of an asset the setup doesn't need",
+    withFee(tx(sponsoredTrust(new Asset("USDC", third))), 0),
+    { ...sponsoredTrustIntent, trust: [`USDC:${third}`] },
+    { ...SETUP, enables: [USDC] },
+  ],
+  [
+    "setup trust with its changeTrust outside the sandwich",
+    withFee(tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.endSponsoringFutureReserves({ source: user }), Operation.changeTrust({ asset: USDC_ASSET, source: user })]), 0),
+    sponsoredTrustIntent,
+    { ...SETUP, enables: [USDC] },
+  ],
+  ["activation of an asset the setup doesn't need", tx(activateOps(), { source: sponsor }), activateIntent, { enables: [] }],
+  // The activation under the setup's own binding (the one asset the build pins for it), as the phone runs it.
+  ["activation under the setup's binding ok", tx(activateOps(), { source: sponsor }), activateIntent, { ...SETUP, enables: [USDC] }],
+  [
+    "activation of another asset than the setup's binding",
+    tx(activateOps("0", new Asset("USDC", third)), { source: sponsor }),
+    { ...activateIntent, trust: [`USDC:${third}`] },
+    { ...SETUP, enables: [USDC] },
+  ],
+  // Under a binding, the bound asset too must be at the maximum limit, every changeTrust must be bound, and nothing is
+  // removed.
+  ["trust of the bound asset below the maximum", tx([Operation.changeTrust({ asset: USDC_ASSET, limit: "1000" })]), trustIntent, { ...USER, enables: [USDC] }],
+  [
+    "trust of a bound and an unbound asset in one transaction",
+    tx([Operation.changeTrust({ asset: USDC_ASSET }), Operation.changeTrust({ asset: new Asset("SPAM", third) })]),
+    { ...trustIntent, trust: [USDC_SPEC, `SPAM:${third}`] },
+    { ...USER, enables: [USDC] },
+  ],
+  ["removal of the bound asset's trustline", tx([Operation.changeTrust({ asset: USDC_ASSET, limit: "0" })]), trustIntent, { ...USER, enables: [USDC] }],
 
   // Destinations and memos (§5.2).
   ["payment to another destination", tx([pay("5", third)]), payIntent("50000000")],
@@ -529,28 +680,57 @@ const syn: Synthetic[] = [
       ["blend submit to another account", tx([invoke(submit(third), [pull(USDC, POOL, 50n)])]), intent],
     ] as Synthetic[];
   })(),
+
+  // Each call rule applies only to the role it was written for (CALL_CLASSES): a token's function on a router or the
+  // launchpad's on a token is refused, whatever the intent names, and Blend's submit only deposits or withdraws.
+  ["blend withdrawal ok", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), blendRequests([1, 50n])]))]), callIntent("earn_withdraw", POOL, "submit", {}, { receive: { [USDC]: "50" } })],
+  // A withdrawal asks Blend for what the review shows: the asset the intent receives, and at least its minimum (a
+  // withdrawal of everything asks for more, and Blend pays it up to the supply).
   ...(() => {
-    const burn = (domain: number, recipient: string) =>
-      call(MESSENGER, "deposit_for_burn", [
-        addr(user),
-        i128(70n),
-        u32(domain),
-        xdr.ScVal.scvBytes(Buffer.concat([Buffer.alloc(12), Buffer.from(recipient.slice(2), "hex")])),
-        addr(USDC),
-        xdr.ScVal.scvBytes(Buffer.alloc(32)),
-        i128(0n),
-        u32(2000),
-      ]);
-    const intent = callIntent("bridge_out", MESSENGER, "deposit_for_burn", { [USDC]: "70" }, { to: MONAD_USER });
-    const approve = (spender: string) => call(USDC, "approve", [addr(user), addr(spender), i128(70n), u32(100)]);
+    const withdraw = (...requests: [number, bigint, string?][]) => tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), blendRequests(...requests)]))]);
+    const intent = callIntent("earn_withdraw", POOL, "submit", {}, { receive: { [USDC]: "50" } });
     return [
-      ["cctp burn ok", tx([invoke(burn(MONAD_DOMAIN, MONAD_USER), [pull(USDC, MESSENGER, 70n)])]), intent],
-      ["cctp burn to another mint recipient", tx([invoke(burn(MONAD_DOMAIN, "0x" + "34".repeat(20)), [pull(USDC, MESSENGER, 70n)])]), intent],
-      ["cctp burn to another domain", tx([invoke(burn(MONAD_DOMAIN + 1, MONAD_USER), [pull(USDC, MESSENGER, 70n)])]), intent],
-      ["cctp approve ok", tx([invoke(approve(MESSENGER))]), callIntent("approve", USDC, "approve", { [USDC]: "70" })],
-      ["approve for an unpinned spender", tx([invoke(approve(EVIL))]), callIntent("approve", USDC, "approve", { [USDC]: "70" })],
+      ["blend withdrawal of another asset than the intent receives", withdraw([1, 50n, XLM]), intent],
+      ["blend withdrawal below the minimum the intent receives", withdraw([1, 49n]), intent],
+      ["blend withdrawal of one stroop", withdraw([1, 1n]), intent],
+      ["blend withdrawal of nothing", withdraw([1, 0n]), intent],
+      ["blend withdrawal of everything, asking for more than the minimum ok", withdraw([1, 51n]), intent],
+      ["blend withdrawal whose requests together ask for the minimum ok", withdraw([1, 20n], [1, 30n]), intent],
+      ["blend withdrawal of the asset received beside one of another asset", withdraw([1, 50n], [1, 50n, XLM]), intent],
+      // Each request fits what the verifiers read; the two together don't, and both refuse that as out of range
+      // rather than let the sum wrap or trap.
+      ["blend withdrawal whose requests together overflow", withdraw([1, 2n ** 63n - 1n], [1, 2n ** 63n - 1n]), intent],
+      // The asset is compared as written, byte for byte: a receive that names USDC with a Kelvin sign (U+212A) for its
+      // K, which Unicode counts as the same text, is another asset than the USDC the request asks for.
+      [
+        "blend withdrawal under a receive that names the asset in another normalization",
+        withdraw([1, 50n]),
+        callIntent("earn_withdraw", POOL, "submit", {}, { receive: { [USDC.replace("K", "K")]: "50" } }),
+      ],
+      ["blend deposit under an intent that shows a receive", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), blendRequests([0, 50n])]), [pull(USDC, POOL, 50n)])]), callIntent("earn_deposit", POOL, "submit", { [USDC]: "50" }, { receive: { [USDC]: "50" } })],
     ] as Synthetic[];
   })(),
+  ["blend borrow", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), blendRequests([4, 50n])]))]), callIntent("earn_deposit", POOL, "submit")],
+  ["blend deposit beside a borrow", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), blendRequests([0, 50n], [4, 50n])]), [pull(USDC, POOL, 50n)])]), callIntent("earn_deposit", POOL, "submit", { [USDC]: "50" })],
+  ["blend submit with no request", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), xdr.ScVal.scvVec([])]))]), callIntent("earn_deposit", POOL, "submit")],
+  [
+    "token transfer called on the Soroswap router",
+    tx([invoke(call(ROUTER, "transfer", [addr(user), addr(friend), i128(100n)]))]),
+    callIntent("payment", ROUTER, "transfer", {}, { to: friend }),
+  ],
+  ["launchpad graduate called on a token", tx([Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeInvokeContract(call(USDC, "graduate", [addr(TOKEN)])), auth: [] })]), callIntent("launch_graduate", USDC, "graduate")],
+  ["launchpad graduate called on the Blend pool", tx([invoke(call(POOL, "graduate", [addr(TOKEN)]))]), callIntent("launch_graduate", POOL, "graduate")],
+  ["launchpad graduate ok", tx([invoke(call(LAUNCHPAD, "graduate", [addr(TOKEN)]))]), callIntent("launch_graduate", LAUNCHPAD, "graduate")],
+  [
+    "approve on a launch token",
+    tx([invoke(call(TOKEN, "approve", [addr(user), addr(ROUTER), i128(100n), u32(1000)]))]),
+    callIntent("approve", TOKEN, "approve", { [TOKEN]: "100" }),
+    { launchTokens: [TOKEN] },
+  ],
+  ["a launch token's claim on a pinned token", tx([invoke(call(USDC, "claim", [addr(user)]))]), callIntent("launch_claim", USDC, "claim")],
+  ["a launch token's claim on a v1 launch token", tx([invoke(call(TOKEN, "claim", [addr(user)]))]), callIntent("launch_claim", TOKEN, "claim"), { launchTokens: [TOKEN] }],
+  // The app signs no allowance: a token's approve is refused outright, whatever its spender and its declared spend.
+  ["an approve is refused", tx([invoke(call(USDC, "approve", [addr(user), addr(ROUTER), i128(70n), u32(100)]))]), callIntent("approve", USDC, "approve", { [USDC]: "70" })],
   ["function without a rule", tx([invoke(call(ROUTER, "add_liquidity", [addr(user)]))]), callIntent("swap", ROUTER, "add_liquidity")],
 
   // Where a decoder or a comparison could tell the verifiers apart: an authorization is of the call itself only byte for
@@ -577,8 +757,27 @@ const syn: Synthetic[] = [
 
   // Restores (§4.9).
   ["restore ok", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(LAUNCHPAD), balanceKey(TOKEN), codeKey(WASM)]) }), restoreIntent(), { launchTokens: [TOKEN] }],
+  // The step a restore serves uses what it brings back (its footprint holds every restored entry): the phone ties a
+  // restore to the step right after it (PlanBindings.Check.transaction), and these are the steps "restore ok" serves.
+  [
+    "launch token transfer that uses the restored data ok",
+    tx([invoke(call(TOKEN, "transfer", [addr(user), addr(friend), i128(100n)]))], { soroban: resources(50_000, [instanceKey(LAUNCHPAD), balanceKey(TOKEN), codeKey(WASM)]) }),
+    callIntent("payment", TOKEN, "transfer", { [TOKEN]: "100" }, { to: friend }),
+    { launchTokens: [TOKEN] },
+  ],
   ["restore with a footprint outside the allowlist", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(LAUNCHPAD), balanceKey(EVIL)]) }), restoreIntent()],
   ["restore of another WASM", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [codeKey("cd".repeat(32))]) }), restoreIntent()],
+  // A restore brings back data, all of it written: one with no data restores nothing, and data read only can't be
+  // restored, so neither serves a step (PlanBindings.Check.transaction refuses both too).
+  ["restore with an empty footprint", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, []) }), restoreIntent()],
+  [
+    "restore of data it only reads",
+    tx([Operation.restoreFootprint({})], {
+      soroban: new SorobanDataBuilder().setResourceFee(50_000).setReadOnly([instanceKey(LAUNCHPAD)]).setReadWrite([balanceKey(TOKEN)]).build(),
+    }),
+    restoreIntent(),
+    { launchTokens: [TOKEN] },
+  ],
   ["restore outside its own intent", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [instanceKey(LAUNCHPAD)]) }), restoreIntent("swap")],
   // A restore step is the restore alone: a server that answers one with a trustline of its choosing (which would hold
   // the user's own reserve) is refused, whatever its intent lists.
@@ -599,21 +798,84 @@ const syn: Synthetic[] = [
 
   // Who pays (DESIGN-stellar-native §2.4): a fee of 0 is DyorHQ's to pay, whatever the server says; a step marked as
   // sponsored that declares a fee is refused (verifyFeePayer, PlanFees).
-  ["sponsored payment with a fee of 0", withFee(tx([pay("1")]), 0), payIntent("10000000"), SPONSORED],
-  ["sponsored step that declares a fee", tx([pay("1")]), payIntent("10000000"), SPONSORED],
-  ["sponsored step that declares one stroop", withFee(tx([pay("1")]), 1), payIntent("10000000"), SPONSORED],
-  ["sponsored contract call with a fee of 0", withFee(tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), 0), swapIntent(100n), SPONSORED],
-  ["sponsored contract call with a resource fee at the cap", withFee(tx([swapOp(100n, 100n)], { soroban: resources(30_000_000) }), 0), swapIntent(100n), SPONSORED],
-  ["sponsored contract call with a resource fee above the cap", withFee(tx([swapOp(100n, 100n)], { soroban: resources(30_000_001) }), 0), swapIntent(100n), SPONSORED],
-  ["a fee of 0 the server calls the user's", withFee(tx([pay("1")]), 0), payIntent("10000000"), { step: { feePayer: "user", sponsorReason: null } }],
+  // Who pays (DESIGN-stellar-native §2.4): the user, at the fee the step declares, except an account's setup and a
+  // starter swap, whose own fee is 0 for DyorHQ's fee-bump.
+  ["user-paid payment ok", tx([pay("1")]), payIntent("10000000"), USER],
+  ["user-paid contract call ok", tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), swapIntent(100n), USER],
+  ["a payment with a fee of 0", withFee(tx([pay("1")]), 0), payIntent("10000000"), STARTER],
+  ["sponsored step that declares a fee", tx([pay("1")]), payIntent("10000000"), STARTER],
+  ["sponsored step that declares one stroop", withFee(tx([pay("1")]), 1), payIntent("10000000"), STARTER],
+  ["starter swap with a fee of 0", withFee(tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), 0), swapIntent(100n), STARTER],
+  ["starter swap that declares a fee", tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), swapIntent(100n), STARTER],
+  ["starter swap with a resource fee at the cap", withFee(tx([swapOp(100n, 100n)], { soroban: resources(FEE_CAP) }), 0), swapIntent(100n), STARTER],
+  ["starter swap with a resource fee above the cap", withFee(tx([swapOp(100n, 100n)], { soroban: resources(FEE_CAP + 1) }), 0), swapIntent(100n), STARTER],
+  ["a fee of 0 the server calls the user's", withFee(tx([pay("1")]), 0), payIntent("10000000"), USER],
+  ["a swap with a fee of 0 the server calls the user's", withFee(tx([swapOp(100n, 100n)], { soroban: resources(500_000) }), 0), swapIntent(100n), USER],
+  ["a trustline with a fee of 0 and no sponsor", withFee(tx([Operation.changeTrust({ asset: USDC_ASSET })]), 0), trustIntent, SETUP],
+  // A setup trustline is exactly the sponsor's sandwich around one changeTrust (DESIGN-stellar-native §2.3).
+  [
+    "setup trust in the wrong order",
+    withFee(tx([Operation.changeTrust({ asset: USDC_ASSET, source: user }), Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.endSponsoringFutureReserves({ source: user })]), 0),
+    sponsoredTrustIntent,
+    SETUP,
+  ],
+  [
+    "setup trust with two trustlines",
+    withFee(tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.changeTrust({ asset: USDC_ASSET, source: user }), Operation.changeTrust({ asset: new Asset("EURC", third), source: user }), Operation.endSponsoringFutureReserves({ source: user })]), 0),
+    { ...sponsoredTrustIntent, trust: [USDC_SPEC, `EURC:${third}`] },
+    SETUP,
+  ],
+  [
+    "setup trust with no trustline",
+    withFee(tx([Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sponsor }), Operation.endSponsoringFutureReserves({ source: user })]), 0),
+    sponsoredTrustIntent,
+    SETUP,
+  ],
+  [
+    "setup trust with an extra operation",
+    withFee(tx([...sponsoredTrust(USDC_ASSET), Operation.payment({ destination: friend, asset: Asset.native(), amount: "1" })]), 0),
+    { ...sponsoredTrustIntent, ops: [...sponsoredTrustIntent.ops!, "payment"], to: friend, spend: { [XLM]: "10000000" } },
+    SETUP,
+  ],
+  [
+    "setup trust of another asset than the intent names",
+    withFee(tx(sponsoredTrust(new Asset("EURC", third))), 0),
+    { ...sponsoredTrustIntent, trust: [USDC_SPEC, `EURC:${third}`] },
+    SETUP,
+  ],
   ["setup flag on a user's transaction", tx([pay("1")]), payIntent("10000000"), { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
+  // The intent names one asset and the sandwich's changeTrust another: the setup shape refuses it at the asset itself.
+  ["setup trust whose changeTrust isn't the asset the intent names", withFee(tx(sponsoredTrust(new Asset("EURC", third))), 0), sponsoredTrustIntent, SETUP],
+
+  // A user-paid transaction's ceiling is its fee class's, read from what it calls (DESIGN-stellar-native §2.4): the
+  // router is a swap, a SAC a token call, no contract a classic transaction. CLASS_FEES' ceilings, both sides of each.
+  ["user-paid swap at its class ceiling ok", withFee(tx([swapOp(100n, 100n)], { soroban: resources(995_000) }), 1_000_000), swapIntent(100n), { ...USER, feePolicy: CLASS_FEES }],
+  // Without user fee ceilings (testnet's policy, userCaps null), a user-paid step is checked for what it calls only:
+  // far above every ceiling and FEES' whole-fee and inclusion caps, it passes; its resource fee must still fit its own
+  // fee, and a step DyorHQ pays is still held to maxFee.
+  ["user-paid swap far above every ceiling, with no user ceilings ok", withFee(tx([swapOp(100n, 100n)], { soroban: resources(40_000_000) }), 45_000_000), swapIntent(100n), { ...USER, feePolicy: NO_CEILINGS }],
+  ["user-paid payment bidding above the inclusion cap, with no user ceilings ok", withFee(tx([pay("5")]), 2_000_000), payIntent("50000000"), { ...USER, feePolicy: NO_CEILINGS }],
+  ["user-paid swap whose resource fee is above its own fee, with no user ceilings", withFee(tx([swapOp(100n, 100n)], { soroban: resources(1_000_001) }), 1_000_000), swapIntent(100n), { ...USER, feePolicy: NO_CEILINGS }],
+  ["starter swap with a resource fee above maxFee, with no user ceilings", withFee(tx([swapOp(100n, 100n)], { soroban: resources(Number(FEES.maxFee) + 1) }), 0), swapIntent(100n), { ...STARTER, feePolicy: NO_CEILINGS }],
+  ["user-paid swap above its class ceiling", withFee(tx([swapOp(100n, 100n)], { soroban: resources(995_000) }), 1_000_001), swapIntent(100n), { ...USER, feePolicy: CLASS_FEES }],
+  ["user-paid swap whose resource fee is above its class's", withFee(tx([swapOp(100n, 100n)], { soroban: resources(995_001) }), 1_000_000), swapIntent(100n), { ...USER, feePolicy: CLASS_FEES }],
+  [
+    "user-paid token transfer above its class ceiling, under the swap's",
+    withFee(tx([invoke(call(USDC, "transfer", [addr(user), addr(friend), i128(100n)]))], { soroban: resources(595_000) }), 600_000),
+    callIntent("payment", USDC, "transfer", { [USDC]: "100" }, { to: friend }),
+    { ...USER, feePolicy: CLASS_FEES },
+  ],
+  [
+    "user-paid token transfer at its class ceiling ok",
+    withFee(tx([invoke(call(USDC, "transfer", [addr(user), addr(friend), i128(100n)]))], { soroban: resources(495_000) }), 500_000),
+    callIntent("payment", USDC, "transfer", { [USDC]: "100" }, { to: friend }),
+    { ...USER, feePolicy: CLASS_FEES },
+  ],
+  ["user-paid classic payment at its class ceiling ok", tx([pay("1")], { fee: "1000" }), payIntent("10000000"), { ...USER, feePolicy: CLASS_FEES }],
+  ["user-paid classic payment above its class ceiling", tx([pay("1")], { fee: "1001" }), payIntent("10000000"), { ...USER, feePolicy: CLASS_FEES }],
+  ["a starter swap at fee 0 isn't held to the swap ceiling", withFee(tx([swapOp(100n, 100n)], { soroban: resources(5_000_000) }), 0), swapIntent(100n), { ...STARTER, feePolicy: CLASS_FEES }],
   ["setup flag on a user's transaction with a fee of 0", withFee(tx([pay("1")]), 0), payIntent("10000000"), { step: { feePayer: "sponsor", sponsorReason: "setup" } }],
 ];
-{
-  const ic = call(USDC, "approve", [addr(user), addr(ROUTER), i128(500n), u32(100)]);
-  syn.push(["approve counts in full", tx([invoke(ic)]), callIntent("approve", USDC, "approve", { [USDC]: "499" })]);
-  syn.push(["approve within cap", tx([invoke(ic)]), callIntent("approve", USDC, "approve", { [USDC]: "500" })]);
-}
 
 // The authorization tree holds only the call itself and the user's own token spends beneath it: a nested call that is
 // not a spend (a Blend withdrawal to a third party), a second root (any call, a token transfer to the confirmed
@@ -639,7 +901,14 @@ const syn: Synthetic[] = [
     ["swap with a second root transferring to the confirmed address", tx([invoke(swapCall(100n), [pull(XLM, ROUTER, 100n)], [src(pull(USDC, friend, 5n))])]), { ...swapIntent(100n), spend: { [XLM]: "100", [USDC]: "5" }, to: friend }],
     ["swap with a nested spend of another account's tokens", tx([invoke(swapCall(100n), [pull(XLM, ROUTER, 100n), inv(call(USDC, "transfer", [addr(third), addr(friend), i128(5n)]))])]), swapIntent(100n)],
     ["swap with a nested spend with extra arguments", tx([invoke(swapCall(100n), [inv(call(XLM, "transfer", [addr(user), addr(ROUTER), i128(100n), u32(1)]))])]), swapIntent(100n)],
-    ["blend submit with a nested withdrawal", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), xdr.ScVal.scvVec([])]), [pull(USDC, POOL, 50n), inv(withdraw)])]), callIntent("earn_deposit", POOL, "submit", { [USDC]: "50" })],
+    ["blend submit with a nested withdrawal", tx([invoke(call(POOL, "submit", [addr(user), addr(user), addr(user), blendRequests([0, 50n])]), [pull(USDC, POOL, 50n), inv(withdraw)])]), callIntent("earn_deposit", POOL, "submit", { [USDC]: "50" })],
+    // An allowance is never a spend, at any depth: an approve beneath a swap's own authorization is refused even where
+    // the intent declares enough to cover it (an exact-out swap's slack).
+    [
+      "swap with an approve nested under its own authorization",
+      tx([invoke(swapCall(100n), [pull(XLM, ROUTER, 100n), inv(call(XLM, "approve", [addr(user), addr(EVIL), i128(50n), u32(100)]))])]),
+      swapIntent(150n),
+    ],
     // Every token a swap's route runs is listed; the token sold and the token bought may be the user's own choice.
     ["soroswap through an unlisted middle token", tx([invoke(pathSwap([XLM, UNLISTED, USDC]), [pull(XLM, ROUTER, 100n)])]), swapIntent(100n)],
     ["soroswap through a listed middle token ok", tx([invoke(pathSwap([XLM, USDC, USDC]), [pull(XLM, ROUTER, 100n)])]), swapIntent(100n)],
@@ -767,13 +1036,15 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
       nonce: u64(7n),
     });
   /** A launch whose authorization pays `fee` of XLM to `feeTo` and then an initial buy of `buy` XLM to `buyTo`. */
-  const launch = (o: { who?: string; terms?: TermsChange; params?: Parameters<typeof params>[0]; fee?: bigint; feeTo?: string; buy?: bigint; buyTo?: string } = {}) =>
+  const launch = (
+    o: { who?: string; terms?: TermsChange; params?: Parameters<typeof params>[0]; fee?: bigint; feeTo?: string; buy?: bigint; buyTo?: string; footprint?: xdr.LedgerKey[] } = {},
+  ) =>
     tx([
       invoke(call(PAD2, "launch", [addr(o.who ?? user), params(o.params), terms(o.terms)]), [
         ...((o.fee ?? FEE) > 0n ? [pull(XLM, o.feeTo ?? PAD2, o.fee ?? FEE)] : []),
         ...(o.buy ? [pull(XLM, o.buyTo ?? PAD2, o.buy)] : []),
       ]),
-    ]);
+    ], o.footprint ? { soroban: resources(50_000, o.footprint) } : {});
   /** A launch's intent, showing what the user chose as launchpad_v2.ts's builder does: the creator-fee recipient (the
    *  user unless `to` names one), the snipe exemptions, the creator fee and holder sharing. */
   const launchIntent = (spend: bigint, receive?: Record<string, string>, o: { to?: string; display?: Record<string, string | number | boolean> } = {}) =>
@@ -795,6 +1066,8 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
   syn.push(
     // launch: the terms are the pins, and the creator pays exactly their fee, at most 10 XLM, to the launchpad.
     ["v2 launch create ok", launch(), launchIntent(FEE)],
+    // A launch built behind "v2 restore of a launch token's data and code ok": its footprint holds every restored entry.
+    ["v2 launch create that uses the restored data ok", launch({ footprint: [instanceKey(PAD2), balanceKey(TOKEN2), codeKey(HASHES.launchTokenV2)] }), launchIntent(FEE)],
     ["v2 launch create with an initial buy ok", launch(withBuy), launchIntent(FEE + BUY, { [TOKEN2]: "4000" })],
     ["v2 launch fee to the treasury", launch({ feeTo: TREASURY }), launchIntent(FEE)],
     ["v2 launch fee to another address than the launchpad", launch({ feeTo: LOCKER2 }), launchIntent(FEE)],
@@ -870,6 +1143,13 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
     ["v2 claim owed with a spend", claimOwed(user), callIntent("launch_claim_owed", PAD2, "claim_owed", { [XLM]: "1" })],
     ["v2 claim owed with your authorization", claimOwed(user, true), callIntent("launch_claim_owed", PAD2, "claim_owed")],
     ["v2 claim rewards ok", rewards(user), callIntent("launch_claim_rewards", TOKEN2, "claim"), runtime(TOKEN2, HASHES.launchTokenV2)],
+    // The step "v2 restore of a launch token's data and code ok" serves: its footprint holds every restored entry.
+    [
+      "v2 claim rewards that uses the restored data ok",
+      tx([invoke(call(TOKEN2, "claim", [addr(user)]))], { soroban: resources(50_000, [instanceKey(PAD2), balanceKey(TOKEN2), codeKey(HASHES.launchTokenV2)]) }),
+      callIntent("launch_claim_rewards", TOKEN2, "claim"),
+      runtime(TOKEN2, HASHES.launchTokenV2),
+    ],
     ["v2 claim rewards for another account", rewards(third), callIntent("launch_claim_rewards", TOKEN2, "claim"), runtime(TOKEN2, HASHES.launchTokenV2)],
     ["v2 claim rewards with a spend", rewards(user), callIntent("launch_claim_rewards", TOKEN2, "claim", { [TOKEN2]: "1" }), runtime(TOKEN2, HASHES.launchTokenV2)],
     ["v2 claim rewards from an unknown runtime WASM", rewards(user, STRANGER), callIntent("launch_claim_rewards", STRANGER, "claim"), runtime(STRANGER, UNKNOWN_WASM)],
@@ -895,7 +1175,46 @@ const SYNTHETIC = pinsOf(withDeploymentV2(TESTNET, V2_FIXTURE));
     ["v2 restore of an unknown runtime WASM's data", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [balanceKey(STRANGER)]) }), restoreIntent(), runtime(STRANGER, UNKNOWN_WASM)],
     // The phone read the stranger's WASM hash, which allows nothing: only a pinned WASM's code comes back.
     ["v2 restore of an unknown runtime WASM's code", tx([Operation.restoreFootprint({})], { soroban: resources(50_000, [codeKey(UNKNOWN_WASM)]) }), restoreIntent(), runtime(STRANGER, UNKNOWN_WASM)],
+    // The executors are never called directly, and a rule applies only to its own role: the launchpad's graduate on an
+    // executor, or v2's calls once v2 isn't pinned, are refused.
+    ["graduate called on the Soroswap executor", tx([bare(call(EXEC2, "graduate", [addr(TOKEN2)]))]), callIntent("launch_v2_graduate", EXEC2, "graduate")],
+    ["swap called on the Soroswap executor", tx([invoke(call(EXEC2, "swap_exact_tokens_for_tokens", [i128(1n), i128(1n), xdr.ScVal.scvVec([addr(XLM), addr(USDC)]), addr(user), u64(1n)]))]), callIntent("swap", EXEC2, "swap_exact_tokens_for_tokens", { [XLM]: "1" }, { receive: { [USDC]: "1" } })],
+    ["v2 graduate ok", tx([bare(call(PAD2, "graduate", [addr(TOKEN2)]))]), callIntent("launch_v2_graduate", PAD2, "graduate")],
+    ["graduate on launchpad v2 once v2 isn't pinned", tx([bare(call(PAD2, "graduate", [addr(TOKEN2)]))]), callIntent("launch_v2_graduate", PAD2, "graduate"), { v1Only: true }],
+    ["harvest called on the launchpad", tx([bare(call(PAD2, "harvest", [addr(POOL2)]))]), callIntent("launch_v2_harvest", PAD2, "harvest")],
+    ["a v2 launch token's claim ok", tx([invoke(call(TOKEN2, "claim", [addr(user)]))]), callIntent("launch_v2_claim_rewards", TOKEN2, "claim"), runtime(TOKEN2, HASHES.launchTokenV2)],
+    ["a v2 launch token's claim with an unknown WASM", tx([invoke(call(STRANGER, "claim", [addr(user)]))]), callIntent("launch_v2_claim_rewards", STRANGER, "claim"), runtime(STRANGER, UNKNOWN_WASM)],
   );
+}
+
+// Every fee class's ceiling, both sides, read from what each transaction calls (the role and the function): a launch's
+// trade apart from its creation and graduation, a Blend withdrawal apart from a deposit, a launch token's call as a
+// token's, and each of v1's launchpad, launchpad v2, the lp-locker, Aquarius and a restore.
+{
+  const bases: [string, keyof NonNullable<FeeCaps["userCaps"]>][] = [
+    ["launch token transfer ok", "token"],
+    ["aquarius swap ok", "aquarius"],
+    ["blend submit ok", "earnDeposit"],
+    ["blend withdrawal ok", "earnWithdraw"],
+    ["v2 launch create ok", "launchCreate"],
+    ["curve buy ok", "launchTrade"],
+    ["curve sell ok", "launchTrade"],
+    ["v2 curve buy ok", "launchTrade"],
+    ["v2 refund ok", "launchTrade"],
+    ["launchpad graduate ok", "launchGraduate"],
+    ["v2 graduate ok", "launchGraduate"],
+    ["v2 harvest ok", "launchHarvest"],
+    ["claim creator fees ok", "launchClaim"],
+    ["v2 claim owed ok", "launchClaim"],
+    ["v2 claim rewards ok", "launchClaim"],
+    ["a v2 launch token's claim ok", "launchClaim"],
+    ["restore ok", "restore"],
+  ];
+  for (const [name, cls] of bases) {
+    const base = syn.find(([n]) => n === name);
+    if (!base) throw new Error(`no vector named ${name}`);
+    syn.push(...atTheCeiling(base, cls));
+  }
 }
 
 for (const [name, t, intent, extra] of syn) {
@@ -1014,6 +1333,7 @@ for (const [name, t, intent, extra] of syn) {
     ["disperse through a listed contract that isn't pinned as Disperse", dtx(), dIntent(), { pins: { ...SYNTHETIC, disperse: null } }],
     ["disperse where v2 isn't pinned ok", dtx(), dIntent(), { v1Only: true }],
   ];
+  cases.push(...atTheCeiling(["disperse ok", dtx(), dIntent()], "disperse"));
   for (const [name, t, intent, extra] of cases) {
     const { v1Only, ...rest } = extra ?? {};
     vectors.push(judge({ name, tx: t, intent, user, sponsor, pins: v1Only ? { ...SYNTHETIC, v2: null } : SYNTHETIC, now: NOW, ...rest }));
@@ -1088,4 +1408,17 @@ const keys = {
   ],
 };
 await Deno.writeTextFile(`${out}keys.json`, JSON.stringify(keys, null, 1));
+
+// The fee classes as the server has them (networks.ts): each role's callable functions and their class, the roles that
+// exist only with v2's pins, and the class of every step kind. StellarCoreTests holds FeeClass to the same tables.
+const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
+const classes = {
+  classes: [...FEE_CLASSES],
+  callClasses: sorted(Object.fromEntries(Object.entries(CALL_CLASSES).map(([role, fns]) => [role, sorted(fns)]))),
+  v2OnlyRoles: [...V2_ONLY_ROLES].sort(),
+  stepKinds: sorted({ ...STEP_KIND_CLASSES }),
+  // The fee estimates without history (fees.ts DEFAULT_ESTIMATES), which the phone ships as StellarFeeDefaults.
+  defaultEstimates: sorted(Object.fromEntries(Object.entries(DEFAULT_ESTIMATES).map(([kind, stroops]) => [kind, stroops.toString()]))),
+};
+await Deno.writeTextFile(`${out}classes.json`, JSON.stringify(classes, null, 1) + "\n");
 console.log(`wrote ${vectors.length} verifier vectors (${vectors.filter((v) => v.expect.ok).length} ok) and key vectors to ${out}`);

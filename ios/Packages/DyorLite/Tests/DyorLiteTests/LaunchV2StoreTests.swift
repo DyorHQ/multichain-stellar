@@ -30,7 +30,7 @@ final class LaunchV2StoreTests: XCTestCase {
     /// testnet's pins with launchpad v2 and its durations, as gen-pinned writes them once the v2 deployment is pinned.
     private static let v2Pins = PinnedContracts(
         network: .testnet, sponsor: PinnedContracts.testnet.sponsor, launchTokenWasmHash: PinnedContracts.testnet.launchTokenWasmHash,
-        roles: PinnedContracts.testnet.roles.merging(["launchpadV2": [launchpad]]) { $1 },
+        roles: PinnedContracts.testnet.roles.merging(["launchpadV2": [launchpad]]) { $1 }, setupAsset: "",
         feePolicy: PinnedContracts.testnet.feePolicy, rpcURL: PinnedContracts.testnet.rpcURL,
         durations: PinnedDurations(
             launch: .init(grace: 3600, fallbackDelay: 3600, rescueAdmin: 604_800, rescuePublic: 2_592_000, lockedFallback: 86400,
@@ -39,7 +39,7 @@ final class LaunchV2StoreTests: XCTestCase {
     /// A deployment pinned before v2: testnet's v1 roles only, with no v2 roles, runtime hashes or durations.
     private static let v1Pins = PinnedContracts(
         network: .testnet, sponsor: PinnedContracts.testnet.sponsor, launchTokenWasmHash: PinnedContracts.testnet.launchTokenWasmHash,
-        roles: PinnedContracts.testnet.roles.filter { !["launchpadV2", "lpLocker", "execSoroswap", "execAquarius"].contains($0.key) },
+        roles: PinnedContracts.testnet.roles.filter { !["launchpadV2", "lpLocker", "execSoroswap", "execAquarius"].contains($0.key) }, setupAsset: "",
         feePolicy: PinnedContracts.testnet.feePolicy, rpcURL: PinnedContracts.testnet.rpcURL)
 
     override func setUp() async throws {
@@ -66,11 +66,11 @@ final class LaunchV2StoreTests: XCTestCase {
 
     /// A ready seed account, with a live session saved, on `pinned`.
     private func ready(pinned: PinnedContracts = v2Pins) async throws -> (LiteSession, LaunchV2Store) {
-        let keys = TestAccount.seedKeys(appLock: false, tally: tally)
+        let keys = TestAccount.seedKeys(passcode: false, tally: tally)
         defaults.set(true, forKey: LiteSession.activatedKey(keys.address))
         vault.save(server.issueSession(), account: keys.address, network: "testnet")
         let env = LiteEnvironment(apiURL: server.base, pinned: pinned, buildNumber: 23)
-        let session = LiteSession(env: env, stellarAddress: keys.address, monad: nil, keys: keys, setupKey: nil, backend: backend, vault: vault,
+        let session = LiteSession(env: env, stellarAddress: keys.address, keys: keys, setupKey: nil, backend: backend, vault: vault,
                                   defaults: defaults)
         sessions.append(session)
         await session.resumeAtLaunch()
@@ -126,22 +126,52 @@ final class LaunchV2StoreTests: XCTestCase {
         ] as [String: Any]]
     }
 
-    /// A built step: its intent (with terms for a create), no transaction yet (priced from its ceiling).
-    private static func plan(kind: String, display: [String: Any] = [:], terms: [String: Any]? = nil, spend: [String: String] = [:],
-                             receive: [String: String]? = nil, to: String? = nil, before: [[String: Any]] = [],
-                             backlog: [String: Any]? = nil) -> [String: Any] {
+    /// The intent the server writes for a built step of `kind` (with terms for a create).
+    private static func intent(kind: String, display: [String: Any] = [:], terms: [String: Any]? = nil, spend: [String: String] = [:],
+                               receive: [String: String]? = nil, to: String? = nil) -> [String: Any] {
         var intent: [String: Any] = ["kind": kind, "summary": "The server's English", "spend": spend, "display": display]
         // A create calls the pinned launchpad-v2's launch: its bindings hold the call to that contract.
         if kind == "launch_create" { intent["calls"] = [["contract": launchpad, "fn": "launch"]] }
         if let terms { intent["terms"] = terms }
         if let receive { intent["receive"] = receive }
         if let to { intent["to"] = to }
-        let main: [String: Any] = ["id": "s\(before.count + 1)", "label": "The server's label", "status": "built", "intent": intent,
-                                   "maxFee": "4650100", "feePayer": "user", "reserveDelta": 0]
-        var plan: [String: Any] = ["planId": "p-\(kind)", "kind": kind, "expiresAt": "2026-10-15T14:47:36.511Z", "steps": before + [main]]
+        return intent
+    }
+
+    /// The same intent as the phone decodes it, to hold against an action's bindings.
+    private static func decodedIntent(kind: String, spend: [String: String] = [:], receive: [String: String]? = nil, to: String? = nil) throws -> Intent {
+        try JSONDecoder().decode(Intent.self, from: JSONSerialization.data(withJSONObject: intent(kind: kind, spend: spend, receive: receive, to: to)))
+    }
+
+    /// A step not built yet, as the server sends one: its kind (v2's own, launchpad_v2.ts LAUNCH_V2_STEPS) and its fee,
+    /// no intent and no transaction. The phone checks it by its kind, and prices it from its ceiling.
+    private static func unbuilt(id: String, kind: String, label: String = "The server's label") -> [String: Any] {
+        let stepKind = kind.hasPrefix("launch_") ? "launch_v2_" + kind.dropFirst("launch_".count) : kind
+        return ["id": id, "label": label, "status": "pending", "stepKind": stepKind, "maxFee": "200000", "feePayer": "user", "reserveDelta": 0]
+    }
+
+    /// A plan of one launch action whose main step isn't built yet.
+    private static func plan(kind: String, before: [[String: Any]] = [], backlog: [String: Any]? = nil) -> [String: Any] {
+        var plan: [String: Any] = ["planId": "p-\(kind)", "kind": kind, "expiresAt": "2026-10-15T14:47:36.511Z",
+                                   "steps": before + [unbuilt(id: "s\(before.count + 1)", kind: kind)]]
         if let backlog { plan["harvestBacklog"] = backlog }
         return plan
     }
+
+    /// A create's plan. The server builds a create with its plan, and the phone holds the form to its intent before
+    /// the review. These fixtures carry the intent with no transaction, which the review refuses: a create gets as far
+    /// as the review here, past every check the store makes before it. Its transaction is held to the form by the shared
+    /// v2 launch vectors, on both verifiers.
+    private static func create(display: [String: Any], terms: [String: Any], spend: [String: String] = [:], receive: [String: String]? = nil,
+                               to: String? = nil) -> [String: Any] {
+        var main = unbuilt(id: "s1", kind: "launch_create")
+        main["status"] = "built"
+        main["intent"] = intent(kind: "launch_create", display: display, terms: terms, spend: spend, receive: receive, to: to)
+        return ["planId": "p-launch_create", "kind": "launch_create", "expiresAt": "2026-10-15T14:47:36.511Z", "steps": [main]]
+    }
+
+    /// What the review says of a create fixture: an intent on a step with no transaction.
+    private static let createStopsAtTheReview = PlanRunner.Failure.refused(step: "The server's label", reason: PlanBindings.unbuiltIntent)
 
     // MARK: - The developer buy, on the phone
 
@@ -255,22 +285,28 @@ final class LaunchV2StoreTests: XCTestCase {
         try serve("POST /v1/launches/metadata", ["uri": "https://media.test/meta/ecat.json"])
         let terms = try Self.decodedTerms()
         let buy = try XCTUnwrap(LaunchV2Store.firstBuy(500_000_000, terms: terms, creatorFeeBps: 100))
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT", "quote": "XLM", "initialBuy": "500000000"], recipient: Self.recipient),
-                                                       terms: Self.terms(), spend: [Self.xlm: "600000000"], receive: [Self.token: String(buy.minOut)],
-                                                       to: Self.recipient))
+        let display = Self.bound(["symbol": "ECAT", "quote": "XLM", "initialBuy": "500000000"], recipient: Self.recipient)
+        try serve("POST /v1/launches/build", Self.create(display: display, terms: Self.terms(), spend: [Self.xlm: "600000000"],
+                                                         receive: [Self.token: String(buy.minOut)], to: Self.recipient))
         var form = LaunchV2Form(name: "E2E Cat", symbol: "ecat", website: "https://e2e.cat", quote: "XLM", creatorFeeBps: 100,
                                 recipient: Self.recipient, developerBuy: 500_000_000, minOut: buy.minOut)
-        let action = try await launches.createPlan(form, terms: terms, image: nil)
-        XCTAssertEqual(action.limits, [Self.xlm: 600_000_000], "the 10 XLM fee and the 50 XLM buy, both in XLM")
-        XCTAssertEqual(action.bindings, PlanBindings(minimums: [PlanBindings.anyAsset: buy.minOut], destination: .confirmed(to: Self.recipient, memo: nil),
-                                                     shown: LaunchV2Store.createShown(form, user: launches.store.address)),
+        do {
+            _ = try await launches.createPlan(form, terms: terms, image: nil)
+            XCTFail("a create with no transaction was shown")
+        } catch let f as PlanRunner.Failure {
+            XCTAssertEqual(f, Self.createStopsAtTheReview, "past the terms, the form and what it spends")
+        }
+        // What createPlan hands the review.
+        XCTAssertEqual(try launches.createCap(terms: terms, form: form).limits, [Self.xlm: 600_000_000], "the 10 XLM fee and the 50 XLM buy, both in XLM")
+        let bindings = LaunchV2Store.createBindings(form, user: launches.store.address)
+        XCTAssertEqual(bindings, PlanBindings(minimums: [PlanBindings.anyAsset: buy.minOut], destination: .confirmed(to: Self.recipient, memo: nil),
+                                              shown: LaunchV2Store.createShown(form, user: launches.store.address)),
                        "the new coin's minimum, the fee recipient the user typed and the settings it chose")
-        let shown = try XCTUnwrap(action.bindings.shown["launch"])
-        XCTAssertEqual(action.bindings.shown["launch_create"], shown, "by the kind and by launchpad v2's function alike")
+        let shown = try XCTUnwrap(bindings.shown["launch"])
+        XCTAssertEqual(bindings.shown["launch_create"], shown, "by the kind and by launchpad v2's function alike")
         XCTAssertEqual(shown, ["recipient": .string(Self.recipient), "snipeExempt": .string(""), "creatorFeeBps": .number(100), "holderSharing": .bool(true)])
-        XCTAssertEqual(action.section, .launch)
-        XCTAssertNil(action.reference, "the new coin's page comes from what the launch returns")
-        XCTAssertEqual(action.title(of: action.plan.steps[0]), "Launch ECAT and buy with 50 XLM")
+        let built = try JSONDecoder().decode(Intent.self, from: JSONSerialization.data(withJSONObject: Self.intent(kind: "launch_create", display: display)))
+        XCTAssertEqual(LiteTitles.intent(kind: built.kind, display: built.display), "Launch ECAT and buy with 50 XLM", "the built create's title")
         let metadata = try body("POST /v1/launches/metadata")
         XCTAssertEqual(metadata["symbol"] as? String, "ECAT")
         XCTAssertEqual(metadata["website"] as? String, "https://e2e.cat")
@@ -285,18 +321,23 @@ final class LaunchV2StoreTests: XCTestCase {
         XCTAssertEqual(sent["recipient"] as? String, "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR")
 
         // A USDC launch: the fee in XLM, the buy in USDC.
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: Self.recipient), terms: Self.terms(quote: Self.usdc),
-                                                       receive: [Self.token: String(buy.minOut)], to: Self.recipient))
+        try serve("POST /v1/launches/build", Self.create(display: Self.bound(["symbol": "ECAT"], recipient: Self.recipient), terms: Self.terms(quote: Self.usdc),
+                                                         receive: [Self.token: String(buy.minOut)], to: Self.recipient))
         form.quote = "USDC"
         form.developerBuy = 20_000_000
-        let usdc = try await launches.createPlan(form, terms: try Self.decodedTerms(quote: Self.usdc), image: nil)
-        XCTAssertEqual(usdc.limits, [Self.xlm: 100_000_000, Self.usdc: 20_000_000])
+        do {
+            _ = try await launches.createPlan(form, terms: try Self.decodedTerms(quote: Self.usdc), image: nil)
+            XCTFail("a create with no transaction was shown")
+        } catch let f as PlanRunner.Failure {
+            XCTAssertEqual(f, Self.createStopsAtTheReview)
+        }
+        XCTAssertEqual(try launches.createCap(terms: try Self.decodedTerms(quote: Self.usdc), form: form).limits, [Self.xlm: 100_000_000, Self.usdc: 20_000_000])
     }
 
     func testTermsThatChangedSinceTheyWereShownAreRefused() async throws {
         let (_, launches) = try await ready()
         try serve("POST /v1/launches/metadata", ["uri": "https://media.test/meta/ecat.json"])
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: ["symbol": "ECAT"], terms: Self.terms(threshold: "50000000000")))
+        try serve("POST /v1/launches/build", Self.create(display: ["symbol": "ECAT"], terms: Self.terms(threshold: "50000000000")))
         do {
             _ = try await launches.createPlan(LaunchV2Form(name: "E2E Cat", symbol: "ECAT", quote: "XLM", creatorFeeBps: 0),
                                               terms: try Self.decodedTerms(), image: nil)
@@ -339,8 +380,8 @@ final class LaunchV2StoreTests: XCTestCase {
         for (terms, spend) in [(Self.terms(quote: Self.unpinnedCoin), [Self.xlm: "100000000", Self.unpinnedCoin: "500000000"]),
                                (feeInUSDC, [Self.usdc: "100000000", Self.xlm: "500000000"]),
                                (Self.terms(quote: Self.usdc), [Self.xlm: "100000000", Self.usdc: "500000000"])] {
-            try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: Self.recipient),
-                                                           terms: terms, spend: spend, receive: [Self.token: "1"], to: Self.recipient))
+            try serve("POST /v1/launches/build", Self.create(display: Self.bound(["symbol": "ECAT"], recipient: Self.recipient),
+                                                             terms: terms, spend: spend, receive: [Self.token: "1"], to: Self.recipient))
             server.forget()
             do {
                 _ = try await launches.createPlan(form, terms: try JSONDecoder().decode(StellarLaunchTermsV2.self, from: JSONSerialization.data(withJSONObject: terms)),
@@ -361,8 +402,7 @@ final class LaunchV2StoreTests: XCTestCase {
         let quote = try await launches.quote(token: Self.token, side: .buy, amount: 500_000_000)
         for contract in [Self.usdc, Self.unpinnedCoin] {
             let asset = try JSONDecoder().decode(StellarLaunchStateV2.Quote.self, from: Data(#"{"id": "XLM", "code": "XLM", "contract": "\#(contract)"}"#.utf8))
-            try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", display: ["symbol": "ECAT", "amount": "500000000", "quote": "XLM"],
-                                                           spend: [contract: "500000000"], receive: [Self.token: "11832480000000"]))
+            try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy"))
             server.forget()
             do {
                 _ = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: asset)
@@ -373,8 +413,7 @@ final class LaunchV2StoreTests: XCTestCase {
             XCTAssertFalse(server.paths.contains("POST /v1/launches/build"), "refused before anything is built")
         }
         // XLM as the build pins it: the cap and the review's name come from that value.
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", display: ["symbol": "ECAT", "amount": "500000000", "quote": "XLM"],
-                                                       spend: [Self.xlm: "500000000"], receive: [Self.token: "11832480000000"]))
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy"))
         let buy = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: try Self.xlmQuote())
         XCTAssertEqual(buy.spendNames[Self.xlm], LiteSpendName(code: "XLM", decimals: 7))
     }
@@ -385,26 +424,25 @@ final class LaunchV2StoreTests: XCTestCase {
         let (_, launches) = try await ready()
         let asset = try Self.xlmQuote()
         try serve("POST /v1/launches/\(Self.token)/quote", ["side": "buy", "used": "500000000", "tokensOut": "11952000000000", "fees": "2000000"])
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", display: ["symbol": "ECAT", "amount": "500000000", "quote": "XLM"],
-                                                       spend: [Self.xlm: "500000000"], receive: [Self.token: "11832480000000"]))
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy"))
         let buy = try await launches.tradePlan(try await launches.quote(token: Self.token, side: .buy, amount: 500_000_000), token: Self.token,
                                                symbol: "ECAT", asset: asset)
         XCTAssertEqual(buy.limits, [Self.xlm: 500_000_000])
-        XCTAssertEqual(buy.bindings, PlanBindings(minimums: [Self.token: 11_832_480_000_000]), "the quote's minimum, from the phone's own quote")
+        XCTAssertEqual(buy.bindings, PlanBindings(minimums: [Self.token: 11_832_480_000_000], classes: [.classic, .launchTrade, .restore], ops: [.changeTrust]),
+                       "the quote's minimum, from the phone's own quote, and a trade's steps only")
         XCTAssertEqual(buy.reference, "stellar:launch/\(Self.token)")
         XCTAssertEqual(try body("POST /v1/launches/build") as? [String: String],
                        ["action": "buy", "token": Self.token, "amount": "500000000", "minOut": "11832480000000"])
 
         try serve("POST /v1/launches/\(Self.token)/quote", ["side": "sell", "quoteOut": "100000000", "fees": "2000000"])
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_sell", display: ["symbol": "ECAT", "amount": "11952000000000"],
-                                                       spend: [Self.token: "11952000000000"], receive: [Self.xlm: "99000000"]))
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_sell"))
         let sell = try await launches.tradePlan(try await launches.quote(token: Self.token, side: .sell, amount: 11_952_000_000_000), token: Self.token,
                                                 symbol: "ECAT", asset: asset)
         XCTAssertEqual(sell.limits, [Self.token: 11_952_000_000_000])
-        XCTAssertEqual(sell.bindings, PlanBindings(minimums: [Self.xlm: 99_000_000]))
+        XCTAssertEqual(sell.bindings, PlanBindings(minimums: [Self.xlm: 99_000_000], classes: [.classic, .launchTrade, .restore], ops: [.changeTrust]))
 
         try serve("POST /v1/launches/\(Self.token)/quote", ["side": "refund", "quoteOut": "48050", "fees": "0", "rate": "0.000000048050614666"])
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_refund", display: ["symbol": "ECAT", "amount": "1000000000000"]))
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_refund"))
         let refund = try await launches.tradePlan(try await launches.quote(token: Self.token, side: .refund, amount: 1_000_000_000_000), token: Self.token,
                                                   symbol: "ECAT", asset: asset)
         XCTAssertEqual(refund.limits, [Self.token: 1_000_000_000_000], "the coins it burns")
@@ -452,25 +490,39 @@ final class LaunchV2StoreTests: XCTestCase {
 
     func testARecipientChangeCarriesItsBacklog() async throws {
         let (_, launches) = try await ready()
-        let harvest: [String: Any] = ["id": "s1", "label": "Collect ECAT's pool fees first", "status": "built",
-                                      "intent": ["kind": "launch_harvest", "summary": "Collect", "spend": [String: String]()],
-                                      "maxFee": "4650100", "feePayer": "user", "reserveDelta": 0]
+        let me = launches.store.address
+        let harvest = Self.unbuilt(id: "s1", kind: "launch_harvest", label: "Collect ECAT's pool fees first")
+        let pool = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
         let to = "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG"
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_transfer", to: to, before: [harvest], backlog: [
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_transfer", before: [harvest], backlog: [
             "residualQuote": "22251", "residualToken": "89005", "growthQuote": "44502", "growthToken": "178010", "roundsToDrain": 10,
             "nextHarvestAt": "2026-10-15T15:32:36.000Z", "drainedBy": "2026-10-16T00:32:36.000Z",
         ]))
-        let change = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .transfer(to: to))
-        XCTAssertEqual(change.action.bindings, PlanBindings(destination: .confirmed(to: to, memo: nil)))
+        let change = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .transfer(to: to), pool: pool)
+        XCTAssertEqual(change.action.bindings, PlanBindings(destination: .confirmed(to: to, memo: nil), classes: [.launchClaim, .launchHarvest, .restore], ops: [],
+                                                           calls: [PlanBindings.Call(role: "launchpadV2", fn: "transfer_creator_fee_recipient", args: [0: Self.token, 1: to]),
+                                                                   PlanBindings.Call(role: "lpLocker", fn: "harvest", args: [0: pool])]),
+                       "this launch's transfer to the typed address, and one collection of its pool's fees")
         XCTAssertEqual(change.backlog?.roundsToDrain, 10)
         XCTAssertEqual(change.action.limits, [:])
         XCTAssertEqual(change.action.plan.steps.map { change.action.title(of: $0) }, ["Collect ECAT's pool fees first", "Change ECAT's fee recipient"])
         XCTAssertEqual(try body("POST /v1/launches/build") as? [String: String], ["action": "recipient_transfer", "token": Self.token, "to": to])
 
         try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_cancel"))
-        let veto = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .cancel)
+        let veto = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .cancel, pool: pool)
         XCTAssertNil(veto.backlog)
+        XCTAssertEqual(veto.action.bindings.calls, [PlanBindings.Call(role: "launchpadV2", fn: "cancel_recipient_change", args: [0: Self.token, 1: me])],
+                       "this launch's veto, as the user, and no collection")
+        XCTAssertEqual(veto.action.bindings.classes, [.launchClaim, .restore])
         XCTAssertEqual(try body("POST /v1/launches/build") as? [String: String], ["action": "recipient_cancel", "token": Self.token])
+        // Without the launch's pool (before graduation), no collection at all.
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_transfer", before: [harvest]))
+        do {
+            _ = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .transfer(to: to))
+            XCTFail("a collection of fees with no pool to bind it to")
+        } catch let f as PlanRunner.Failure {
+            XCTAssertEqual(f, .refused(step: "Collect ECAT's pool fees first", reason: PlanBindings.notThisAction))
+        }
     }
 
     // MARK: - What the user chose, against what the server built
@@ -493,15 +545,15 @@ final class LaunchV2StoreTests: XCTestCase {
         let me = launches.store.address
         let cases: [(String, [String: Any])] = [
             ("the fees go to another recipient",
-             Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: mallory), terms: Self.terms(), to: mallory)),
-            ("the display names another recipient", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: mallory), terms: Self.terms())),
+             Self.create(display: Self.bound(["symbol": "ECAT"], recipient: mallory), terms: Self.terms(), to: mallory)),
+            ("the display names another recipient", Self.create(display: Self.bound(["symbol": "ECAT"], recipient: mallory), terms: Self.terms())),
             ("another buyer skips the early-buy tax",
-             Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: me, exempt: mallory), terms: Self.terms())),
-            ("another creator fee", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: me, creatorFeeBps: 1_000), terms: Self.terms())),
+             Self.create(display: Self.bound(["symbol": "ECAT"], recipient: me, exempt: mallory), terms: Self.terms())),
+            ("another creator fee", Self.create(display: Self.bound(["symbol": "ECAT"], recipient: me, creatorFeeBps: 1_000), terms: Self.terms())),
             ("holder sharing turned off",
-             Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: me, holderSharing: false), terms: Self.terms())),
+             Self.create(display: Self.bound(["symbol": "ECAT"], recipient: me, holderSharing: false), terms: Self.terms())),
             ("no exemptions stated",
-             Self.plan(kind: "launch_create", display: ["symbol": "ECAT", "recipient": me, "creatorFeeBps": 100, "holderSharing": true], terms: Self.terms())),
+             Self.create(display: ["symbol": "ECAT", "recipient": me, "creatorFeeBps": 100, "holderSharing": true], terms: Self.terms())),
         ]
         for (name, built) in cases {
             try serve("POST /v1/launches/build", built)
@@ -515,20 +567,28 @@ final class LaunchV2StoreTests: XCTestCase {
         // The exemptions in another order than the form's: refused; in the form's order, with the rest the same: it goes ahead.
         let other = "GAQKCKSB3YEAQDIBZAVHMAL5PBFCPWIA52TKIUXYIBNSJRQIDVHQB4SF"
         let exempting = LaunchV2Form(name: "E2E Cat", symbol: "ECAT", quote: "XLM", creatorFeeBps: 100, exempt: [mallory, other])
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: me, exempt: "\(other),\(mallory)"),
-                                                       terms: Self.terms()))
+        try serve("POST /v1/launches/build", Self.create(display: Self.bound(["symbol": "ECAT"], recipient: me, exempt: "\(other),\(mallory)"),
+                                                         terms: Self.terms()))
         do {
             _ = try await launches.createPlan(exempting, terms: terms, image: nil)
             XCTFail("the exemptions reordered")
         } catch let LiteAPIError.server(_, code, _, _) {
             XCTAssertEqual(code, "launch_form_changed")
         }
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_create", display: Self.bound(["symbol": "ECAT"], recipient: me, exempt: "\(mallory),\(other)"),
-                                                       terms: Self.terms()))
-        let ok = try await launches.createPlan(exempting, terms: terms, image: nil)
-        XCTAssertEqual(ok.bindings, PlanBindings(shown: LaunchV2Store.createShown(exempting, user: me)), "no buy, fees to the creator")
-        XCTAssertEqual(ok.bindings.shown["launch"]?["snipeExempt"], .string("\(mallory),\(other)"))
-        XCTAssertEqual(ok.bindings.shown["launch"]?["recipient"], .string(me))
+        let inOrder = Self.create(display: Self.bound(["symbol": "ECAT"], recipient: me, exempt: "\(mallory),\(other)"), terms: Self.terms())
+        try serve("POST /v1/launches/build", inOrder)
+        do {
+            _ = try await launches.createPlan(exempting, terms: terms, image: nil)
+            XCTFail("a create with no transaction was shown")
+        } catch let f as PlanRunner.Failure {
+            XCTAssertEqual(f, Self.createStopsAtTheReview, "past the form check")
+        }
+        let plan = try JSONDecoder().decode(PlanView.self, from: JSONSerialization.data(withJSONObject: inOrder))
+        XCTAssertEqual(LaunchV2Store.formChanges(plan, form: exempting, user: me), [])
+        let bindings = LaunchV2Store.createBindings(exempting, user: me)
+        XCTAssertEqual(bindings, PlanBindings(shown: LaunchV2Store.createShown(exempting, user: me)), "no buy, fees to the creator")
+        XCTAssertEqual(bindings.shown["launch"]?["snipeExempt"], .string("\(mallory),\(other)"))
+        XCTAssertEqual(bindings.shown["launch"]?["recipient"], .string(me))
     }
 
     func testATradeWhoseMinimumIsLowerThanTheQuotesIsRefusedBeforeItIsSigned() async throws {
@@ -536,39 +596,55 @@ final class LaunchV2StoreTests: XCTestCase {
         let asset = try Self.xlmQuote()
         try serve("POST /v1/launches/\(Self.token)/quote", ["side": "buy", "used": "500000000", "tokensOut": "11952000000000", "fees": "2000000"])
         let quote = try await launches.quote(token: Self.token, side: .buy, amount: 500_000_000)
-        for receive in ["11832479999999", "0"] {
-            try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", spend: [Self.xlm: "500000000"], receive: [Self.token: receive]))
-            do {
-                _ = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: asset)
-                XCTFail("minimum \(receive)")
-            } catch let f as PlanRunner.Failure {
-                XCTAssertEqual(f, .minimumNotConfirmed(step: "The server's label"), receive)
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy"))
+        let buy = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: asset)
+        XCTAssertEqual(buy.bindings.minimums, [Self.token: quote.minOut], "the phone's own quote's minimum")
+        // The buy's step, once the run builds it, is held to that minimum before it signs: an intent naming less, or
+        // naming none, is refused.
+        for receive in [["11832479999999"], ["0"], []] {
+            var check = PlanBindings.Check(buy.bindings, user: launches.store.address, pinned: launches.store.env.pinned)
+            let built = try Self.decodedIntent(kind: "launch_buy", spend: [Self.xlm: "500000000"], receive: receive.first.map { [Self.token: $0] })
+            XCTAssertThrowsError(try check.step(built, spends: true, last: true), "\(receive)") { error in
+                guard case PlanBindings.Refusal.minimum = error else { return XCTFail("\(error)") }
             }
         }
-        // And a buy whose intent names no minimum at all.
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_buy", spend: [Self.xlm: "500000000"]))
+        var check = PlanBindings.Check(buy.bindings, user: launches.store.address, pinned: launches.store.env.pinned)
+        XCTAssertNoThrow(try check.step(try Self.decodedIntent(kind: "launch_buy", spend: [Self.xlm: "500000000"], receive: [Self.token: String(quote.minOut)]),
+                                        spends: true, last: true))
+        // A plan that names the buy's minimum on a step not built yet is refused: the review never shows a figure
+        // only an intent claims.
+        var claimed = Self.plan(kind: "launch_buy")
+        var steps = try XCTUnwrap(claimed["steps"] as? [[String: Any]])
+        steps[0]["intent"] = Self.intent(kind: "launch_buy", spend: [Self.xlm: "500000000"], receive: [Self.token: "1"])
+        claimed["steps"] = steps
+        try serve("POST /v1/launches/build", claimed)
         do {
             _ = try await launches.tradePlan(quote, token: Self.token, symbol: "ECAT", asset: asset)
-            XCTFail("no minimum")
+            XCTFail("an unbuilt step's intent")
         } catch let f as PlanRunner.Failure {
-            XCTAssertEqual(f, .minimumNotConfirmed(step: "The server's label"))
+            XCTAssertEqual(f, .refused(step: "The server's label", reason: PlanBindings.unbuiltIntent))
         }
     }
 
     func testARecipientChangeToAnotherAddressThanTheTypedOneIsRefused() async throws {
         let (_, launches) = try await ready()
         let typed = "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG"
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_transfer", to: Self.recipient))
-        do {
-            _ = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .transfer(to: typed))
-            XCTFail("another recipient")
-        } catch let f as PlanRunner.Failure {
-            XCTAssertEqual(f, .destinationNotConfirmed(step: "The server's label"))
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_transfer"))
+        let change = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .transfer(to: typed))
+        XCTAssertEqual(change.action.bindings.destination, .confirmed(to: typed, memo: nil))
+        // Its step, once the run builds it, is held to the typed address before it signs.
+        var check = PlanBindings.Check(change.action.bindings, user: launches.store.address, pinned: launches.store.env.pinned)
+        XCTAssertThrowsError(try check.step(try Self.decodedIntent(kind: "launch_recipient_transfer", to: Self.recipient), spends: false, last: true)) { error in
+            guard case PlanBindings.Refusal.destination = error else { return XCTFail("\(error)") }
         }
+        var typedCheck = PlanBindings.Check(change.action.bindings, user: launches.store.address, pinned: launches.store.env.pinned)
+        XCTAssertNoThrow(try typedCheck.step(try Self.decodedIntent(kind: "launch_recipient_transfer", to: typed), spends: false, last: true))
         // A pending change applied by anyone names the contract's new recipient, which the user didn't type.
-        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_execute", to: Self.recipient))
+        try serve("POST /v1/launches/build", Self.plan(kind: "launch_recipient_execute"))
         let apply = try await launches.recipientPlan(token: Self.token, symbol: "ECAT", change: .execute)
-        XCTAssertEqual(apply.action.bindings, PlanBindings(destination: .unchecked))
+        XCTAssertEqual(apply.action.bindings, PlanBindings(destination: .unchecked, classes: [.launchClaim, .restore], ops: [],
+                                                           calls: [PlanBindings.Call(role: "launchpadV2", fn: "execute_recipient_change", args: [0: Self.token])]),
+                       "only this launch's pending change, whatever its new recipient")
     }
 
     // MARK: - The package's words

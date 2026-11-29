@@ -2,7 +2,8 @@
 // and the keeper pays for it.
 import { sql } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
-import { inclusionFee } from "../../_shared/fees.ts";
+import { keeperBid } from "../../_shared/fees.ts";
+import { errorText } from "../../_shared/http.ts";
 import { invoke, keeper, keeperSend, requireAccount, sv, waitForTx, withInclusionBid } from "../../_shared/stellar.ts";
 
 /** How long a run may keep graduating, from its start, so the jobs after it keep their time. */
@@ -21,13 +22,13 @@ export async function graduate(): Promise<number> {
     const token = String(r.token);
     try {
       const acct = await requireAccount(keeper().publicKey());
-      const tx = withInclusionBid(await invoke(acct, pad, "graduate", [sv.addr(token)], 120), await inclusionFee("soroban"));
+      const tx = withInclusionBid(await invoke(acct, pad, "graduate", [sv.addr(token)], 120), await keeperBid());
       const hash = await keeperSend("graduate", tx, { token });
       const s = await waitForTx(hash, Math.max(5_000, until - Date.now()));
       if (s.status === "SUCCESS") n++;
       else console.warn("graduate: not confirmed", token, s.status, s.error ?? "");
     } catch (err) {
-      console.warn("graduate failed", token, String((err as Error).message));
+      console.warn("graduate failed", token, errorText(err, 300));
     }
   }
   return n;

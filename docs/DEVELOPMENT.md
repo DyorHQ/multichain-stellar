@@ -1,7 +1,7 @@
 # Developing DyorHQ on Stellar
 
-DyorHQ is an iPhone app on Stellar only (`docs/DESIGN-stellar-native.md`): every network fee is paid by DyorHQ's
-sponsor, and an account is set up with 0 XLM. This repository holds all of it, on Stellar **testnet**:
+DyorHQ is an iPhone app on Stellar only (`docs/DESIGN-stellar-native.md`): users pay their own network fees, within
+pinned ceilings, and DyorHQ's sponsor pays only an account's setup (with 0 XLM) and, on mainnet, one starter swap. This repository holds all of it, on Stellar **testnet**:
 
 | Path | What it is |
 |---|---|
@@ -72,8 +72,15 @@ backend/scripts/local-stack.sh stop
   - `--invite-required`: sign-in needs an invite, as on mainnet.
 - **Other commands.** `migrate` applies new migrations, `logs [lite|indexer|loop|postgres|all]` tails the logs, and
   `e2e [phases…]` runs `backend/tests/e2e/lite_e2e.ts` against the stack.
-- **Secrets.** The stack reads its function secrets from the git-ignored `.secrets/` directory, which the maintainers
-  keep; each process starts from an empty environment and receives only its own settings. No secret is ever printed.
+- **Secrets.** Each stack makes its own session and cron secrets at its first start and keeps them in its env file
+  (`functions.env` in its state directory, mode 600), so a token or an indexer call signed by one stack is valid on no
+  other stack and never on the hosted backend. Delete that file after a `stop` to get new ones; the app then signs in
+  again. Only the sponsor's and keeper's keys (with the network and the minimum build) come from the git-ignored
+  `.secrets/` directory, which the maintainers keep: the app pins the testnet sponsor and refuses an account setup, a
+  setup trustline or a starter swap signed by any other. An env file written while these secrets were still copied
+  gets new ones at the stack's next start with `.secrets/testnet-functions.env` present (a stack still running with
+  the old file asks for a `stop` first); without that file, `start` refuses such a stack until the file is back. Each
+  process starts from an empty environment and receives only its own settings. No secret is ever printed.
 
 ## The app
 

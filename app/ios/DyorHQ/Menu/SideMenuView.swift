@@ -80,7 +80,11 @@ struct SideMenuView: View {
                         Image(systemName: "eye").font(.title2).foregroundStyle(.secondary)
                     }
                 } else {
+                    #if STELLAR_LITE
+                    StellarAvatar(uri: identity.avatar, initials: identity.initials, size: 56)
+                    #else
                     Avatar(url: avatarURL, initials: initials, size: 56)
+                    #endif
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(displayName).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
@@ -93,7 +97,12 @@ struct SideMenuView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #if STELLAR_LITE
+        // "Profile, @handle", else "Profile, GABC…WXYZ": the account's public name, never its email.
+        .accessibilityLabel(Text(verbatim: identity.profileButtonLabel))
+        #else
         .accessibilityLabel("Profile")
+        #endif
     }
 
     private var footer: some View {
@@ -121,12 +130,14 @@ struct SideMenuView: View {
     #endif
 
     private var displayName: String {
+        #if STELLAR_LITE
+        // The account's public @handle, else its short Stellar address (`StellarIdentity`): never the sign-in's email.
+        if let handle = identity.handle { return "@\(handle)" }
+        return shortAddress ?? tr("Not signed in")
+        #else
         if let name = social.profile?.display_name, !name.isEmpty { return name }
         if let handle = social.profile?.handle, !handle.isEmpty { return "@\(handle)" }
         if let label = session.account?.label, !label.isEmpty { return label }
-        #if STELLAR_LITE
-        return shortAddress ?? tr("Not signed in")
-        #else
         return session.address?.short ?? tr("Not signed in")
         #endif
     }
@@ -135,10 +146,9 @@ struct SideMenuView: View {
     private var secondaryLine: String {
         guard let account = session.account else { return tr("Sign in to trade") }
         #if STELLAR_LITE
+        // Under the @handle, the short Stellar address; under the address, how the account is signed in. Never the email.
         let short = shortAddress ?? ""
         if account.method == .watchOnly { return tr("Watching \(short)") }
-        if let label = account.label, !label.isEmpty, label != displayName { return label }
-        if let handle = social.profile?.handle, !handle.isEmpty, "@\(handle)" != displayName { return "@\(handle)" }
         if displayName == short { return tr("Signed in with \(account.method.nameInSentence)") }
         return short
         #else
@@ -157,7 +167,12 @@ struct SideMenuView: View {
         guard let owner = session.address, let wallet = StellarAccountID.wallet(of: owner, session: stellar) else { return nil }
         return wallet.short
     }
-    #endif
+
+    /// The account's public face on Stellar: its handle and photo, else its short address, as Profile shows it.
+    private var identity: StellarIdentity {
+        StellarIdentity.signedIn(session.account, session: stellar)
+    }
+    #else
 
     private var avatarURL: URL? {
         guard let raw = social.profile?.avatar_url, !raw.isEmpty else { return nil }
@@ -169,6 +184,7 @@ struct SideMenuView: View {
         let letters = source.split(whereSeparator: { $0 == " " || $0 == "@" }).prefix(2).compactMap { $0.first }
         return letters.isEmpty ? "" : String(letters).uppercased()
     }
+    #endif
 
     private func isCurrent(_ item: MenuItem) -> Bool {
         #if STELLAR_LITE
@@ -188,11 +204,19 @@ struct SideMenuView: View {
         }
     }
 
+    /// Whether `item` opens a cover of its own (Portfolio, News, Get Help, and Stellar's Disperse) rather than a tab.
+    static func presentsScreen(_ item: MenuItem) -> Bool {
+        #if STELLAR_LITE
+        if item == .disperse { return true }
+        #endif
+        return item == .portfolio || item == .news || item == .help
+    }
+
     private func open(_ item: MenuItem) {
         Haptics.selection()
         dismiss()
         // Let the cover finish dismissing before a new one is presented, or SwiftUI drops the second presentation.
-        let delay: Duration = (item == .portfolio || item == .news || item == .help) ? .milliseconds(350) : .zero
+        let delay: Duration = Self.presentsScreen(item) ? .milliseconds(350) : .zero
         Task { @MainActor in
             try? await Task.sleep(for: delay)
             router.open(item)

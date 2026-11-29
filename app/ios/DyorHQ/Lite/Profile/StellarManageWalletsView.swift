@@ -331,13 +331,17 @@ struct StellarKeyWarningSection: View {
     }
 }
 
-/// The warning under Monad's recovery phrase screen (`RecoveryPhraseView`) when Stellar's Manage Wallets › Export Recovery
-/// Phrase shows it for a passkey account: Monad's two lines and footer, said of the account's Stellar wallet, which the
-/// words restore (their SEP-5 account): its G… address and Stellar's wallet apps, never the Monad wallet's 0x… address or
-/// EVM wallets. `about(promptName:)` is the start section's footer there.
+/// The warning under the recovery phrase screen (`RecoveryPhraseView`) in the Stellar build, wherever it opens (Manage
+/// Wallets › Export Recovery Phrase, Delete Account, the Monad wallet's Export Key): Monad's two lines and footer, said of
+/// what is true here. The account's Stellar wallet is the words' SEP-5 account (m/44'/148'/0', `DyorHQLiteKeys.setupKey`),
+/// so Import a wallet in DyorHQ opens that wallet, its address and what it holds, from them (`Session.importStellar`), as
+/// a new imported account, not the passkey account itself: the text says the words open the Stellar wallet again, never
+/// that they restore the DyorHQ account. No other wallet app is named: none is checked here to restore that wallet from
+/// these words. Never Monad, never EVM wallet apps, never the 0x… address: the footer names `wallet`'s G… address when the
+/// page is opened for it. `about(promptName:)` is the start section's footer.
 struct StellarRecoveryPhraseWarning: View {
-    /// The account's Stellar wallet.
-    let wallet: StellarAccountID
+    /// The account's Stellar wallet, when the page is opened for it; nil otherwise.
+    let wallet: StellarAccountID?
 
     var body: some View {
         Section {
@@ -354,23 +358,28 @@ struct StellarRecoveryPhraseWarning: View {
             }
             .font(.footnote).foregroundStyle(.secondary)
         } footer: {
-            Paragraph("This is the phrase for \(wallet.short). DyorHQ never stores it.")
+            if let wallet {
+                Paragraph("This is the phrase for \(wallet.short). DyorHQ never stores it.")
+            } else {
+                Paragraph("This is the phrase for your wallet. DyorHQ never stores it.")
+            }
         }
     }
 
-    /// The start section's footer: what the words restore, and that showing them asks for `promptName` (the passkey).
+    /// The start section's footer: what the words open (this account's Stellar wallet, again in DyorHQ through Import a
+    /// wallet), and that showing them asks for `promptName` (the passkey).
     static func about(promptName: String) -> LocalizedStringResource {
-        LocalizedStringResource("Your passkey is this wallet's key. These 24 words are a second way in: they restore the same Stellar wallet in Freighter, LOBSTR, xBull or any Stellar wallet that takes a recovery phrase, even without your passkey. Showing them always asks for \(promptName), and they hide after a minute unless you keep them showing.", table: "StellarProfile", comment: "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words restore the account's Stellar wallet in another Stellar wallet app without the passkey. %@ is what showing them asks for (your passkey). Stellar, Freighter, LOBSTR and xBull are never translated")
+        LocalizedStringResource("Your passkey is this wallet's key. These 24 words are a second way in: they open this account's Stellar wallet (its address and what it holds) again in DyorHQ through Import a wallet, even without your passkey. Showing them always asks for \(promptName), and they hide after a minute unless you keep them showing.", table: "StellarProfile", comment: "The recovery phrase screen on Stellar, for an account that signs in with a DyorHQ passkey, above the button that shows the phrase: even without the passkey, the 24 words open this account's Stellar wallet (its address and the funds in it) again in the DyorHQ app, on its Import a wallet screen (named as that screen's title is translated). They bring back the Stellar wallet, not the passkey account itself. %@ is what showing them asks for (your passkey). DyorHQ and Stellar are never translated")
     }
 
-    /// The warning's first line: Monad's, naming Stellar first.
+    /// The warning's first line: Monad's, naming Stellar and every other network.
     static var fullControl: LocalizedStringResource {
-        LocalizedStringResource("Anyone with these words has full control of your funds, on Stellar, on Monad and on every other chain. Never share them — DyorHQ support will never ask for them.", table: "StellarProfile", comment: "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: the 24 words control the account's funds on every network. Stellar, Monad and DyorHQ are never translated")
+        LocalizedStringResource("Anyone with these words has full control of your funds, on Stellar and on every other network. Never share them — DyorHQ support will never ask for them.", table: "StellarProfile", comment: "The recovery phrase screen on Stellar, for an account that signs in with a DyorHQ passkey: whoever has the 24 words controls the account's funds on Stellar and on any other blockchain network. Stellar and DyorHQ are never translated")
     }
 
-    /// The warning's second line: Monad's, with Stellar's wallet apps.
+    /// The warning's second line: Monad's, naming no wallet app (`StellarRecoveryPhraseWarning`).
     static var trustedWallets: LocalizedStringResource {
-        LocalizedStringResource("Only enter them into a wallet you trust (Freighter, LOBSTR, xBull…). A hardware wallet is safest.", table: "StellarProfile", comment: "Manage Wallets › Export Recovery Phrase on Stellar, for a passkey account: enter the 24 words only into a trusted Stellar wallet app. Freighter, LOBSTR and xBull are never translated")
+        LocalizedStringResource("Only enter them into DyorHQ or a wallet you trust. A hardware wallet is safest.", table: "StellarProfile", comment: "The recovery phrase screen on Stellar, for an account that signs in with a DyorHQ passkey: type the 24 words only into the DyorHQ app or another wallet the user trusts; a hardware wallet is the safest place. DyorHQ is never translated")
     }
 }
 #endif

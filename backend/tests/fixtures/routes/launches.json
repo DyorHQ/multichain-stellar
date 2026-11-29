@@ -31,23 +31,97 @@
           "lastPrice": "0.0000333",
           "volume": "1000000000",
           "trades": 4,
-          "createdAt": "2026-10-13T07:00:00.000Z"
+          "createdAt": "2026-10-13T07:00:00.000Z",
+          "quoteCode": "XLM",
+          "image": null,
+          "description": null,
+          "links": {
+            "website": null,
+            "x": null,
+            "telegram": null
+          },
+          "burned": "0",
+          "circulating": "10000000000000000",
+          "phase": "curve",
+          "priceQuote": "0.0000333",
+          "priceUsd": 0.00000633033,
+          "change24h": null,
+          "isNew": false,
+          "marketCapQuote": "33300",
+          "marketCapUsd": 6330.33,
+          "volume24hQuote": "0",
+          "volume24hUsd": 0,
+          "holders": 0,
+          "holdersComplete": true,
+          "creatorFeeBps": 0,
+          "poolFeeBps": null,
+          "lookAlike": false,
+          "graduatedAt": null,
+          "lastTradeAt": null,
+          "generation": 1
         }
-      ]
+      ],
+      "view": "owner"
     }
   },
   "anonymous": {
-    "status": 401,
+    "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store"
+      "cache-control": "public, max-age=15"
     },
     "body": {
-      "error": {
-        "code": "unauthorized",
-        "message": "Sign in on Stellar to continue.",
-        "detail": null
-      }
+      "launches": [
+        {
+          "token": "CADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP5KR",
+          "creator": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+          "quote": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+          "name": "E2E Cat",
+          "symbol": "ECAT",
+          "uri": "",
+          "supply": "10000000000000000",
+          "quoteReserve": "300000000000",
+          "tokenReserve": "9000000000000000",
+          "realQuote": "1000000000",
+          "threshold": "50000000000",
+          "progress": 0.02,
+          "completed": false,
+          "graduated": false,
+          "pair": null,
+          "lastPrice": "0.0000333",
+          "volume": "1000000000",
+          "trades": 4,
+          "createdAt": "2026-10-13T07:00:00.000Z",
+          "quoteCode": "XLM",
+          "image": null,
+          "description": null,
+          "links": {
+            "website": null,
+            "x": null,
+            "telegram": null
+          },
+          "burned": "0",
+          "circulating": "10000000000000000",
+          "phase": "curve",
+          "priceQuote": "0.0000333",
+          "priceUsd": 0.00000633033,
+          "change24h": null,
+          "isNew": false,
+          "marketCapQuote": "33300",
+          "marketCapUsd": 6330.33,
+          "volume24hQuote": "0",
+          "volume24hUsd": 0,
+          "holders": 0,
+          "holdersComplete": true,
+          "creatorFeeBps": 0,
+          "poolFeeBps": null,
+          "lookAlike": false,
+          "graduatedAt": null,
+          "lastTradeAt": null,
+          "generation": 1
+        }
+      ],
+      "view": "public"
     }
   }
 }

@@ -459,6 +459,17 @@ public actor SupabaseClient {
         return pepper
     }
 
+    /// Continue with email: whether `email` has an older email-and-password account (`email-account-check`, migration
+    /// 34). Only e (`EmailWallet.emailHash`) is sent, never the address. Throws on any refusal (429), failure or
+    /// malformed answer: the caller then sends the one-time code as it did before this check.
+    public func olderEmailAccount(email: String, timeout: TimeInterval = 3) async throws -> Bool {
+        let body = try JSONSerialization.data(withJSONObject: ["e": String(EmailWallet.emailHash(email).hexString.dropFirst(2))])
+        let data = try await send(method: "POST", path: "functions/v1/email-account-check", query: [], body: body, prefer: nil,
+                                  authed: false, authorization: .none, timeout: timeout)
+        struct Response: Decodable { let older: Bool }
+        return try JSONDecoder().decode(Response.self, from: data).older
+    }
+
     /// One `email-pepper` request: with `proof` as the bearer (verified budget), or with no Authorization (anonymous).
     private func pepperRequest(_ body: Data, proof: String?) async throws -> Data {
         try await send(method: "POST", path: "functions/v1/email-pepper", query: [], body: body, prefer: nil, authed: false,

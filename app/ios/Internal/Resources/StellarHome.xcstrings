@@ -477,6 +477,35 @@
         }
       }
     },
+    "Swap some %@ for XLM to pay your network fees from then on. DyorHQ pays this first swap’s fee." : {
+      "comment" : "Under the add-funds card's starter offer on Stellar Home: why and what. %@ is an asset code the account holds (USDC), never translated; XLM and DyorHQ are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intercambia algo de %@ por XLM para pagar tus comisiones de red a partir de ahora. DyorHQ paga la comisión de este primer intercambio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échangez un peu de %@ contre des XLM pour payer vos frais de réseau désormais. DyorHQ paie les frais de ce premier échange."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앞으로 네트워크 수수료를 낼 수 있도록 %@ 일부를 XLM으로 스왑하세요. 이 첫 스왑의 수수료는 DyorHQ가 냅니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将部分 %@ 兑换为 XLM，以便此后支付网络费用。此次首次兑换的费用由 DyorHQ 支付。"
+          }
+        }
+      }
+    },
     "Your Earn positions couldn't be read just now." : {
       "comment" : "Stellar Home, My Holdings' Earn tab before anything was read: what the account lends on Blend couldn't be read. A Retry button follows",
       "localizations" : {
@@ -535,6 +564,35 @@
         }
       }
     },
+    "Your first swap into XLM is on DyorHQ" : {
+      "comment" : "Stellar Home, the add-funds card on mainnet for an account that holds another asset but no XLM: DyorHQ pays the network fee of its one first swap into XLM; after that the user pays network fees from their XLM. DyorHQ and XLM are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu primer intercambio a XLM corre por cuenta de DyorHQ"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre premier échange en XLM est offert par DyorHQ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "XLM으로의 첫 스왑은 DyorHQ가 부담합니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次兑换为 XLM 的费用由 DyorHQ 承担"
+          }
+        }
+      }
+    },
     "homeCategory.earn" : {
       "comment" : "[tight] Stellar Home, one of four categories sharing the card's width: a segment of My Holdings' switch and a label over the balance card's split. Lending XLM or USDC to earn interest, in the place Perps has on Monad",
       "extractionState" : "extracted_with_value",
@@ -548,13 +606,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Earn"
+            "value" : "Rendimientos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Earn"
+            "value" : "Rendement"
           }
         },
         "ko" : {

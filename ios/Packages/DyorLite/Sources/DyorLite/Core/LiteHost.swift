@@ -23,31 +23,36 @@ public protocol LiteKeyProvider: Sendable {
     /// the seed is read for this one signature and dropped. `LiteAPI.signIn` asks only for the exact challenge and checks
     /// the signature before it is sent (§5.8). Throws `LiteSession.Failure.needsPasskey` when `signsInSilently` is false.
     func signInSignature(for message: String) async throws -> String
-    /// Starts the signing of one confirmed action. A seed account asks for Face ID or the passcode here, once, and only
-    /// when the app's App Lock setting applies (read now, as Monad's Confirm reads it); with App Lock on and no device
-    /// passcode it throws. A passkey account asks nothing here: its run asks for the passkey once per signature. A
-    /// cancelled prompt throws, and nothing is signed.
+    /// Starts the signing of one confirmed action. A seed or Privy account asks the device owner here (Face ID, Touch ID
+    /// or the passcode), once, whatever App Lock says (`LiteOwnerCheck`); a phone with no passcode asks nothing, and the
+    /// action signs on the user's own Confirm. A passkey account asks nothing here: its run asks for the passkey at the
+    /// plan's first signature, once. A cancelled prompt throws, and nothing is signed. The session wraps the run in the
+    /// plan's one approval (`PlanApproval`), which ends it at the plan's last signature.
     func beginSigning(reason: String) async throws -> LiteSigningRun
+    /// Whether an action's approval asks the user (Face ID, Touch ID or the passcode; a passkey): true wherever this
+    /// iPhone can check its owner. False on a phone with no passcode and for watch-only: an action then signs on the
+    /// user's own Confirm, so the screens show the review and wait for it rather than run on the tap
+    /// (docs/DESIGN-stellar-native.md §2.4).
+    @MainActor var approvalAuthenticates: Bool { get }
     /// The account's Stellar secret (S…), for "Show Stellar secret key": always the device owner's check (Face ID or the
     /// passcode), whatever App Lock says, as Monad's key export asks. Only where `canExportSecret`.
     func revealSecret(reason: String) async throws -> String
 }
 
-/// One confirmed action's signing (`LiteKeyProvider.beginSigning`). It holds no secret: each signer it gives is made for
-/// one signature, and its caller drops it.
-public protocol LiteSigningRun: Sendable {
-    /// A signer for one step. A seed account reads the Keychain, with no prompt; a passkey account asks for the passkey
-    /// once per call (`reason` names the step); a Privy account's asks Privy, through the user's own Privy key, for each
-    /// signature. Throws after `end()`.
-    func signer(reason: String) async throws -> any StellarHashSigner
-    /// The action settled, failed or was cancelled: no signer after this.
-    func end()
-}
+/// One confirmed action's signing (`LiteKeyProvider.beginSigning`), the `PlanSigning` a plan's one approval signs
+/// through (`PlanApproval`, docs/DESIGN-stellar-native.md §2.4). `signer(reason:)` gives a signer for one step: a seed
+/// account's reads the Keychain, with no prompt; a passkey account's asks for the passkey at the first call and keeps
+/// that key until `end()`; a Privy account's asks Privy, through the user's own Privy key, for each signature. It throws
+/// after `end()`, which drops whatever the run holds: nothing outlives the action.
+public protocol LiteSigningRun: PlanSigning {}
 
 /// Transitional, until the host's providers have signing runs of their own (WP-20): a provider written before them has
 /// none of these, and the session signs through the host's setup ceremony for it, one per signature, as before.
 public extension LiteKeyProvider {
     var signsInSilently: Bool { false }
+
+    /// A provider that doesn't say asks nothing the screens can count on: they show the review.
+    @MainActor var approvalAuthenticates: Bool { false }
 
     func signInSignature(for message: String) async throws -> String { throw LiteSession.Failure.needsPasskey }
 
@@ -56,36 +61,37 @@ public extension LiteKeyProvider {
     func revealSecret(reason: String) async throws -> String { throw LiteKeyProviderDefault.noSigningRun }
 }
 
+/// The device owner's check an action's approval asks (Face ID, Touch ID or the passcode; docs/DESIGN-stellar-native.md
+/// §2.4): once per action, for every account whose key signs on this iPhone or through Privy, whatever App Lock says
+/// (App Lock governs opening the app, not signing). A phone with no passcode can't check its owner: its actions sign on
+/// the user's own Confirm, and `LiteKeyProvider.approvalAuthenticates` says so, so the screens wait for that Confirm.
+public struct LiteOwnerCheck: Sendable {
+    /// Whether this iPhone can check its owner (a passcode is set), read as the action starts.
+    public let canAuthenticate: @MainActor @Sendable () -> Bool
+    /// The prompt, with its reason in the current language; it throws when it was cancelled or failed, and nothing is
+    /// signed.
+    public let authenticate: @Sendable (String) async throws -> Void
+
+    public init(canAuthenticate: @escaping @MainActor @Sendable () -> Bool, authenticate: @escaping @Sendable (String) async throws -> Void) {
+        self.canAuthenticate = canAuthenticate
+        self.authenticate = authenticate
+    }
+
+    /// LocalAuthentication's check: Face ID, Touch ID or the passcode.
+    public static let device = LiteOwnerCheck(canAuthenticate: { DeviceOwner.canAuthenticate },
+                                              authenticate: { reason in try await DeviceOwner.authenticate(reason: reason) })
+
+    /// An action's check: the prompt where this iPhone can check its owner; nothing where it can't.
+    public func approve(reason: String) async throws {
+        guard await canAuthenticate() else { return }
+        try await authenticate(reason)
+    }
+}
+
 /// What the defaults above throw: the provider has no signing run of its own (`LiteSession` then uses the host's setup
 /// ceremony).
 enum LiteKeyProviderDefault: Error, Equatable {
     case noSigningRun
-}
-
-/// Optional: the account's Monad wallet, for the bridge. The host signs and sends EVM steps and returns the last hash.
-public protocol LiteMonadBridge: Sendable {
-    var monadAddress: String { get }
-    func send(_ steps: [EvmStep]) async throws -> String
-    /// What the steps may cost on Monad, for the bridge review's "Up to … MON"; nil when the host can't price them, and
-    /// the review then shows no Monad fee.
-    func preview(_ steps: [EvmStep]) async throws -> LiteMonadFeePreview?
-}
-
-public extension LiteMonadBridge {
-    func preview(_ steps: [EvmStep]) async throws -> LiteMonadFeePreview? { nil }
-}
-
-/// The Monad network fee of the bridge's Monad steps, as the host's sender prices them (DyorKit's `FeePreview`).
-public struct LiteMonadFeePreview: Equatable, Sendable {
-    /// The most the steps it could price may cost together, in wei (MON has 18 decimals), as a decimal string.
-    public let maxFeeWei: String
-    /// Steps it can price only once an earlier one lands (a burn after its approval).
-    public let unestimated: Int
-
-    public init(maxFeeWei: String, unestimated: Int) {
-        self.maxFeeWei = maxFeeWei
-        self.unestimated = unestimated
-    }
 }
 
 public struct LiteEnvironment: Sendable {

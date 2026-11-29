@@ -17,7 +17,7 @@ final class DisperseRunnerTests: XCTestCase {
                      lostAnswers: Set<String> = [], events: Events = Events()) async throws -> [TxStatus] {
         let first = try XCTUnwrap(steps.first)
         let built = steps.enumerated().map { i, v in TestPlan.step("s\(i + 1)", v.name, xdr: v.envelope, intent: v.intent, maxFee: "100") }
-        let plan = TestPlan.view(built.enumerated().map { i, step in i == 0 ? step : TestPlan.step(step.id, step.label, maxFee: "100") })
+        let plan = TestPlan.view(built.enumerated().map { i, step in i == 0 ? step : TestPlan.step(step.id, step.label, stepKind: "disperse", maxFee: "100") })
         let later = Dictionary(uniqueKeysWithValues: built.dropFirst().map { ($0.id, $0) })
         var runner = PlanRunner(api: FakePlanBackend(plan: plan, builds: later, lostAnswers: lostAnswers), user: first.user, pinned: first.pinned,
                                 inspector: NoLaunchTokens())
@@ -26,7 +26,7 @@ final class DisperseRunnerTests: XCTestCase {
         let key = try SharedVectors.user()
         var total: [String: Int64] = [:]
         for v in steps { for (asset, amount) in v.intent.spend { total[asset, default: 0] += TxVerifier.units(amount) ?? 0 } }
-        return try await runner.run(plan, limits: limits ?? total, bindings: bindings, fees: try PlanFees(plan: plan, pinned: first.pinned), signer: {
+        return try await runner.run(plan, limits: limits ?? total, bindings: bindings.everyClass(), fees: try PlanFees(plan: plan, pinned: first.pinned), signer: {
             signed.add()
             return key
         }, onEvent: { events.add($0) })
@@ -94,7 +94,7 @@ final class DisperseRunnerTests: XCTestCase {
         runner.now = { Date(timeIntervalSince1970: now) }
         let key = try SharedVectors.user()
         do {
-            try await runner.run(plan, limits: [:], bindings: PlanBindings(destination: .confirmedList(list(v))), fees: try PlanFees(plan: plan, pinned: v.pinned),
+            try await runner.run(plan, limits: [:], bindings: PlanBindings(destination: .confirmedList(list(v)), classes: [.disperse]), fees: try PlanFees(plan: plan, pinned: v.pinned),
                                  signer: { key })
             XCTFail("a plan with no step settled")
         } catch let f as PlanRunner.Failure {
@@ -245,7 +245,9 @@ final class DisperseRunnerTests: XCTestCase {
         XCTAssertEqual(refusal(step(calls: [])), notDisperse)
         XCTAssertEqual(refusal(step(ops: ["payment"])), notDisperse)
         XCTAssertEqual(refusal(step(), pinned: nil), notDisperse, "without the build's pins nothing names the Disperse contract")
-        XCTAssertEqual(refusal(step(), pinned: PinnedContracts(network: .testnet, sponsor: v.sponsor, launchTokenWasmHash: "", roles: ["all": [contract]])), notDisperse)
+        let otherRole = PinnedContracts(network: .testnet, sponsor: v.sponsor, launchTokenWasmHash: "", roles: ["all": [contract]], setupAsset: "",
+                                        feePolicy: .standard)
+        XCTAssertEqual(refusal(step(), pinned: otherRole), notDisperse, "the contract pinned under another role")
         XCTAssertEqual(refusal(step(payouts: nil)), "the transaction pays other recipients or amounts than the ones you confirmed")
         XCTAssertEqual(refusal(step(payouts: Array(payouts.dropLast()))), "the transaction doesn't pay every recipient you confirmed")
         XCTAssertNil(refusal(step(payouts: Array(payouts.dropLast())), last: false), "a batch that isn't the last pays the first of them")

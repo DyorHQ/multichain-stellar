@@ -47,7 +47,9 @@ begin
 end $$;
 
 -- 2. The upload budget, as lite_api runs it: 50 tickets a UTC day per address, the 51st refused; 200 MB of declared
---    bytes; another address, or yesterday's tickets, count apart.
+--    bytes; another address, or yesterday's tickets, count apart. Each ticket's upload URL is taken as spent once it is
+--    issued (issued 3 hours earlier), so the 10 open tickets an address may hold since migration 18 don't refuse first;
+--    the daily budget counts every ticket of the day whatever became of it.
 set local role lite_api;
 do $$
 declare
@@ -56,12 +58,14 @@ declare
   mb bigint := 1024 * 1024;
 begin
   -- Yesterday's tickets don't count today.
-  insert into lite.media_uploads (path, address, content_type, bytes, day)
-  select format('uploads/%s/old-%s.jpg', a, i), a, 'image/jpeg', 25 * mb, (now() at time zone 'utc')::date - 1 from generate_series(1, 50) i;
+  insert into lite.media_uploads (path, address, content_type, bytes, day, created_at)
+  select format('uploads/%s/old-%s.jpg', a, i), a, 'image/jpeg', 25 * mb, (now() at time zone 'utc')::date - 1, now() - interval '1 day'
+    from generate_series(1, 50) i;
   for i in 1..50 loop
     if not lite.reserve_media_upload(a, format('uploads/%s/%s.jpg', a, i), 'image/jpeg', 1, 50, 200 * mb) then
       raise exception 'ticket % of 50 refused', i;
     end if;
+    update lite.media_uploads set created_at = now() - interval '3 hours' where path = format('uploads/%s/%s.jpg', a, i);
   end loop;
   if lite.reserve_media_upload(a, format('uploads/%s/51.jpg', a), 'image/jpeg', 1, 50, 200 * mb) then
     raise exception 'the 51st ticket of the day was issued';
@@ -74,6 +78,7 @@ begin
     if not lite.reserve_media_upload(b, format('uploads/%s/%s.mp4', b, i), 'video/mp4', 25 * mb, 50, 200 * mb) then
       raise exception 'video % of 8 refused', i;
     end if;
+    update lite.media_uploads set created_at = now() - interval '3 hours' where path = format('uploads/%s/%s.mp4', b, i);
   end loop;
   if lite.reserve_media_upload(b, format('uploads/%s/9.mp4', b), 'video/mp4', 1, 50, 200 * mb) then
     raise exception 'a ticket past 200 MB was issued';

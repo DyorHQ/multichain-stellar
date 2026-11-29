@@ -4,8 +4,8 @@ import XCTest
 
 /// A Privy account's Stellar session (Apple, Google, an email code, a Privy passkey: DyorHQ/internal
 /// ios-app/stellar-v2/privy-stellar-wallets.md), against the fake server: its first run finds its wallet through the host
-/// (`resolveKeys`, which talks to Privy itself), with no prompt, then goes as a seed account's: a silent sign-in, App Lock
-/// once at Set Up. Where the server doesn't let Privy accounts in nothing is asked; a signature that doesn't verify is
+/// (`resolveKeys`, which talks to Privy itself), with no prompt, then goes as a seed account's: a silent sign-in, the device
+/// owner once at Set Up. Where the server doesn't let Privy accounts in nothing is asked; a signature that doesn't verify is
 /// never sent; Privy's own refusals and a wallet that isn't only the user's are said in the app's words.
 @MainActor
 final class PrivyAccountTests: XCTestCase {
@@ -43,20 +43,19 @@ final class PrivyAccountTests: XCTestCase {
     /// The account's Privy wallet as the signer meets it: Privy's signatures, counted, made by `key` (the wallet's own,
     /// unless a test hands another).
     private func provider(key: StellarSigner = walletKey) -> RemoteKeyProvider {
-        RemoteKeyProvider(signer: CountingSigner(address: walletAddress, key: key, tally: tally), methodLabel: "Google") { [tally] _ in
-            tally!.add("appLock")
-        }
+        RemoteKeyProvider(signer: CountingSigner(address: walletAddress, key: key, tally: tally), methodLabel: "Google",
+                          owner: LiteOwnerCheck(canAuthenticate: { true }, authenticate: { [tally] _ in tally!.add("owner") }))
     }
 
     /// A Privy account's session before its first switch: no address, no provider, the host's lookup.
     private func session(resolve: @escaping @Sendable () async throws -> LiteKeyProvider) -> LiteSession {
-        LiteSession(env: env, stellarAddress: nil, monad: nil, keys: nil, setupKey: nil, resolveKeys: resolve,
+        LiteSession(env: env, stellarAddress: nil, keys: nil, setupKey: nil, resolveKeys: resolve,
                     backend: backend, vault: vault, defaults: defaults)
     }
 
     private func status(_ s: LiteSession, _ step: LiteSession.Step) -> LiteSession.StepStatus? { s.steps.first { $0.step == step }?.status }
 
-    func testTheFirstSwitchFindsTheWalletSignsInSilentlyAndAsksAppLockOnceAtSetUp() async throws {
+    func testTheFirstSwitchFindsTheWalletSignsInSilentlyAndAsksTheOwnerOnceAtSetUp() async throws {
         let wallet = provider()
         let s = session { [tally] in
             tally!.add("resolve")
@@ -75,7 +74,7 @@ final class PrivyAccountTests: XCTestCase {
 
         await s.setUp()
         XCTAssertEqual(s.state, .ready, "\(s.steps)")
-        XCTAssertEqual(tally("appLock"), 1, "App Lock once, at the Set Up tap")
+        XCTAssertEqual(tally("owner"), 1, "Face ID or the passcode once, at the Set Up tap")
         XCTAssertEqual(tally("resolve"), 1, "the wallet is found once")
         XCTAssertEqual(backend.plans, ["setup"])
         XCTAssertEqual(backend.signatures, 1)
@@ -138,7 +137,7 @@ final class PrivyAccountTests: XCTestCase {
     }
 
     func testAWalletForAnotherAddressThanTheOneKeptIsRefused() async throws {
-        let s = LiteSession(env: env, stellarAddress: TestAccount.seedSigner.address, monad: nil, keys: nil, setupKey: nil,
+        let s = LiteSession(env: env, stellarAddress: TestAccount.seedSigner.address, keys: nil, setupKey: nil,
                             resolveKeys: { [wallet = provider()] in wallet }, backend: backend, vault: vault, defaults: defaults)
         await s.run()
         XCTAssertEqual(s.state, .failed(.signIn, .server(tr("Privy didn't confirm this Stellar wallet as yours, so DyorHQ won't use it. Nothing was signed."))))
@@ -157,7 +156,7 @@ final class PrivyAccountTests: XCTestCase {
     func testARunsSignerSignsNothingOnceTheRunEnded() async throws {
         let wallet = provider()
         let run = try await wallet.beginSigning(reason: "Swap")
-        XCTAssertEqual(tally("appLock"), 1)
+        XCTAssertEqual(tally("owner"), 1)
         let signer = try await run.signer(reason: "Swap")
         _ = try await signer.signHash([UInt8](repeating: 1, count: 32))
         run.end()
@@ -172,6 +171,19 @@ final class PrivyAccountTests: XCTestCase {
             XCTFail("a Privy wallet has no secret here")
         } catch {}
         XCTAssertEqual(tally("privySign"), 1)
+    }
+
+    /// Whether an action asks for Face ID or the passcode, as a screen reads it before running an action on its tap: the
+    /// owner's check says, for a Privy account as for a seed account.
+    @MainActor
+    func testWhetherAnActionAsksFollowsTheOwnersCheck() async throws {
+        XCTAssertTrue(provider().approvalAuthenticates, "a phone with a passcode: the action's approval asks")
+        let unchecked = RemoteKeyProvider(signer: CountingSigner(address: walletAddress, key: Self.walletKey, tally: tally), methodLabel: "Google",
+                                          owner: LiteOwnerCheck(canAuthenticate: { false }, authenticate: { [tally] _ in tally!.add("owner") }))
+        XCTAssertFalse(unchecked.approvalAuthenticates, "no passcode: the screens show the review and wait for Confirm")
+        let run = try await unchecked.beginSigning(reason: "Swap")
+        run.end()
+        XCTAssertEqual(tally("owner"), 0, "nothing to ask: the Confirm is the approval")
     }
 }
 

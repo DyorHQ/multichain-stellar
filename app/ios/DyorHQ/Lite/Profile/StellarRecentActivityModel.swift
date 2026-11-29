@@ -211,6 +211,16 @@ final class StellarRecentActivityModel {
         }
     }
 
+    /// The other accounts the rows name (a send's recipient, a deposit's sender), each once, in the rows' order: their
+    /// public profiles are read together, as the list lands, so each row shows its handle and photo.
+    var counterparties: [String] { Self.counterparties(items) }
+
+    static func counterparties(_ items: [StellarActivityItem]) -> [String] {
+        var seen = Set<String>()
+        return items.compactMap { item in StellarActivityPresenter.present(item).subtitle.flatMap(StellarActivityRow.counterparty) }
+            .filter { seen.insert($0).inserted }
+    }
+
     /// `items` with each row once, the first kept: pages never overlap, and a row the server listed twice still shows once.
     static func unique(_ items: [StellarActivityItem]) -> [StellarActivityItem] {
         var seen = Set<String>()

@@ -3,37 +3,44 @@ on:
   push:
     paths: ["backend/**", "ios/Packages/StellarKit/Tests/LiteClientTests/Fixtures/**", ".github/workflows/backend.yml"]
   pull_request:
-    paths: ["backend/**", "ios/Packages/StellarKit/Tests/LiteClientTests/Fixtures/**"]
+    paths: ["backend/**", "ios/Packages/StellarKit/Tests/LiteClientTests/Fixtures/**", ".github/workflows/backend.yml"]
   workflow_dispatch:
+# The job reads the repository and nothing else: no step writes to it or needs a token.
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16
+        # postgres:16's multi-arch index, by digest (deps.yml checks it): a tag can be moved to other contents.
+        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
         env: { POSTGRES_PASSWORD: postgres }
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     env:
       PGPASSWORD: postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
-        with: { deno-version: v2.x }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      # Deno 2.9.7 exactly: the version that wrote deno.lock, applies package.json's overrides and has deno audit. Every
+      # deno line runs with --frozen, so a deno.json or package.json change that wasn't relocked fails here.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with: { deno-version: v2.9.7 }
       - name: Type-check every entry point (both functions, the API contract, the scripts, the e2e driver and its phases, the vectors)
         run: >-
-          deno check --config backend/supabase/functions/deno.json
+          deno check --frozen --config backend/supabase/functions/deno.json
           backend/supabase/functions/lite/index.ts backend/supabase/functions/lite-indexer/index.ts
           backend/supabase/functions/_shared/contract.ts
           backend/scripts/*.ts backend/scripts/local/*.ts backend/tests/e2e/lite_e2e.ts backend/tests/e2e/phases/*.ts
           backend/tests/vectors/gen-vectors.ts
       - name: Unit tests (routes, environment and indexer, verifier, auth and HTTP, CCTP encoders)
-        run: deno test -A --config backend/supabase/functions/deno.json backend/tests/unit/
+        run: deno test -A --frozen --config backend/supabase/functions/deno.json backend/tests/unit/
       - name: Scripts' tests (the contracts-v2 deploy kit; no network)
-        run: deno test -A --config backend/supabase/functions/deno.json backend/scripts/
+        run: deno test -A --frozen --config backend/supabase/functions/deno.json backend/scripts/
       - name: API contract (every fixture type-checks as its contract type; the phone's copies match)
         run: |
-          deno test --allow-read --allow-run --config backend/supabase/functions/deno.json backend/tests/fixtures/
+          deno test --allow-read --allow-run --frozen --config backend/supabase/functions/deno.json backend/tests/fixtures/
           backend/tests/fixtures/sync.sh --check
       # As backend/scripts/schema-test.sh runs them: the roles (lite_api with the attributes migration 20261013000004
       # gives it), every migration in filename order, then each SQL test on its own copy of the migrated database.

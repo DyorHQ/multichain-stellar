@@ -43,7 +43,6 @@ const ctx = {
   passphrase: PASS,
   allowedContracts: new Set([ROUTER, XLM, USDC, BLEND, PAD_V2, PAD]),
   feePolicy: FEES,
-  monadDomain: 15,
   launchTokenWasmHash: "",
   now: NOW,
   v2: null,
@@ -147,7 +146,6 @@ function judgeVector(v: any, envelope: string) {
     now: v.now,
     feePolicy: { maxFee: BigInt(v.feePolicy.maxFee), maxInclusionPerOp: BigInt(v.feePolicy.maxInclusionPerOp) },
     launchTokenWasmHash: v.launchTokenWasmHash,
-    monadDomain: v.monadDomain,
     v2: v.v2 ? v2Pins(v.v2, BigInt(v.v2.maxLaunchFeeStroops)) : null,
     runtimeContracts: v.runtime,
   });

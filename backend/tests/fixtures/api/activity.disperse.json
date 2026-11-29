@@ -17,7 +17,7 @@
       "section": "spot",
       "hash": "0000000000000000000000000000000000000000000000000000000000000192",
       "feeCharged": "41210",
-      "feePayer": "sponsor",
+      "feePayer": "user",
       "result": {
         "amountOut": "300000000"
       },
@@ -51,7 +51,7 @@
       "section": "spot",
       "hash": "0000000000000000000000000000000000000000000000000000000000000191",
       "feeCharged": "41210",
-      "feePayer": "sponsor",
+      "feePayer": "user",
       "result": {
         "amountOut": "4050000000"
       },

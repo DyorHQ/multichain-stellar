@@ -1,4 +1,4 @@
-// The Disperse tab's state: the list, its token, what each recipient can receive, and what a run paid
+// Disperse's state: the list, its token, what each recipient can receive, and what a run paid
 // (docs/DESIGN-stellar-native.md §3.5). Internal builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import CoreTransferable
@@ -125,8 +125,26 @@ struct StellarDisperseReview: Identifiable {
     let created: Int
 }
 
-/// The Disperse tab's state, kept while the tab lives: the list as the user builds it, the token it sends, the
-/// server's word on what each recipient can receive, the last row removed (for Undo) and the last run's result.
+/// Each account's Disperse list, kept by the shell while its account is signed in: Disperse's window opens on the list it
+/// closed with, and another account, or a sign-out, never sees it. A sign-out takes the shell, and these, away.
+@MainActor
+final class StellarDisperseLists {
+    private var owner: String?
+    private var current: StellarDisperseModel?
+
+    /// `owner`'s list: the same one each time for the same account, a new one for any other.
+    func model(for owner: String) -> StellarDisperseModel {
+        if let current, self.owner == owner { return current }
+        let model = StellarDisperseModel()
+        self.owner = owner
+        current = model
+        return model
+    }
+}
+
+/// The Disperse window's state, kept by the shell per account (`StellarDisperseLists`): the list as the user builds it,
+/// the token it sends, the server's word on what each recipient can receive, the last row removed (for Undo) and the last
+/// run's result.
 @Observable
 @MainActor
 final class StellarDisperseModel {
@@ -224,10 +242,13 @@ final class StellarDisperseModel {
         removed = nil
     }
 
-    /// Takes the server's limit on a dispersal's recipients (`LiteConfig.Limits.disperseMax`) once it is known.
-    func adopt(limit: Int?) {
-        guard let limit, limit > 0, limit != list.limit else { return }
-        var next = DisperseList(decimals: list.decimals, limit: max(limit, list.count))
+    /// Takes the server's limits on a dispersal's recipients (`LiteConfig.Limits.disperseMax`, `disperseMin`) once they
+    /// are known.
+    func adopt(limit: Int?, minimum: Int? = nil) {
+        let limit = limit.flatMap { $0 > 0 ? $0 : nil } ?? list.limit
+        let minimum = minimum.flatMap { $0 > 0 ? $0 : nil } ?? list.minimum
+        guard limit != list.limit || minimum != list.minimum else { return }
+        var next = DisperseList(decimals: list.decimals, limit: max(limit, list.count), minimum: minimum)
         for recipient in list.recipients { next.add(address: recipient.address, amount: recipient.amount) }
         list = next
         removed = nil
@@ -242,6 +263,13 @@ final class StellarDisperseModel {
         guard list.mergeDuplicates(only: address) > 0 else { return }
         removed = nil
         rewrites += 1
+    }
+
+    /// How many transactions a dispersal of `count` recipients signs: one per batch of `batch` (the server's
+    /// `disperseBatch`, 50 when it states none), at least one.
+    static func transactions(count: Int, batch: Int?) -> Int {
+        let size = batch.flatMap { $0 > 0 ? $0 : nil } ?? DisperseList.batchSize
+        return max(1, (count + size - 1) / size)
     }
 
     func split(_ total: Int64) {
@@ -335,7 +363,7 @@ final class StellarDisperseModel {
     /// it never goes back into the list, and the result said to check it first.
     func leaveResult() {
         guard let result else { return }
-        var next = DisperseList(decimals: list.decimals, limit: list.limit)
+        var next = DisperseList(decimals: list.decimals, limit: list.limit, minimum: list.minimum)
         for recipient in result.unsent { next.add(address: recipient.address, amount: recipient.amount) }
         list = next
         removed = nil

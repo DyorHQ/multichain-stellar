@@ -119,7 +119,26 @@ final class DisperseListTests: XCTestCase {
         XCTAssertEqual(list.room, 0)
         XCTAssertEqual(list.add(address: g(3), amount: 1), .failure(.full(limit: 2)))
         XCTAssertEqual(list.count, 2)
-        XCTAssertEqual(DisperseList().limit, 500)
+        XCTAssertEqual(DisperseList().limit, 100)
+        XCTAssertEqual(DisperseList().minimum, 2)
+    }
+
+    func testADispersalPaysTwoToAHundred() {
+        var list = DisperseList()
+        list.add(address: g(1), amount: one)
+        XCTAssertFalse(list.canReview(), "one recipient is too few")
+        list.add(address: g(2), amount: one)
+        XCTAssertTrue(list.canReview(), "two")
+        for i in 3...100 { list.add(address: g(UInt8(i)), amount: one) }
+        XCTAssertEqual(list.count, 100)
+        XCTAssertTrue(list.canReview(), "a hundred")
+        XCTAssertEqual(list.add(address: c(1), amount: one), .failure(.full(limit: 100)), "the 101st")
+        XCTAssertEqual(list.count, 100)
+        // The server's own least, when it states one.
+        var three = DisperseList(minimum: 3)
+        three.add(address: g(1), amount: one)
+        three.add(address: g(2), amount: one)
+        XCTAssertFalse(three.canReview())
     }
 
     func testAnotherAssetKeepsWhatEachAmountReadsAs() {
@@ -206,7 +225,7 @@ final class DisperseListTests: XCTestCase {
     // MARK: Sending
 
     func testTheListIsSentInOrderFiftyToABatch() {
-        var list = DisperseList()
+        var list = DisperseList(limit: 120)
         for i in 0..<120 { list.add(address: g(UInt8(i + 1)), amount: Int64(i + 1)) }
         let batches = list.batches()
         XCTAssertEqual(batches.map(\.count), [50, 50, 20])
@@ -454,6 +473,8 @@ final class DisperseImportTests: XCTestCase {
         list.remove(list.recipients[1].id)
         list.remove(list.recipients[1].id)
         list.remove(list.recipients[1].id)
+        XCTAssertFalse(list.canReview(lost: [token, disperse]), "one recipient left: too few")
+        list.add(address: g(9), amount: 5)
         XCTAssertTrue(list.canReview(lost: [token, disperse]))
     }
 }

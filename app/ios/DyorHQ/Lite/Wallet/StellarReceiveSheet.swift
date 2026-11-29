@@ -211,7 +211,8 @@ struct StellarReceiveSheet: View {
             confirmTitle: LocalizedStringResource("Enable", table: "StellarWallet", comment: "The confirm button of the Stellar review that enables an asset (a trustline), so the account can hold it [tight]"),
             build: {
                 guard let store else { throw LiteAPIError.notSignedIn }
-                return try await store.enablePlan(asset: asset.asset)
+                // The review's Issuer row is this row's: the plan enables that asset, or nothing.
+                return try await store.enablePlan(asset: asset.asset, shown: asset.classic)
             },
             onDone: { enabling = nil }
         ) {

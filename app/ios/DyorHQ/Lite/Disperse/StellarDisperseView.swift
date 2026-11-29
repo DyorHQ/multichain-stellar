@@ -1,4 +1,4 @@
-// The Disperse tab: pay many addresses in one confirmation (docs/DESIGN-stellar-native.md §3.5, §2.5). Internal
+// Disperse, a full-screen cover over the tabs: pay many addresses in one confirmation (docs/DESIGN-stellar-native.md §3.5, §2.5). Internal
 // builds only (STELLAR_LITE).
 #if STELLAR_LITE
 import DyorKit
@@ -17,7 +17,12 @@ struct StellarDisperseView: View {
     @Environment(\.stellarSession) private var session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var model = StellarDisperseModel()
+    @Environment(\.dismiss) private var dismiss
+    /// The list and the last run's result: the shell's, one per account (`StellarDisperseLists`), so closing the window
+    /// keeps them.
+    let model: StellarDisperseModel
+    /// Shown over the tabs: a Close button, as Portfolio has.
+    var closes = false
     @State private var draftAddress = ""
     @State private var draftAmount = ""
     @State private var draftProblem: String?
@@ -83,18 +88,26 @@ struct StellarDisperseView: View {
             }
             .navigationTitle(StellarDisperseText.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if closes {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { Haptics.tap(); dismiss() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
+                            .accessibilityLabel(Text("Close"))
+                    }
+                }
+            }
         }
     }
 
     private var unavailable: some View {
         ContentUnavailableView {
             Label {
-                Text("Disperse isn't on this network yet", tableName: "StellarDisperse", comment: "The Disperse tab on Stellar, when this build has no Disperse contract to sign for on the network it uses")
+                Text("Disperse isn't on this network yet", tableName: "StellarDisperse", comment: "Disperse on Stellar, when this build has no Disperse contract to sign for on the network it uses")
             } icon: {
                 Image(systemName: "arrow.triangle.branch")
             }
         } description: {
-            Text("It opens here once its contract is live.", tableName: "StellarDisperse", comment: "The Disperse tab on Stellar, under “Disperse isn't on this network yet”: the feature appears once its contract is deployed")
+            Text("It opens here once its contract is live.", tableName: "StellarDisperse", comment: "Disperse on Stellar, under “Disperse isn't on this network yet”: the feature appears once its contract is deployed")
         }
     }
 
@@ -132,7 +145,10 @@ struct StellarDisperseView: View {
         // The account's holdings (the token list and its balances) and its XLM position, read fresh.
         .task { await read() }
         .onChange(of: store?.holdings, initial: true) { _, holdings in model.reconcile(holdings) }
-        .onChange(of: store?.config?.limits?.disperseMax, initial: true) { _, limit in model.adopt(limit: limit) }
+        .onChange(of: store?.config?.limits?.disperseMax, initial: true) { _, limit in
+            model.adopt(limit: limit ?? DisperseList.maxRecipients, minimum: store?.config?.limits?.disperseMin)
+        }
+        .onChange(of: store?.config?.limits?.disperseMin) { _, minimum in model.adopt(limit: nil, minimum: minimum) }
         .task(id: model.checkKey) { await model.check(store: store) }
         .sheet(item: $pasting) { paste in
             StellarDispersePasteSheet(list: model.list, code: choice?.code, text: paste.text) { reviewed in
@@ -144,7 +160,12 @@ struct StellarDisperseView: View {
         .sheet(isPresented: $splitting) {
             if let choice {
                 StellarDisperseSplitSheet(count: model.list.count, asset: choice, available: available,
-                                          max: { store?.maxAmount(asset: choice.sendID, stepKind: "disperse") ?? available ?? 0 }) { total in
+                                          max: {
+                                              // Each batch is its own transaction, with its own fee: Max keeps one back for every batch.
+                                              let batches = StellarDisperseModel.transactions(count: model.list.count,
+                                                                                              batch: store?.config?.limits?.disperseBatch)
+                                              return store?.maxAmount(asset: choice.sendID, stepKind: "disperse", transactions: batches) ?? available ?? 0
+                                          }) { total in
                     withAnimation(Motion.spring(reduceMotion: reduceMotion)) { model.split(total) }
                     Haptics.success()
                 }
@@ -513,6 +534,20 @@ struct StellarDisperseView: View {
                 } else {
                     PrimaryButton(title: "Review", isDisabled: !canReview) {
                         startReview()
+                    }
+                    // A dispersal pays at least `minimum` (the server's `disperseMin`): Review waits until the list does.
+                    // One recipient, as a run that stopped can leave, is paid with Send.
+                    if model.list.count < model.list.minimum, model.list.minimum > 1 {
+                        Group {
+                            if model.list.count == 1, model.list.minimum == 2 {
+                                Text("Add another recipient, or pay this one with Send", tableName: "StellarDisperse", comment: "The Disperse screen on Stellar, under Review while the list has one recipient: a dispersal pays at least two, so one is paid with Send, the app's own action of that name")
+                            } else {
+                                Text("Add at least \(model.list.minimum) recipients", tableName: "StellarDisperse", comment: "The Disperse screen on Stellar, under Review while the list has fewer recipients than a dispersal pays. The value is that least number (2)")
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                     }
                 }
             }

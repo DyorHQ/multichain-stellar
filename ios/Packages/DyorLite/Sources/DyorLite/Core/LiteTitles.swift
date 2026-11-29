@@ -55,7 +55,7 @@ enum LiteTitles {
         case "launch_claim":
             return tr("Claim your creator fees")
         case "approve":
-            // Only Circle's bridge asks for an allowance, and it moves USDC alone (bridge.ts, token_approve).
+            // Only the removed Stellar USDC bridge asked for an allowance, of USDC alone: its old steps' titles.
             guard text(d["spender"]) == "Circle CCTP", let amount = units(d["amount"]) else { return nil }
             return tr("Allow Circle's bridge to move \(amount) USDC")
         case "bridge_out":
@@ -107,8 +107,6 @@ enum LiteTitles {
             return (tr("\(symbol) graduated"), "Soroswap")
         case let .launchClaim(symbol):
             return (tr("Collected \(symbol) creator fees"), "")
-        case let .bridgeOut(value):
-            return (tr("Sent \(amount(value)) USDC to the bridge"), tr("Claim it on Monad once Circle confirms."))
         case let .launchV2(_, title, body):
             return (title, body)
         }

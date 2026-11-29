@@ -235,6 +235,40 @@ final class WalletAuthClientTests: XCTestCase {
         XCTAssertEqual(body["t"] as? String, String(repeating: "0f", count: 32))
     }
 
+    // MARK: email-account-check
+
+    /// Continue with email's check: only the email's hash goes out (the same e email-pepper receives), with no
+    /// Authorization and a short timeout; true or false come back, and anything else throws so the caller sends the code.
+    func testOlderEmailAccountSendsOnlyTheHash() async throws {
+        WalletAuthCapture.replies = [(200, #"{"older":true}"#)]
+        let older = try await backend.olderEmailAccount(email: alice)
+        XCTAssertTrue(older)
+        let request = try XCTUnwrap(WalletAuthCapture.requests.first)
+        XCTAssertEqual(request.url?.absoluteString, "\(base)/functions/v1/email-account-check")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "apikey"), "sb_publishable_test")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(request.timeoutInterval, 3)
+        let body = json(request)
+        XCTAssertEqual(body.count, 1)
+        XCTAssertEqual(body["e"] as? String, String(EmailWallet.emailHash(alice).hexString.dropFirst(2)))
+        XCTAssertFalse(String(data: request.httpBody ?? Data(), encoding: .utf8)!.lowercased().contains("example.com"), "never the address")
+
+        WalletAuthCapture.reset()
+        WalletAuthCapture.replies = [(200, #"{"older":false}"#)]
+        let none = try await backend.olderEmailAccount(email: alice)
+        XCTAssertFalse(none)
+        for (status, reply) in [(429, #"{"error":"too many attempts","retryAfter":60,"limit":"network"}"#), (503, #"{"error":"temporarily unavailable"}"#),
+                                (200, #"{"older":"yes"}"#), (200, "not json"), (404, "")] {
+            WalletAuthCapture.reset()
+            WalletAuthCapture.replies = [(status, reply)]
+            do {
+                _ = try await backend.olderEmailAccount(email: alice)
+                XCTFail("\(status) \(reply) should throw")
+            } catch {}
+        }
+    }
+
     /// The anonymous budget is spent (maybe by someone who knows the email): the caller is asked to verify the email,
     /// not to wait — waiting would let whoever spends it keep the owner out. (A 429 without `limit` reads as "email".)
     func testAnonymousRateLimitAsksForEmailVerification() async {
