@@ -890,7 +890,7 @@ final class LiteHelpersTests: XCTestCase {
             throw XCTSkip("the catalog is compiled into the bundle by Xcode's build (xcodebuild), not by swift build")
         }
         LiteL10n.locale = Locale(identifier: "fr_FR")
-        XCTAssertEqual(LiteErrorText.describe(LiteAPIError.server(status: 409, code: "not_enough_xlm_for_fee", message: "x")), "Pas assez de XLM pour les frais de réseau.")
+        XCTAssertEqual(LiteErrorText.describe(LiteAPIError.server(status: 409, code: "not_enough_xlm_for_fee", message: "x")), "Pas assez de XLM pour les frais de réseau. Échangez d'abord une partie de vos actifs contre des XLM.")
         XCTAssertEqual(LiteErrorText.describe(LiteAPIError.server(status: 429, code: "upload_budget", message: "x", detail: ["reason": "open"])),
                        "Vos téléversements précédents ne sont pas encore terminés. Réessayez plus tard.")
         XCTAssertEqual(LiteErrorText.describe(LiteAPIError.server(status: 429, code: "upload_budget", message: "x", detail: ["reason": "bucket"])),

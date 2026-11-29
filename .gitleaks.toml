@@ -268,3 +268,22 @@ paths = [
   '''^backend/supabase/functions/_shared/deployments/[^/]+\.json$''',
   '''^backend/scripts/economics/[^/]+\.json$''',
 ]
+
+[[allowlists]]
+description = "The backend tests' made-up secrets and keys: the cron secret's test value in the indexer tests (SQL and TypeScript share it for their HMAC vector), and the made-up RPC provider keys that prove a key is never printed or published. Matched by file and the line that names them, so a real value elsewhere in these files is still a finding."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^backend/tests/sql/indexer_cron_test\.sql$''',
+  '''^backend/tests/unit/indexer_auth\.test\.ts$''',
+  '''^backend/tests/unit/env\.test\.ts$''',
+  '''^backend/tests/unit/router\.test\.ts$''',
+]
+regexes = [
+  '''^\s*\('lite_cron_secret', '[a-z0-9-]+'\);?\s*$''',
+  '''^\s*secret constant text := '[a-z0-9-]+';\s*$''',
+  '''^const SECRET = "[a-z0-9-]+";\s*$''',
+  '''^const RPC_KEY = "[A-Za-z0-9]+";\s*$''',
+  '''^\s*const key = "[A-Za-z0-9]+";\s*$''',
+]
