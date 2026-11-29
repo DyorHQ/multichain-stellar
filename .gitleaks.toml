@@ -283,7 +283,7 @@ paths = [
 regexes = [
   '''^\s*\('lite_cron_secret', '[a-z0-9-]+'\);?\s*$''',
   '''^\s*secret constant text := '[a-z0-9-]+';\s*$''',
-  '''^const SECRET = "[a-z0-9-]+";\s*$''',
-  '''^const RPC_KEY = "[A-Za-z0-9]+";\s*$''',
+  '''^\s*const SECRET = "[a-z0-9-]+";\s*$''',
+  '''^\s*const RPC_KEY = "[A-Za-z0-9]+";\s*$''',
   '''^\s*const key = "[A-Za-z0-9]+";\s*$''',
 ]
