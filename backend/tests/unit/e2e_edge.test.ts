@@ -82,6 +82,52 @@ Deno.test("against a hosted API keyed on a header the caller wrote, every challe
   }
 });
 
+/** Cloudflare in front of a sign-in endpoint: a request that sets cf-connecting-ip itself is refused at the edge (403
+ *  "error code: 1000") and never reaches the API; the others go to an API that allows 20 a minute per `keyOf`. */
+function behindCloudflare(keyOf: (headers: Headers) => string) {
+  const counts = new Map<string, number>();
+  return stub((headers) => {
+    if (headers.has("cf-connecting-ip")) return new Response("error code: 1000", { status: 403 });
+    const key = keyOf(headers);
+    const n = (counts.get(key) ?? 0) + 1;
+    counts.set(key, n);
+    if (n > 20) return Response.json(RATE_LIMITED, { status: 429 });
+    return Response.json({ nonce: "n", message: "m", expiresAt: "2026-11-21T10:05:00Z" });
+  });
+}
+
+Deno.test("behind Cloudflare, which refuses a client-set cf-connecting-ip, the phase asks again without it and passes on the connection's count", async () => {
+  const { seen, restore } = behindCloudflare(() => "the connection");
+  try {
+    const detail = await edge(stack(HOSTED));
+    assertEquals(
+      detail,
+      `challenge ${CHALLENGES} of ${CHALLENGES} refused (rate_limited) after ${CHALLENGES - 1} answered: made-up IP headers didn't open new counts; ` +
+        "the edge refused a client-set cf-connecting-ip (403 error 1000)",
+    );
+    assertEquals(seen.length, CHALLENGES + 1, "the refused first try, then every challenge");
+    assert(seen[0].headers.has("cf-connecting-ip"));
+    assert(seen.slice(1).every((s) => !s.headers.has("cf-connecting-ip")), "no cf-connecting-ip once the edge refused it");
+    for (const name of ["x-forwarded-for", "x-real-ip", "true-client-ip"]) {
+      assertEquals(new Set(seen.slice(1).map((s) => s.headers.get(name))).size, CHALLENGES, name);
+    }
+  } finally {
+    restore();
+  }
+});
+
+Deno.test("behind Cloudflare, an API keyed on a header the caller wrote still fails the phase", async () => {
+  for (const header of ["x-forwarded-for", "x-real-ip", "true-client-ip"]) {
+    const { seen, restore } = behindCloudflare((h) => h.get(header) ?? "");
+    try {
+      await assertRejects(() => edge(stack(HOSTED)), Error, HEADER_FAILURE);
+      assertEquals(seen.length, CHALLENGES + 1, header);
+    } finally {
+      restore();
+    }
+  }
+});
+
 Deno.test("an API that refuses every challenge doesn't pass the phase: the first refusal proves nothing about the headers", async () => {
   const { seen, restore } = stub(() => Response.json(RATE_LIMITED, { status: 429 }));
   try {

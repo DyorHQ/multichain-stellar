@@ -8,6 +8,9 @@
 //   sign-ins for the minute are used up, so that refusal proves nothing about the headers;
 // - any other answer (a 403 or 400 from the edge, a 5xx, a 429 with another code) fails the phase and names it;
 // - every challenge answered fails the phase: a header the caller chose picked the API's rate key.
+// Cloudflare refuses a request that sets cf-connecting-ip itself (403 "error code: 1000") before it reaches the API.
+// When the first challenge meets that, the phase records it (the caller can't set that header at all) and asks the
+// challenges again with the other three made-up headers only.
 //
 // On a loopback API (the local stack) it is skipped: nothing stands in front of the local functions, so they take
 // cf-connecting-ip as it is sent, by design (starter.ts relies on that). Run it last or alone: from one machine it uses
@@ -27,20 +30,27 @@ export function isLoopback(api: string): boolean {
 export default async function edge(t: E2E): Promise<string | null> {
   if (isLoopback(t.API)) return null;
   let answered = 0;
+  let cfRefused = false;
   for (let i = 1; i <= CHALLENGES; i++) {
     const made = `203.0.113.${i}`;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      "x-forwarded-for": made,
+      "x-real-ip": made,
+      "true-client-ip": made,
+    };
+    if (!cfRefused) headers["cf-connecting-ip"] = made;
     const res = await fetch(`${t.API}/v1/auth/challenge`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": made,
-        "x-forwarded-for": made,
-        "x-real-ip": made,
-        "true-client-ip": made,
-      },
+      headers,
       body: JSON.stringify({ address: Keypair.random().publicKey() }),
     });
     const text = await res.text();
+    if (res.status === 403 && answered === 0 && !cfRefused && /error code: 1000/.test(text)) {
+      cfRefused = true;
+      i--;
+      continue;
+    }
     const code = (() => {
       try {
         return JSON.parse(text)?.error?.code;
@@ -59,7 +69,8 @@ export default async function edge(t: E2E): Promise<string | null> {
             "or this minute's sign-ins from this IP are used up; run edge alone a minute later",
         );
       }
-      return `challenge ${i} of ${CHALLENGES} refused (rate_limited) after ${answered} answered: made-up IP headers didn't open new counts`;
+      const cf = cfRefused ? "; the edge refused a client-set cf-connecting-ip (403 error 1000)" : "";
+      return `challenge ${i} of ${CHALLENGES} refused (rate_limited) after ${answered} answered: made-up IP headers didn't open new counts${cf}`;
     }
     throw new Error(
       `sign-in challenge ${i} of ${CHALLENGES} was answered ${res.status}${typeof code === "string" ? ` ${code}` : ""} after ` +
