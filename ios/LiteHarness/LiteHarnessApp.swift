@@ -260,7 +260,7 @@ enum HarnessAccount {
     @MainActor
     static func session() -> LiteSession {
         let keys = provider()
-        return LiteSession(env: HarnessConfig.environment, stellarAddress: keys.address, monad: nil, keys: keys)
+        return LiteSession(env: HarnessConfig.environment, stellarAddress: keys.address, keys: keys)
     }
 
     /// The harness account's key: its phrase's entropy, and the Stellar seed the phrase derives (SEP-5), both in the
