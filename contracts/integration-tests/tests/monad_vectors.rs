@@ -172,6 +172,13 @@ proptest! {
         let ms = monad_sell(out as u128, after.quote_reserve as u128, after.token_reserve as u128, fee as u128, creator as u128);
         prop_assert_eq!([s.gross as u128, s.base_fee as u128, s.creator_fee as u128, s.quote_out as u128], ms);
         prop_assert!(s.gross <= v2.net && s.quote_out <= v2.used, "I-L3");
+        // A sell whose proceeds round to nothing is refused (SlippageExceeded, never a sell for 0): a dust buy can't be
+        // sold back, and nothing moves.
+        if s.quote_out <= 0 {
+            prop_assert!(pad.try_sell(&w.alice, &token, &out, &0).is_err());
+            prop_assert_eq!(w.curve(&token).real_quote, after.real_quote);
+            return Ok(());
+        }
         let got = w.sell(&w.alice, &token, out);
         prop_assert_eq!(got, s.quote_out);
         let sold = w.curve(&token);
