@@ -6,7 +6,7 @@ import { env } from "../../_shared/env.ts";
 import { json, PUBLIC_CACHE, Router } from "../../_shared/http.ts";
 import { starterSwapOffered } from "../../_shared/fees.ts";
 import { contractAllowlist } from "../../_shared/networks.ts";
-import { sponsor } from "../../_shared/stellar.ts";
+import { sponsorAddress } from "../../_shared/stellar.ts";
 
 export function register(router: Router): void {
   router.on("GET /v1/config", async () => {
@@ -22,7 +22,7 @@ export function register(router: Router): void {
       rpcUrl: net.phoneRpcUrl ?? "",
       horizonUrl: net.horizonUrl,
       activation: net.activation,
-      sponsor: sponsor().publicKey(),
+      sponsor: sponsorAddress(),
       deployment: { id: net.deployment?.id ?? env.deployment, launchpad: net.contracts.launchpad },
       explorer: net.explorer,
       // Users pay their own network fees; DyorHQ sponsors only an account's setup and, on mainnet, its first swap into

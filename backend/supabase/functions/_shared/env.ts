@@ -89,6 +89,46 @@ function rpcOverride(): string | undefined {
   return value;
 }
 
+/** How DyorHQ's sponsor signs (DyorHQ on Stellar, plan step 2): `local`, with SPONSOR_SECRET in these functions, as
+ *  testnet always has; or `remote`, through the sponsor signing service (backend/sponsor-signer), which holds the hot
+ *  key outside Supabase and signs only setups and starter swaps within its own limits. */
+export type SponsorSigning =
+  | { kind: "local" }
+  | { kind: "remote"; url: string; token: string; publicKey: string };
+
+/** The least length of SPONSOR_SIGNER_TOKEN, the secret the API and the signing service share (32 random bytes, hex,
+ *  is 64). */
+export const SIGNER_TOKEN_MIN = 32;
+
+/** SPONSOR_SIGNER_URL and its companions, checked. Mainnet always signs through the service: SPONSOR_SIGNER_URL,
+ *  SPONSOR_SIGNER_TOKEN and SPONSOR_PUBLIC_KEY are required there, and SPONSOR_SECRET is refused, so no sponsor key
+ *  ever sits in Supabase. Testnet signs with SPONSOR_SECRET unless SPONSOR_SIGNER_URL is set (a stack rehearsing the
+ *  service), and then never with both. The URL is https, plain http only for a testnet service on this machine, with
+ *  no user name or password. No message quotes a value. */
+function sponsorSigning(): SponsorSigning {
+  const mainnet = networkName() === "mainnet";
+  const value = read("SPONSOR_SIGNER_URL");
+  if (value === undefined) {
+    if (mainnet) throw new Error("SPONSOR_SIGNER_URL is not set (mainnet's sponsor signs through its signing service, never with a key in these functions)");
+    return { kind: "local" };
+  }
+  if (read("SPONSOR_SECRET")) throw new Error("SPONSOR_SECRET must not be set with SPONSOR_SIGNER_URL: the sponsor's key stays in its signing service");
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("SPONSOR_SIGNER_URL is not a URL");
+  }
+  const localHttp = url.protocol === "http:" && !mainnet && isLoopbackHost(url.hostname);
+  if (url.protocol !== "https:" && !localHttp) throw new Error("SPONSOR_SIGNER_URL must be https (http only for a testnet service on this machine)");
+  if (url.username !== "" || url.password !== "") throw new Error("SPONSOR_SIGNER_URL must carry no user name or password");
+  const token = required("SPONSOR_SIGNER_TOKEN");
+  if (token.length < SIGNER_TOKEN_MIN) throw new Error(`SPONSOR_SIGNER_TOKEN must be at least ${SIGNER_TOKEN_MIN} characters`);
+  const publicKey = required("SPONSOR_PUBLIC_KEY");
+  if (!/^G[A-Z2-7]{55}$/.test(publicKey)) throw new Error("SPONSOR_PUBLIC_KEY must be a Stellar account address (G...)");
+  return { kind: "remote", url: url.toString().replace(/\/$/, ""), token, publicKey };
+}
+
 /** A whole number from `name`, or the network's default. */
 function count(name: string, testnet: number, mainnet: number): number {
   const v = read(name);
@@ -233,8 +273,40 @@ export const env = {
     if (v !== "on" && v !== "off") throw new Error("LITE_KEEPER is on or off");
     return v === "on";
   },
+  /** The sponsor's key, where these functions sign for it (sponsorSigning `local`: testnet). Mainnet never holds it. */
   get sponsorSecret(): string {
+    if (networkName() === "mainnet") throw new Error("SPONSOR_SECRET is not used on mainnet: the sponsor signs through its signing service (SPONSOR_SIGNER_URL)");
     return required("SPONSOR_SECRET");
+  },
+  /** How the sponsor signs: in these functions (testnet) or through its signing service (mainnet). */
+  get sponsorSigning(): SponsorSigning {
+    return sponsorSigning();
+  },
+  /** Where the sponsor alerts go (lite-indexer/jobs/sponsor_watch.ts): an https webhook that takes a JSON POST of {text}, such as
+   *  a Slack or Discord incoming webhook. Unset, alerts are only logged. Never quoted. */
+  get alertWebhook(): string | undefined {
+    const value = read("LITE_ALERT_WEBHOOK");
+    if (value === undefined) return undefined;
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error("LITE_ALERT_WEBHOOK is not a URL");
+    }
+    if (url.protocol !== "https:") throw new Error("LITE_ALERT_WEBHOOK must be https");
+    return value;
+  },
+  /** LITE_SPONSOR_WATCH (on or off): whether the indexer watches the sponsor (lite-indexer/jobs/sponsor_watch.ts). On
+   *  unless set on mainnet, off unless set on testnet. */
+  get sponsorWatchEnabled(): boolean {
+    const v = read("LITE_SPONSOR_WATCH") ?? (networkName() === "mainnet" ? "on" : "off");
+    if (v !== "on" && v !== "off") throw new Error("LITE_SPONSOR_WATCH is on or off");
+    return v === "on";
+  },
+  /** Sponsorships failed or released in the last hour at which the sponsor watch alerts (a run of refusals or failed
+   *  sends: something on the sponsor's side is wrong, or someone is probing it). */
+  get sponsorRefusalAlert(): number {
+    return count("LITE_SPONSOR_REFUSAL_ALERT", 20, 20);
   },
   /** Pays protocol upkeep: graduation and TTL (§4.7). Set, it is always the keeper's key: never the
    *  sponsor's in its place, and on testnet a KEEPER_SECRET equal to SPONSOR_SECRET is warned about (keeper sends and

@@ -1,0 +1,38 @@
+# An example Fly.io app for the sponsor signing service (README.md). Copy it outside the repository, set your own app
+# name and region, and keep exactly one machine: the day's count (ledger.ts) is one file on one volume.
+#
+#   fly volumes create signer_state --size 1 --region <region>
+#   fly secrets set SIGNER_SECRET=... SIGNER_TOKEN=... SIGNER_DB_URL=...
+#   fly deploy --config fly.toml --dockerfile sponsor-signer/Dockerfile   (from backend/)
+app = "<your-signer-app>"
+primary_region = "<region>"
+
+[build]
+  dockerfile = "sponsor-signer/Dockerfile"
+
+[env]
+  SIGNER_NETWORK = "mainnet"
+  SIGNER_PUBLIC_KEY = "<the sponsor hot account's public key>"
+  SIGNER_STATE_PATH = "/data/sponsor-signer-state.json"
+  PORT = "8788"
+
+[[mounts]]
+  source = "signer_state"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8788
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+  [http_service.concurrency]
+    type = "requests"
+    hard_limit = 50
+
+[[http_service.checks]]
+  method = "GET"
+  path = "/v1/health"
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "10s"

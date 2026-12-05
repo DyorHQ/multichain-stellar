@@ -30,7 +30,7 @@ Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "service-role-for-unit-tests");
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { TESTNET } = await import("../../supabase/functions/_shared/networks.ts");
 const { ApiError } = await import("../../supabase/functions/_shared/http.ts");
-const { native, sponsor } = await import("../../supabase/functions/_shared/stellar.ts");
+const { native, sponsorAddress } = await import("../../supabase/functions/_shared/stellar.ts");
 const { verifyTransaction } = await import("../../supabase/functions/_shared/verify.ts");
 const lp = await import("../../supabase/functions/_shared/launchpad.ts");
 const meta = await import("../../supabase/functions/_shared/launch_metadata.ts");
@@ -777,7 +777,7 @@ Deno.test("economics: kept 5 minutes; when RPC fails, the last read is served, a
 /** The verifier's context for a launch step, as the phone checks it (the launch token allowed). */
 const verifyCtx = (token: string) => ({
   user: ME,
-  sponsor: sponsor().publicKey(),
+  sponsor: sponsorAddress(),
   passphrase: TESTNET.passphrase,
   allowedContracts: new Set([...Object.values({ pad: PAD }), XLM, USDC, token]),
 });

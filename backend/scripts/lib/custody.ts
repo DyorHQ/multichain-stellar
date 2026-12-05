@@ -3,8 +3,8 @@
 // backend/supabase/functions/_shared/deployments/custody-<network>.json, and hold public keys only: a secret never
 // goes in them, in this repository or in the app.
 //
-// Until the owner sends the details every slot is null, a placeholder. Nothing here invents an address: a script that
-// needs a role refuses to run while its slot is empty (requireComplete), and custody-check.ts lists every empty slot.
+// A slot the owner hasn't sent yet is null, a placeholder. Nothing here invents an address: a script that needs a role
+// refuses to run while its slot is empty (requireComplete), and custody-check.ts lists every empty slot.
 //
 // Each role names its policy in the file, from the ones CUSTODY_ROLES allows for it: a multisig (the plan's default),
 // or a single key, its own account for that one function. Either way the rules between roles hold: every role is a
@@ -19,8 +19,7 @@ export const CUSTODY_ROLES = {
   admin: { policies: ["2-of-3", "single-key"], what: "admin of DyorHQ's contracts (pause, fee ceiling, asset and venue lists, the DCA beta allowlist and caps) and deployer" },
   guardian: { policies: ["2-of-3", "single-key"], what: "can only cancel a pending treasury, venue or guardian change, or pause new DCA plans and runs; never moves funds" },
   treasury: { policies: ["2-of-3", "single-key"], what: "receives every fee: the Soroswap partner payout and the DCA fee" },
-  sponsorVault: { policies: ["2-of-3", "single-key"], what: "holds the sponsor's XLM stock and refills the sponsor hot account" },
-  sponsorHot: { policies: ["hot-with-owners", "single-key"], what: "pays new accounts' reserves and setup fee-bumps from about two days of float" },
+  sponsorHot: { policies: ["hot-with-owners", "single-key"], what: "pays new accounts' reserves and setup fee-bumps; the owner tops it up by hand (there is no sponsor vault)" },
   keeper: { policies: ["single-key"], what: "runs due recurring buys and extends contract lifetimes; holds a little XLM, no fees, no admin" },
 } as const satisfies Record<string, { policies: readonly Policy[]; what: string }>;
 export type CustodyRole = keyof typeof CUSTODY_ROLES;
@@ -28,7 +27,7 @@ export type CustodyRole = keyof typeof CUSTODY_ROLES;
 /** The roles each network's file must name. Testnet's rehearsal covers the three roles its v2 contracts use; its
  *  sponsor stays the single Friendbot-funded key it has today. */
 export const NETWORK_ROLES: Record<"mainnet" | "testnet", CustodyRole[]> = {
-  mainnet: ["admin", "guardian", "treasury", "sponsorVault", "sponsorHot", "keeper"],
+  mainnet: ["admin", "guardian", "treasury", "sponsorHot", "keeper"],
   testnet: ["admin", "guardian", "treasury"],
 };
 
@@ -115,7 +114,7 @@ const filled = (s: CustodySlot) => [s.account, ...s.signers, s.hot].filter((v): 
  *  - every role account is a different account, and no role account signs for another role;
  *  - the guardian's keys are none of the admin's, so one set of keys can't both propose and wave through a change;
  *  - the keeper's key signs for no other role;
- *  - the sponsor hot account's owner keys are the sponsor vault's keys, and its hot key is nobody else's. */
+ *  - the sponsor hot account's hot key is nobody else's. */
 export function custodyErrors(c: Custody): string[] {
   const out: string[] = [];
   const by = new Map(c.slots.map((s) => [s.role, s]));
@@ -147,19 +146,11 @@ export function custodyErrors(c: Custody): string[] {
   if (keeper?.account) {
     for (const s of c.slots) if (s.role !== "keeper" && filled(s).includes(keeper.account)) out.push(`the keeper's key ${keeper.account} also signs for ${s.role}: the keeper is a hot key and holds no other role`);
   }
-  const vault = by.get("sponsorVault");
   const hot = by.get("sponsorHot");
-  if (vault && hot) {
-    const v = vault.signers.filter((k): k is string => !!k);
-    const h = hot.signers.filter((k): k is string => !!k);
-    if (vault.policy === "2-of-3" && hot.policy === "hot-with-owners" && v.length === 3 && h.length === 3 && [...v].sort().join() !== [...h].sort().join()) {
-      out.push("the sponsor hot account's owner keys must be the sponsor vault's three keys");
-    }
-    if (hot.hot) {
-      for (const s of c.slots) {
-        if (s.role === "sponsorHot") continue;
-        if (filled(s).includes(hot.hot)) out.push(`the sponsor hot key ${hot.hot} also signs for ${s.role}: it is a hot key and holds no other role`);
-      }
+  if (hot?.hot) {
+    for (const s of c.slots) {
+      if (s.role === "sponsorHot") continue;
+      if (filled(s).includes(hot.hot)) out.push(`the sponsor hot key ${hot.hot} also signs for ${s.role}: it is a hot key and holds no other role`);
     }
   }
   return out;
