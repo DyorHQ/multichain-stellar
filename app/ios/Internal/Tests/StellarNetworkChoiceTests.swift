@@ -1,5 +1,6 @@
 // The network the app is on, Mainnet or Testnet (docs/DESIGN-stellar-native.md §2.6): the pick and what this build can
-// run on, each network's setup note and saved figures, and the release gate's view of Mainnet before its pins exist.
+// run on, one account set up once for both networks, each network's saved figures, and this build's view of Mainnet
+// before its pins exist.
 @testable import DyorHQ
 import DyorKit
 import DyorLite
@@ -79,30 +80,33 @@ final class StellarNetworkChoiceTests: XCTestCase {
 
     func testTheNetworkSwitchListsMainnetThenTestnet() {
         XCTAssertEqual(LiteGate.networks, [.mainnet, .testnet])
-        XCTAssertEqual(Set(LiteSession.setUpNetworks), Set(LiteGate.networks.map(\.name)), "every network's setup note is erased")
     }
 
-    // MARK: - Per network
+    // MARK: - One account, two modes
 
-    func testEachNetworkKeepsItsOwnSetupNoteAndTestnetKeepsTheOneEarlierBuildsWrote() {
-        XCTAssertEqual(LiteSession.activatedKey(Self.address, network: "testnet"), LiteSession.activatedKey(Self.address))
-        XCTAssertEqual(LiteSession.activatedKey(Self.address), "lite.activated.\(Self.address)")
-        XCTAssertEqual(LiteSession.activatedKey(Self.address, network: "mainnet"), "lite.activated.mainnet.\(Self.address)")
+    func testAnAccountSetUpOnceIsSetUpOnBothNetworksSoASwitchShowsNoSetup() {
+        XCTAssertEqual(LiteSession.activatedKey(Self.address), "lite.activated.\(Self.address)", "the key earlier builds wrote")
 
         let defaults = defaults()
         let account = Session.Account(address: StellarOnlyStore.internalID(for: Self.address), method: .imported, label: nil,
                                       stellar: Self.address)
+        XCTAssertFalse(StellarSessions.isSetUp(account, defaults: defaults), "not set up yet: onboarding shows")
         defaults.set(true, forKey: LiteSession.activatedKey(Self.address))
-        XCTAssertTrue(StellarSessions.isSetUp(account, network: .testnet, defaults: defaults))
-        XCTAssertFalse(StellarSessions.isSetUp(account, network: .mainnet, defaults: defaults), "set up on Testnet only")
+        XCTAssertTrue(StellarSessions.isSetUp(account, defaults: defaults), "set up once, whichever network it was on")
     }
 
-    func testAWatchedAddressHasNothingToSetUpOnEitherNetwork() {
+    func testOnlyTestnetSendsAnAccountTheLedgerLostBackToItsSetup() {
+        XCTAssertTrue(LiteSession.forgetsSetUpWhenGone(on: .testnet), "a testnet reset removes every account")
+        XCTAssertFalse(LiteSession.forgetsSetUpWhenGone(on: .mainnet), "not funded yet: Home's Add funds, not the setup")
+    }
+
+    func testAWatchedAddressHasNothingToSetUp() {
         let defaults = defaults()
         let account = StellarOnlyStore.watch(Self.address, defaults: defaults)
-        XCTAssertTrue(StellarSessions.isSetUp(account, network: .testnet, defaults: defaults))
-        XCTAssertTrue(StellarSessions.isSetUp(account, network: .mainnet, defaults: defaults))
+        XCTAssertTrue(StellarSessions.isSetUp(account, defaults: defaults))
     }
+
+    // MARK: - Per network
 
     func testEachNetworkSavesItsOwnFigures() {
         XCTAssertTrue(StellarSaved.shared === StellarSaved.shared(for: LiteGate.network), "the network the app is on")

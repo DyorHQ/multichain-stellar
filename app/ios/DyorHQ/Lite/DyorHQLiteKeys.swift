@@ -161,8 +161,8 @@ enum DyorHQLiteKeys {
             // Every network's: the app's sign-out signs out of Mainnet and Testnet alike.
             for network in LiteGate.networks { revokeSession(of: stellar, network: network) }
             StellarKeychain.erase(account: stellar)
-            let setUp = LiteSession.setUpNetworks.map { LiteSession.activatedKey(stellar, network: $0) }
-            for note in setUp + [LiteSession.signedOutKey(stellar), "lite.notified.\(stellar)", ProfileStore.savedKey(stellar)] {
+            for note in [LiteSession.activatedKey(stellar), LiteSession.signedOutKey(stellar), "lite.notified.\(stellar)",
+                         ProfileStore.savedKey(stellar)] {
                 defaults.removeObject(forKey: note)
             }
         }
