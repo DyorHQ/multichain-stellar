@@ -30,13 +30,12 @@ const errorsOf = (mutate: (f: ReturnType<typeof mainnet>) => void) => {
   return custodyErrors(parse(f)).join("\n");
 };
 
-/** The mainnet accounts the owner sent (2026-12-05): one single-key account per function, no sponsor vault. The
- *  sponsor hot account is still a placeholder until he resends it. */
+/** The mainnet accounts the owner sent (2026-12-05): one single-key account per function, no sponsor vault. */
 const OWNER_MAINNET: Record<string, string | null> = {
   admin: "GCNORDLUEAMRREWXV35ZF2LZC22SOTTF45V334DCVB5GPT5LVD37LSBK",
   guardian: "GA2AYDEI3CM6NNHDXUSM3XU3OPMTSJHYLMFSS7RMW2H66YIW7N5A62O2",
   treasury: "GDHIVVDS3R6PLVTXESN2MUAG4XUQWPTVP2LC63PX6ASEEND2J3LO2UXE",
-  sponsorHot: null,
+  sponsorHot: "GA6UYY5UHSDBINVDE2S2SAWQEVNGWTMTGBMXXRX2Z6UZBUMEWEGYJWVK",
   keeper: "GA4VRJU4MMLHFNS3VIYGDRPLKOHG5HXWCNN2RSNWUTDOZXARV3AWWV5U",
 };
 
@@ -48,9 +47,9 @@ Deno.test("the mainnet custody file holds exactly the owner's accounts, one sing
     assertEquals(s.policy, "single-key", s.role);
     assertEquals([s.signers, s.hot], [[], null], s.role);
   }
-  assertEquals(c.empty, ["sponsorHot.account"]);
+  assertEquals(c.empty, []);
   assertEquals(custodyErrors(c), []);
-  assertThrows(() => requireComplete(c), Error, "sponsorHot.account is still a placeholder");
+  requireComplete(c);
 });
 
 Deno.test("the testnet custody file is placeholders only: every slot null, nothing invented", async () => {

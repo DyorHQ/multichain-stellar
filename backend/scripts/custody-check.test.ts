@@ -64,16 +64,17 @@ Deno.test("custody-check: testnet's file is placeholders, so it fails and reads 
   assertEquals(r.reads, []);
 });
 
-Deno.test("custody-check: mainnet's file has the owner's four accounts and the sponsor hot placeholder; it reads only those four", async () => {
+Deno.test("custody-check: mainnet's file has the owner's five accounts, no placeholder left; it reads exactly those five", async () => {
   const owner = [
     "GCNORDLUEAMRREWXV35ZF2LZC22SOTTF45V334DCVB5GPT5LVD37LSBK",
     "GA2AYDEI3CM6NNHDXUSM3XU3OPMTSJHYLMFSS7RMW2H66YIW7N5A62O2",
     "GDHIVVDS3R6PLVTXESN2MUAG4XUQWPTVP2LC63PX6ASEEND2J3LO2UXE",
     "GA4VRJU4MMLHFNS3VIYGDRPLKOHG5HXWCNN2RSNWUTDOZXARV3AWWV5U",
+    "GA6UYY5UHSDBINVDE2S2SAWQEVNGWTMTGBMXXRX2Z6UZBUMEWEGYJWVK",
   ];
   const m = await run(["--network", "mainnet"], new Map());
   assertEquals(m.code, 1, m.out);
-  assertStringIncludes(m.out, "✗ sponsorHot.account is filled in: still a placeholder");
+  assertEquals(m.out.includes("still a placeholder"), false, m.out);
   assertStringIncludes(m.out, "✓ the roles keep the rules between them");
   assertStringIncludes(m.out, "✗ admin account exists");
   assertEquals(m.reads.sort(), owner.map((id) => `mainnet ${id}`).sort());
