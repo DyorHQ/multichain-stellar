@@ -154,6 +154,11 @@ public enum OperationBody: Equatable {
     case payment(destination: String, asset: Asset, amount: Int64)
     case pathPaymentStrictSend(sendAsset: Asset, sendAmount: Int64, destination: String, destAsset: Asset, destMin: Int64, path: [Asset])
     case changeTrust(asset: Asset, limit: Int64)
+    /// A native Stellar DEX offer to sell `amount` of `selling` at `price` (buying per selling); `offerID` 0 places a new
+    /// one, an amount of 0 cancels the one named.
+    case manageSellOffer(selling: Asset, buying: Asset, amount: Int64, price: OfferPrice, offerID: Int64)
+    /// A native Stellar DEX offer to buy `buyAmount` of `buying` at `price` (selling per buying).
+    case manageBuyOffer(selling: Asset, buying: Asset, buyAmount: Int64, price: OfferPrice, offerID: Int64)
     case manageData(name: String, value: [UInt8]?)
     case beginSponsoringFutureReserves(sponsoredID: String)
     case endSponsoringFutureReserves
@@ -168,6 +173,8 @@ public enum OperationBody: Equatable {
         case .payment: return "payment"
         case .pathPaymentStrictSend: return "pathPaymentStrictSend"
         case .changeTrust: return "changeTrust"
+        case .manageSellOffer: return "manageSellOffer"
+        case .manageBuyOffer: return "manageBuyOffer"
         case .manageData: return "manageData"
         case .beginSponsoringFutureReserves: return "beginSponsoringFutureReserves"
         case .endSponsoringFutureReserves: return "endSponsoringFutureReserves"
@@ -175,6 +182,16 @@ public enum OperationBody: Equatable {
         case .extendFootprintTTL: return "extendFootprintTtl"
         case .restoreFootprint: return "restoreFootprint"
         }
+    }
+}
+
+/// An offer's price as Stellar stores it: an exact fraction n/d of two int32s.
+public struct OfferPrice: Equatable, Hashable {
+    public let n: Int32
+    public let d: Int32
+    public init(n: Int32, d: Int32) {
+        self.n = n
+        self.d = d
     }
 }
 
@@ -403,6 +420,15 @@ enum XDRDecode {
         switch type {
         case 0: body = .createAccount(destination: try accountID(&r), startingBalance: try r.int64())
         case 1: body = .payment(destination: try muxedAccount(&r), asset: try asset(&r), amount: try r.int64())
+        case 3, 12:
+            let selling = try asset(&r)
+            let buying = try asset(&r)
+            let amount = try r.int64()
+            let price = OfferPrice(n: try r.int32(), d: try r.int32())
+            let offerID = try r.int64()
+            body = type == 3
+                ? .manageSellOffer(selling: selling, buying: buying, amount: amount, price: price, offerID: offerID)
+                : .manageBuyOffer(selling: selling, buying: buying, buyAmount: amount, price: price, offerID: offerID)
         case 6:
             let line = try asset(&r) // ChangeTrustAsset: pool shares (type 3) are rejected by `asset`
             body = .changeTrust(asset: line, limit: try r.int64())

@@ -53,6 +53,8 @@ public final class LiteStore {
     public private(set) var prices: StellarPrices?
     public private(set) var positions: [EarnPosition] = []
     public private(set) var launches: [StellarLaunch] = []
+    /// The account's open limit orders and recent fills (`refreshOrders`); nil until read.
+    public internal(set) var orders: StellarOrders?
 
     /// Today's screens' parts: read at least once, and failed at the last read.
     enum Part: Hashable { case account, activity, earn, launches }

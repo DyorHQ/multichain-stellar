@@ -48,7 +48,7 @@ public enum FeeClass: String, CaseIterable, Hashable, Sendable {
     /// Every step kind the server builds, with the class its transaction calls (verify.ts `STEP_KIND_CLASSES` is the same
     /// table). Exact: a kind not listed has no class.
     public static let stepKinds: [String: FeeClass] = [
-        "payment": .classic, "trust": .classic, "activate": .classic, "swap_sdex": .classic,
+        "payment": .classic, "trust": .classic, "activate": .classic, "swap_sdex": .classic, "limit_order": .classic,
         "payment_token": .token,
         "swap_soroswap": .swap, "swap_aquarius": .aquarius,
         "blend_submit_deposit": .earnDeposit, "blend_submit_withdraw": .earnWithdraw,
