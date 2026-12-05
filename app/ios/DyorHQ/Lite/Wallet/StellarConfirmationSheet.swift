@@ -133,7 +133,8 @@ struct StellarConfirmationSheet<Details: View>: View {
                         if let action { StellarBoundRows(action: action, store: store, named: named) }
                     }
                 } header: {
-                    if StellarChain.isTestnet { StellarNetworkLine() }
+                    // Every review names its network, Mainnet or Testnet: the app runs on both.
+                    StellarNetworkLine()
                 } footer: {
                     if action != nil, !run.isDone {
                         if ceilings {

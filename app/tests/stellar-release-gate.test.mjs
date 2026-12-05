@@ -94,6 +94,20 @@ test("settings: a Debug build, the testnet-qa pins, a local or foreign API URL o
   for (const [why, [env, pattern]] of Object.entries(refused)) assertRefused(gate(["settings"], env), why, pattern);
 });
 
+const MAINNET = `https://${letters(20)}.supabase.co/functions/v1/lite`;
+
+test("settings: Mainnet's API passes empty (Mainnet not available yet) or as another hosted function, never Testnet's or a local one", () => {
+  assertPassed(gate(["settings"], { ...SETTINGS, LITE_API_URL_MAINNET: "" }), "settings", "Mainnet's API empty");
+  assertPassed(gate(["settings"], { ...SETTINGS, LITE_API_URL_MAINNET: MAINNET }), "settings", "Mainnet's own hosted function");
+  const refused = {
+    "Testnet's API as Mainnet's": [{ ...SETTINGS, LITE_API_URL_MAINNET: HOSTED }, /LITE_API_URL_MAINNET .* Testnet's API too/],
+    "Testnet's with a trailing slash": [{ ...SETTINGS, LITE_API_URL_MAINNET: `${HOSTED}/` }, /Testnet's API too/],
+    "the local service": [{ ...SETTINGS, LITE_API_URL_MAINNET: "http://127.0.0.1:8000/lite" }, /LITE_API_URL_MAINNET .* not https/],
+    "another host": [{ ...SETTINGS, LITE_API_URL_MAINNET: "https://example.com/functions/v1/lite" }, /LITE_API_URL_MAINNET .* not the hosted function/],
+  };
+  for (const [why, [env, pattern]] of Object.entries(refused)) assertRefused(gate(["settings"], env), why, pattern);
+});
+
 // ------------------------------------------------------------------------------------------------ the Info.plist
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -168,6 +182,14 @@ test("plist: every transport-security exception, a local API, an http media or r
   for (const [why, [info, pattern]] of Object.entries(refused)) assertRefused(gate(["plist", writePlist(info)]), why, pattern);
 });
 
+test("plist: Mainnet's API passes empty or unset, or as another hosted function, never Testnet's", () => {
+  assertPassed(gate(["plist", writePlist({ ...INFO, LITE_API_URL_MAINNET: "" })]), "plist", "empty");
+  assertPassed(gate(["plist", writePlist({ ...INFO, LITE_API_URL_MAINNET: "$(LITE_API_URL_MAINNET)" })]), "plist", "an unset variable");
+  assertPassed(gate(["plist", writePlist({ ...INFO, LITE_API_URL_MAINNET: MAINNET })]), "plist", "Mainnet's own hosted function");
+  assertRefused(gate(["plist", writePlist({ ...INFO, LITE_API_URL_MAINNET: HOSTED })]), "Testnet's API", /LITE_API_URL_MAINNET .* Testnet's API too/);
+  assertRefused(gate(["plist", writePlist({ ...INFO, LITE_API_URL_MAINNET: "http://127.0.0.1:8000/lite" })]), "local", /LITE_API_URL_MAINNET .* not https/);
+});
+
 test("plist: a sign-in door that would be missing is refused, without printing either Privy id", () => {
   const refused = {
     "no PrivyAppID": [without(INFO, "PrivyAppID"), /PrivyAppID/],
@@ -233,7 +255,7 @@ function iosTree(project) {
 }
 
 const hostedRelease = `"https:/$()/${REF}.supabase.co/functions/v1/lite"`;
-const projectYml = ({ base = '"$(inherited) STELLAR_LITE $(DYOR_EXTRA_CONDITIONS)"', api = hostedRelease, pinned = '""', projectRelease = "" } = {}) => `
+const projectYml = ({ base = '"$(inherited) STELLAR_LITE $(DYOR_EXTRA_CONDITIONS)"', api = hostedRelease, mainnet = '""', pinned = '""', projectRelease = "" } = {}) => `
 name: DyorHQ
 settings:
   base:
@@ -255,12 +277,15 @@ targets:
           DYOR_DEBUG_LITE_PINNED: "$(LITE_PINNED)"
         Release:
           LITE_API_URL: ${api}
-${pinned === null ? "" : `          DYOR_DEBUG_LITE_PINNED: ${pinned}\n`}`;
+${mainnet === null ? "" : `          LITE_API_URL_MAINNET: ${mainnet}\n`}${pinned === null ? "" : `          DYOR_DEBUG_LITE_PINNED: ${pinned}\n`}`;
 
 test("project.yml: the tracked project's Release settings pass, and so does a made-up clean one", () => {
   assert.deepEqual(checks("-", ["project"]), []);
   assert.deepEqual(checks(iosTree(projectYml()), ["project"]), []);
   assert.deepEqual(checks(iosTree(projectYml({ pinned: '"testnet"' })), ["project"]), []);
+  assert.deepEqual(checks(iosTree(projectYml({ mainnet: null })), ["project"]), [], "no Mainnet API set");
+  assert.deepEqual(checks(iosTree(projectYml({ mainnet: `"https:/$()/${letters(20)}.supabase.co/functions/v1/lite"` })), ["project"]), [],
+    "Mainnet's own hosted function");
 });
 
 test("project.yml: a local or missing Release API URL, an unset or testnet-qa LitePinned and STELLAR_QA_PINS anywhere are refused", () => {
@@ -268,6 +293,8 @@ test("project.yml: a local or missing Release API URL, an unset or testnet-qa Li
     "a local Release API URL": [{ api: '"http:/$()/127.0.0.1:8000/lite"' }, [/Release LITE_API_URL .* not https/]],
     "another Release host": [{ api: '"https:/$()/example.com/functions/v1/lite"' }, [/not the hosted function/]],
     "no Release API URL": [{ api: '""' }, [/sets no LITE_API_URL/]],
+    "Testnet's API as Mainnet's": [{ mainnet: hostedRelease }, [/Release LITE_API_URL_MAINNET .* Testnet's API too/]],
+    "a local Mainnet API": [{ mainnet: '"http:/$()/127.0.0.1:8000/lite"' }, [/Release LITE_API_URL_MAINNET .* not https/]],
     "no Release LitePinned": [{ pinned: null }, [/doesn't set DYOR_DEBUG_LITE_PINNED/]],
     "testnet-qa's LitePinned": [{ pinned: '"testnet-qa"' }, [/LitePinned is 'testnet-qa'/]],
     "STELLAR_QA_PINS in the target's base": [{ base: '"$(inherited) STELLAR_LITE STELLAR_QA_PINS"' }, [/the target's base setting SWIFT_ACTIVE_COMPILATION_CONDITIONS names STELLAR_QA_PINS/]],

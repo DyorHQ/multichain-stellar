@@ -384,7 +384,7 @@ public final class LiteSession {
         guard let account = try? await api.account(timeout: Self.readTimeout), gen == generation, state == .ready,
               !account.exists else { return false }
         generation += 1
-        defaults.removeObject(forKey: Self.activatedKey(address))
+        defaults.removeObject(forKey: Self.activatedKey(address, network: network))
         renewalTimer?.cancel()
         renewalTimer = nil
         steps = []
@@ -1251,12 +1251,22 @@ public final class LiteSession {
         await api.setViewer(address: address)
     }
 
-    func isActivated(_ address: String) -> Bool { defaults.bool(forKey: Self.activatedKey(address)) }
+    func isActivated(_ address: String) -> Bool { defaults.bool(forKey: Self.activatedKey(address, network: network)) }
     func isSignedOut(_ address: String) -> Bool { defaults.bool(forKey: Self.signedOutKey(address)) }
 
-    /// Where "this account is set up on this iPhone" is cached, per Stellar address (spec §2.3). The host removes
-    /// `lite.activated.*` at sign-out and erase.
+    /// Where "this account is set up on this iPhone" is cached, per Stellar address and network (spec §2.3): an account
+    /// set up on testnet still has its mainnet setup ahead of it. Testnet keeps the key earlier builds wrote
+    /// (`lite.activated.<address>`), so nothing set up before the network switch is set up again; any other network is
+    /// `lite.activated.<network>.<address>`. The host removes every network's note at sign-out and erase.
+    public nonisolated static func activatedKey(_ address: String, network: String) -> String {
+        network == "testnet" ? activatedKey(address) : "lite.activated.\(network).\(address)"
+    }
+
+    /// Testnet's note (`activatedKey(_:network:)`), under the key earlier builds wrote.
     public nonisolated static func activatedKey(_ address: String) -> String { "lite.activated.\(address)" }
+
+    /// The networks a setup note can be filed under, for the host's sign-out and erase.
+    public nonisolated static let setUpNetworks = ["testnet", "mainnet"]
 
     /// Set by Sign out of Stellar, cleared by the next sign-in: the next switch signs in again. The host removes
     /// `lite.signedOut.*` with `lite.activated.*`.
@@ -1264,7 +1274,7 @@ public final class LiteSession {
 
     private func markActivated() {
         guard let address else { return }
-        defaults.set(true, forKey: Self.activatedKey(address))
+        defaults.set(true, forKey: Self.activatedKey(address, network: network))
     }
 
     nonisolated static func isSetUp(_ account: AccountView) -> Bool {

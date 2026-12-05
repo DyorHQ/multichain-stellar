@@ -9,7 +9,8 @@ Four parts, each run where its inputs exist:
     python3 -I scripts/stellar-release-gate.py plist <built Info.plist>     # the archive's build phase, after the plist
 
 tree     project.yml's Release settings: LITE_API_URL is the hosted function (https://<project>.supabase.co/functions/
-         v1/lite), LitePinned (DYOR_DEBUG_LITE_PINNED) is empty or "testnet", and no Release setting names
+         v1/lite), LITE_API_URL_MAINNET empty or another hosted function (never Testnet's), LitePinned
+         (DYOR_DEBUG_LITE_PINNED) is empty or "testnet", and no Release setting names
          STELLAR_QA_PINS; no testnet-qa pins file (PinnedContracts+TestnetQA.swift) in the tree; scripts/dev/
          check-strings.py --enforce; StellarKit's and DyorLite's `swift test` (StellarKit's include the shared verifier
          vectors, Vectors/verifier.json).
@@ -18,9 +19,11 @@ built    Internal/check-lite-strings.py --enforce on the build's .stringsdata (a
          and the passkey domain (webcredentials:accounts.dyorhq.fun).
 settings what only the build knows (scripts/testflight.sh and Xcode Cloud can't see a command-line override): the
          configuration is Release, SWIFT_ACTIVE_COMPILATION_CONDITIONS has no STELLAR_QA_PINS, LITE_API_URL is the hosted
-         function and DYOR_DEBUG_LITE_PINNED is empty or "testnet".
+         function, LITE_API_URL_MAINNET is empty or another hosted function, and DYOR_DEBUG_LITE_PINNED is empty or
+         "testnet".
 plist    the Info.plist that ships: no App Transport Security exception (NSAllowsLocalNetworking, which the Debug build's
-         script adds, or any arbitrary-loads key or exception domain), LITE_API_URL the hosted function, LITE_MEDIA_BASE
+         script adds, or any arbitrary-loads key or exception domain), LITE_API_URL the hosted function,
+         LITE_API_URL_MAINNET empty or another hosted function, LITE_MEDIA_BASE
          https, LITE_RENDER_BASE empty or https, LitePinned empty or "testnet", and every sign-in door on: PrivyAppID and
          PrivyClientID set (Apple, Google and email), SocialLoginsEnabled and PasskeysEnabled YES. Each door shows only
          where the build carries its setting (AppConfig.swift), so an archive made from a checkout whose
@@ -117,6 +120,18 @@ def hosted_api(url):
     return None
 
 
+def mainnet_api(url, testnet):
+    """Why `url`, the build's LITE_API_URL_MAINNET, can't ship, or None when it can: empty (Mainnet not available yet,
+    the app stays on Testnet), or a hosted Lite function that isn't Testnet's own."""
+    if not url:
+        return None
+    if problem := hosted_api(url):
+        return problem
+    if url.rstrip("/") == (testnet or "").rstrip("/"):
+        return f"{url!r} is Testnet's API too: Mainnet would talk to Testnet's service"
+    return None
+
+
 def check_project():
     spec = IOS / "project.yml"
     values = yaml_values(spec)
@@ -131,6 +146,9 @@ def check_project():
         refuse("project.yml: the DyorHQ target's Release config sets no LITE_API_URL")
     elif problem := hosted_api(api):
         refuse(f"project.yml: the Release LITE_API_URL {problem}")
+    mainnet = expand(release.get("LITE_API_URL_MAINNET", ""))
+    if problem := mainnet_api(mainnet, api):
+        refuse(f"project.yml: the Release LITE_API_URL_MAINNET {problem}")
     pinned = release.get("DYOR_DEBUG_LITE_PINNED")
     if pinned is None:
         refuse("project.yml: the Release config doesn't set DYOR_DEBUG_LITE_PINNED (LitePinned) empty")
@@ -248,6 +266,8 @@ def check_settings(env):
     api = env.get("LITE_API_URL", "")
     if problem := hosted_api(api):
         refuse(f"the build's LITE_API_URL {problem}")
+    if problem := mainnet_api(env.get("LITE_API_URL_MAINNET", ""), api):
+        refuse(f"the build's LITE_API_URL_MAINNET {problem}")
     pinned = env.get("DYOR_DEBUG_LITE_PINNED", "")
     if pinned not in PINNED_OK:
         refuse(f"the build's LitePinned (DYOR_DEBUG_LITE_PINNED) is {pinned!r}, not empty or 'testnet'")
@@ -268,6 +288,8 @@ def check_plist(path):
     api = info.get("LITE_API_URL", "")
     if problem := hosted_api(api):
         refuse(f"the Info.plist's LITE_API_URL {problem}")
+    if problem := mainnet_api(info_string(info, "LITE_API_URL_MAINNET"), api):
+        refuse(f"the Info.plist's LITE_API_URL_MAINNET {problem}")
     media = info.get("LITE_MEDIA_BASE", "")
     if urlparse(media).scheme != "https":
         refuse(f"the Info.plist's LITE_MEDIA_BASE {media!r} is not https")

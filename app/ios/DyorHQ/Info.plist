@@ -49,6 +49,8 @@
 	<false/>
 	<key>LITE_API_URL</key>
 	<string>$(LITE_API_URL)</string>
+	<key>LITE_API_URL_MAINNET</key>
+	<string>$(LITE_API_URL_MAINNET)</string>
 	<key>LITE_MEDIA_BASE</key>
 	<string>$(LITE_MEDIA_BASE)</string>
 	<key>LITE_RENDER_BASE</key>

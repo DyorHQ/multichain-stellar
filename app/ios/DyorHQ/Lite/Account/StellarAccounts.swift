@@ -55,7 +55,8 @@ enum StellarOnlyStore {
     static func watch(_ stellar: String, defaults: UserDefaults = .standard) -> Session.Account {
         let id = internalID(for: stellar)
         DyorHQLiteKeys.store(stellar, for: id, defaults: defaults)
-        defaults.set(true, forKey: LiteSession.activatedKey(stellar))
+        // Nothing to set up on any network: watching reads at once on Mainnet and Testnet alike.
+        for network in LiteSession.setUpNetworks { defaults.set(true, forKey: LiteSession.activatedKey(stellar, network: network)) }
         let account = Session.Account(address: id, method: .watchOnly, label: nil, stellar: stellar)
         save(account, defaults: defaults)
         return account
@@ -134,7 +135,7 @@ final class StellarPasskeyHandoff {
 @Observable
 final class StellarSessions {
     /// Made while the root's body is read: not observed, so making it never asks for that body again.
-    @ObservationIgnored private(set) var current: (owner: Address, session: LiteSession)?
+    @ObservationIgnored private(set) var current: (owner: Address, network: StellarNetwork, session: LiteSession)?
 
     /// Why an account can't use the app yet; nil when it can.
     enum Blocked: Equatable {
@@ -156,21 +157,31 @@ final class StellarSessions {
         }
     }
 
-    /// Whether `account` is set up on this iPhone: its Stellar address is known and its setup finished here.
-    static func isSetUp(_ account: Session.Account, defaults: UserDefaults = .standard) -> Bool {
+    /// Whether `account` is set up on this iPhone on `network` (the one the app is on): its Stellar address is known and
+    /// its setup on that network finished here. An account set up on Testnet has its Mainnet setup still ahead.
+    static func isSetUp(_ account: Session.Account, network: StellarNetwork = LiteGate.network,
+                        defaults: UserDefaults = .standard) -> Bool {
         guard let stellar = account.stellar else { return false }
-        return defaults.bool(forKey: LiteSession.activatedKey(stellar))
+        return defaults.bool(forKey: LiteSession.activatedKey(stellar, network: network.name))
     }
 
-    /// The session of `account`, the one signed in to `app`: nil for an account that can't use the app yet (`blocked`).
-    func session(for account: Session.Account, app: Session, settings: AppSettings) -> LiteSession? {
-        if let current, current.owner == account.address { return current.session }
+    /// The session of `account`, the one signed in to `app`, on the network the app is on (`LiteGate.network`): nil for
+    /// an account that can't use the app yet (`blocked`). After a switch of network, the next read makes the account's
+    /// session for the new network with the same key, and the old one goes: nobody signs in again.
+    func session(for account: Session.Account, app: Session, settings: AppSettings,
+                 network: StellarNetwork = LiteGate.network) -> LiteSession? {
+        if let current, current.owner == account.address, current.network == network { return current.session }
         guard Self.blocked(account) == nil else {
             drop()
             return nil
         }
+        // The other network's session stops renewing and signing (as when the app leaves the foreground), then goes.
+        if let current {
+            current.session.appDidEnterBackground()
+            drop()
+        }
         let made = Self.make(for: account, app: app, settings: settings)
-        current = (account.address, made)
+        current = (account.address, network, made)
         StellarLiveSession.hold(made, owner: account.address)
         return made
     }
@@ -221,7 +232,12 @@ final class StellarSessions {
                                setupKey: setupKey,
                                resolveKeys: resolveKeys)
         StellarActivityRecorder.install(on: lite, owner: owner)
-        lite.onSignOut = { _ in StellarSaved.shared.forget(owner) }
+        // Sign out of Stellar signs out of both networks: the other network's session goes too, and its figures.
+        let network = lite.env.pinned.network
+        lite.onSignOut = { stellar in
+            for other in LiteGate.networks where other != network { DyorHQLiteKeys.endSession(of: stellar, network: other) }
+            for each in LiteGate.networks { StellarSaved.shared(for: each).forget(owner) }
+        }
         return lite
     }
 }
