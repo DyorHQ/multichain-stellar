@@ -55,18 +55,28 @@ async function completeFile(mutate?: (f: any) => void): Promise<string> {
   return path;
 }
 
-Deno.test("custody-check: the repository's files are placeholders, so both networks fail and no account is read", async () => {
-  for (const network of ["mainnet", "testnet"]) {
-    const r = await run(["--network", network], new Map());
-    assertEquals(r.code, 1, r.out);
-    assertStringIncludes(r.out, "✗ admin.account is filled in: still a placeholder: waiting for the owner's account details");
-    assertStringIncludes(r.out, "✓ the roles keep the rules between them");
-    assertStringIncludes(r.out, "✗ Not ready");
-    assertEquals(r.reads, []);
-  }
+Deno.test("custody-check: testnet's file is placeholders, so it fails and reads no account", async () => {
+  const r = await run(["--network", "testnet"], new Map());
+  assertEquals(r.code, 1, r.out);
+  assertStringIncludes(r.out, "✗ admin.account is filled in: still a placeholder: waiting for the owner's account details");
+  assertStringIncludes(r.out, "✓ the roles keep the rules between them");
+  assertStringIncludes(r.out, "✗ Not ready");
+  assertEquals(r.reads, []);
+});
+
+Deno.test("custody-check: mainnet's file has the owner's four accounts and the sponsor hot placeholder; it reads only those four", async () => {
+  const owner = [
+    "GCNORDLUEAMRREWXV35ZF2LZC22SOTTF45V334DCVB5GPT5LVD37LSBK",
+    "GA2AYDEI3CM6NNHDXUSM3XU3OPMTSJHYLMFSS7RMW2H66YIW7N5A62O2",
+    "GDHIVVDS3R6PLVTXESN2MUAG4XUQWPTVP2LC63PX6ASEEND2J3LO2UXE",
+    "GA4VRJU4MMLHFNS3VIYGDRPLKOHG5HXWCNN2RSNWUTDOZXARV3AWWV5U",
+  ];
   const m = await run(["--network", "mainnet"], new Map());
-  assertStringIncludes(m.out, "✗ sponsorHot.hot is filled in");
-  assertStringIncludes(m.out, "✗ keeper.account is filled in");
+  assertEquals(m.code, 1, m.out);
+  assertStringIncludes(m.out, "✗ sponsorHot.account is filled in: still a placeholder");
+  assertStringIncludes(m.out, "✓ the roles keep the rules between them");
+  assertStringIncludes(m.out, "✗ admin account exists");
+  assertEquals(m.reads.sort(), owner.map((id) => `mainnet ${id}`).sort());
 });
 
 Deno.test("custody-check: a complete file passes when every account reads back as its policy, and only then", async () => {

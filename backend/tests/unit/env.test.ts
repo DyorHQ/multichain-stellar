@@ -433,15 +433,12 @@ Deno.test("LITE_ALERT_WEBHOOK: https only, never quoted; unset, alerts are only 
   }
 });
 
-Deno.test("the sponsor watch: on by default on mainnet only; the vault is an account; the refusal alert defaults to 20", () => {
+Deno.test("the sponsor watch: on by default on mainnet only; the refusal alert defaults to 20", () => {
   withEnv({ LITE_SPONSOR_WATCH: undefined, LITE_NETWORK: undefined }, () => assertEquals(env.sponsorWatchEnabled, false));
   withEnv({ LITE_SPONSOR_WATCH: undefined, LITE_NETWORK: "mainnet" }, () => assertEquals(env.sponsorWatchEnabled, true));
   withEnv({ LITE_SPONSOR_WATCH: "on" }, () => assertEquals(env.sponsorWatchEnabled, true));
   withEnv({ LITE_SPONSOR_WATCH: "off", LITE_NETWORK: "mainnet" }, () => assertEquals(env.sponsorWatchEnabled, false));
   withEnv({ LITE_SPONSOR_WATCH: "yes" }, () => assertThrows(() => env.sponsorWatchEnabled, Error, "LITE_SPONSOR_WATCH is on or off"));
-  withEnv({ LITE_SPONSOR_VAULT: undefined }, () => assertEquals(env.sponsorVault, undefined));
-  withEnv({ LITE_SPONSOR_VAULT: SPONSOR.publicKey() }, () => assertEquals(env.sponsorVault, SPONSOR.publicKey()));
-  withEnv({ LITE_SPONSOR_VAULT: "CVAULT" }, () => assertThrows(() => env.sponsorVault, Error, "must be a Stellar account address"));
   withEnv({ LITE_SPONSOR_REFUSAL_ALERT: undefined }, () => assertEquals(env.sponsorRefusalAlert, 20));
   withEnv({ LITE_SPONSOR_REFUSAL_ALERT: "5" }, () => assertEquals(env.sponsorRefusalAlert, 5));
 });

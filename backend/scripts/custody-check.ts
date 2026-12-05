@@ -43,7 +43,6 @@ const LABELS: Record<string, string> = {
   admin: "admin",
   guardian: "guardian",
   treasury: "treasury",
-  sponsorVault: "sponsor vault",
   sponsorHot: "sponsor hot",
   keeper: "keeper",
 };

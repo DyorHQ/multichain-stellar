@@ -3,8 +3,9 @@
 //   - float: the hot account holds less than LITE_SPONSOR_MIN_XLM, or Horizon doesn't know it;
 //   - spend: today's sponsorships (fees and reserves, lite.sponsorships) passed 80% of LITE_SPONSOR_DAILY_CEILING;
 //   - refusals: LITE_SPONSOR_REFUSAL_ALERT or more sponsorships failed or were released in the last hour;
-//   - keys: the signers or thresholds of the hot account, or of the vault (LITE_SPONSOR_VAULT), changed since the last
-//     run that read them. A change nobody planned is someone else holding the account.
+//   - keys: the hot account's signers or thresholds changed since the last run that read them. A change nobody
+//     planned is someone else holding the account.
+// There is no sponsor vault: the owner tops the hot account up by hand, so the float alert is the cue to do it.
 // Every alert is logged too. An alert that still holds is sent again only once it has cleared and come back, so a low
 // float is one message, not one every 10 minutes. The run's result (lite.job_runs) keeps the accounts' signers and
 // thresholds and the alerts it raised, which is what the next run compares with. Nothing sent or logged holds a secret:
@@ -37,7 +38,6 @@ export interface Alert {
 
 export interface SponsorWatch {
   hot: AccountRead;
-  vault: AccountRead | null;
   /** Today's fees and reserves, in XLM, and the ceiling. */
   spent: string;
   ceiling: string;
@@ -88,7 +88,7 @@ async function lastRun(): Promise<Partial<SponsorWatch> | null> {
 
 /** What the alerts are, from what this run read and what the last one recorded. */
 export function alertsFor(
-  now: { hot: AccountRead; vault: AccountRead | null; spent: bigint; ceiling: bigint; refusedLastHour: number },
+  now: { hot: AccountRead; spent: bigint; ceiling: bigint; refusedLastHour: number },
   last: Partial<SponsorWatch> | null,
   limits: { minXlm: number; refusalAlert: number },
 ): Alert[] {
@@ -96,7 +96,7 @@ export function alertsFor(
   const hot = now.hot;
   if (hot.keys === null) alerts.push({ key: "float", text: `The sponsor's hot account ${hot.address} doesn't exist on the network: sponsored setups will fail.` });
   else if (stroops(hot.xlm ?? "0") < BigInt(limits.minXlm) * 10_000_000n) {
-    alerts.push({ key: "float", text: `The sponsor's hot account ${hot.address} holds ${hot.xlm} XLM, under ${limits.minXlm} XLM: top it up from the vault.` });
+    alerts.push({ key: "float", text: `The sponsor's hot account ${hot.address} holds ${hot.xlm} XLM, under ${limits.minXlm} XLM: top it up.` });
   }
   if (now.ceiling > 0n && now.spent * 100n >= now.ceiling * SPEND_ALERT_PCT) {
     alerts.push({ key: "spend", text: `Today's sponsorships have committed ${fromStroops(now.spent)} of the ${fromStroops(now.ceiling)} XLM daily ceiling.` });
@@ -104,14 +104,12 @@ export function alertsFor(
   if (now.refusedLastHour >= limits.refusalAlert) {
     alerts.push({ key: "refusals", text: `${now.refusedLastHour} sponsorships failed or were released in the last hour.` });
   }
-  for (const [role, read, before] of [["hot account", hot, last?.hot], ["vault", now.vault, last?.vault]] as const) {
-    if (!read || !before || before.address !== read.address) continue;
-    if (!sameKeys(before.keys, read.keys)) {
-      alerts.push({
-        key: `keys:${read.address}:${describe(read.keys)}`,
-        text: `The sponsor's ${role} ${read.address} changed: was ${describe(before.keys)}, now ${describe(read.keys)}. If nobody planned this, act now.`,
-      });
-    }
+  const before = last?.hot;
+  if (before && before.address === hot.address && !sameKeys(before.keys, hot.keys)) {
+    alerts.push({
+      key: `keys:${hot.address}:${describe(hot.keys)}`,
+      text: `The sponsor's hot account ${hot.address} changed: was ${describe(before.keys)}, now ${describe(hot.keys)}. If nobody planned this, act now.`,
+    });
   }
   return alerts;
 }
@@ -138,12 +136,7 @@ async function send(webhook: string, alerts: Alert[]): Promise<boolean> {
 
 export async function sponsorWatch(): Promise<SponsorWatch | { skipped: string }> {
   if (!env.sponsorWatchEnabled) return { skipped: "LITE_SPONSOR_WATCH=off" };
-  const vaultAddress = env.sponsorVault;
-  const [hot, vault, last] = await Promise.all([
-    readAccount(sponsorAddress()),
-    vaultAddress ? readAccount(vaultAddress) : Promise.resolve(null),
-    lastRun(),
-  ]);
+  const [hot, last] = await Promise.all([readAccount(sponsorAddress()), lastRun()]);
   const [today] = await sql()`
     select coalesce(sum(coalesce(fee_charged, fee_reserved) + reserves) filter (
              where day = (now() at time zone 'utc')::date and status <> 'released'), 0)::text as spent,
@@ -153,7 +146,7 @@ export async function sponsorWatch(): Promise<SponsorWatch | { skipped: string }
   const spent = BigInt(today?.spent ?? "0");
   const ceiling = env.sponsorDailyCeiling;
   const refusedLastHour = Number(today?.refused ?? 0);
-  const alerts = alertsFor({ hot, vault, spent, ceiling, refusedLastHour }, last, { minXlm: env.sponsorMinXlm, refusalAlert: env.sponsorRefusalAlert });
+  const alerts = alertsFor({ hot, spent, ceiling, refusedLastHour }, last, { minXlm: env.sponsorMinXlm, refusalAlert: env.sponsorRefusalAlert });
   for (const a of alerts) console.warn(`sponsor_watch: ${a.text}`);
   const before = new Set((last?.alerts ?? []).map((a) => a.key));
   const fresh = alerts.filter((a) => !before.has(a.key));
@@ -161,5 +154,5 @@ export async function sponsorWatch(): Promise<SponsorWatch | { skipped: string }
   const delivered = fresh.length > 0 && webhook ? await send(webhook, fresh) : false;
   // A new alert the webhook didn't take isn't recorded as raised, so the next run sends it again.
   const raised = webhook && !delivered ? alerts.filter((a) => before.has(a.key)) : alerts;
-  return { hot, vault, spent: fromStroops(spent), ceiling: fromStroops(ceiling), refusedLastHour, alerts: raised, sent: delivered ? fresh.length : 0 };
+  return { hot, spent: fromStroops(spent), ceiling: fromStroops(ceiling), refusedLastHour, alerts: raised, sent: delivered ? fresh.length : 0 };
 }

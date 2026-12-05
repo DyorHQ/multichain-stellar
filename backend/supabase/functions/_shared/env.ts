@@ -303,13 +303,6 @@ export const env = {
     if (v !== "on" && v !== "off") throw new Error("LITE_SPONSOR_WATCH is on or off");
     return v === "on";
   },
-  /** LITE_SPONSOR_VAULT: the account that tops the sponsor's hot account up (held by the owners' multisig), whose
-   *  signers and thresholds the sponsor watch reports changes to. Unset, only the hot account is watched. */
-  get sponsorVault(): string | undefined {
-    const value = read("LITE_SPONSOR_VAULT");
-    if (value !== undefined && !/^G[A-Z2-7]{55}$/.test(value)) throw new Error("LITE_SPONSOR_VAULT must be a Stellar account address (G...)");
-    return value;
-  },
   /** Sponsorships failed or released in the last hour at which the sponsor watch alerts (a run of refusals or failed
    *  sends: something on the sponsor's side is wrong, or someone is probing it). */
   get sponsorRefusalAlert(): number {

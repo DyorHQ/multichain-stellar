@@ -1,15 +1,13 @@
 // The indexer's sponsor watch (lite-indexer/jobs/sponsor_watch.ts): on mainnet, or where LITE_SPONSOR_WATCH=on, it
 // alerts on a low hot float, a day's spend near the ceiling, a run of failed or released sponsorships, and any change
-// to the signers or thresholds of the hot account or the vault; each alert is sent once while it holds, and never with
-// a secret in it.
+// to the hot account's signers or thresholds (there is no sponsor vault); each alert is sent once while it holds, and
+// never with a secret in it.
 import { Keypair } from "@stellar/stellar-sdk";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { fakeSql, setTestEnv, SPONSOR } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
-const VAULT = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(51) as never).publicKey();
-const OWNER_A = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(52) as never).publicKey();
-const OWNER_B = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(53) as never).publicKey();
+const OTHER = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(52) as never).publicKey();
 const WEBHOOK = "https://alerts.example/hook";
 const { replaceSql } = await import("../../supabase/functions/_shared/db.ts");
 const { alertsFor, sponsorWatch } = await import("../../supabase/functions/lite-indexer/jobs/sponsor_watch.ts");
@@ -57,15 +55,10 @@ replaceSql(fakeSql((q) => {
 }));
 
 const hotKeys = () => ({ xlm: "800.0000000", signers: [{ key: SPONSOR.publicKey(), weight: 1 }], thresholds: [0, 0, 0] as [number, number, number] });
-const vaultKeys = () => ({
-  xlm: "50000.0000000",
-  signers: [{ key: VAULT, weight: 0 }, { key: OWNER_A, weight: 1 }, { key: OWNER_B, weight: 1 }],
-  thresholds: [2, 2, 2] as [number, number, number],
-});
 
 /** Runs the watch with these variables set (undefined: unset), console.warn captured. */
 async function run(vars: Record<string, string | undefined>): Promise<{ out: Awaited<ReturnType<typeof sponsorWatch>>; warnings: string[] }> {
-  const all: Record<string, string | undefined> = { LITE_SPONSOR_WATCH: "on", LITE_ALERT_WEBHOOK: WEBHOOK, LITE_SPONSOR_VAULT: VAULT, ...vars };
+  const all: Record<string, string | undefined> = { LITE_SPONSOR_WATCH: "on", LITE_ALERT_WEBHOOK: WEBHOOK, ...vars };
   const before = Object.fromEntries(Object.keys(all).map((k) => [k, Deno.env.get(k)]));
   const warnings: string[] = [];
   const warn = console.warn;
@@ -81,7 +74,7 @@ async function run(vars: Record<string, string | undefined>): Promise<{ out: Awa
 }
 
 function reset() {
-  accounts = { [SPONSOR.publicKey()]: hotKeys(), [VAULT]: vaultKeys() };
+  accounts = { [SPONSOR.publicKey()]: hotKeys() };
   lastResult = null;
   today = { spent: "0", refused: 0 };
   webhookStatus = 200;
@@ -101,7 +94,7 @@ Deno.test("all well: the accounts are read and recorded, nothing is sent", async
   assertEquals(w.alerts, []);
   assertEquals(w.sent, 0);
   assertEquals(w.hot, { address: SPONSOR.publicKey(), keys: { thresholds: [0, 0, 0], signers: [`${SPONSOR.publicKey()}:1`] }, xlm: "800.0000000" });
-  assertEquals(w.vault?.keys?.signers, [`${OWNER_A}:1`, `${OWNER_B}:1`, `${VAULT}:0`].sort());
+  assertEquals("vault" in w, false);
   assertEquals(w.ceiling, "5000");
   assertEquals(warnings, []);
   assertEquals(posted.length, 0);
@@ -146,23 +139,21 @@ Deno.test("each alert is sent once while it holds, and again once it clears and 
   assert(posted[1].body.text.includes("holds 1.0000000 XLM"));
 });
 
-Deno.test("a change to the hot account's or the vault's signers or thresholds is alerted", async () => {
+Deno.test("a change to the hot account's signers or thresholds is alerted", async () => {
   reset();
   lastResult = JSON.parse(JSON.stringify((await run({})).out));
-  accounts[VAULT] = { ...vaultKeys(), signers: [...vaultKeys().signers, { key: SPONSOR.publicKey(), weight: 2 }] };
-  accounts[SPONSOR.publicKey()] = { ...hotKeys(), thresholds: [1, 1, 1] };
+  accounts[SPONSOR.publicKey()] = { ...hotKeys(), thresholds: [1, 1, 1], signers: [...hotKeys().signers, { key: OTHER, weight: 2 }] };
   const w = (await run({})).out as Watch;
-  assertEquals(w.alerts.length, 2);
+  assertEquals(w.alerts.length, 1);
   assert(w.alerts[0].text.startsWith(`The sponsor's hot account ${SPONSOR.publicKey()} changed: was thresholds 0/0/0`));
   assert(w.alerts[0].text.includes("now thresholds 1/1/1"));
-  assert(w.alerts[1].text.startsWith(`The sponsor's vault ${VAULT} changed`));
-  assert(w.alerts[1].text.includes(`${SPONSOR.publicKey()}:2`));
+  assert(w.alerts[0].text.includes(`${OTHER}:2`));
   assertEquals(posted.length, 1);
   // The next run compares with what this one read: no change, no alert.
   lastResult = JSON.parse(JSON.stringify(w));
   assertEquals(((await run({})).out as Watch).alerts, []);
-  // A vault address that changed in the settings isn't a change of keys.
-  lastResult = { ...JSON.parse(JSON.stringify(w)), vault: { address: OWNER_A, keys: null, xlm: null } };
+  // A hot account address that changed in the settings isn't a change of keys.
+  lastResult = { ...JSON.parse(JSON.stringify(w)), hot: { address: OTHER, keys: null, xlm: null } };
   assertEquals(((await run({})).out as Watch).alerts, []);
 });
 
@@ -206,10 +197,10 @@ Deno.test("a new alert the webhook didn't take is sent again next run; without a
 Deno.test("alertsFor: the thresholds are inclusive where they should be", () => {
   const hot = { address: SPONSOR.publicKey(), keys: { thresholds: [0, 0, 0] as [number, number, number], signers: [] }, xlm: "100.0000000" };
   const limits = { minXlm: 100, refusalAlert: 20 };
-  assertEquals(alertsFor({ hot, vault: null, spent: 799n, ceiling: 1000n, refusedLastHour: 19 }, null, limits), []);
+  assertEquals(alertsFor({ hot, spent: 799n, ceiling: 1000n, refusedLastHour: 19 }, null, limits), []);
   assertEquals(
-    alertsFor({ hot: { ...hot, xlm: "99.9999999" }, vault: null, spent: 800n, ceiling: 1000n, refusedLastHour: 20 }, null, limits).map((a) => a.key),
+    alertsFor({ hot: { ...hot, xlm: "99.9999999" }, spent: 800n, ceiling: 1000n, refusedLastHour: 20 }, null, limits).map((a) => a.key),
     ["float", "spend", "refusals"],
   );
-  assertEquals(alertsFor({ hot, vault: null, spent: 10n, ceiling: 0n, refusedLastHour: 0 }, null, limits), []);
+  assertEquals(alertsFor({ hot, spent: 10n, ceiling: 0n, refusedLastHour: 0 }, null, limits), []);
 });

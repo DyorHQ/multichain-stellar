@@ -8,7 +8,6 @@ import { MAINNET_FUNCTION_ENV, main, mainnetEnvLines } from "./mainnet-env-check
 const kp = (n: number) => Keypair.fromRawEd25519Seed(Buffer.alloc(32, n));
 const SPONSOR = kp(61);
 const KEEPER = kp(62);
-const VAULT = kp(63).publicKey();
 const TOKEN = "mainnet-check-token-".repeat(3);
 const JWT = "mainnet-check-session-secret-".repeat(2);
 const CRON = "mainnet-check-cron-secret-".repeat(2);
@@ -24,7 +23,6 @@ const GOOD: Record<string, string> = {
   KEEPER_SECRET: KEEPER.secret(),
   STELLAR_RPC_URL: "https://rpc.example.test/mainnet",
   LITE_ALERT_WEBHOOK: "https://alerts.example.test/hook",
-  LITE_SPONSOR_VAULT: VAULT,
 };
 const NAMES = [...new Set([...Object.keys(GOOD), ...MAINNET_FUNCTION_ENV.map((v) => v.name)])];
 
@@ -54,7 +52,6 @@ Deno.test("a complete mainnet environment passes, one line per setting", () => {
   assertEquals(code, 0);
   assert(out.includes(`✓ the sponsor signs through its signing service: sponsor-signer.example.test, sponsor ${SPONSOR.publicKey()}`));
   assert(out.includes(`✓ KEEPER_SECRET: keeper ${KEEPER.publicKey()}`));
-  assert(out.includes(`✓ LITE_SPONSOR_VAULT: ${VAULT}`));
 });
 
 Deno.test("each needed setting that is missing or wrong fails the check", () => {
@@ -78,9 +75,9 @@ Deno.test("each needed setting that is missing or wrong fails the check", () => 
 });
 
 Deno.test("the recommended settings are reported, never fatal", () => {
-  const { code, out } = run({ ...GOOD, STELLAR_RPC_URL: undefined, LITE_ALERT_WEBHOOK: undefined, LITE_SPONSOR_VAULT: undefined, LITE_SPONSOR_WATCH: "off" });
+  const { code, out } = run({ ...GOOD, STELLAR_RPC_URL: undefined, LITE_ALERT_WEBHOOK: undefined, LITE_SPONSOR_WATCH: "off" });
   assertEquals(code, 0);
-  assertEquals(failing(out).length, 4);
+  assertEquals(failing(out).length, 3);
   assert(failing(out).every((l) => l.endsWith("(reported only)")));
 });
 

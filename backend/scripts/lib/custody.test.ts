@@ -1,5 +1,5 @@
 // Tests for custody.ts: the custody files' form, the rules between roles, and that the files in the repository hold
-// placeholders only until the owner's account details are in.
+// exactly the owner's accounts where he sent them, and placeholders everywhere else.
 import { assertEquals, assertFalse, assertStringIncludes, assertThrows } from "jsr:@std/assert@1";
 import { Buffer } from "node:buffer";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -9,10 +9,8 @@ const repo = new URL("../../../", import.meta.url).pathname;
 const kp = (n: number) => Keypair.fromRawEd25519Seed(Buffer.alloc(32, n)).publicKey();
 const keys = (from: number) => [kp(from), kp(from + 1), kp(from + 2)];
 
-/** A complete mainnet file that keeps every rule: each role its own account and keys, the sponsor hot owners equal to
- *  the vault's keys. */
+/** A complete mainnet file that keeps every rule: each role its own account and keys. */
 function mainnet() {
-  const vault = keys(40);
   return {
     format: "dyorhq-custody/1",
     network: "mainnet",
@@ -20,8 +18,7 @@ function mainnet() {
       admin: { policy: "2-of-3", account: kp(1), signers: keys(10) },
       guardian: { policy: "2-of-3", account: kp(2), signers: keys(20) },
       treasury: { policy: "2-of-3", account: kp(3), signers: keys(30) },
-      sponsorVault: { policy: "2-of-3", account: kp(4), signers: vault },
-      sponsorHot: { policy: "hot-with-owners", account: kp(5), signers: [...vault].reverse(), hot: kp(50) },
+      sponsorHot: { policy: "hot-with-owners", account: kp(5), signers: keys(40), hot: kp(50) },
       keeper: { policy: "single-key", account: kp(6), signers: [] },
     },
   };
@@ -33,21 +30,45 @@ const errorsOf = (mutate: (f: ReturnType<typeof mainnet>) => void) => {
   return custodyErrors(parse(f)).join("\n");
 };
 
-Deno.test("the custody files in the repository are placeholders only: every slot null, nothing invented", async () => {
-  for (const network of ["mainnet", "testnet"] as const) {
-    const c = parseCustody(await Deno.readTextFile(custodyPath(repo, network)), network);
-    assertEquals(c.slots.map((s) => s.role), NETWORK_ROLES[network]);
-    for (const s of c.slots) {
-      assertEquals(s.account, null, `${network} ${s.role}.account`);
-      assertEquals(s.signers.every((k) => k === null), true, `${network} ${s.role}.signers`);
-      assertEquals(s.hot, null);
-    }
-    assertEquals(custodyErrors(c), []);
-    assertThrows(() => requireComplete(c), Error, "isn't complete, so nothing runs against it");
+/** The mainnet accounts the owner sent (2026-12-05): one single-key account per function, no sponsor vault. The
+ *  sponsor hot account is still a placeholder until he resends it. */
+const OWNER_MAINNET: Record<string, string | null> = {
+  admin: "GCNORDLUEAMRREWXV35ZF2LZC22SOTTF45V334DCVB5GPT5LVD37LSBK",
+  guardian: "GA2AYDEI3CM6NNHDXUSM3XU3OPMTSJHYLMFSS7RMW2H66YIW7N5A62O2",
+  treasury: "GDHIVVDS3R6PLVTXESN2MUAG4XUQWPTVP2LC63PX6ASEEND2J3LO2UXE",
+  sponsorHot: null,
+  keeper: "GA4VRJU4MMLHFNS3VIYGDRPLKOHG5HXWCNN2RSNWUTDOZXARV3AWWV5U",
+};
+
+Deno.test("the mainnet custody file holds exactly the owner's accounts, one single key per function, and nothing invented", async () => {
+  const c = parseCustody(await Deno.readTextFile(custodyPath(repo, "mainnet")), "mainnet");
+  assertEquals(c.slots.map((s) => s.role), NETWORK_ROLES.mainnet);
+  assertEquals(Object.fromEntries(c.slots.map((s) => [s.role, s.account])), OWNER_MAINNET);
+  for (const s of c.slots) {
+    assertEquals(s.policy, "single-key", s.role);
+    assertEquals([s.signers, s.hot], [[], null], s.role);
   }
-  const m = parseCustody(await Deno.readTextFile(custodyPath(repo, "mainnet")), "mainnet");
-  assertEquals(m.empty.length, 6 + 5 * 3 + 1, "6 accounts, 3 keys for each of the 5 multisig roles, and the hot key");
-  assertStringIncludes(m.empty.join(), "sponsorHot.hot");
+  assertEquals(c.empty, ["sponsorHot.account"]);
+  assertEquals(custodyErrors(c), []);
+  assertThrows(() => requireComplete(c), Error, "sponsorHot.account is still a placeholder");
+});
+
+Deno.test("the testnet custody file is placeholders only: every slot null, nothing invented", async () => {
+  const c = parseCustody(await Deno.readTextFile(custodyPath(repo, "testnet")), "testnet");
+  assertEquals(c.slots.map((s) => s.role), NETWORK_ROLES.testnet);
+  for (const s of c.slots) {
+    assertEquals(s.account, null, `testnet ${s.role}.account`);
+    assertEquals(s.signers.every((k) => k === null), true, `testnet ${s.role}.signers`);
+    assertEquals(s.hot, null);
+  }
+  assertEquals(custodyErrors(c), []);
+  assertThrows(() => requireComplete(c), Error, "isn't complete, so nothing runs against it");
+});
+
+Deno.test("mainnet has no sponsor vault role", () => {
+  const f = mainnet() as any;
+  f.roles.sponsorVault = { policy: "2-of-3", account: kp(4), signers: keys(60) };
+  assertThrows(() => parse(f), Error, "roles mainnet doesn't have: sponsorVault");
 });
 
 Deno.test("a complete file that keeps every rule parses and gives every role's spec", () => {
@@ -100,7 +121,6 @@ Deno.test("custodyErrors: roles share no account, the guardian's keys are none o
   assertStringIncludes(errorsOf((f) => (f.roles.guardian.signers[0] = kp(10))), `the guardian shares ${kp(10)} with the admin`);
   assertStringIncludes(errorsOf((f) => (f.roles.admin.signers[0] = kp(3))), `admin is signed by ${kp(3)}, which is the treasury account`);
   assertStringIncludes(errorsOf((f) => (f.roles.treasury.signers[2] = kp(6))), `the keeper's key ${kp(6)} also signs for treasury`);
-  assertStringIncludes(errorsOf((f) => (f.roles.sponsorHot.signers[0] = kp(60))), "owner keys must be the sponsor vault's three keys");
   assertStringIncludes(errorsOf((f) => (f.roles.sponsorHot.hot = kp(30))), `the sponsor hot key ${kp(30)} also signs for treasury`);
   assertStringIncludes(errorsOf((f) => (f.roles.admin.signers[2] = kp(10))), "admin: the key");
   assertStringIncludes(errorsOf((f) => (f.roles.admin.signers[2] = kp(1))), "admin: the account");
@@ -121,7 +141,7 @@ Deno.test("custodyErrors ignores placeholders; requireComplete names every one",
 /** The owner's other option: a separate single-key account for each function, no multisig. */
 function separateKeys() {
   const f = mainnet() as any;
-  for (const [role, n] of [["admin", 1], ["guardian", 2], ["treasury", 3], ["sponsorVault", 4], ["sponsorHot", 5]] as const) {
+  for (const [role, n] of [["admin", 1], ["guardian", 2], ["treasury", 3], ["sponsorHot", 5]] as const) {
     f.roles[role] = { policy: "single-key", account: kp(n), signers: [] };
   }
   return f;
@@ -144,7 +164,7 @@ Deno.test("a separate single-key account per function is a complete file too, wi
   const withHot = separateKeys();
   withHot.roles.sponsorHot.hot = kp(50);
   assertThrows(() => parse(withHot), Error, "sponsorHot has no hot key");
-  // A mix works: a multisig treasury beside single-key roles, and a single-key vault with the hot account's owners.
+  // A mix works: a multisig treasury beside single-key roles, and a sponsor hot account with owner keys.
   const mixed = separateKeys();
   mixed.roles.treasury = { policy: "2-of-3", account: kp(3), signers: keys(30) };
   mixed.roles.sponsorHot = { policy: "hot-with-owners", account: kp(5), signers: keys(40), hot: kp(50) };

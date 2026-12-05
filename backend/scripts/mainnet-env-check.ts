@@ -26,12 +26,11 @@ export const MAINNET_FUNCTION_ENV: { name: string; need: Need; what: string }[] 
   { name: "LITE_CRON_SECRET", need: "needed", what: "signs pg_cron's calls to lite-indexer: the same value as the Vault secret lite_cron_secret" },
   { name: "SPONSOR_SIGNER_URL", need: "needed", what: "the sponsor signing service's https address (backend/sponsor-signer)" },
   { name: "SPONSOR_SIGNER_TOKEN", need: "needed", what: "the secret shared with the signing service (its SIGNER_TOKEN), 32 characters or more" },
-  { name: "SPONSOR_PUBLIC_KEY", need: "needed", what: "the sponsor hot account's address (the custody file's sponsorHot account)" },
+  { name: "SPONSOR_PUBLIC_KEY", need: "needed", what: "the sponsor hot account's address (the custody file's sponsorHot account; the owner tops it up by hand)" },
   { name: "KEEPER_SECRET", need: "needed", what: "the keeper's key: its own account, never the sponsor's" },
   { name: "SPONSOR_SECRET", need: "never", what: "the sponsor's key lives only in its signing service on mainnet" },
   { name: "STELLAR_RPC_URL", need: "recommended", what: "a provider's RPC for the API (https, key in the path only); unset, the public one" },
   { name: "LITE_ALERT_WEBHOOK", need: "recommended", what: "where the sponsor watch sends alerts (https); unset, they are only logged" },
-  { name: "LITE_SPONSOR_VAULT", need: "recommended", what: "the sponsor vault's address (the custody file's sponsorVault), watched for key changes" },
   { name: "LITE_SPONSOR_WATCH", need: "recommended", what: "leave unset (on); off stops the sponsor alerts" },
 ];
 
@@ -85,12 +84,6 @@ export function mainnetEnvLines(get: Env = (n) => Deno.env.get(n)): CheckLine[] 
   lines.push(check("LITE_ALERT_WEBHOOK", false, () => {
     if (!env.alertWebhook) throw new Error("not set: sponsor alerts are only logged");
     return "set, https";
-  }));
-  lines.push(check("LITE_SPONSOR_VAULT", false, () => {
-    const vault = env.sponsorVault;
-    if (!vault) throw new Error("not set: the vault's keys aren't watched");
-    if (vault === sponsor) throw new Error("the vault is the sponsor hot account");
-    return vault;
   }));
   lines.push(check("LITE_SPONSOR_WATCH", false, () => {
     if (!env.sponsorWatchEnabled) throw new Error("off: no sponsor alerts");

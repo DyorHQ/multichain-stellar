@@ -47,7 +47,6 @@ export function setTestEnv(): void {
       "SPONSOR_SIGNER_TOKEN",
       "SPONSOR_PUBLIC_KEY",
       "LITE_ALERT_WEBHOOK",
-      "LITE_SPONSOR_VAULT",
       "LITE_SPONSOR_WATCH",
       "LITE_SPONSOR_REFUSAL_ALERT",
       "LITE_ACTIVATION",
