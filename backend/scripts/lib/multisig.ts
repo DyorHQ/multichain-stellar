@@ -93,8 +93,9 @@ export function opThreshold(op: Transaction["operations"][number]): keyof Thresh
       return "high";
     case "setOptions": {
       const o = op as unknown as Operation.SetOptions;
-      const touchesSigners = o.signer !== undefined || o.masterWeight !== undefined || o.lowThreshold !== undefined ||
-        o.medThreshold !== undefined || o.highThreshold !== undefined;
+      // Loose != null: a SetOptions read back from XDR carries its unset fields as null, not undefined.
+      const touchesSigners = o.signer != null || o.masterWeight != null || o.lowThreshold != null ||
+        o.medThreshold != null || o.highThreshold != null;
       return touchesSigners ? "high" : "med";
     }
     default:

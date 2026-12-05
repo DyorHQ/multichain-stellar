@@ -289,10 +289,10 @@ class Ledger implements Chain {
           if (weight > 0 || key === tx.source) acct.signers.push({ key, weight });
         };
         if (o.signer?.ed25519PublicKey) set(o.signer.ed25519PublicKey, Number(o.signer.weight));
-        if (o.masterWeight !== undefined) set(tx.source, Number(o.masterWeight));
-        if (o.lowThreshold !== undefined) acct.thresholds.low = Number(o.lowThreshold);
-        if (o.medThreshold !== undefined) acct.thresholds.med = Number(o.medThreshold);
-        if (o.highThreshold !== undefined) acct.thresholds.high = Number(o.highThreshold);
+        if (o.masterWeight != null) set(tx.source, Number(o.masterWeight));
+        if (o.lowThreshold != null) acct.thresholds.low = Number(o.lowThreshold);
+        if (o.medThreshold != null) acct.thresholds.med = Number(o.medThreshold);
+        if (o.highThreshold != null) acct.thresholds.high = Number(o.highThreshold);
       }
       this.log.push(`setOptions ${tx.operations.length} by ${tx.source}`);
       return null;
