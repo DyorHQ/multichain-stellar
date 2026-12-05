@@ -97,6 +97,7 @@ export const STEP_KIND_CLASSES: Readonly<Record<StepKind, FeeClass>> = {
   trust: "classic",
   activate: "classic",
   swap_sdex: "classic",
+  limit_order: "classic",
   payment_token: "token",
   swap_soroswap: "swap",
   swap_aquarius: "aquarius",

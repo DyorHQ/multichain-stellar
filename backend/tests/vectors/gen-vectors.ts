@@ -86,6 +86,8 @@ interface Vector {
   step?: Step;
   /** The assets (contract ids) a changeTrust may enable, as the phone's form implies them; null binds nothing. */
   enables: string[] | null;
+  /** The classic assets a limit order may trade, by spec ("native" or CODE:ISSUER); absent where no order is judged. */
+  listedClassic?: string[];
   expect: {
     ok: boolean;
     reason?: string;
@@ -198,6 +200,8 @@ interface Judged {
   enables?: string[];
   /** Fee caps of the vector's own (a fee class's ceiling); FEES otherwise. */
   feePolicy?: FeeCaps;
+  /** The listed classic assets an order may trade (VerifyContext.listedClassic). */
+  listedClassic?: string[];
 }
 
 /** A vector's fee caps as JSON: stroops as strings. */
@@ -232,6 +236,7 @@ function judge(j: Judged): Vector {
     disperse: j.pins.disperse,
     enables: j.enables ? new Set(j.enables) : null,
     launchTokens: new Set(launchTokens),
+    ...(j.listedClassic ? { listedClassic: new Set(j.listedClassic) } : {}),
   };
   let expect: Vector["expect"];
   try {
@@ -264,6 +269,7 @@ function judge(j: Judged): Vector {
     now: j.now,
     ...(j.step ? { step: j.step } : {}),
     enables: j.enables ?? null,
+    ...(j.listedClassic ? { listedClassic: j.listedClassic } : {}),
     expect,
     decoded: decodedOf(j.tx),
   };
@@ -1338,6 +1344,43 @@ for (const [name, t, intent, extra] of syn) {
     const { v1Only, ...rest } = extra ?? {};
     vectors.push(judge({ name, tx: t, intent, user, sponsor, pins: v1Only ? { ...SYNTHETIC, v2: null } : SYNTHETIC, now: NOW, ...rest }));
   }
+}
+
+// ------------------------------------------------------------------------------------------------ limit orders
+// A native offer on the Stellar DEX (orders.ts), judged against the intent's `order` field by field, its exact price
+// fraction read from the envelope (TxVerifier.checkOrder). The listed classic assets travel with each vector.
+{
+  const EURC_SPEC = `EURC:${USDC_ASSET.getIssuer()}`;
+  const EURC_ASSET = new Asset("EURC", USDC_ASSET.getIssuer());
+  const LISTED = ["native", USDC_SPEC];
+  const assetOf = (spec: string) => spec === "native" ? Asset.native() : spec === USDC_SPEC ? USDC_ASSET : EURC_ASSET;
+  type O = { op: "manageSellOffer" | "manageBuyOffer"; selling: string; buying: string; amount: string; price: { n: number; d: number }; offerId: string };
+  const offer = (o: O) => {
+    const common = { selling: assetOf(o.selling), buying: assetOf(o.buying), price: o.price, offerId: o.offerId };
+    const amount = (BigInt(o.amount) / 10_000_000n).toString() + "." + (BigInt(o.amount) % 10_000_000n).toString().padStart(7, "0");
+    return o.op === "manageSellOffer" ? Operation.manageSellOffer({ ...common, amount }) : Operation.manageBuyOffer({ ...common, buyAmount: amount });
+  };
+  const oIntent = (o: O, extra: Partial<Intent> = {}): Intent => ({ kind: "limit_order", summary: "", spend: {}, ops: [o.op], order: o, ...extra });
+  const SELL: O = { op: "manageSellOffer", selling: "native", buying: USDC_SPEC, amount: "100000000", price: { n: 1, d: 5 }, offerId: "0" };
+  const BUY: O = { op: "manageBuyOffer", selling: USDC_SPEC, buying: "native", amount: "50000000", price: { n: 3, d: 7 }, offerId: "0" };
+  const CANCEL: O = { op: "manageSellOffer", selling: USDC_SPEC, buying: EURC_SPEC, amount: "0", price: { n: 2, d: 3 }, offerId: "12345" };
+  const cases: [string, Transaction, Intent][] = [
+    ["limit sell order ok", tx([offer(SELL)]), oIntent(SELL)],
+    ["limit buy order ok", tx([offer(BUY)]), oIntent(BUY)],
+    ["cancel of an order of an unlisted asset ok", tx([offer(CANCEL)]), oIntent(CANCEL)],
+    ["limit order at another price", tx([offer({ ...SELL, price: { n: 1, d: 4 } })]), oIntent(SELL)],
+    ["limit order at an equal price written as another fraction", tx([offer({ ...SELL, price: { n: 2, d: 10 } })]), oIntent(SELL)],
+    ["limit order of another amount", tx([offer({ ...SELL, amount: "100000001" })]), oIntent(SELL)],
+    ["limit order buying another asset", tx([offer({ ...SELL, buying: EURC_SPEC })]), oIntent(SELL)],
+    ["limit order of an unlisted asset", tx([offer({ ...SELL, buying: EURC_SPEC })]), oIntent({ ...SELL, buying: EURC_SPEC })],
+    ["limit order changing another offer", tx([offer({ ...CANCEL, offerId: "999" })]), oIntent(CANCEL)],
+    ["limit buy order the intent confirms as a sell", tx([offer({ ...SELL, op: "manageBuyOffer" })]), oIntent(SELL)],
+    ["limit order beside another operation", tx([offer(SELL), offer(SELL)]), oIntent(SELL)],
+    ["offer with no order in the intent", tx([offer(SELL)]), { kind: "swap", summary: "", spend: {}, ops: ["manageSellOffer"] }],
+    ["new order of nothing", tx([offer({ ...SELL, amount: "0" })]), oIntent({ ...SELL, amount: "0" })],
+    ["limit order selling and buying the same asset", tx([offer({ ...SELL, buying: "native" })]), oIntent({ ...SELL, buying: "native" })],
+  ];
+  for (const [name, t, intent] of cases) vectors.push(judge({ name, tx: t, intent, user, sponsor, pins: SYNTHETIC, now: NOW, listedClassic: LISTED }));
 }
 
 await Deno.mkdir(out, { recursive: true });

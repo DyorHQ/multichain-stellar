@@ -51,6 +51,11 @@ const ROUTES: [string, string, boolean][] = [
   ["GET /v1/tx/:hash", `/v1/tx/${"ab".repeat(32)}`, false],
   ["POST /v1/swap/quote", "/v1/swap/quote", false],
   ["POST /v1/swap/build", "/v1/swap/build", false],
+  // Limit orders (plan step 3): native offers on the Stellar DEX.
+  ["GET /v1/orders", "/v1/orders", false],
+  ["POST /v1/orders/limit", "/v1/orders/limit", false],
+  ["POST /v1/orders/cancel", "/v1/orders/cancel", false],
+  ["POST /v1/orders/edit", "/v1/orders/edit", false],
   // Market data reads the reference cache and needs no session (§6.6), nor do the launchpad's economics (§6.9) or
   // Earn's markets and rate history (§6.10).
   ["GET /v1/markets", "/v1/markets", true],
@@ -440,6 +445,9 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
       "POST /v1/auth/verify",
       "POST /v1/swap/quote",
       "POST /v1/swap/build",
+      "POST /v1/orders/limit",
+      "POST /v1/orders/cancel",
+      "POST /v1/orders/edit",
       "POST /v1/launches/:token/quote",
       "POST /v1/launches/build",
       "POST /v1/launches/preview",

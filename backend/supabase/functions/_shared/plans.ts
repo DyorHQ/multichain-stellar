@@ -118,7 +118,7 @@ export function verifyContext(user: string, extra: string[] = []) {
 
 const STEP_KINDS: ReadonlySet<string> = new Set<StepKind>([
   "payment", "payment_token", "trust", "activate", "restore", "swap_sdex", "swap_soroswap", "swap_aquarius",
-  "blend_submit_deposit", "blend_submit_withdraw", "launch_create", "launch_buy", "launch_sell", "launch_graduate",
+  "limit_order", "blend_submit_deposit", "blend_submit_withdraw", "launch_create", "launch_buy", "launch_sell", "launch_graduate",
   "launch_claim", "disperse",
 ]);
 
@@ -168,6 +168,8 @@ function bumped(spec: StepSpec): boolean {
 
 /** New base reserves a step of the user's holds back on their own balance: a trustline's. */
 function reserveDeltaOf(kind: StepKind | null, spec: StepSpec): number {
+  // A new open order (offer id 0, an amount) holds one base reserve until it fills or is cancelled.
+  if (kind === "limit_order") return spec.offerId === "0" && spec.amount !== "0" ? 1 : 0;
   return kind === "trust" && !spec.setup ? 1 : 0;
 }
 

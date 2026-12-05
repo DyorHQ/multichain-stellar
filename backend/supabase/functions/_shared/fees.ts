@@ -20,6 +20,7 @@ export const DEFAULT_ESTIMATES: Readonly<Record<EstimatedKind, bigint>> = {
   trust: 10_000n,
   restore: 500_000n,
   swap_sdex: 10_000n,
+  limit_order: 10_000n,
   swap_soroswap: 500_000n,
   swap_aquarius: 500_000n,
   blend_submit_deposit: 750_000n,
