@@ -277,6 +277,10 @@ one, **session** routes need one. *Owner* is the package that serves the parity 
 | `GET /v1/tx/:hash` | session | | `TxStatus` | `tx-status`, `tx-status.legacy` | WP-10 |
 | `POST /v1/swap/quote` | session | `{sell, buy, amount, slippageBps?}` | `SwapQuote` | `swap-quote`, `swap-quote.legacy` | WP-10 |
 | `POST /v1/swap/build` | session | `{quoteId, venue?, acceptHighImpact?}` | `PlanView` | `plan` | WP-10 |
+| `GET /v1/orders` *added* | session | | `Orders` | — | plan step 3 |
+| `POST /v1/orders/limit` *added* | session | `{side, sell, buy, amount, price}` | `PlanView` | `plan` | plan step 3 |
+| `POST /v1/orders/cancel` *added* | session | `{offerId}` | `PlanView` | `plan` | plan step 3 |
+| `POST /v1/orders/edit` *added* | session | `{offerId, amount, price}` | `PlanView` | `plan` | plan step 3 |
 | `GET /v1/markets` *added* | public | | `Markets` | `markets` | WP-13 |
 | `GET /v1/markets/:id` *added* | public | | `MarketDetail` | `market` | WP-13 |
 | `GET /v1/markets/:id/history?range=` *added* | public | | `PriceHistory` | `market-history` | WP-13 |
@@ -468,7 +472,7 @@ media base, the RPC and explorer links).
 - **Step kinds:** `payment`, `payment_token`, `trust`, `activate`, `restore`, `swap_sdex`, `swap_soroswap`,
   `swap_aquarius`, `blend_submit_deposit`, `blend_submit_withdraw`, `launch_create`, `launch_buy`, `launch_sell`,
   `launch_graduate`, `launch_claim`, `token_approve`, `cctp_burn`, `disperse` (one
-  batch of a dispersal).
+  batch of a dispersal), `limit_order` (*added*: a native Stellar DEX offer placed, changed or cancelled; class `classic`).
 
 ---
 
@@ -622,6 +626,35 @@ No route: 404 `no_route`. Same asset twice: 400 `same_asset`.
 **`POST /v1/swap/build`** `{quoteId, venue?, acceptHighImpact?}` → `PlanView`. `venue` picks one of `routes`; the best when absent. A buy (selling the network's XLM or USDC) whose route's impact is above 15% is 422 `price_impact_too_high` (`detail.impactBps`, `detail.maxBps`) unless `acceptHighImpact` is true, the user's override, which the plan's step and its intent's `display.acceptedImpactBps` (kept in the transaction log) record; a starter swap's SDEX fallback is held to the same block; a sell, or a route stored without an impact, is never refused. An
 expired quote: 410 `quote_expired`.
 
+
+### 7.1 Limit orders (*added*, plan step 3)
+
+Native offers on the Stellar DEX (`ManageSellOffer` / `ManageBuyOffer`). DyorHQ charges no fee: the user pays the
+network fee, and each open order keeps one base reserve of XLM until it fills or is cancelled. An account has at most
+20 open orders placed through the app. Only listed classic assets can be ordered; an order of an unlisted asset
+(placed elsewhere) can only be cancelled.
+
+**`GET /v1/orders`** → `Orders`, read from Horizon:
+`{orders[] {offerId, selling, buying, amount, price {n, d}, priceShown, receiveAtLeast, listed, updatedAt}, fills[] {id,
+offerId, sold, soldAmount, bought, boughtAmount, at}, maxOpenOrders, reserveStroops}`. Assets are `native` or
+`CODE:ISSUER`; amounts are base units; `price` is the exact fraction the network stores and `priceShown` its decimal.
+
+**`POST /v1/orders/limit`** `{side, sell, buy, amount, price}` → `PlanView`. `side` `sell`: sell `amount` of `sell` at
+`price` of `buy` each; `buy`: buy `amount` of `buy` at `price` of `sell` each. `sell` and `buy` are asset ids, `amount`
+base units, `price` a decimal string (digits, at most one point). The server turns the price into the closest int32
+fraction; the review shows that fraction's decimal. A user-paid `trust` step comes first when `buy` isn't enabled.
+
+**`POST /v1/orders/cancel`** `{offerId}` and **`POST /v1/orders/edit`** `{offerId, amount, price}` → `PlanView`
+(an edit sells `amount` of what the order sells at `price`, bought per sold).
+
+Each plan's order step has `stepKind` `limit_order` and an intent `order {op, selling, buying, amount, price {n, d},
+offerId}` (`offerId` `"0"` for a new order, `amount` `"0"` for a cancel). Both verifiers hold the transaction to that
+order: one operation only, the same assets, amount, offer and exact price, and both assets listed unless it cancels.
+The phone also holds the order to what the user typed (`PlanBindings.order`), the price within 1e-6 of it.
+
+Errors: 400 `bad_arg`, `bad_amount`, `same_asset`, `bad_price`, `unsupported_asset`; 404 `not_found` (the order is no longer open); 409
+`account_missing`, `too_many_orders` (`{max}`), `insufficient_balance` (`{need, free}`), `not_enough_xlm` (`{need,
+spendable}`), `not_enough_xlm_for_reserve` (`{need}`).
 ---
 
 ## 8. Markets and assets
