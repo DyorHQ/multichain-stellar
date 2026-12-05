@@ -646,7 +646,7 @@ Deno.test("the old fee knobs are gone: the cap is the network's maxFee, and noth
     assertEquals(env.network.feePolicy.maxFee, 6_000_000n);
     assert(!("maxFeePerTx" in env) && !("dailyFeeBudget" in env));
   });
-  assert(!("soroswapApiKey" in env) && !("monadRelayerKey" in env));
+  assert(!("monadRelayerKey" in env));
 });
 
 Deno.test("fee policy (§4.2): testnet has no user fee ceilings; mainnet's are testnet's measurement, copied", () => {

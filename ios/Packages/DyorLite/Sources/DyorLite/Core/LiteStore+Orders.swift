@@ -83,7 +83,7 @@ extension LiteStore {
 
     /// A typed price as a positive decimal: digits with at most one point, as the server reads it (orders.ts priceArg).
     nonisolated static func orderPrice(_ text: String, step: String) throws -> Decimal {
-        guard text.range(of: #"^[0-9]{1,12}(\.[0-9]{1,14})?$"#, options: .regularExpression) != nil,
+        guard text.range(of: #"^[0-9]{1,10}(\.[0-9]{1,14})?$"#, options: .regularExpression) != nil,
               let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), value > 0 else {
             throw PlanRunner.Failure.refused(step: step, reason: "the order's price isn't a positive number")
         }

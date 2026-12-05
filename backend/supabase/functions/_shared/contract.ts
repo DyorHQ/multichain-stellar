@@ -1371,6 +1371,10 @@ export interface Routes {
   "GET /v1/tx/:hash": { auth: "session"; response: TxStatus };
   "POST /v1/swap/quote": { auth: "session"; body: SwapQuoteRequest; response: SwapQuote };
   "POST /v1/swap/build": { auth: "session"; body: SwapBuildRequest; response: PlanView };
+  "GET /v1/orders": { auth: "session"; response: OrdersView };
+  "POST /v1/orders/limit": { auth: "session"; body: LimitOrderRequest; response: PlanView };
+  "POST /v1/orders/cancel": { auth: "session"; body: LimitOrderChangeRequest; response: PlanView };
+  "POST /v1/orders/edit": { auth: "session"; body: LimitOrderChangeRequest; response: PlanView };
   "GET /v1/earn/markets": { auth: "public"; response: EarnMarkets };
   "GET /v1/earn/positions": { auth: "viewer"; query: ViewerQuery; response: EarnPositions };
   "GET /v1/earn/history": { auth: "public"; query: { pool: ContractAddress; asset: ContractAddress; range: "week" | "month" }; response: EarnHistory };

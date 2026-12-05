@@ -20,7 +20,7 @@ Deno.test("a price that doesn't fit becomes the closest fraction that does", () 
   // The best rational approximations with both parts within an int32 (Python's Fraction.limit_denominator agrees).
   assertEquals(priceFraction("0.12345678901234"), { n: 245540581, d: 1988878724 });
   assertEquals(priceFraction("3.14159265358979"), { n: 1434877259, d: 456735617 });
-  assertEquals(priceFraction("1234567.89012345678"), null, "past 14 decimal places is refused, not read");
+  assertEquals(priceFraction("0.123456789012345"), null, "past 14 decimal places is refused, not read");
   assertEquals(priceFraction("1234567.89012345"), priceFraction("1234567.89012345"));
   assertEquals(priceFraction("0.00000000123457"), { n: 1, d: 809998623 });
   assertEquals(priceFraction("0.33333333333333"), { n: 1, d: 3 });
