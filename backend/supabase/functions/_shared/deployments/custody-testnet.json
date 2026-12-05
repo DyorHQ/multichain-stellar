@@ -1,0 +1,10 @@
+{
+  "format": "dyorhq-custody/1",
+  "network": "testnet",
+  "note": "The testnet rehearsal of mainnet custody: the v2 contracts' admin, guardian and treasury accounts as 2-of-3 multisigs. null is a placeholder until the owner has converted them (owner-v2.ts multisig). Testnet's sponsor stays its single Friendbot-funded key. Check with: deno run -A --config backend/supabase/functions/deno.json backend/scripts/custody-check.ts --network testnet",
+  "roles": {
+    "admin": { "policy": "2-of-3", "account": null, "signers": [null, null, null] },
+    "guardian": { "policy": "2-of-3", "account": null, "signers": [null, null, null] },
+    "treasury": { "policy": "2-of-3", "account": null, "signers": [null, null, null] }
+  }
+}

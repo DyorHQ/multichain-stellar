@@ -1,0 +1,13 @@
+{
+  "format": "dyorhq-custody/1",
+  "network": "mainnet",
+  "note": "Every role account DyorHQ uses on mainnet and the public keys that sign for it. Public keys only, never a secret. Each role is a multisig (its default policy) or, if the owner chooses, a separate single-key account for that one function: set its policy to single-key, its account, an empty signers list and no hot key. null is a placeholder until the owner sends the details; every script that needs a role refuses to run while its slot is null. Check with: deno run -A --config backend/supabase/functions/deno.json backend/scripts/custody-check.ts --network mainnet",
+  "roles": {
+    "admin": { "policy": "2-of-3", "account": null, "signers": [null, null, null] },
+    "guardian": { "policy": "2-of-3", "account": null, "signers": [null, null, null] },
+    "treasury": { "policy": "2-of-3", "account": null, "signers": [null, null, null] },
+    "sponsorVault": { "policy": "2-of-3", "account": null, "signers": [null, null, null] },
+    "sponsorHot": { "policy": "hot-with-owners", "account": null, "signers": [null, null, null], "hot": null },
+    "keeper": { "policy": "single-key", "account": null, "signers": [] }
+  }
+}
