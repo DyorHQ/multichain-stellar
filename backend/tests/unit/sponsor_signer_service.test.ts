@@ -20,6 +20,8 @@ import { DEFAULTS, loadConfig, type SignerConfig } from "../../sponsor-signer/co
 import { Ledger, utcDay } from "../../sponsor-signer/ledger.ts";
 import { checkRecords, type RecordQuery, recordProblem, type RecordRow } from "../../sponsor-signer/records.ts";
 import { createHandler } from "../../sponsor-signer/service.ts";
+// The entry point too, so this run type-checks it (it starts nothing when imported).
+import "../../sponsor-signer/main.ts";
 import { checkRequest, readRequest, Refusal, sign } from "../../sponsor-signer/templates.ts";
 import {
   requestIsSigned,

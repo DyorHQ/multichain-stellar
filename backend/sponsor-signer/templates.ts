@@ -83,34 +83,37 @@ function signedBy(tx: Transaction, address: string): boolean {
   return tx.signatures.some((s) => Buffer.from(s.hint()).equals(Buffer.from(hint)) && kp.verify(hash, s.signature()));
 }
 
+/** One of a transaction's operations as the SDK reads it. */
+type Op = Transaction["operations"][number];
+
 /** Whose an operation is: its own source, or the transaction's. */
-const sourceOf = (op: Operation, tx: Transaction) => op.source ?? tx.source;
+const sourceOf = (op: Op, tx: Transaction) => op.source ?? tx.source;
 
 function isUsdc(asset: unknown, cfg: SignerConfig): boolean {
   return asset instanceof Asset && !asset.isNative() && asset.getCode() === cfg.usdc.code && asset.getIssuer() === cfg.usdc.issuer;
 }
 
 /** The user's trustline to the setup's USDC, its reserve sponsored: changeTrust of USDC by the user. */
-function checkSetupChangeTrust(op: Operation, tx: Transaction, user: string, cfg: SignerConfig): void {
+function checkSetupChangeTrust(op: Op, tx: Transaction, user: string, cfg: SignerConfig): void {
   if (op.type !== "changeTrust") refuse("not_a_setup", "the setup's trustline isn't a changeTrust");
   if (sourceOf(op, tx) !== user) refuse("not_a_setup", "the trustline isn't the user's");
   if (!isUsdc((op as Operation.ChangeTrust).line, cfg)) refuse("not_a_setup", "the trustline isn't the setup's USDC");
 }
 
-function checkBegin(op: Operation, tx: Transaction, sponsor: string, user: string): void {
+function checkBegin(op: Op, tx: Transaction, sponsor: string, user: string): void {
   if (op.type !== "beginSponsoringFutureReserves") refuse("not_a_setup", "the setup doesn't begin with the sponsorship");
   if (sourceOf(op, tx) !== sponsor) refuse("not_a_setup", "the sponsorship isn't the sponsor's");
   if ((op as Operation.BeginSponsoringFutureReserves).sponsoredId !== user) refuse("not_a_setup", "the sponsorship is for another account");
 }
 
-function checkEnd(op: Operation, tx: Transaction, user: string): void {
+function checkEnd(op: Op, tx: Transaction, user: string): void {
   if (op.type !== "endSponsoringFutureReserves") refuse("not_a_setup", "the sponsorship isn't ended");
   if (sourceOf(op, tx) !== user) refuse("not_a_setup", "the sponsorship isn't ended by the user");
 }
 
 /** The starter swap's one operation: an SDEX path payment into the user's own XLM, or a call to an allowed router whose
  *  authorization asks nothing of the sponsor. */
-function checkStarterOp(op: Operation, tx: Transaction, user: string, sponsor: string, cfg: SignerConfig): void {
+function checkStarterOp(op: Op, tx: Transaction, user: string, sponsor: string, cfg: SignerConfig): void {
   if (sourceOf(op, tx) !== user) refuse("not_a_starter", "the swap isn't the user's");
   if (op.type === "pathPaymentStrictSend") {
     const p = op as Operation.PathPaymentStrictSend;
