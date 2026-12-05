@@ -15,6 +15,7 @@ import { ApiError, bad, errorText, notFound, redactUrls } from "./http.ts";
 import { assetById, contractAllowlist, feeClassOfKind, NetworkConfig } from "./networks.ts";
 import { launchTokensAmong } from "./assets.ts";
 import { assertSponsorAvailable, releaseSponsorship, reserveSponsorship, settleSponsorship, sponsorshipSent, starterUsed } from "./sponsor.ts";
+import { sponsorSign } from "./sponsor_signer.ts";
 import {
   Address,
   classicBalances,
@@ -29,10 +30,9 @@ import {
   Settled,
   signedBy,
   sorobanDataOf,
-  sponsor,
+  sponsorAddress,
   sponsoredFee,
   sponsoredInner,
-  sponsorFeeBump,
   Transaction,
   txStatus,
   withInclusionBid,
@@ -108,7 +108,7 @@ export function verifyContext(user: string, extra: string[] = []) {
   const allow = contractAllowlist(env.network);
   return {
     user,
-    sponsor: sponsor().publicKey(),
+    sponsor: sponsorAddress(),
     passphrase: env.network.passphrase,
     allowedContracts: new Set([...Object.values(allow).flat(), ...extra]),
   };
@@ -245,7 +245,7 @@ async function make(user: string, spec: StepSpec): Promise<BuiltTx> {
   const builder = builders.get(spec.kind);
   if (!builder) throw new Error(`no builder for ${spec.kind}`);
   const built = await builder(user, spec);
-  if (built.tx.source !== sponsor().publicKey() && bumped(spec)) return { ...built, tx: sponsoredInner(built.tx) };
+  if (built.tx.source !== sponsorAddress() && bumped(spec)) return { ...built, tx: sponsoredInner(built.tx) };
   return { ...built, tx: withInclusionBid(built.tx, await bidFor(built.tx)) };
 }
 
@@ -615,13 +615,13 @@ export async function submitStep(user: string, planId: string, stepId: string, s
   }
   if (!signedBy(tx, user)) throw bad("unsigned", "Your signature is missing.");
   const policy = env.network.feePolicy;
-  const sp = sponsor();
+  const sp = sponsorAddress();
   // Who pays is what the step was built as: the sponsor's own setup, the user's setup trustline or starter swap inside
   // DyorHQ's fee-bump (its own fee 0), or the user's own transaction at the user's own fee. DyorHQ pays nothing else: a
   // step built under the earlier rule (reason "network_fee") or flagged as sponsored for any other reason is built
   // again, and so is one whose fee doesn't match its payer.
   const sponsored = step.feePayer === "sponsor";
-  const own = sponsored && tx.source === sp.publicKey();
+  const own = sponsored && tx.source === sp;
   const dyorHQs = own || (step.sponsorReason === "setup" && step.spec.setup === true) ||
     (step.sponsorReason === "starter_swap" && step.spec.starter === true);
   if (sponsored && !dyorHQs) throw new ApiError(409, "stale_step", "This was prepared under an earlier fee rule. Nothing was sent. Try again.");
@@ -649,8 +649,8 @@ export async function submitStep(user: string, planId: string, stepId: string, s
       // the step's hash names: the envelope the user was handed carries no signature of DyorHQ's.
       paid = BigInt(tx.fee);
       sponsorship = await reserveSponsorship(user, "activate", ip, paid, reserves);
-      tx.sign(sp);
-      hash = await sendSigned(tx, "sponsor");
+      const signed = await sponsorSign({ kind: "activate", tx, bid: 0n, maxFee: policy.activationMaxFee, user, planId, stepId, sponsorship });
+      hash = await sendSigned(signed, "sponsor");
     } else if (sponsored) {
       // A setup trustline or a starter swap: DyorHQ's fee-bump pays it, under its cap and the account's limits.
       const starter = step.sponsorReason === "starter_swap";
@@ -659,9 +659,10 @@ export async function submitStep(user: string, planId: string, stepId: string, s
       paid = sponsoredFee(tx, bid);
       if (paid > cap) throw feeTooHigh(paid, cap);
       sponsorship = await reserveSponsorship(user, starter ? "starter" : "activate", ip, paid, reserves);
-      // A setup trustline's sponsoring half is the sponsor's operation, so the transaction needs its signature too.
-      if (tx.operations.some((op) => op.source === sp.publicKey())) tx.sign(sp);
-      hash = await sendSigned(sponsorFeeBump(tx, bid, cap), "sponsor");
+      // A setup trustline's sponsoring half is the sponsor's operation, so the sponsor signs the transaction too, and
+      // then its fee-bump (sponsor_signer.ts: here on testnet, through the signing service on mainnet).
+      const signed = await sponsorSign({ kind: starter ? "starter" : "setup_trustline", tx, bid, maxFee: cap, user, planId, stepId, sponsorship });
+      hash = await sendSigned(signed, "sponsor");
     } else {
       // The user's own transaction, at the fee they signed: sent as it is.
       paid = BigInt(tx.fee);

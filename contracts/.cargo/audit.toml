@@ -6,4 +6,12 @@ ignore = [
   # only with the contracts' soroban-sdk upgrade, which is planned separately because it changes the contracts' WASM
   # and their reviewed hashes. Remove this line with that upgrade; cargo audit then checks the new version as usual.
   "RUSTSEC-2026-0387",
+  # curve25519-dalek 4.1.3: a wrong result from scalar multiplication on its AVX-512 backend only. The 5.0.0 copy the
+  # host also pulled in is gone from Cargo.lock (the host now uses 4.1.3 too). 4.1.3 stays because ed25519-dalek 2.x
+  # needs ^4.1.3, and every soroban-sdk release up to 30.0.0 depends on ed25519-dalek 2.x; the fix is only in 5.1.0.
+  # Not reachable here: 4.0.0 to 4.1.3 select that backend only on a nightly compiler (the contracts build and test on
+  # stable 1.99.0, .github/workflows/contracts.yml), and the crate is in the test host only, never in the deployed
+  # WASM (cargo tree --target wasm32v1-none lists it for none of the workspace packages). Remove this line once
+  # soroban-sdk moves to ed25519-dalek 3.x or curve25519-dalek 5.1.0 or later.
+  "RUSTSEC-2026-0620",
 ]

@@ -2,7 +2,7 @@
 // change a rule is a classic account that only the owner controls, with several signer keys).
 //
 // Three shapes, one per kind of role:
-//   2-of-3            Admin, Guardian, Treasury, Sponsor vault. Three signer keys of weight 1, the account's own master
+//   2-of-3            Admin, Guardian, Treasury. Three signer keys of weight 1, the account's own master
 //                     key at weight 0, and the low, medium and high thresholds all at 2: any two keys act, one alone
 //                     can do nothing, and losing one key never locks the account (two keys can still replace it).
 //   hot-with-owners   Sponsor hot. One hot key of weight 1 signs sponsorships and fee-bumps (low and medium threshold
