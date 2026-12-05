@@ -102,18 +102,31 @@ export function horizon(net: NetworkConfig = env.network): Horizon.Server {
 
 let sponsorKp: Keypair | null = null;
 /** DyorHQ's sponsor: it pays an account's setup (the account with 0 XLM, its reserves and its setup trustline's) and,
- *  on mainnet, one starter swap's fee-bump; users pay every other network fee (DESIGN-stellar-native §2.3, §2.4). On
- *  testnet its key also runs the keepers. */
-export function sponsor(): Keypair {
+ *  on mainnet, one starter swap's fee-bump; users pay every other network fee (DESIGN-stellar-native §2.3, §2.4). Its
+ *  address: SPONSOR_PUBLIC_KEY where it signs through its signing service (mainnet: env.sponsorSigning), otherwise its
+ *  key's. On testnet its key also runs the keepers. */
+export function sponsorAddress(): string {
+  const signing = env.sponsorSigning;
+  return signing.kind === "remote" ? signing.publicKey : sponsorKeypair().publicKey();
+}
+
+/** The sponsor's key, where these functions hold it (testnet: env.sponsorSigning `local`). Only sponsor_signer.ts signs
+ *  with it; mainnet never has it (env.sponsorSecret refuses there). */
+export function sponsorKeypair(): Keypair {
   if (!sponsorKp) sponsorKp = Keypair.fromSecret(env.sponsorSecret);
   return sponsorKp;
 }
 
 let keeperKp: Keypair | null = null;
 /** Signs protocol upkeep (graduation, TTL); never part of a user's transaction. Testnet falls back to
- *  the sponsor (env.keeperSecret). */
+ *  the sponsor (env.keeperSecret). On mainnet it is never the sponsor's account: keeper sends and sponsorships would
+ *  share one sequence number, and the keeper's key would spend the sponsor's XLM. */
 export function keeper(): Keypair {
-  if (!keeperKp) keeperKp = Keypair.fromSecret(env.keeperSecret);
+  if (!keeperKp) {
+    const kp = Keypair.fromSecret(env.keeperSecret);
+    if (env.network.name === "mainnet" && kp.publicKey() === sponsorAddress()) throw new Error("KEEPER_SECRET must not be the sponsor's key on mainnet");
+    keeperKp = kp;
+  }
   return keeperKp;
 }
 
@@ -417,17 +430,15 @@ export function sponsoredFee(inner: Transaction, bid: bigint): bigint {
 }
 
 /** The fee-bump in which the sponsor pays a user-signed transaction's fee (DESIGN-stellar-native §2.4), bidding `bid`
- *  stroops per operation: sponsoredFee(inner, bid) in all, at most `maxFee` (422 fee_too_high otherwise). Signed by
- *  the sponsor, not sent. */
-export function sponsorFeeBump(inner: Transaction, bid: bigint, maxFee: bigint): FeeBumpTransaction {
+ *  stroops per operation: sponsoredFee(inner, bid) in all, at most `maxFee` (422 fee_too_high otherwise). Not signed:
+ *  sponsor_signer.ts signs it, with the sponsor's key or through its signing service. */
+export function sponsorFeeBumpTx(inner: Transaction, bid: bigint, maxFee: bigint): FeeBumpTransaction {
   const fee = sponsoredFee(inner, bid);
   if (fee > maxFee) {
     throw new ApiError(422, "fee_too_high", "The network fee for this is above what DyorHQ pays right now.", { fee: fee.toString(), max: maxFee.toString() });
   }
   const rate = bid > BigInt(BASE_FEE) ? bid : BigInt(BASE_FEE);
-  const fb = TransactionBuilder.buildFeeBumpTransaction(sponsor(), rate.toString(), inner, env.network.passphrase);
-  fb.sign(sponsor());
-  return fb;
+  return TransactionBuilder.buildFeeBumpTransaction(sponsorAddress(), rate.toString(), inner, env.network.passphrase);
 }
 
 /** RPC gave no answer about a transaction it was sent (the connection dropped, it timed out, it answered with an error

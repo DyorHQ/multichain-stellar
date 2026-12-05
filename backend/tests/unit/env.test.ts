@@ -3,7 +3,7 @@
 // and records (§6.1), and LITE_KEEPER (§6.17).
 import { Keypair } from "@stellar/stellar-sdk";
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
-import { setTestEnv, SPONSOR } from "../fixtures/routes/harness.ts";
+import { MAINNET_SPONSOR_ENV, setTestEnv, SIGNER_TOKEN, SPONSOR } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
 const { checkEnv, databaseOnThisMachine, env, isLoopbackHost, PG_INT_MAX } = await import("../../supabase/functions/_shared/env.ts");
@@ -365,6 +365,85 @@ Deno.test("mainnet needs a keeper key of its own", () => {
     assertThrows(() => env.keeperSecret, Error, "must differ from SPONSOR_SECRET");
   });
   withEnv({ LITE_NETWORK: "mainnet", KEEPER_SECRET: KEEPER.secret() }, () => assert(env.keeperSecret === KEEPER.secret()));
+});
+
+Deno.test("mainnet's sponsor signs through its signing service, never with a key in the functions; testnet keeps its key", () => {
+  // Testnet: SPONSOR_SECRET, here, as before.
+  withEnv({ LITE_NETWORK: "testnet", SPONSOR_SIGNER_URL: undefined }, () => {
+    assertEquals(env.sponsorSigning, { kind: "local" });
+    assert(env.sponsorSecret === SPONSOR.secret());
+  });
+  // Mainnet: the service's URL, token and the sponsor's address; SPONSOR_SECRET refused, alone or beside them.
+  withEnv({ LITE_NETWORK: "mainnet", ...MAINNET_SPONSOR_ENV }, () => {
+    const s = env.sponsorSigning;
+    assert(s.kind === "remote" && s.url === "https://sponsor-signer.example" && s.token === SIGNER_TOKEN && s.publicKey === SPONSOR.publicKey());
+    assertThrows(() => env.sponsorSecret, Error, "not used on mainnet");
+  });
+  withEnv({ LITE_NETWORK: "mainnet", ...MAINNET_SPONSOR_ENV, SPONSOR_SIGNER_URL: "https://sponsor-signer.example/" }, () => {
+    const s = env.sponsorSigning;
+    assert(s.kind === "remote" && s.url === "https://sponsor-signer.example", "a trailing slash is dropped");
+  });
+  withEnv({ LITE_NETWORK: "mainnet", SPONSOR_SIGNER_URL: undefined }, () => {
+    assertThrows(() => env.sponsorSigning, Error, "SPONSOR_SIGNER_URL is not set");
+    assertThrows(() => env.sponsorSecret, Error, "not used on mainnet");
+  });
+  withEnv({ LITE_NETWORK: "mainnet", ...MAINNET_SPONSOR_ENV, SPONSOR_SECRET: SPONSOR.secret() }, () => {
+    const e = assertThrows(() => env.sponsorSigning, Error, "SPONSOR_SECRET must not be set");
+    assert(!e.message.includes(SPONSOR.secret()));
+  });
+  // A testnet stack may rehearse the service, on this machine over http; never with both.
+  withEnv({ LITE_NETWORK: "testnet", ...MAINNET_SPONSOR_ENV, SPONSOR_SIGNER_URL: "http://127.0.0.1:8788" }, () => {
+    assertEquals(env.sponsorSigning.kind, "remote");
+  });
+  withEnv({ LITE_NETWORK: "testnet", ...MAINNET_SPONSOR_ENV, SPONSOR_SIGNER_URL: "http://127.0.0.1:8788", SPONSOR_SECRET: SPONSOR.secret() }, () => {
+    assertThrows(() => env.sponsorSigning, Error, "SPONSOR_SECRET must not be set");
+  });
+  // The URL, the token and the address, each checked, no value quoted.
+  const refused: [Record<string, string>, string][] = [
+    [{ SPONSOR_SIGNER_URL: "http://127.0.0.1:8788" }, "must be https"],
+    [{ SPONSOR_SIGNER_URL: "http://sponsor-signer.example" }, "must be https"],
+    [{ SPONSOR_SIGNER_URL: "https://user:pass@sponsor-signer.example" }, "no user name or password"],
+    [{ SPONSOR_SIGNER_URL: "sponsor-signer" }, "is not a URL"],
+    [{ SPONSOR_SIGNER_TOKEN: "short-token" }, "at least 32 characters"],
+    [{ SPONSOR_PUBLIC_KEY: "GABC" }, "must be a Stellar account address"],
+    [{ SPONSOR_PUBLIC_KEY: SPONSOR.secret() }, "must be a Stellar account address"],
+  ];
+  for (const [vars, message] of refused) {
+    withEnv({ LITE_NETWORK: "mainnet", ...MAINNET_SPONSOR_ENV, ...vars }, () => {
+      const e = assertThrows(() => env.sponsorSigning, Error, message, JSON.stringify(Object.keys(vars)));
+      for (const v of Object.values(vars)) assert(!e.message.includes(v), `the refusal doesn't quote ${Object.keys(vars)}`);
+    });
+  }
+  withEnv({ LITE_NETWORK: "mainnet", ...MAINNET_SPONSOR_ENV, SPONSOR_SIGNER_TOKEN: undefined }, () => {
+    assertThrows(() => env.sponsorSigning, Error, "SPONSOR_SIGNER_TOKEN is not set");
+  });
+  withEnv({ LITE_NETWORK: "mainnet", ...MAINNET_SPONSOR_ENV, SPONSOR_PUBLIC_KEY: undefined }, () => {
+    assertThrows(() => env.sponsorSigning, Error, "SPONSOR_PUBLIC_KEY is not set");
+  });
+});
+
+Deno.test("LITE_ALERT_WEBHOOK: https only, never quoted; unset, alerts are only logged", () => {
+  withEnv({ LITE_ALERT_WEBHOOK: undefined }, () => assertEquals(env.alertWebhook, undefined));
+  withEnv({ LITE_ALERT_WEBHOOK: "https://hooks.example/T000/B000/abc" }, () => assertEquals(env.alertWebhook, "https://hooks.example/T000/B000/abc"));
+  for (const [value, message] of [["http://hooks.example/abc", "must be https"], ["hooks", "is not a URL"]]) {
+    withEnv({ LITE_ALERT_WEBHOOK: value }, () => {
+      const e = assertThrows(() => env.alertWebhook, Error, message);
+      assert(!e.message.includes(value));
+    });
+  }
+});
+
+Deno.test("the sponsor watch: on by default on mainnet only; the vault is an account; the refusal alert defaults to 20", () => {
+  withEnv({ LITE_SPONSOR_WATCH: undefined, LITE_NETWORK: undefined }, () => assertEquals(env.sponsorWatchEnabled, false));
+  withEnv({ LITE_SPONSOR_WATCH: undefined, LITE_NETWORK: "mainnet" }, () => assertEquals(env.sponsorWatchEnabled, true));
+  withEnv({ LITE_SPONSOR_WATCH: "on" }, () => assertEquals(env.sponsorWatchEnabled, true));
+  withEnv({ LITE_SPONSOR_WATCH: "off", LITE_NETWORK: "mainnet" }, () => assertEquals(env.sponsorWatchEnabled, false));
+  withEnv({ LITE_SPONSOR_WATCH: "yes" }, () => assertThrows(() => env.sponsorWatchEnabled, Error, "LITE_SPONSOR_WATCH is on or off"));
+  withEnv({ LITE_SPONSOR_VAULT: undefined }, () => assertEquals(env.sponsorVault, undefined));
+  withEnv({ LITE_SPONSOR_VAULT: SPONSOR.publicKey() }, () => assertEquals(env.sponsorVault, SPONSOR.publicKey()));
+  withEnv({ LITE_SPONSOR_VAULT: "CVAULT" }, () => assertThrows(() => env.sponsorVault, Error, "must be a Stellar account address"));
+  withEnv({ LITE_SPONSOR_REFUSAL_ALERT: undefined }, () => assertEquals(env.sponsorRefusalAlert, 20));
+  withEnv({ LITE_SPONSOR_REFUSAL_ALERT: "5" }, () => assertEquals(env.sponsorRefusalAlert, 5));
 });
 
 Deno.test("an unknown LITE_NETWORK throws instead of meaning testnet", () => {
@@ -747,9 +826,9 @@ Deno.test("on testnet the indexer starts over after a reset (both generations) o
 });
 
 Deno.test("indexer jobs run in §6.1's order; the ones after graduation are late", () => {
-  assertEquals(JOBS.map((j) => j.name), ["main_events", "watch", "refprices", "settle", "graduate", "ttl", "reconcile", "earn", "ops", "media", "purge", "housekeeping"]);
-  assertEquals(JOBS.filter((j) => j.late).map((j) => j.name), ["ttl", "reconcile", "earn", "ops", "media", "purge", "housekeeping"]);
-  assertEquals(JOBS.filter((j) => j.every).map((j) => [j.name, j.every! / 60_000]), [["reconcile", 10], ["earn", 10], ["ops", 10], ["media", 10], ["purge", 1440], ["housekeeping", 60]]);
+  assertEquals(JOBS.map((j) => j.name), ["main_events", "watch", "refprices", "settle", "graduate", "ttl", "reconcile", "earn", "ops", "sponsor_watch", "media", "purge", "housekeeping"]);
+  assertEquals(JOBS.filter((j) => j.late).map((j) => j.name), ["ttl", "reconcile", "earn", "ops", "sponsor_watch", "media", "purge", "housekeeping"]);
+  assertEquals(JOBS.filter((j) => j.every).map((j) => [j.name, j.every! / 60_000]), [["reconcile", 10], ["earn", 10], ["ops", 10], ["sponsor_watch", 10], ["media", 10], ["purge", 1440], ["housekeeping", 60]]);
 });
 
 /** A clock the jobs move, from midnight UTC (the start of every period). */

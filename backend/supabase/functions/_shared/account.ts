@@ -32,7 +32,7 @@ import {
   rpcServer,
   sendSigned,
   SendUnconfirmed,
-  sponsor,
+  sponsorAddress,
   sv,
   TransactionBuilder,
   view,
@@ -57,7 +57,7 @@ registerBuilder("trust", async (user, spec) => {
     const intent: Intent = { kind: "trust", summary: `Enable ${code}`, spend: {}, ops: ["changeTrust"], trust: [asset], display: { asset: code } };
     return { tx, intent };
   }
-  const sp = sponsor().publicKey();
+  const sp = sponsorAddress();
   const tx = newTx(acct)
     .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: user, source: sp }))
     .addOperation(Operation.changeTrust({ asset: classicAsset(asset), source: user }))
@@ -70,7 +70,7 @@ registerBuilder("trust", async (user, spec) => {
 /** A sponsored account's setup: the sponsor creates it with 0 XLM and pays its reserves and USDC's (§4.3). The
  *  sponsor is the source and pays the fee; sponsor and user both sign. */
 registerBuilder("activate", async (user, spec) => {
-  const sp = sponsor().publicKey();
+  const sp = sponsorAddress();
   const sponsorAcct = await requireAccount(sp);
   const usdc = String(spec.usdc);
   const tx = newTx(sponsorAcct)
@@ -509,7 +509,7 @@ async function launchRows(address: string, live: boolean): Promise<BalanceRow[]>
 
 /** Reserves DyorHQ's sponsor pays for the account: its own two, and each trustline and signer it sponsors. */
 function sponsoredByDyorHQ(acct: ClassicAccount): number {
-  const sp = sponsor().publicKey();
+  const sp = sponsorAddress();
   return (acct.accountSponsor === sp ? 2 : 0) + acct.balances.filter((b) => b.sponsor === sp).length + acct.signerSponsors.filter((s) => s === sp).length;
 }
 
@@ -546,7 +546,7 @@ export async function accountView(address: string, scope: View = "owner", ip: st
     activation: net.activation,
     balances,
     reserves: acct ? { subentries: acct.subentries, sponsoredByDyorHQ: sponsoredByDyorHQ(acct) } : null,
-    sponsor: sponsor().publicKey(),
+    sponsor: sponsorAddress(),
     xlm,
     firstFunding: firstFunding(xlm, net.feePolicy, starter, faucet),
     view: scope,

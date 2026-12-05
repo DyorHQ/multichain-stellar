@@ -24,6 +24,17 @@ export const XLM_SAC = TESTNET.assets.find((a) => a.id === "XLM")!.contract;
 const BRIDGE_ID = "3f1c2a9e-0000-4000-8000-000000000002";
 export const JWT_SECRET = "test-secret-test-secret-test-secret-0123456789";
 
+/** The shared secret of a test's sponsor signing service: 64 characters, as the owner's would be. */
+export const SIGNER_TOKEN = "test-signer-token-".repeat(4);
+/** What mainnet needs for its sponsor (env.sponsorSigning): the signing service's URL, its token and the sponsor's
+ *  address, the seeded sponsor's, and no SPONSOR_SECRET. Undefined unsets. */
+export const MAINNET_SPONSOR_ENV: Record<string, string | undefined> = {
+  SPONSOR_SECRET: undefined,
+  SPONSOR_SIGNER_URL: "https://sponsor-signer.example",
+  SPONSOR_SIGNER_TOKEN: SIGNER_TOKEN,
+  SPONSOR_PUBLIC_KEY: SPONSOR.publicKey(),
+};
+
 /** Variables the API reads, as the route tests need them: testnet, the seeded sponsor, nothing hosted. */
 export function setTestEnv(): void {
   Deno.env.set("LITE_JWT_SECRET", JWT_SECRET);
@@ -32,6 +43,13 @@ export function setTestEnv(): void {
   for (
     const name of [
       "KEEPER_SECRET",
+      "SPONSOR_SIGNER_URL",
+      "SPONSOR_SIGNER_TOKEN",
+      "SPONSOR_PUBLIC_KEY",
+      "LITE_ALERT_WEBHOOK",
+      "LITE_SPONSOR_VAULT",
+      "LITE_SPONSOR_WATCH",
+      "LITE_SPONSOR_REFUSAL_ALERT",
       "LITE_ACTIVATION",
       "LITE_STARTER_SWAP",
       "LITE_DEPLOYMENT",

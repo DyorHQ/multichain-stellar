@@ -7,7 +7,7 @@
 import { sql, tableExists } from "../../_shared/db.ts";
 import { env } from "../../_shared/env.ts";
 import { errorText } from "../../_shared/http.ts";
-import { classicBalances, fromStroops, keeper, sponsor } from "../../_shared/stellar.ts";
+import { classicBalances, fromStroops, keeper, sponsorAddress } from "../../_shared/stellar.ts";
 
 export interface Funds {
   address: string;
@@ -44,7 +44,7 @@ async function funds(role: "sponsor" | "keeper", address: string, min: number): 
 export async function ops(): Promise<{ sponsor: Funds; keeper: Funds; prunedRuns: number }> {
   // Both read whatever the other's read does, so a low one is still warned about when the other can't be read.
   const [s, k] = await Promise.allSettled([
-    funds("sponsor", sponsor().publicKey(), env.sponsorMinXlm),
+    funds("sponsor", sponsorAddress(), env.sponsorMinXlm),
     funds("keeper", keeper().publicKey(), env.keeperMinXlm),
   ]);
   let prunedRuns = 0;

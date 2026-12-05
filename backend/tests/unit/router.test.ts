@@ -14,7 +14,7 @@
 //   ROUTES_RECORD=1 deno test -A --config backend/supabase/functions/deno.json backend/tests/unit/router.test.ts
 import { assert, assertEquals, assertNotEquals, assertRejects } from "jsr:@std/assert@1";
 import testnetDeployment from "../../supabase/functions/_shared/deployments/testnet.json" with { type: "json" };
-import { fakeSql, fixtureUrl, goOffline, OTHER, record, RecordedRoute, ROUTE_REQUESTS, routeRows, send, setTestEnv, SPONSOR, TOKEN, USER, userToken } from "../fixtures/routes/harness.ts";
+import { fakeSql, fixtureUrl, goOffline, MAINNET_SPONSOR_ENV, OTHER, record, RecordedRoute, ROUTE_REQUESTS, routeRows, send, setTestEnv, SPONSOR, TOKEN, USER, userToken } from "../fixtures/routes/harness.ts";
 
 setTestEnv();
 // The session settings' defaults (testnet: no invite gate, an hour's access token), whatever this shell exports.
@@ -596,15 +596,20 @@ if (Deno.env.get("ROUTES_RECORD") === "1") {
       const testnetText = await testnet.text();
       assertEquals([testnet.status, JSON.parse(testnetText).rpcUrl], [200, "https://soroban-testnet.stellar.org"]);
       assert(!testnetText.includes(key) && !testnetText.includes("rpc.provider"), "testnet's config never carries the API's RPC");
-      // Mainnet has no keyless public RPC yet: an empty string, which the app still decodes as one.
+      // Mainnet has no keyless public RPC yet: an empty string, which the app still decodes as one. Its sponsor signs
+      // through its signing service, so it has that service's settings and no SPONSOR_SECRET.
       Deno.env.set("LITE_NETWORK", "mainnet");
+      for (const [k, v] of Object.entries(MAINNET_SPONSOR_ENV)) v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
       const mainnet = await handle(request("GET /v1/config", "/v1/config", null));
       const mainnetText = await mainnet.text();
       assertEquals([mainnet.status, JSON.parse(mainnetText).network, JSON.parse(mainnetText).rpcUrl], [200, "mainnet", ""]);
       assert(!mainnetText.includes(key) && !mainnetText.includes("rpc.provider"), "mainnet's config never carries the API's RPC");
+      assertEquals(JSON.parse(mainnetText).sponsor, SPONSOR.publicKey(), "mainnet's sponsor is SPONSOR_PUBLIC_KEY");
     } finally {
       Deno.env.delete("STELLAR_RPC_URL");
       Deno.env.set("LITE_NETWORK", "testnet");
+      for (const k of ["SPONSOR_SIGNER_URL", "SPONSOR_SIGNER_TOKEN", "SPONSOR_PUBLIC_KEY"]) Deno.env.delete(k);
+      Deno.env.set("SPONSOR_SECRET", SPONSOR.secret());
     }
   });
 

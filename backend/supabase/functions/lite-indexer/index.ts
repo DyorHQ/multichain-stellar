@@ -21,6 +21,7 @@ import { graduate } from "./jobs/graduate.ts";
 import { housekeeping } from "./jobs/housekeeping.ts";
 import { media } from "./jobs/media.ts";
 import { ops } from "./jobs/ops.ts";
+import { sponsorWatch } from "./jobs/sponsor_watch.ts";
 import { purge } from "./jobs/purge.ts";
 import { reconcile } from "./jobs/reconcile.ts";
 import { refprices } from "./jobs/refprices.ts";
@@ -78,6 +79,7 @@ export const JOBS: Job[] = [
   { name: "reconcile", run: reconcile, every: 10 * MINUTE, late: true },
   { name: "earn", run: earn, every: 10 * MINUTE, late: true },
   { name: "ops", run: ops, every: 10 * MINUTE, late: true },
+  { name: "sponsor_watch", run: sponsorWatch, every: 10 * MINUTE, late: true },
   { name: "media", run: media, every: 10 * MINUTE, late: true },
   { name: "purge", run: purge, every: 24 * 60 * MINUTE, late: true },
   { name: "housekeeping", run: () => housekeeping(), every: 60 * MINUTE, late: true },
