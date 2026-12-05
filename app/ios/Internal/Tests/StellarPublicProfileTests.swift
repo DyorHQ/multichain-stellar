@@ -1939,7 +1939,7 @@ final class StellarPublicProfileTests: XCTestCase {
         XCTAssertNil(StellarLiveSession.session(owner: account.address), "the Stellar session, signed out", file: file, line: line)
         XCTAssertNil(DyorHQLiteKeys.stellarAddress(for: account.address), "the notes", file: file, line: line)
         if let stellar = account.stellar {
-            XCTAssertFalse(StellarKeychain.hasSeed(account: stellar, network: DyorHQLiteKeys.network), "the Stellar key", file: file, line: line)
+            XCTAssertFalse(StellarKeychain.hasSeed(account: stellar), "the Stellar key", file: file, line: line)
             XCTAssertFalse(UserDefaults.standard.bool(forKey: LiteSession.activatedKey(stellar)), file: file, line: line)
         }
     }
@@ -1982,7 +1982,7 @@ final class StellarPublicProfileTests: XCTestCase {
     private func keepStellarSession(for account: Session.Account, on lite: IdentityServer) async throws {
         let stellar = try XCTUnwrap(account.stellar)
         UserDefaults.standard.set(true, forKey: LiteSession.activatedKey(stellar))
-        XCTAssertTrue(StellarKeychain.hasSeed(account: stellar, network: DyorHQLiteKeys.network), "the sign-in kept its Stellar key")
+        XCTAssertTrue(StellarKeychain.hasSeed(account: stellar), "the sign-in kept its Stellar key")
         let keys = GatedSeedKeyProvider(address: stellar, methodLabel: account.method.title, network: DyorHQLiteKeys.network,
                                         ownerCheck: StellarOwnerCheck(canAuthenticate: { true }, authenticate: { _ in true }))
         let session = LiteSession(env: lite.env, stellarAddress: stellar, keys: keys)

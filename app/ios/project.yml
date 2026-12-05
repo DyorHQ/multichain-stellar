@@ -130,6 +130,10 @@ targets:
         # DyorHQ's Stellar service: the local stack in Debug (docs/DEVELOPMENT.md), the project's lite function in
         # Release. A public URL, no key.
         LITE_API_URL: "$(LITE_API_URL)"
+        # Mainnet's Lite API (`LiteGate.apiURL(for: .mainnet)`): empty until the mainnet service is deployed. With it
+        # empty, or without the mainnet pins (STELLAR_MAINNET_PINS), Home's network switch shows Mainnet as not available
+        # yet and the app stays on Testnet. A public URL, no key.
+        LITE_API_URL_MAINNET: "$(LITE_API_URL_MAINNET)"
         # The only origin Stellar images and videos load from (`LiteGate.mediaBase`, `LiteMediaPolicy`), and the
         # storage's image renderer for it (Release only).
         LITE_MEDIA_BASE: "$(LITE_MEDIA_BASE)"
@@ -176,6 +180,7 @@ targets:
         # other contracts.
         Debug:
           LITE_API_URL: "http:/$()/127.0.0.1:8000/lite"
+          LITE_API_URL_MAINNET: ""
           LITE_MEDIA_BASE: "http:/$()/127.0.0.1:8000/lite/v1/local-media/lite-media/"
           LITE_RENDER_BASE: ""
           DYOR_DEBUG_LITE_PINNED: "$(LITE_PINNED)"
@@ -200,6 +205,7 @@ targets:
           DYOR_DEBUG_MOMENTS_DEPLOY_BLOCK: "$(MOMENTS_DEPLOY_BLOCK)"
         Release:
           LITE_API_URL: "https:/$()/fmnjqrguvopusfufmirs.supabase.co/functions/v1/lite"
+          LITE_API_URL_MAINNET: ""
           LITE_MEDIA_BASE: "https:/$()/fmnjqrguvopusfufmirs.supabase.co/storage/v1/object/public/lite-media/"
           LITE_RENDER_BASE: "https:/$()/fmnjqrguvopusfufmirs.supabase.co/storage/v1/render/image/public/lite-media/"
           DYOR_DEBUG_LITE_PINNED: ""

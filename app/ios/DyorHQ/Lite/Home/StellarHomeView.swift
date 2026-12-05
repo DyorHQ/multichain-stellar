@@ -80,8 +80,11 @@ struct StellarHomeView: View {
             .scrollIndicators(.hidden)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                HomeHeader(showSearch: $showSearch, error: model.error(store: store, markets: session?.publicReads) ?? volumeError,
-                           updatedAt: model.updatedAt)
+                VStack(spacing: 8) {
+                    HomeHeader(showSearch: $showSearch, error: model.error(store: store, markets: session?.publicReads) ?? volumeError,
+                               updatedAt: model.updatedAt)
+                    if StellarChain.isTestnet { StellarTestnetBand().padding(.horizontal, 16) }
+                }
             }
             .navigationDestination(for: StellarAssetPage.self) { page in StellarTokenDetailView(asset: page.asset) }
             // A pull awaits Home's own reads and Total Volume's, side by side, in a task of their own: SwiftUI cancels a
@@ -214,6 +217,11 @@ struct StellarHomeView: View {
     /// split; on testnet, what its dollar values are. Paused, why, and Try again.
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // The network chip: Mainnet | Testnet, in the card's first row, paused or not.
+            HStack {
+                StellarNetworkPill()
+                Spacer(minLength: 0)
+            }
             if case .paused(let failure) = session?.home {
                 paused(failure)
             } else {

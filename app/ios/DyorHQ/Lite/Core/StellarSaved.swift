@@ -4,6 +4,7 @@
 import CryptoKit
 import DyorKit
 import Foundation
+import os
 import StellarKit
 
 /// The Stellar section's saved figures: DyorKit's `SavedScreens`, as Monad's money screens keep theirs, in a folder of its
@@ -21,8 +22,22 @@ final class StellarSaved: @unchecked Sendable {
     /// The screens it keeps.
     static let screens: [SavedScreens.Screen] = [.home, .portfolio, .launchBoard, .myLaunchpad]
 
-    /// The build's: the pinned network and deployment, in Application Support, for this version of the app.
-    static let shared = StellarSaved(screens: SavedScreens(directory: folder(pinned: LiteGate.pinned), build: appBuild))
+    /// The network the app is on: its deployment's folder, in Application Support, for this version of the app.
+    static var shared: StellarSaved { shared(for: LiteGate.network) }
+
+    /// `network`'s, made once: each network keeps its own figures, so a switch never shows the other network's. A
+    /// network this build has no pins for saves and shows nothing.
+    static func shared(for network: StellarNetwork) -> StellarSaved {
+        made.withLock { byNetwork in
+            if let kept = byNetwork[network] { return kept }
+            let directory = LiteGate.pins(for: network).flatMap { folder(pinned: $0) }
+            let saved = StellarSaved(screens: SavedScreens(directory: directory, build: appBuild))
+            byNetwork[network] = saved
+            return saved
+        }
+    }
+
+    private static let made = OSAllocatedUnfairLock<[StellarNetwork: StellarSaved]>(initialState: [:])
 
     /// A save's guard, taken when the read that brings it begins.
     struct Epoch: Equatable, Sendable {

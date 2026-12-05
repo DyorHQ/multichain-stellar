@@ -28,7 +28,7 @@ enum DyorHQLiteKeys {
     private static func keepSeedAccount(_ stellar: String, for evm: Address) {
         let owner = evm.checksummed
         guard SeedAccountChecks.shared.first(owner), StellarKeychain.account(owner: owner) == nil,
-              StellarKeychain.hasSeed(account: stellar, network: network) else { return }
+              StellarKeychain.hasSeed(account: stellar) else { return }
         try? StellarKeychain.saveAccount(stellar, owner: owner)
     }
 
@@ -40,11 +40,12 @@ enum DyorHQLiteKeys {
     static func keptSeedAccount(for evm: Address) -> String? {
         guard let stellar = StellarKeychain.account(owner: evm.checksummed),
               let id = StellarAccountID(stellar), id.kind == .account, id.checksummed == stellar,
-              StellarKeychain.hasSeed(account: stellar, network: network) else { return nil }
+              StellarKeychain.hasSeed(account: stellar) else { return nil }
         return stellar
     }
 
-    /// The network the Keychain files the seeds and sessions under: the build's pinned one.
+    /// The network the Keychain files the sessions under: the one the app is on (seeds are filed per account, for
+    /// every network).
     static var network: String { LiteGate.pinned.network.name }
 
     /// The provider for the signed-in account, made without a prompt; nil while its Stellar address isn't known (a passkey
@@ -157,7 +158,8 @@ enum DyorHQLiteKeys {
         // A Privy wallet lookup under way keeps nothing now.
         PrivyLookupEpochs.shared.forgot(evm)
         if let stellar = stellarAddress(for: evm) {
-            revokeSession(of: stellar)
+            // Every network's: the app's sign-out signs out of Mainnet and Testnet alike.
+            for network in LiteGate.networks { revokeSession(of: stellar, network: network) }
             StellarKeychain.erase(account: stellar)
             for note in [LiteSession.activatedKey(stellar), LiteSession.signedOutKey(stellar), "lite.notified.\(stellar)",
                          ProfileStore.savedKey(stellar)] {
@@ -165,7 +167,7 @@ enum DyorHQLiteKeys {
             }
         }
         StellarKeychain.eraseAccount(owner: evm.checksummed)
-        StellarSaved.shared.forget(evm)
+        for network in LiteGate.networks { StellarSaved.shared(for: network).forget(evm) }
         defaults.removeObject(forKey: key(evm))
         defaults.removeObject(forKey: privyKey(evm))
         // What the network switch of earlier builds kept for the account (its network, its intro, an older key).
@@ -173,12 +175,22 @@ enum DyorHQLiteKeys {
         StellarOnlyStore.clear(defaults: defaults)
     }
 
-    /// Asks the Lite API to revoke the refresh token kept for `stellar` and the tokens it rotated into (§5.9): read now,
-    /// before the Keychain item goes, and sent from a task of its own, so the sign-out never waits on the network.
-    private static func revokeSession(of stellar: String) {
-        guard let refresh = StellarKeychain.refreshToken(account: stellar, network: network)?.token, let api = LiteGate.apiURL else { return }
+    /// Ends `stellar`'s session on `network` on this iPhone, as Sign out of Stellar does on the network the app is on:
+    /// its refresh token is revoked (best effort) and the saved session goes. The key stays.
+    static func endSession(of stellar: String, network: StellarNetwork) {
+        revokeSession(of: stellar, network: network)
+        StellarKeychain.eraseSession(account: stellar, network: network.name)
+    }
+
+    /// Asks `network`'s Lite API to revoke the refresh token kept for `stellar` there and the tokens it rotated into
+    /// (§5.9): read now, before the Keychain item goes, and sent from a task of its own, so the sign-out never waits on
+    /// the network.
+    private static func revokeSession(of stellar: String, network: StellarNetwork) {
+        guard let refresh = StellarKeychain.refreshToken(account: stellar, network: network.name)?.token,
+              let api = LiteGate.apiURL(for: network) else { return }
+        let name = network.name
         Task.detached(priority: .utility) {
-            await LiteAPI(baseURL: api).revoke(refreshToken: refresh)
+            await LiteAPI(baseURL: api, network: name).revoke(refreshToken: refresh)
         }
     }
 }
@@ -207,7 +219,7 @@ struct GatedSeedKeyProvider: LiteKeyProvider {
         self.address = address
         self.methodLabel = methodLabel
         self.network = network
-        self.seed = seed ?? { StellarKeychain.seed(account: address, network: network) }
+        self.seed = seed ?? { StellarKeychain.seed(account: address) }
         self.ownerCheck = ownerCheck
     }
 
@@ -327,7 +339,7 @@ enum LiteKeyBootstrap {
     private static func save(_ signer: StellarSigner, evm: Address) {
         guard let seed = try? StrKey.decode(.seed, signer.secret) else { return }
         // Remember the address only once the seed is in the Keychain: an address without its seed can't sign.
-        guard (try? StellarKeychain.saveSeed(seed, account: signer.address, network: DyorHQLiteKeys.network)) != nil else { return }
+        guard (try? StellarKeychain.saveSeed(seed, account: signer.address)) != nil else { return }
         // Beside the seed too, which a reinstall keeps as it keeps the account's Monad key (`stellarAddress(for:)`).
         try? StellarKeychain.saveAccount(signer.address, owner: evm.checksummed)
         DyorHQLiteKeys.store(signer.address, for: evm)

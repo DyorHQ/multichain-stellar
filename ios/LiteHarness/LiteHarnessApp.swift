@@ -266,16 +266,16 @@ enum HarnessAccount {
     /// The harness account's key: its phrase's entropy, and the Stellar seed the phrase derives (SEP-5), both in the
     /// Keychain. App Lock always applies here: every confirmed action asks for Face ID once.
     static func provider() -> StoredSeedKeyProvider {
-        let entropy = StellarKeychain.seed(account: slot, network: "testnet") ?? {
+        let entropy = StellarKeychain.seed(account: slot) ?? {
             var bytes = [UInt8](repeating: 0, count: 32)
             _ = SecRandomCopyBytes(kSecRandomDefault, 32, &bytes)
-            try? StellarKeychain.saveSeed(bytes, account: slot, network: "testnet")
+            try? StellarKeychain.saveSeed(bytes, account: slot)
             return bytes
         }()
         let signer = Mnemonic.phrase(entropy: entropy).flatMap { try? StellarDerivation.sep5(mnemonic: $0) }
         let address = signer?.address ?? ""
-        if let signer, StellarKeychain.seed(account: address, network: "testnet") == nil, let seed = try? StrKey.decode(.seed, signer.secret) {
-            try? StellarKeychain.saveSeed(seed, account: address, network: "testnet")
+        if let signer, StellarKeychain.seed(account: address) == nil, let seed = try? StrKey.decode(.seed, signer.secret) {
+            try? StellarKeychain.saveSeed(seed, account: address)
         }
         return StoredSeedKeyProvider(address: address, methodLabel: "Test phrase (this device)", network: "testnet", appLock: { true })
     }

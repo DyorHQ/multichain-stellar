@@ -106,6 +106,76 @@
         }
       }
     },
+    "Mainnet" : {
+      "comment" : "[tight] Home's network switch, and a review's network line: Stellar's main network, where assets have real value. One short word if possible",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mainnet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mainnet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mainnet"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메인넷"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主网"
+          }
+        }
+      }
+    },
+    "Mainnet isn't available yet" : {
+      "comment" : "A tap on Mainnet in Home's network switch, in a build that can't use Stellar's main network yet",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mainnet isn't available yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mainnet aún no está disponible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mainnet n’est pas encore disponible"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메인넷은 아직 사용할 수 없습니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主网暂不可用"
+          }
+        }
+      }
+    },
     "Not available for %@ sign-in yet." : {
       "comment" : "The network sheet's Stellar row, when this account can't use Stellar: %@ is the sign-in method as written in a sentence (Apple, Google, email, passkey (Privy))",
       "localizations" : {
@@ -211,6 +281,41 @@
         }
       }
     },
+    "Stellar network" : {
+      "comment" : "VoiceOver: Home's switch between Stellar's main network and its test network. Stellar is a network's name, never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Stellar network"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Red de Stellar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réseau Stellar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 네트워크"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellar 网络"
+          }
+        }
+      }
+    },
     "Stellar testnet" : {
       "comment" : "Profile › Network, the Chain row, when Stellar is the network: Stellar's test network. Stellar is a network's name, never translated",
       "localizations" : {
@@ -242,6 +347,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stellar 测试网"
+          }
+        }
+      }
+    },
+    "Switch to Testnet?" : {
+      "comment" : "The question before the first switch to Stellar's test network, from Home's network switch",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Switch to Testnet?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Cambiar a Testnet?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passer au Testnet ?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트넷으로 전환할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换到测试网？"
           }
         }
       }
@@ -312,6 +452,146 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "测试网"
+          }
+        }
+      }
+    },
+    "Testnet is Stellar's test network. Test XLM and other test assets have no value, and nothing you do there touches your Mainnet account's funds." : {
+      "comment" : "Under the question before the first switch to Stellar's test network. Stellar and XLM are names, never translated; Testnet and Mainnet as the switch names them",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Testnet is Stellar's test network. Test XLM and other test assets have no value, and nothing you do there touches your Mainnet account's funds."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testnet es la red de prueba de Stellar. Los XLM de prueba y los demás activos de prueba no tienen valor, y nada de lo que hagas allí afecta a los fondos de tu cuenta en Mainnet."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Testnet est le réseau de test de Stellar. Les XLM de test et les autres actifs de test n’ont aucune valeur, et rien de ce que vous y faites ne touche aux fonds de votre compte sur Mainnet."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트넷은 Stellar의 테스트 네트워크입니다. 테스트 XLM과 다른 테스트 자산은 가치가 없으며, 테스트넷에서 하는 어떤 일도 메인넷 계정의 자금에 영향을 주지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试网是 Stellar 的测试网络。测试 XLM 和其他测试资产没有价值，你在测试网上的任何操作都不会影响你主网账户的资金。"
+          }
+        }
+      }
+    },
+    "This version of DyorHQ runs on Testnet only. Mainnet comes in an update." : {
+      "comment" : "Under the title that Mainnet isn't available yet. DyorHQ is the app's name, never translated",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This version of DyorHQ runs on Testnet only. Mainnet comes in an update."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión de DyorHQ solo funciona en Testnet. Mainnet llegará en una actualización."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version de DyorHQ fonctionne uniquement sur le Testnet. Mainnet arrivera dans une mise à jour."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 버전의 DyorHQ는 테스트넷에서만 작동합니다. 메인넷은 업데이트로 제공됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 DyorHQ 仅在测试网上运行。主网将在后续更新中推出。"
+          }
+        }
+      }
+    },
+    "Use Testnet" : {
+      "comment" : "The button that switches to Stellar's test network, after the note that test assets have no value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Use Testnet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar Testnet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser le Testnet"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트넷 사용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用测试网"
+          }
+        }
+      }
+    },
+    "You're on Testnet. Test assets have no value." : {
+      "comment" : "A band at the top of Stellar Home while the app is on Stellar's test network. Testnet as Home's network switch names it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "You're on Testnet. Test assets have no value."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estás en Testnet. Los activos de prueba no tienen valor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous êtes sur le Testnet. Les actifs de test n’ont aucune valeur."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트넷을 사용 중입니다. 테스트 자산은 가치가 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你正在使用测试网。测试资产没有价值。"
           }
         }
       }

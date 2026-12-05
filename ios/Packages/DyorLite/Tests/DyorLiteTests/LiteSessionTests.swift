@@ -606,6 +606,27 @@ final class LiteSessionTests: XCTestCase {
         XCTAssertEqual(backend.plans, [], "nothing written by the check or the read")
     }
 
+    /// One account feeds Mainnet and Testnet: an account set up on this iPhone on either network switches to the other
+    /// with no setup (its session there signs in as any session does), and only Testnet, whose resets remove every
+    /// account, sends one the ledger doesn't have back to its setup.
+    func testAnAccountSetUpOnOneNetworkNeedsNoSetupOnTheOther() {
+        let t = PinnedContracts.testnet
+        let mainnet = PinnedContracts(network: .mainnet, sponsor: t.sponsor, launchTokenWasmHash: t.launchTokenWasmHash, roles: t.roles,
+                                      setupAsset: t.setupAsset, feePolicy: t.feePolicy, rpcURL: t.rpcURL,
+                                      runtimeWasmHashes: t.runtimeWasmHashes, durations: t.durations,
+                                      maxLaunchFeeStroops: t.maxLaunchFeeStroops)
+        let onMainnet = LiteSession(env: LiteEnvironment(apiURL: server.base, pinned: mainnet, buildNumber: 23), stellarAddress: seedAddress,
+                                    keys: TestAccount.seedKeys(passcode: true, tally: tally), setupKey: nil, backend: backend, vault: vault,
+                                    defaults: defaults)
+        XCTAssertEqual(onMainnet.plan(), .setup([.signIn, .setUp]), "never set up: onboarding's setup")
+        activate(seedAddress)
+        XCTAssertEqual(onMainnet.plan(), .instant, "set up once: the switch only changes the mode")
+        XCTAssertEqual(seedSession().plan(), .instant)
+        XCTAssertTrue(LiteSession.forgetsSetUpWhenGone(on: .testnet))
+        XCTAssertFalse(LiteSession.forgetsSetUpWhenGone(on: .mainnet), "on Mainnet, not funded yet")
+        XCTAssertEqual(tally.prompts, 0, "planning asks nothing")
+    }
+
     /// A watched address is never set up, whatever the ledger says: a session with no key that signs, no passkey and no
     /// Privy wallet never runs the check. Watching an address that isn't on the ledger (one not funded yet, or any after
     /// a reset) keeps its note and stays ready.

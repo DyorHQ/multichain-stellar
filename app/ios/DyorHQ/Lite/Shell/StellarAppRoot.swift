@@ -25,6 +25,8 @@ struct StellarAppRoot: View {
     @State private var shownKind: RootScreen.Kind = .onboarding
 
     var body: some View {
+        // Read here so a switch of network draws the root again: the account's session for the new network is made then.
+        let network = LiteNetworkChoice.shared.selected
         let resolved = resolve()
         ZStack {
             OnboardingColor.canvas.ignoresSafeArea()
@@ -39,6 +41,8 @@ struct StellarAppRoot: View {
             case .shell:
                 if let lite = resolved.lite {
                     StellarShellView(lite: lite)
+                        // Every screen made again for the network the app is on: none keeps the other network's figures.
+                        .id(network)
                         .transition(shellTransition)
                         .zIndex(Self.screenLayer)
                         // Once per launch: an account set up on this iPhone that the ledger no longer has (a testnet
@@ -113,6 +117,10 @@ struct StellarAppRoot: View {
                 onboarding.reset()
                 router.keepStellar(nil)
             }
+        }
+        .onChange(of: network) { _, _ in
+            // Another network: what was open on the last one closes, as for another account.
+            router.resetStellar()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

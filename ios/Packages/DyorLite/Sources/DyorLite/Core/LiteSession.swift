@@ -376,9 +376,12 @@ public final class LiteSession {
     /// launch, for a session that is ready from this iPhone's note and hasn't read the account yet, one read: when the
     /// server says the account doesn't exist (a definite answer, never an error or a timeout), the note goes and the
     /// session goes back to `.idle`, so the host runs the setup again. True when that happened. Never for a session that
-    /// can't set an account up (a watched address: nothing signs, and its note means only "nothing to set up").
+    /// can't set an account up (a watched address: nothing signs, and its note means only "nothing to set up"), and only
+    /// on Testnet (`forgetsSetUpWhenGone`): on Mainnet an account the ledger doesn't have yet is one nobody has funded,
+    /// and Home's Add funds card is its next step, not the setup again.
     public func forgetSetUpIfGone() async -> Bool {
-        guard canSetUp, !ledgerChecked, ledgerStart == .unknown, state == .ready, let address, isActivated(address) else { return false }
+        guard Self.forgetsSetUpWhenGone(on: env.pinned.network), canSetUp, !ledgerChecked, ledgerStart == .unknown,
+              state == .ready, let address, isActivated(address) else { return false }
         ledgerChecked = true
         let gen = generation
         guard let account = try? await api.account(timeout: Self.readTimeout), gen == generation, state == .ready,
@@ -1254,9 +1257,16 @@ public final class LiteSession {
     func isActivated(_ address: String) -> Bool { defaults.bool(forKey: Self.activatedKey(address)) }
     func isSignedOut(_ address: String) -> Bool { defaults.bool(forKey: Self.signedOutKey(address)) }
 
-    /// Where "this account is set up on this iPhone" is cached, per Stellar address (spec §2.3). The host removes
-    /// `lite.activated.*` at sign-out and erase.
+    /// Where "this account is set up on this iPhone" is cached, per Stellar address (spec §2.3), for every network
+    /// alike: one account feeds Mainnet and Testnet, so an account set up once switches networks with no setup, and the
+    /// network only changes the mode. The key is the one earlier builds wrote, so nothing set up before the network
+    /// switch is set up again. The host removes it at sign-out and erase.
     public nonisolated static func activatedKey(_ address: String) -> String { "lite.activated.\(address)" }
+
+    /// Whether an account set up on this iPhone goes back to its setup when the ledger no longer has it
+    /// (`forgetSetUpIfGone`): on Testnet only, whose resets remove every account. On Mainnet an account not on the
+    /// ledger yet is one nobody has funded: it stays set up, and Home shows Add funds.
+    public nonisolated static func forgetsSetUpWhenGone(on network: StellarNetwork) -> Bool { network == .testnet }
 
     /// Set by Sign out of Stellar, cleared by the next sign-in: the next switch signs in again. The host removes
     /// `lite.signedOut.*` with `lite.activated.*`.
