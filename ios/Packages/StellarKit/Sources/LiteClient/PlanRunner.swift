@@ -99,7 +99,47 @@ public struct PlanBindings: Equatable, Sendable {
     /// A classic operation a step may hold, by its type (`OperationBody.typeName`).
     public enum Op: String, CaseIterable, Hashable, Sendable {
         case payment, createAccount, pathPaymentStrictSend, changeTrust, beginSponsoringFutureReserves, endSponsoringFutureReserves
+        /// A limit order's offer (native Stellar DEX): placed, changed or cancelled, only where `order` binds it.
+        case manageSellOffer, manageBuyOffer
     }
+
+    /// A limit order as the user's own form had it: the offer the plan's order step must place, change or cancel. The
+    /// verifiers hold the transaction to its intent's `order`; this holds that `order` to the form, so the server can't
+    /// swap the assets, the amount or the price behind the review. `price` is the decimal the user typed (for a sell, what
+    /// one unit sold brings; for a buy, what one unit bought costs); the server stores it as an exact fraction of two
+    /// int32s, so the step's fraction may differ from it by at most `priceTolerance` of it. A cancel binds no price: it
+    /// takes down the offer as it stands.
+    public struct OrderBinding: Equatable, Sendable {
+        /// "manageSellOffer" or "manageBuyOffer".
+        public let op: String
+        /// CODE:ISSUER or "native".
+        public let selling: String
+        public let buying: String
+        /// Base units: of `selling` for a sell offer, of `buying` for a buy offer; 0 cancels.
+        public let amount: Int64
+        public let price: Decimal?
+        /// The open offer changed or cancelled; nil for a new order.
+        public let offerId: String?
+
+        public init(op: String, selling: String, buying: String, amount: Int64, price: Decimal?, offerId: String?) {
+            self.op = op
+            self.selling = selling
+            self.buying = buying
+            self.amount = amount
+            self.price = price
+            self.offerId = offerId
+        }
+    }
+
+    /// How far an order's stored fraction may be from the decimal the user typed, relative to it.
+    public static let priceTolerance = Decimal(string: "0.000001")!
+
+    /// Why a plan is refused when its order isn't the one the user's form had.
+    public static let orderNotConfirmed = "the order is not the one you confirmed"
+
+    /// The limit order the plan places, changes or cancels (`OrderBinding`); nil for every other action, whose steps may
+    /// then carry no order at all.
+    public var order: OrderBinding?
 
     /// The classic operations the action's steps may hold, from the action itself: a classic send's payment (or a new
     /// account), a swap's trustline and, through the SDEX only, its path payment, an Enable's, a withdrawal's or a
@@ -159,7 +199,7 @@ public struct PlanBindings: Equatable, Sendable {
 
     public init(minimums: [String: Int64] = [:], destination: Destination = .own, shown: [String: [String: StellarJSON]] = [:],
                 enabling: Set<String> = [], classes: Set<FeeClass> = [], ops: Set<Op> = [], calls: [Call]? = nil,
-                starterMinimums: [String: Int64]? = nil) {
+                starterMinimums: [String: Int64]? = nil, order: OrderBinding? = nil) {
         self.minimums = minimums
         self.destination = destination
         self.shown = shown
@@ -168,6 +208,7 @@ public struct PlanBindings: Equatable, Sendable {
         self.ops = ops
         self.calls = calls
         self.starterMinimums = starterMinimums
+        self.order = order
     }
 
     /// Why a step isn't part of the action the user confirmed: its class isn't one of `classes`, it holds a classic
@@ -307,6 +348,28 @@ public struct PlanBindings: Equatable, Sendable {
             try receive(intent, spends: spends, last: last, starter: starter)
             try destination(intent, last: last)
             try settings(intent, last: last)
+            try order(intent, last: last)
+        }
+
+        /// A step's order (`intent.order`) is the one the user's form had (`bindings.order`): the same operation, assets,
+        /// amount and offer, and a price within `priceTolerance` of the one typed. Only an action that binds an order may
+        /// carry one, and its last step must be that order.
+        private func order(_ intent: Intent, last: Bool) throws {
+            guard let order = intent.order else {
+                if bindings.order != nil, last { throw Refusal.settings(reason: PlanBindings.orderNotConfirmed) }
+                return
+            }
+            guard let want = bindings.order, intent.kind == "limit_order", order.op == want.op,
+                  order.selling == want.selling, order.buying == want.buying,
+                  TxVerifier.units(order.amount) == want.amount, order.offerId == (want.offerId ?? "0") else {
+                throw Refusal.settings(reason: PlanBindings.orderNotConfirmed)
+            }
+            if let typed = want.price {
+                guard typed > 0, order.price.n > 0, order.price.d > 0 else { throw Refusal.settings(reason: PlanBindings.orderNotConfirmed) }
+                let stored = Decimal(order.price.n) / Decimal(order.price.d)
+                let gap = stored > typed ? stored - typed : typed - stored
+                guard gap <= typed * PlanBindings.priceTolerance else { throw Refusal.settings(reason: PlanBindings.orderNotConfirmed) }
+            }
         }
 
         /// Checks one built step's transaction against the action, from what it holds, never from its intent: its class

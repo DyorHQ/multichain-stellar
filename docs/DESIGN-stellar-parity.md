@@ -1168,7 +1168,8 @@ These fields are added; existing fields stay.
                  "blend_submit_deposit": "5000000", "blend_submit_withdraw": "500000",
                  "launch_create": "10000000", "launch_buy": "500000", "launch_sell": "500000",
                  "launch_graduate": "15000000", "launch_claim": "500000", "moment_publish": "3000000",
-                 "moment_collect": "10000000", "token_approve": "300000", "cctp_burn": "500000" },
+                 "moment_collect": "10000000", "token_approve": "300000", "cctp_burn": "500000",
+                 "limit_order": "10000" },
   "estimateBasis": { "swap_soroswap": "history", "launch_create": "default" }, "updatedAt": "…" }
 ```
 
@@ -1724,6 +1725,7 @@ worded as the phone titles them when they settle, about the Moment its NFT names
 | `launch_buy` | `tokens_out` |
 | `launch_sell` | `quote_out` |
 | `blend_submit_withdraw` | the `tokens_out` of the Blend pool's `withdraw` event in the settled transaction (WP-58): a withdrawal of everything is paid its interest until it lands, more than it declared; Earn's record, Portfolio and the activity item count it |
+| `limit_order` | none (`null`): an offer's fills arrive later and are read from Horizon (`GET /v1/orders`, API-lite §7.1) |
 | others | `returnValue` |
 
 **Section** (`sectionOf(intent)`):

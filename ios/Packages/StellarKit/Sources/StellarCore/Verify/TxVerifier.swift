@@ -28,6 +28,38 @@ public struct Intent: Codable, Equatable, Sendable {
     /// A dispersal's recipients as the user confirmed them, in order: the call's list and the transfers the user
     /// authorizes must be exactly these. Absent from every other intent.
     public let payouts: [Payout]?
+    /// A limit order as the user confirmed it: the one native Stellar DEX offer its transaction may place, change or
+    /// cancel. Absent from every other intent.
+    public let order: Order?
+
+    /// A limit order: the offer operation, the two assets as CODE:ISSUER or "native", the amount (base units of
+    /// `selling` for a sell offer, of `buying` for a buy offer; 0 cancels), the exact price n/d and the offer id ("0"
+    /// for a new offer). verify.ts OrderIntent is the same.
+    public struct Order: Codable, Equatable, Sendable {
+        public struct Price: Codable, Equatable, Sendable {
+            public let n: Int64
+            public let d: Int64
+            public init(n: Int64, d: Int64) {
+                self.n = n
+                self.d = d
+            }
+        }
+        /// "manageSellOffer" or "manageBuyOffer".
+        public let op: String
+        public let selling: String
+        public let buying: String
+        public let amount: String
+        public let price: Price
+        public let offerId: String
+        public init(op: String, selling: String, buying: String, amount: String, price: Price, offerId: String) {
+            self.op = op
+            self.selling = selling
+            self.buying = buying
+            self.amount = amount
+            self.price = price
+            self.offerId = offerId
+        }
+    }
 
     /// One recipient of a dispersal: its address (G… or C…) and what it receives, in base units as a decimal string.
     public struct Payout: Codable, Equatable, Sendable {
@@ -50,7 +82,7 @@ public struct Intent: Codable, Equatable, Sendable {
         }
     }
 
-    public init(kind: String, summary: String, spend: [String: String], receive: [String: String]? = nil, calls: [Call]? = nil, ops: [String]? = nil, trust: [String]? = nil, display: [String: StellarJSON]? = nil, to: String? = nil, memo: Memo? = nil, payouts: [Payout]? = nil) {
+    public init(kind: String, summary: String, spend: [String: String], receive: [String: String]? = nil, calls: [Call]? = nil, ops: [String]? = nil, trust: [String]? = nil, display: [String: StellarJSON]? = nil, to: String? = nil, memo: Memo? = nil, payouts: [Payout]? = nil, order: Order? = nil) {
         self.kind = kind
         self.summary = summary
         self.spend = spend
@@ -62,6 +94,7 @@ public struct Intent: Codable, Equatable, Sendable {
         self.to = to
         self.memo = memo
         self.payouts = payouts
+        self.order = order
     }
 }
 
@@ -171,6 +204,10 @@ public struct TxVerifier {
     /// none for a send. A trustline holds the user's reserve and costs a fee, so a step may not enable one the action
     /// doesn't need, whatever its intent declares. Nil binds nothing.
     public var enables: Set<String>?
+    /// The classic assets a limit order may trade, as CODE:ISSUER or "native": the network's listed assets. Nil takes
+    /// every asset whose Stellar Asset Contract the pins name as a token (`isListed(_:)`). verify.ts
+    /// `listedClassicSpecs` is the server's list.
+    public var listedClassic: Set<String>?
     public var now: () -> Date
 
     /// The token-spend functions (SEP-41 and the SAC), with the position of the account the tokens leave, of the
@@ -230,6 +267,12 @@ public struct TxVerifier {
     static let trustLimit = "A trustline's limit must be the maximum."
     /// A fee of 0 on a trustline that isn't exactly the sponsor's sandwich around one changeTrust (`feePayer`).
     static let setupShape = "A setup trustline must be the sponsor's sandwich around one changeTrust."
+    /// A limit order whose offer is not, field for field, the one the intent carries (verify.ts ORDER).
+    static let order = "The order is not the one you confirmed."
+    /// A limit order that trades an asset the app doesn't list (verify.ts ORDER_ASSET).
+    static let orderAsset = "The order trades an asset this app doesn't list."
+    /// A limit order with anything else in its transaction (verify.ts ORDER_ALONE).
+    static let orderAlone = "A limit order must be the transaction's only operation."
 
     public init(
         user: String,
@@ -237,6 +280,7 @@ public struct TxVerifier {
         verifiedLaunchTokens: Set<String> = [],
         runtimeContracts: [String: String] = [:],
         enables: Set<String>? = nil,
+        listedClassic: Set<String>? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.user = user
@@ -244,6 +288,7 @@ public struct TxVerifier {
         self.verifiedLaunchTokens = verifiedLaunchTokens
         self.runtimeContracts = runtimeContracts
         self.enables = enables
+        self.listedClassic = listedClassic
         self.now = now
     }
 
@@ -342,6 +387,10 @@ public struct TxVerifier {
                 for key in keys where !restorable(key, allowed: allowedContracts, runtimeHashes: runtimeHashes) {
                     throw fail("The restore touches data outside the allowlist.")
                 }
+            case let .manageSellOffer(selling, buying, amount, price, offerID):
+                try checkOrder(tx, op: op.body, selling: selling, buying: buying, amount: amount, price: price, offerID: offerID, intent: intent)
+            case let .manageBuyOffer(selling, buying, buyAmount, price, offerID):
+                try checkOrder(tx, op: op.body, selling: selling, buying: buying, amount: buyAmount, price: price, offerID: offerID, intent: intent)
             case .manageData, .extendFootprintTTL:
                 throw fail("Operation \(op.body.typeName) is not allowed.")
             }
@@ -352,6 +401,35 @@ public struct TxVerifier {
             guard let cap = Self.units(capText), amount <= cap else { throw fail("The transaction spends more than this action declares (\(asset)).") }
         }
         return outflow.byAsset
+    }
+
+    /// A limit order (verify.ts `checkOrder`, the same checks in the same order): only in a limit order's intent, the
+    /// transaction's only operation, and exactly the offer the intent carries: its operation, its two assets (never the
+    /// same), its amount, its offer id and its exact price, both terms positive. Placing or changing an offer trades only
+    /// listed assets; a cancel (amount 0) may take down any of the user's offers. A new offer (id 0) must sell something.
+    /// An offer adds no outflow: the network holds the amount as the account's selling liabilities, and the amount and
+    /// price are the intent's own, which the review shows.
+    func checkOrder(_ tx: Transaction, op: OperationBody, selling: Asset, buying: Asset, amount: Int64, price: OfferPrice, offerID: Int64, intent: Intent) throws {
+        guard intent.kind == "limit_order", let order = intent.order else { throw fail("Operation \(op.typeName) is not part of this action.") }
+        guard tx.operations.count == 1 else { throw fail(Self.orderAlone) }
+        guard op.typeName == order.op else { throw fail(Self.order) }
+        guard selling.spec == order.selling, buying.spec == order.buying, selling != buying else { throw fail(Self.order) }
+        guard let want = Self.units(order.amount), amount == want else { throw fail(Self.order) }
+        if amount != 0 {
+            guard try isListed(selling), try isListed(buying) else { throw fail(Self.orderAsset) }
+        }
+        guard String(offerID) == order.offerId, order.offerId.range(of: "^(0|[1-9][0-9]{0,18})$", options: .regularExpression) != nil else {
+            throw fail(Self.order)
+        }
+        if order.offerId == "0", amount == 0 { throw fail(Self.order) }
+        guard Int64(price.n) == order.price.n, Int64(price.d) == order.price.d, price.n > 0, price.d > 0 else { throw fail(Self.order) }
+    }
+
+    /// Whether a limit order may trade `asset`: one of `listedClassic` when the app passes that list, else an asset whose
+    /// Stellar Asset Contract the pins name as a `token` (the pins hold contract ids, not CODE:ISSUER).
+    func isListed(_ asset: Asset) throws -> Bool {
+        if let listedClassic { return listedClassic.contains(asset.spec) }
+        return try pinned.contracts("token").contains(sac(asset))
     }
 
     /// One changeTrust: of an asset the intent declares and the user's action needs (`enables`), at the maximum limit,

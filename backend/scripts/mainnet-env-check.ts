@@ -28,6 +28,7 @@ export const MAINNET_FUNCTION_ENV: { name: string; need: Need; what: string }[] 
   { name: "SPONSOR_SIGNER_TOKEN", need: "needed", what: "the secret shared with the signing service (its SIGNER_TOKEN), 32 characters or more" },
   { name: "SPONSOR_PUBLIC_KEY", need: "needed", what: "the sponsor hot account's address (the custody file's sponsorHot account; the owner tops it up by hand)" },
   { name: "KEEPER_SECRET", need: "needed", what: "the keeper's key: its own account, never the sponsor's" },
+  { name: "SOROSWAP_API_KEY", need: "needed", what: "the Soroswap aggregator API's key, with DyorHQ's partner fee set on it in Soroswap's console; unset, swaps skip the aggregator" },
   { name: "SPONSOR_SECRET", need: "never", what: "the sponsor's key lives only in its signing service on mainnet" },
   { name: "STELLAR_RPC_URL", need: "recommended", what: "a provider's RPC for the API (https, key in the path only); unset, the public one" },
   { name: "LITE_ALERT_WEBHOOK", need: "recommended", what: "where the sponsor watch sends alerts (https); unset, they are only logged" },
@@ -76,6 +77,10 @@ export function mainnetEnvLines(get: Env = (n) => Deno.env.get(n)): CheckLine[] 
     const keeper = Keypair.fromSecret(env.keeperSecret).publicKey();
     if (keeper === sponsor) throw new Error("the keeper's account is the sponsor's: give the keeper an account of its own");
     return `keeper ${keeper}`;
+  }));
+  lines.push(check("SOROSWAP_API_KEY", true, () => {
+    if (!env.soroswapApiKey) throw new Error("not set: swaps skip the Soroswap aggregator and its partner fee");
+    return "set";
   }));
   lines.push(check("STELLAR_RPC_URL", false, () => {
     if (!env.network.rpcUrl || !set("STELLAR_RPC_URL")) throw new Error("not set: the API uses the public RPC");

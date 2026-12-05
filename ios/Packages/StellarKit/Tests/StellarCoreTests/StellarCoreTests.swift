@@ -70,6 +70,8 @@ private struct VerifierVector: Decodable {
     let step: Step?
     /// The assets a changeTrust may enable (`TxVerifier.enables`); nil binds nothing.
     let enables: [String]?
+    /// The classic assets a limit order may trade (`TxVerifier.listedClassic`); nil takes the pinned tokens.
+    let listedClassic: [String]?
     let expect: Expect
     let decoded: Decoded
 
@@ -116,7 +118,7 @@ private struct VerifierVector: Decodable {
 
     func verifier(withV2: Bool = true) throws -> TxVerifier {
         TxVerifier(user: user, pinned: try pinned(withV2: withV2), verifiedLaunchTokens: Set(launchTokens), runtimeContracts: runtime ?? [:],
-                   enables: enables.map(Set.init), now: { Date(timeIntervalSince1970: now) })
+                   enables: enables.map(Set.init), listedClassic: listedClassic.map(Set.init), now: { Date(timeIntervalSince1970: now) })
     }
 }
 

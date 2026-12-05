@@ -11,6 +11,7 @@ const KEEPER = kp(62);
 const TOKEN = "mainnet-check-token-".repeat(3);
 const JWT = "mainnet-check-session-secret-".repeat(2);
 const CRON = "mainnet-check-cron-secret-".repeat(2);
+const SOROSWAP = "mainnet-check-soroswap-".repeat(2);
 
 const GOOD: Record<string, string> = {
   LITE_NETWORK: "mainnet",
@@ -21,6 +22,7 @@ const GOOD: Record<string, string> = {
   SPONSOR_SIGNER_TOKEN: TOKEN,
   SPONSOR_PUBLIC_KEY: SPONSOR.publicKey(),
   KEEPER_SECRET: KEEPER.secret(),
+  SOROSWAP_API_KEY: SOROSWAP,
   STELLAR_RPC_URL: "https://rpc.example.test/mainnet",
   LITE_ALERT_WEBHOOK: "https://alerts.example.test/hook",
 };
@@ -40,7 +42,7 @@ function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T): T {
 function run(vars: Record<string, string | undefined>): { code: number; out: string[] } {
   const out: string[] = [];
   const code = withEnv(vars, () => main([], (l) => out.push(l)));
-  for (const secret of [TOKEN, JWT, CRON, KEEPER.secret(), SPONSOR.secret()]) assert(!out.join("\n").includes(secret), "a line printed a secret");
+  for (const secret of [TOKEN, JWT, CRON, SOROSWAP, KEEPER.secret(), SPONSOR.secret()]) assert(!out.join("\n").includes(secret), "a line printed a secret");
   return { code, out };
 }
 
@@ -66,6 +68,8 @@ Deno.test("each needed setting that is missing or wrong fails the check", () => 
     [{ SPONSOR_SIGNER_TOKEN: "short" }, "✗ the sponsor signs through its signing service: SPONSOR_SIGNER_TOKEN must be at least 32 characters"],
     [{ KEEPER_SECRET: undefined }, "✗ KEEPER_SECRET: KEEPER_SECRET is not set"],
     [{ KEEPER_SECRET: SPONSOR.secret() }, "✗ KEEPER_SECRET: the keeper's account is the sponsor's"],
+    [{ SOROSWAP_API_KEY: undefined }, "✗ SOROSWAP_API_KEY: not set: swaps skip the Soroswap aggregator and its partner fee"],
+    [{ SOROSWAP_API_KEY: "s".repeat(5) }, "✗ SOROSWAP_API_KEY: " + "SOROSWAP_API_KEY doesn't look like an API key"],
   ];
   for (const [change, want] of cases) {
     const { code, out } = run({ ...GOOD, ...change });

@@ -188,6 +188,8 @@ export async function requireAccount(address: string): Promise<Account> {
 export interface ClassicBalance {
   asset: string; // "native" or CODE:ISSUER
   balance: string; // base units
+  /** What the account's open offers hold of it (selling liabilities), base units; absent where not read. */
+  selling?: string;
   limit: string | null;
   sponsored: boolean;
   /** Who pays this trustline's reserve, when someone else does. */
@@ -224,6 +226,7 @@ export async function classicBalances(address: string): Promise<ClassicAccount |
     balances: lines.map((b) => ({
       asset: b.asset_type === "native" ? "native" : `${b.asset_code}:${b.asset_issuer}`,
       balance: toStroops(b.balance),
+      selling: toStroops(b.selling_liabilities ?? "0"),
       limit: b.limit ? toStroops(b.limit) : null,
       sponsored: Boolean(b.sponsor),
       sponsor: b.sponsor ?? null,

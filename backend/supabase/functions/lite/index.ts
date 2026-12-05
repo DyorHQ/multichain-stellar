@@ -10,6 +10,7 @@ import "../_shared/swap.ts";
 import "../_shared/earn.ts";
 import "../_shared/launchpad.ts";
 import "../_shared/disperse.ts";
+import "../_shared/orders.ts";
 import { sql } from "../_shared/db.ts";
 import { checkEnv, env } from "../_shared/env.ts";
 import { amountArg, ApiError, bad, clientIp, errorText, Handler, json, PUBLIC_CACHE, publicViewCacheFor, readJson, Router } from "../_shared/http.ts";
@@ -41,6 +42,7 @@ import * as fees from "./routes/fees.ts";
 import * as holdings from "./routes/holdings.ts";
 import * as launches from "./routes/launches.ts";
 import * as markets from "./routes/markets.ts";
+import * as orders from "./routes/orders.ts";
 import * as media from "./routes/media.ts";
 import * as moderation from "./routes/moderation.ts";
 import * as plans from "./routes/plans.ts";
@@ -96,6 +98,9 @@ export const ROUTE_RATES: Record<string, RateClass[]> = {
   "POST /v1/launches/preview": ["quote"],
   "POST /v1/plans/:plan/steps/:step/build": ["build"],
   "POST /v1/swap/build": ["build"],
+  "POST /v1/orders/limit": ["build"],
+  "POST /v1/orders/cancel": ["build"],
+  "POST /v1/orders/edit": ["build"],
   "POST /v1/launches/build": ["build"],
   "POST /v1/earn/build": ["build"],
   "POST /v1/send": ["build"],
@@ -342,7 +347,7 @@ export class LiteRouter extends Router {
 
 // ------------------------------------------------------------------------------------------------ the API
 
-const MODULES = [auth, config, fees, account, disperse, plans, swap, markets, assets, launches, earn, media, contractsV2, holdings, portfolio, activity, profile, moderation];
+const MODULES = [auth, config, fees, account, disperse, plans, swap, orders, markets, assets, launches, earn, media, contractsV2, holdings, portfolio, activity, profile, moderation];
 
 export const router = new LiteRouter().before(guard);
 for (const m of MODULES) m.register(router);

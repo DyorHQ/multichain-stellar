@@ -58,6 +58,7 @@ export type StepKind =
   | "swap_sdex"
   | "swap_soroswap"
   | "swap_aquarius"
+  | "limit_order"
   | "blend_submit_deposit"
   | "blend_submit_withdraw"
   | "launch_create"
@@ -643,6 +644,66 @@ export interface SwapBuildRequest {
   /** Added: the user's override (Settings, off by default) for a buy above the price-impact block; recorded on the
    *  plan's step. Without it such a buy is 422 `price_impact_too_high`. A sell is never refused. */
   acceptHighImpact?: boolean;
+}
+
+// ------------------------------------------------------------------------------------------------ limit orders (added)
+// Native offers on the Stellar DEX (DyorHQ on Stellar, plan step 3). They cost no DyorHQ fee: the user pays the network
+// fee and keeps one base reserve locked while an order is open. Classic assets only, by spec ("native" or CODE:ISSUER).
+
+/** One open order, as Horizon keeps it: `amount` of `selling` left, at `price` of `buying` per `selling`. */
+export interface LimitOrderView {
+  offerId: string;
+  selling: string;
+  buying: string;
+  amount: Units;
+  /** The exact price fraction the network stores. */
+  price: { n: number; d: number };
+  /** The price as a decimal, up to 14 places, for display. */
+  priceShown: string;
+  /** What the rest of the order brings in at its price, rounded down (base units of `buying`). */
+  receiveAtLeast: Units;
+  /** Both assets are listed; an order made elsewhere may not be, and then the app offers only a cancel. */
+  listed: boolean;
+  updatedAt: IsoTime | null;
+}
+
+/** One trade of the account on the book. */
+export interface OrderFillView {
+  id: string;
+  /** The user's own offer that traded; null for a trade the account took (crossing an offer). */
+  offerId: string | null;
+  sold: string;
+  soldAmount: Units;
+  bought: string;
+  boughtAmount: Units;
+  at: IsoTime;
+}
+
+/** GET /v1/orders. */
+export interface OrdersView {
+  orders: LimitOrderView[];
+  fills: OrderFillView[];
+  /** The most open orders the app places for one account. */
+  maxOpenOrders: number;
+  /** What each open order keeps locked, in stroops (one base reserve). */
+  reserveStroops: Stroops;
+}
+
+/** POST /v1/orders/limit. `price` is a decimal: for side "sell", `buy` received per `sell`; for "buy", `sell` paid per
+ *  `buy`. The answer is a plan (a trust step first when `buy` isn't enabled yet). */
+export interface LimitOrderRequest {
+  side: "sell" | "buy";
+  sell: string;
+  buy: string;
+  amount: Units;
+  price: string;
+}
+
+/** POST /v1/orders/cancel; POST /v1/orders/edit also carries a new `amount` (of the asset sold) and `price`. */
+export interface LimitOrderChangeRequest {
+  offerId: string;
+  amount?: Units;
+  price?: string;
 }
 
 // ------------------------------------------------------------------------------------------------ markets and assets (public)

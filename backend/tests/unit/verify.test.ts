@@ -54,6 +54,8 @@ interface Vector {
   step?: { feePayer: string | null; sponsorReason: string | null };
   /** The assets a changeTrust may enable (PlanBindings.enables); null binds nothing. */
   enables?: string[] | null;
+  /** The classic assets a limit order may trade, by spec; absent where no order is judged. */
+  listedClassic?: string[];
   expect: { ok: boolean; reason?: string; outflow?: Record<string, string>; step?: { ok: boolean; payer?: string; reason?: string } };
 }
 
@@ -86,6 +88,7 @@ function judge(v: Vector, change: Partial<VerifyContext> = {}) {
     disperse: v.disperse,
     enables: v.enables ? new Set(v.enables) : null,
     launchTokens: new Set(v.launchTokens),
+    ...(v.listedClassic ? { listedClassic: new Set(v.listedClassic) } : {}),
     ...change,
   };
   let verdict: Vector["expect"];

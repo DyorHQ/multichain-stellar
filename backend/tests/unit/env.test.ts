@@ -433,6 +433,19 @@ Deno.test("LITE_ALERT_WEBHOOK: https only, never quoted; unset, alerts are only 
   }
 });
 
+Deno.test("SOROSWAP_API_KEY: optional, checked for shape, never quoted", () => {
+  withEnv({ SOROSWAP_API_KEY: undefined }, () => assertEquals(env.soroswapApiKey, undefined));
+  withEnv({ SOROSWAP_API_KEY: undefined, LITE_NETWORK: "mainnet" }, () => assertEquals(env.soroswapApiKey, undefined));
+  const good = "env-test-soroswap-".repeat(2);
+  withEnv({ SOROSWAP_API_KEY: good }, () => assert(env.soroswapApiKey === good));
+  for (const value of ["short-key", "env-test soroswap with spaces"]) {
+    withEnv({ SOROSWAP_API_KEY: value }, () => {
+      const e = assertThrows(() => env.soroswapApiKey, Error, "doesn't look like an API key");
+      assert(!e.message.includes(value));
+    });
+  }
+});
+
 Deno.test("the sponsor watch: on by default on mainnet only; the refusal alert defaults to 20", () => {
   withEnv({ LITE_SPONSOR_WATCH: undefined, LITE_NETWORK: undefined }, () => assertEquals(env.sponsorWatchEnabled, false));
   withEnv({ LITE_SPONSOR_WATCH: undefined, LITE_NETWORK: "mainnet" }, () => assertEquals(env.sponsorWatchEnabled, true));

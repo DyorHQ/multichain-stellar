@@ -50,6 +50,13 @@ enum LiteTitles {
         case "launch_sell":
             guard let amount = units(d["amount"]), let symbol = text(d["symbol"]) else { return nil }
             return tr("Sell \(amount) \(symbol)")
+        case "limit_order":
+            // A native Stellar DEX offer (orders.ts orderIntent): its amount in base units, its price written out.
+            if text(d["amount"]) == "0" { return tr("Cancel order") }
+            guard let amount = units(d["amount"]), let sell = text(d["sell"]), let buy = text(d["buy"]), let price = text(d["price"]) else { return nil }
+            if text(d["op"]) == "manageBuyOffer" { return tr("Buy \(amount) \(buy) at \(price) \(sell) each") }
+            if let offer = text(d["offerId"]), offer != "0" { return tr("Change order: sell \(amount) \(sell) at \(price) \(buy) each") }
+            return tr("Sell \(amount) \(sell) at \(price) \(buy) each")
         case "launch_graduate":
             return tr("Move this launch to Soroswap")
         case "launch_claim":
@@ -107,7 +114,7 @@ enum LiteTitles {
             return (tr("\(symbol) graduated"), "Soroswap")
         case let .launchClaim(symbol):
             return (tr("Collected \(symbol) creator fees"), "")
-        case let .launchV2(_, title, body):
+        case let .launchV2(_, title, body), let .order(_, title, body):
             return (title, body)
         }
     }

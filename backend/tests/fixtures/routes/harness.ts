@@ -47,6 +47,7 @@ export function setTestEnv(): void {
       "SPONSOR_SIGNER_TOKEN",
       "SPONSOR_PUBLIC_KEY",
       "LITE_ALERT_WEBHOOK",
+      "SOROSWAP_API_KEY",
       "LITE_SPONSOR_WATCH",
       "LITE_SPONSOR_REFUSAL_ALERT",
       "LITE_ACTIVATION",

@@ -213,6 +213,9 @@ enum LiteActionSummary: Equatable, Sendable {
     /// A launchpad v2 action no case above words (a refund, a rewards claim, a recipient change, …): its main step's kind
     /// and its notification, in the current language (`LaunchV2Store`).
     case launchV2(kind: String, title: String, body: String)
+    /// A limit order placed, changed or cancelled: the plan's kind ("limit_order", "limit_edit", "limit_cancel") and its
+    /// notification, in the current language (`LiteStore+Orders`).
+    case order(kind: String, title: String, body: String)
 
     /// The main step's kind, as the server names it.
     var kind: String {
@@ -227,6 +230,7 @@ enum LiteActionSummary: Equatable, Sendable {
         case .launchGraduate: "launch_graduate"
         case .launchClaim: "launch_claim"
         case .launchV2(let kind, _, _): kind
+        case .order(let kind, _, _): kind
         }
     }
 }

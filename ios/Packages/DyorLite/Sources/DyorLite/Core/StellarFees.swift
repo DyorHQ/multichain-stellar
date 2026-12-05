@@ -6,7 +6,7 @@ import StellarKit
 public enum StellarFeeDefaults {
     public static let estimates: [String: Int64] = [
         "payment": 10_000, "payment_token": 300_000, "trust": 10_000, "restore": 500_000,
-        "swap_sdex": 10_000, "swap_soroswap": 500_000, "swap_aquarius": 500_000,
+        "swap_sdex": 10_000, "swap_soroswap": 500_000, "swap_aquarius": 500_000, "limit_order": 10_000,
         "blend_submit_deposit": 750_000, "blend_submit_withdraw": 500_000,
         "launch_create": 2_500_000, "launch_buy": 500_000, "launch_sell": 500_000, "launch_graduate": 2_750_000,
         "launch_claim": 500_000,

@@ -23,6 +23,8 @@ struct StellarSwapView: View {
     /// so reading the live quote would let the details drift from what's signed.
     @State private var reviewing: StellarSwapReview?
     @State private var showSlippage = false
+    /// Limit orders for the pair on screen (`StellarLimitOrderView`).
+    @State private var showLimitOrder = false
     @State private var historyWindow: SwapHistoryService.Window = .day
     /// Counts the swaps settled here, so Swap History reads again after each.
     @State private var settledSwaps = 0
@@ -48,6 +50,13 @@ struct StellarSwapView: View {
             .navigationTitle(TradeMode.swap.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Haptics.selection(); showLimitOrder = true } label: {
+                        Label { Text(LocalizedStringResource("Limit Order", table: "StellarSwap", comment: "[tight] The title of the screen where a limit order is placed on the Stellar DEX, and of Swap's button that opens it")) } icon: {
+                            Image(systemName: "list.bullet.rectangle")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Haptics.selection(); showSlippage = true } label: {
                         Label("Slippage \(NumberStyle.basisPoints(model.slippageBps))", systemImage: "slider.horizontal.3")
@@ -63,6 +72,7 @@ struct StellarSwapView: View {
                 }
             }
             .sheet(item: $reviewing) { review in confirmation(review) }
+            .sheet(isPresented: $showLimitOrder) { StellarLimitOrderView(sell: model.tokenIn, buy: model.tokenOut) }
             // Monad's sheet, within what a Stellar swap takes: a custom value outside it is capped, and the sheet says so.
             .sheet(isPresented: $showSlippage) { SlippageSheet(slippageBps: $model.slippageBps, range: StellarSwapModel.slippageRange) }
             .onChange(of: model.slippageBps) { _, _ in model.saveSlippage() }

@@ -22,6 +22,12 @@
 // pays for the user, the payouts are the ones the user confirmed, in order, and the user's authorization holds exactly
 // one transfer of the token per payout, to that payout's address, of that payout's amount.
 //
+// Limit orders (DyorHQ on Stellar, plan step 3): a native offer on the Stellar DEX (ManageSellOffer or ManageBuyOffer)
+// is judged against the intent's `order`: the transaction holds that one operation and nothing else, of the same kind,
+// assets, amount, exact price fraction and offer id. A new or changed order trades only listed classic assets (the
+// pins'); a cancel (amount 0) may close any offer of the user's own. An open order moves nothing out of the account,
+// so it declares no outflow; the network itself holds the amount sold as the account's selling liabilities.
+//
 // Both verifiers judge the same vectors (backend/tests/vectors/gen-vectors.ts) and give the same reasons: the Swift
 // one's are these with a capital letter and a full stop.
 import { Address, Asset, scValToNative, Transaction, xdr } from "@stellar/stellar-sdk";
@@ -55,6 +61,21 @@ export interface Intent {
   /** A dispersal's recipients as the user confirmed them, in order: each address (G… or C…) and what it receives, in
    *  base units. The call's list and the transfers the user authorizes must be exactly these. */
   payouts?: { to: string; amount: string }[];
+  /** A limit order (orders.ts): the one offer operation the transaction may hold, bound field by field. */
+  order?: OrderIntent;
+}
+
+/** A native offer on the Stellar DEX as the user confirmed it. `selling` and `buying` are classic specs ("native" or
+ *  CODE:ISSUER); `amount` is base units of `selling` (ManageSellOffer) or of `buying` (ManageBuyOffer), "0" to cancel;
+ *  `price` is the exact fraction the network stores (ManageSellOffer: `buying` per `selling`; ManageBuyOffer: `selling`
+ *  per `buying`); `offerId` is "0" for a new order, or the id of the user's own open offer to change or cancel. */
+export interface OrderIntent {
+  op: "manageSellOffer" | "manageBuyOffer";
+  selling: string;
+  buying: string;
+  amount: string;
+  price: { n: number; d: number };
+  offerId: string;
 }
 
 /** The network's fee caps, in stroops (networks.ts FeePolicy; the app pins the same values). */
@@ -199,6 +220,14 @@ export interface VerifyContext {
    *  holds the user's reserve and costs a fee, so a step may not enable one the action doesn't need. Absent or null
    *  binds nothing (the server's own check of what it built from the request). */
   enables?: Set<string> | null;
+  /** The classic assets a limit order may trade, by spec ("native" or CODE:ISSUER): the pinned listed ones. The
+   *  network's listed classic assets (listedClassicSpecs) when absent. */
+  listedClassic?: Set<string>;
+}
+
+/** `net`'s listed classic assets, by spec: what a new or changed limit order may name on either side. */
+export function listedClassicSpecs(net: NetworkConfig): Set<string> {
+  return new Set(net.assets.filter((a) => a.classic && a.listed !== false).map((a) => a.classic as string));
 }
 
 /** The token-spend functions (SEP-41 and the SAC), with the position of the account the tokens leave, of the amount,
@@ -246,6 +275,12 @@ const PAYOUTS = "the payouts are not the ones you confirmed";
 const PAYOUT_AUTH = "the transaction doesn't authorize exactly one transfer per payout";
 /** A payout to the token's own contract or to Disperse itself: neither can ever send it back. */
 const PAYOUT_LOST = "a payout goes to the token or to Disperse itself, where it would be lost";
+/** An offer operation that isn't, field for field, the order the intent carries. */
+const ORDER = "the order is not the one you confirmed";
+/** A new or changed order of an asset the pins don't list. */
+const ORDER_ASSET = "the order trades an asset this app doesn't list";
+/** A limit order step with anything beside its one offer operation. */
+const ORDER_ALONE = "a limit order must be the transaction's only operation";
 /** A contract call (or a restore) with other operations beside it: the network takes it alone, so anything else in the
  *  transaction is not what the review shows. */
 const SOROBAN_ALONE = "a contract call must be the transaction's only operation";
@@ -1042,6 +1077,10 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
         }
         break;
       }
+      case "manageSellOffer":
+      case "manageBuyOffer":
+        checkOrder(tx, op, intent, ctx.listedClassic ?? listedClassicSpecs(env.network));
+        break;
       case "restoreFootprint": {
         // Archived entries come back only as their own step, and only the app's own data (§4.9).
         if (intent.kind !== "restore") fail("restoring archived data is only allowed as its own action");
@@ -1068,6 +1107,37 @@ export function verifyTransaction(tx: Transaction, intent: Intent, ctx: VerifyCo
     if (cap === null || amount > cap) fail(`the transaction spends more than this action declares (${asset})`);
   }
   return { outflow: Object.fromEntries([...outflow].map(([k, v]) => [k, v.toString()])) };
+}
+
+/** A classic asset as its spec: "native" or CODE:ISSUER. */
+function specOf(a: Asset): string {
+  return a.isNative() ? "native" : `${a.getCode()}:${a.getIssuer()}`;
+}
+
+/** A limit order: the transaction's one operation is the offer the intent carries, field for field. The parsed op
+ *  gives the price only as a rounded decimal, so the exact fraction is read from the envelope's own XDR. A new or
+ *  changed order names listed assets only; a cancel (amount 0) may close any of the user's own offers. The offer
+ *  moves nothing out of the account (the network holds what it sells as selling liabilities), so it adds no outflow.
+ *  TxVerifier.checkOrder is the same rule (shared vectors: Vectors/orders.json). */
+function checkOrder(tx: Transaction, op: any, intent: Intent, listed: Set<string>): void {
+  const order = intent.order;
+  if (intent.kind !== "limit_order" || !order) fail(`operation ${op.type} is not part of this action`);
+  if (tx.operations.length !== 1) fail(ORDER_ALONE);
+  if (op.type !== order.op) fail(ORDER);
+  const selling = specOf(op.selling as Asset);
+  const buying = specOf(op.buying as Asset);
+  if (selling !== order.selling || buying !== order.buying || selling === buying) fail(ORDER);
+  const amount = stroops(op.type === "manageBuyOffer" ? op.buyAmount : op.amount);
+  if (units(order.amount) === null || amount !== units(order.amount)) fail(ORDER);
+  if (amount !== 0n && (!listed.has(selling) || !listed.has(buying))) fail(ORDER_ASSET);
+  if (String(op.offerId) !== order.offerId || !/^(0|[1-9][0-9]{0,18})$/.test(order.offerId)) fail(ORDER);
+  // A new order (offer id 0) that sells nothing would be malformed on the network; refuse it here too.
+  if (order.offerId === "0" && amount === 0n) fail(ORDER);
+  const envelope = tx.toEnvelope();
+  const raw = envelope.switch() === xdr.EnvelopeType.envelopeTypeTxV0() ? envelope.v0().tx().operations() : envelope.v1().tx().operations();
+  const body = raw[0].body();
+  const price = op.type === "manageBuyOffer" ? body.manageBuyOfferOp().price() : body.manageSellOfferOp().price();
+  if (price.n() !== order.price.n || price.d() !== order.price.d || price.n() <= 0 || price.d() <= 0) fail(ORDER);
 }
 
 /** The WASM hash (lowercase hex) a contract created at runtime counts by for `runtimeContracts`, from its instance

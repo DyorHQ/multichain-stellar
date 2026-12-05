@@ -6,7 +6,7 @@
     "admin": { "policy": "single-key", "account": "GCNORDLUEAMRREWXV35ZF2LZC22SOTTF45V334DCVB5GPT5LVD37LSBK", "signers": [] },
     "guardian": { "policy": "single-key", "account": "GA2AYDEI3CM6NNHDXUSM3XU3OPMTSJHYLMFSS7RMW2H66YIW7N5A62O2", "signers": [] },
     "treasury": { "policy": "single-key", "account": "GDHIVVDS3R6PLVTXESN2MUAG4XUQWPTVP2LC63PX6ASEEND2J3LO2UXE", "signers": [] },
-    "sponsorHot": { "policy": "single-key", "account": null, "signers": [] },
+    "sponsorHot": { "policy": "single-key", "account": "GA6UYY5UHSDBINVDE2S2SAWQEVNGWTMTGBMXXRX2Z6UZBUMEWEGYJWVK", "signers": [] },
     "keeper": { "policy": "single-key", "account": "GA4VRJU4MMLHFNS3VIYGDRPLKOHG5HXWCNN2RSNWUTDOZXARV3AWWV5U", "signers": [] }
   }
 }

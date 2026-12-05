@@ -296,6 +296,15 @@ export const env = {
     if (url.protocol !== "https:") throw new Error("LITE_ALERT_WEBHOOK must be https");
     return value;
   },
+  /** SOROSWAP_API_KEY: the Soroswap aggregator API's key (soroswap.ts), an Edge Function secret of the Supabase project
+   *  that runs these functions; DyorHQ's partner fee is set on it in Soroswap's console. Unset, Swap uses its own
+   *  venues only (mainnet-env-check.ts lists it as needed on mainnet). Never logged, returned or quoted in an error. */
+  get soroswapApiKey(): string | undefined {
+    const value = read("SOROSWAP_API_KEY");
+    if (value === undefined) return undefined;
+    if (value.length < 16 || value.length > 512 || /\s/.test(value)) throw new Error("SOROSWAP_API_KEY doesn't look like an API key (16 to 512 characters, no spaces)");
+    return value;
+  },
   /** LITE_SPONSOR_WATCH (on or off): whether the indexer watches the sponsor (lite-indexer/jobs/sponsor_watch.ts). On
    *  unless set on mainnet, off unless set on testnet. */
   get sponsorWatchEnabled(): boolean {

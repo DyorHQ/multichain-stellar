@@ -30,6 +30,35 @@
         }
       }
     },
+    "%@ per %@" : {
+      "comment" : "A limit order's price field, its unit: how much of the first asset one of the second brings (USDC per XLM). The values are asset codes, never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ por %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ par %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@당 %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ / %2$@"
+          }
+        }
+      }
+    },
     "Allow High Price Impact Buys" : {
       "comment" : "[tight] Trading Preferences on Stellar: a switch, off by default, that lets a swap buying with XLM or USDC go through when it would move the price more than the app normally allows",
       "localizations" : {
@@ -59,6 +88,35 @@
         }
       }
     },
+    "Amount (%@)" : {
+      "comment" : "[tight] A limit order's amount field: how much of the asset (its code, never translated) the order sells or buys",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cantidad (%@)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Montant (%@)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수량 (%@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数量 (%@)"
+          }
+        }
+      }
+    },
     "Balance %@ XLM, of which %@ XLM is locked as Stellar's minimum balance" : {
       "comment" : "VoiceOver: the XLM balance under Swap's 'You Pay' on Stellar. The values are amounts of XLM: the balance, then the part Stellar keeps in the account as its minimum balance. Stellar and XLM are never translated",
       "localizations" : {
@@ -84,6 +142,93 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "余额 %1$@ XLM，其中 %2$@ XLM 作为 Stellar 最低余额被锁定"
+          }
+        }
+      }
+    },
+    "Buy %@" : {
+      "comment" : "[tight] A limit order's side: buy the asset (its code, never translated) at a price you set",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprar %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acheter %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 매수"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "买入 %@"
+          }
+        }
+      }
+    },
+    "Cancel" : {
+      "comment" : "[tight] The button beside an open limit order that takes it off the Stellar DEX",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "취소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        }
+      }
+    },
+    "Cancel Order" : {
+      "comment" : "[tight] The title of the review that takes an open limit order off the Stellar DEX",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar orden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler l'ordre"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 취소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消订单"
           }
         }
       }
@@ -204,6 +349,122 @@
         }
       }
     },
+    "Limit Order" : {
+      "comment" : "[tight] The title of the screen where a limit order is placed on the Stellar DEX, and of Swap's button that opens it",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orden límite"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordre limite"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정가 주문"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限价单"
+          }
+        }
+      }
+    },
+    "Limit orders trade Stellar assets only. Pick two in Swap first." : {
+      "comment" : "In place of the limit order form when Swap's pair includes a DyorHQ coin, which can't be traded with an order on the Stellar DEX. Stellar is never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las órdenes límite solo operan activos de Stellar. Elige dos en Intercambiar primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les ordres à cours limité ne portent que sur des actifs Stellar. Choisissez-en deux dans Échanger d'abord."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정가 주문은 Stellar 자산만 거래합니다. 먼저 스왑에서 두 자산을 선택하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限价单仅支持 Stellar 资产。请先在兑换中选择两种资产。"
+          }
+        }
+      }
+    },
+    "No DyorHQ fee. Each open order keeps %@ XLM until it fills or you cancel it." : {
+      "comment" : "Under the limit order form: DyorHQ charges nothing for an order on the Stellar DEX, and the network keeps this much of the account's XLM (0.5) for each open order. XLM and DyorHQ are never translated",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin comisión de DyorHQ. Cada orden abierta retiene %@ XLM hasta que se ejecute o la canceles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucuns frais DyorHQ. Chaque ordre ouvert bloque %@ XLM jusqu'à son exécution ou son annulation."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 수수료는 없습니다. 미체결 주문마다 체결되거나 취소할 때까지 %@ XLM이 묶입니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DyorHQ 不收取费用。每个未成交订单会占用 %@ XLM，直到成交或你取消为止。"
+          }
+        }
+      }
+    },
+    "No open orders." : {
+      "comment" : "In place of the list of the account's open limit orders when it has none",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay órdenes abiertas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun ordre ouvert."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미체결 주문이 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有未成交订单。"
+          }
+        }
+      }
+    },
     "On Stellar, slippage is from %@ to %@. A custom value outside that range is capped." : {
       "comment" : "Swap's slippage sheet on Stellar, under the custom value: the range a Stellar swap takes, and that a custom value outside it is capped to it. The values are percentages (0.01%, 10%). Stellar is never translated",
       "localizations" : {
@@ -229,6 +490,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Stellar 上，滑点范围为 %1$@ 至 %2$@。超出此范围的自定义值会被限制在范围内。"
+          }
+        }
+      }
+    },
+    "Open Orders" : {
+      "comment" : "[tight] The header of the list of the account's limit orders still on the Stellar DEX",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Órdenes abiertas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordres ouverts"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미체결 주문"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未成交订单"
+          }
+        }
+      }
+    },
+    "Place Order" : {
+      "comment" : "[tight] The review's button that signs and sends a new limit order",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crear orden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passer l'ordre"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提交订单"
           }
         }
       }
@@ -345,6 +664,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "价格影响未知"
+          }
+        }
+      }
+    },
+    "Review Order" : {
+      "comment" : "[tight] The button that opens the review of a new limit order",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar orden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifier l'ordre"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 검토"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看订单"
+          }
+        }
+      }
+    },
+    "Sell %@" : {
+      "comment" : "[tight] A limit order's side: sell the asset (its code, never translated) at a price you set",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vender %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vendre %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 매도"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卖出 %@"
           }
         }
       }
@@ -635,6 +1012,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法读取此次兑换的价格影响。兑换前请核对你将收到的数量。"
+          }
+        }
+      }
+    },
+    "at %@ %@ each" : {
+      "comment" : "Under an open limit order's amount: the price it sells at, per unit (%1$@), and the asset it is paid in (%2$@, its code, never translated)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a %@ %@ cada uno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "à %@ %@ l'unité"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개당 %1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个 %1$@ %2$@"
           }
         }
       }

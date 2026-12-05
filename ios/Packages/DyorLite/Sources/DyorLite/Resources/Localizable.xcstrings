@@ -839,6 +839,35 @@
         }
       }
     },
+    "Buy %@ %@ at %@ %@ each" : {
+      "comment" : "A transaction's title for a limit buy: %1$@ %2$@ is the amount and asset bought, %3$@ %4$@ the price paid per unit and its asset.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprar %@ %@ a %@ %@ cada uno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acheter %@ %@ à %@ %@ l'unité"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@ 매수 (개당 %3$@ %4$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以每个 %3$@ %4$@ 的价格买入 %1$@ %2$@"
+          }
+        }
+      }
+    },
     "Buy %@ with %@ %@" : {
       "comment" : "A transaction's title: %1$@ is a launch's coin; %2$@ %3$@ is the amount paid and its asset.",
       "localizations" : {
@@ -893,6 +922,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消"
+          }
+        }
+      }
+    },
+    "Cancel order" : {
+      "comment" : "A button and a transaction's title: take an open limit order off the Stellar DEX.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar orden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler l'ordre"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 취소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消订单"
+          }
+        }
+      }
+    },
+    "Change order: sell %@ %@ at %@ %@ each" : {
+      "comment" : "A transaction's title when an open limit order is changed: %1$@ %2$@ is the new amount and asset sold, %3$@ %4$@ the new price per unit and its asset.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar orden: vender %@ %@ a %@ %@ cada uno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier l'ordre : vendre %@ %@ à %@ %@ l'unité"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 변경: %1$@ %2$@ 매도 (개당 %3$@ %4$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改订单：以每个 %3$@ %4$@ 的价格卖出 %1$@ %2$@"
           }
         }
       }
@@ -1796,6 +1883,35 @@
         }
       }
     },
+    "Edit order" : {
+      "comment" : "A button: change the amount or price of an open limit order.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar orden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier l'ordre"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 수정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改订单"
+          }
+        }
+      }
+    },
     "Enable %@" : {
       "comment" : "A transaction's title: turn on an asset in the account (a Stellar trustline); %@ is its code. DyorHQ pays the reserve.",
       "localizations" : {
@@ -2633,6 +2749,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "发射"
+          }
+        }
+      }
+    },
+    "Limit buy" : {
+      "comment" : "A button and screen title: place an order to buy an asset only at a price you set (a limit order on the Stellar DEX).",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compra límite"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achat à cours limité"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정가 매수"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限价买入"
+          }
+        }
+      }
+    },
+    "Limit sell" : {
+      "comment" : "A button and screen title: place an order to sell an asset only at a price you set (a limit order on the Stellar DEX).",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Venta límite"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vente à cours limité"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정가 매도"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限价卖出"
           }
         }
       }
@@ -4000,6 +4174,93 @@
         }
       }
     },
+    "Order cancelled" : {
+      "comment" : "A notification's title: an open limit order was taken off the Stellar DEX.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orden cancelada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordre annulé"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 취소됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订单已取消"
+          }
+        }
+      }
+    },
+    "Order changed" : {
+      "comment" : "A notification's title: an open limit order's amount or price was changed.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orden modificada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordre modifié"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 변경됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订单已修改"
+          }
+        }
+      }
+    },
+    "Order placed" : {
+      "comment" : "A notification's title: a limit order is now open on the Stellar DEX.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orden creada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordre passé"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주문 완료"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订单已提交"
+          }
+        }
+      }
+    },
     "Paid by DyorHQ" : {
       "comment" : "The review sheet: the network fee's value.",
       "localizations" : {
@@ -4750,6 +5011,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "卖出 %@ %@"
+          }
+        }
+      }
+    },
+    "Sell %@ %@ at %@ %@ each" : {
+      "comment" : "A transaction's title for a limit sell: %1$@ %2$@ is the amount and asset sold, %3$@ %4$@ the price asked per unit and its asset.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vender %@ %@ a %@ %@ cada uno"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vendre %@ %@ à %@ %@ l'unité"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@ 매도 (개당 %3$@ %4$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以每个 %3$@ %4$@ 的价格卖出 %1$@ %2$@"
           }
         }
       }
