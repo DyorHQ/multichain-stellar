@@ -15,5 +15,10 @@
   },
   "dependencies": {
     "viem": "^2.56.3"
+  },
+  "overrides": {
+    "viem": {
+      "ws": "^8.23.0"
+    }
   }
 }
