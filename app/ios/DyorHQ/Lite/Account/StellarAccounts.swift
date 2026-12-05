@@ -33,7 +33,7 @@ enum StellarOnlyStore {
               let stellar = account.stellar, isStellarOnly(account) else { return nil }
         switch account.method {
         case .watchOnly: return account
-        case .imported: return StellarKeychain.hasSeed(account: stellar, network: DyorHQLiteKeys.network) ? account : nil
+        case .imported: return StellarKeychain.hasSeed(account: stellar) ? account : nil
         default: return nil
         }
     }
@@ -41,7 +41,7 @@ enum StellarOnlyStore {
     /// Keeps `signer`'s seed in the Keychain and the account here; nil when the Keychain refused the seed.
     static func keep(_ signer: StellarSigner, defaults: UserDefaults = .standard) -> Session.Account? {
         guard let seed = try? StrKey.decode(.seed, signer.secret),
-              (try? StellarKeychain.saveSeed(seed, account: signer.address, network: DyorHQLiteKeys.network)) != nil else { return nil }
+              (try? StellarKeychain.saveSeed(seed, account: signer.address)) != nil else { return nil }
         let id = internalID(for: signer.address)
         try? StellarKeychain.saveAccount(signer.address, owner: id.checksummed)
         DyorHQLiteKeys.store(signer.address, for: id, defaults: defaults)

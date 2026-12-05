@@ -28,7 +28,7 @@ enum DyorHQLiteKeys {
     private static func keepSeedAccount(_ stellar: String, for evm: Address) {
         let owner = evm.checksummed
         guard SeedAccountChecks.shared.first(owner), StellarKeychain.account(owner: owner) == nil,
-              StellarKeychain.hasSeed(account: stellar, network: network) else { return }
+              StellarKeychain.hasSeed(account: stellar) else { return }
         try? StellarKeychain.saveAccount(stellar, owner: owner)
     }
 
@@ -40,7 +40,7 @@ enum DyorHQLiteKeys {
     static func keptSeedAccount(for evm: Address) -> String? {
         guard let stellar = StellarKeychain.account(owner: evm.checksummed),
               let id = StellarAccountID(stellar), id.kind == .account, id.checksummed == stellar,
-              StellarKeychain.hasSeed(account: stellar, network: network) else { return nil }
+              StellarKeychain.hasSeed(account: stellar) else { return nil }
         return stellar
     }
 
@@ -207,7 +207,7 @@ struct GatedSeedKeyProvider: LiteKeyProvider {
         self.address = address
         self.methodLabel = methodLabel
         self.network = network
-        self.seed = seed ?? { StellarKeychain.seed(account: address, network: network) }
+        self.seed = seed ?? { StellarKeychain.seed(account: address) }
         self.ownerCheck = ownerCheck
     }
 
@@ -327,7 +327,7 @@ enum LiteKeyBootstrap {
     private static func save(_ signer: StellarSigner, evm: Address) {
         guard let seed = try? StrKey.decode(.seed, signer.secret) else { return }
         // Remember the address only once the seed is in the Keychain: an address without its seed can't sign.
-        guard (try? StellarKeychain.saveSeed(seed, account: signer.address, network: DyorHQLiteKeys.network)) != nil else { return }
+        guard (try? StellarKeychain.saveSeed(seed, account: signer.address)) != nil else { return }
         // Beside the seed too, which a reinstall keeps as it keeps the account's Monad key (`stellarAddress(for:)`).
         try? StellarKeychain.saveAccount(signer.address, owner: evm.checksummed)
         DyorHQLiteKeys.store(signer.address, for: evm)

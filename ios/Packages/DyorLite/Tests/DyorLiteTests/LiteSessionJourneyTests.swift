@@ -53,18 +53,18 @@ final class LiteSessionJourneyTests: XCTestCase {
         XCTAssertEqual(vault.load(account: account, network: "testnet"), saved)
 
         // Sign out of Stellar: the session goes, refresh token included; the seed stays.
-        try StellarKeychain.saveSeed(TestAccount.seed, account: account, network: "testnet")
+        try StellarKeychain.saveSeed(TestAccount.seed, account: account)
         StellarKeychain.eraseSession(account: account, network: "testnet")
         XCTAssertNil(StellarKeychain.session(account: account, network: "testnet"))
         XCTAssertNil(StellarKeychain.refreshToken(account: account, network: "testnet"))
-        XCTAssertNotNil(StellarKeychain.seed(account: account, network: "testnet"))
+        XCTAssertNotNil(StellarKeychain.seed(account: account))
 
         // Sign-out of the app and erase: everything.
         try StellarKeychain.saveSession(token: "again", expiresAt: expiresAt, refreshToken: "lrt_again", account: account, network: "mainnet")
         StellarKeychain.erase(account: account)
         XCTAssertNil(StellarKeychain.session(account: account, network: "mainnet"))
         XCTAssertNil(StellarKeychain.refreshToken(account: account, network: "mainnet"))
-        XCTAssertNil(StellarKeychain.seed(account: account, network: "testnet"))
+        XCTAssertNil(StellarKeychain.seed(account: account))
         #endif
     }
 

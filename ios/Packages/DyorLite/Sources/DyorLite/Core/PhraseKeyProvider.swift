@@ -96,7 +96,7 @@ public struct StoredSeedKeyProvider: LiteKeyProvider {
 
     public init(address: String, methodLabel: String, network: String) {
         self.init(address: address, methodLabel: methodLabel, network: network,
-                  seed: { StellarKeychain.seed(account: address, network: network) }, owner: .device)
+                  seed: { StellarKeychain.seed(account: address) }, owner: .device)
     }
 
     /// The provider as hosts made it while App Lock gated signing: `appLock` is no longer read.

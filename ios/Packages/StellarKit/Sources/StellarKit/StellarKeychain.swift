@@ -5,7 +5,7 @@ import Foundation
 #if canImport(Security)
 import Security
 
-/// Where Lite keeps what it needs between launches, per account and network:
+/// Where Lite keeps what it needs between launches, per account (the seed) and per account and network (the session):
 /// - the Stellar seed for accounts whose secret isn't re-derivable at signing time (email & password, imported key):
 ///   Keychain, `WhenUnlockedThisDeviceOnly`, never synced, never backed up;
 /// - the Lite session: its access token and the refresh token that renews it (not keys: a session only reads and
@@ -17,20 +17,43 @@ import Security
 public enum StellarKeychain {
     static let service = "fun.dyorhq.lite"
 
-    public static func saveSeed(_ seed: [UInt8], account: String, network: String) throws {
-        try save(Data(seed), key: "seed.\(network).\(account)")
+    /// The seed is filed once per account, for every network: a Stellar key is the same on mainnet and testnet, so the
+    /// network toggle opens the same account on both without a second import. Builds before the toggle filed it per
+    /// network (`seed.testnet.<account>`); `seed` and `hasSeed` move such an item to the network-free entry the first
+    /// time they meet it, so the update needs no step of its own.
+    public static func saveSeed(_ seed: [UInt8], account: String) throws {
+        try save(Data(seed), key: seedKey(account))
+        for network in legacyNetworks { delete(key: legacySeedKey(account, network: network)) }
     }
 
-    public static func seed(account: String, network: String) -> [UInt8]? {
-        load(key: "seed.\(network).\(account)").map { [UInt8]($0) }
+    public static func seed(account: String) -> [UInt8]? {
+        migrateLegacySeed(account: account)
+        return load(key: seedKey(account)).map { [UInt8]($0) }
     }
 
-    /// Whether a seed is kept for `account` on `network`, without reading it.
-    public static func hasSeed(account: String, network: String) -> Bool {
-        var q = base("seed.\(network).\(account)")
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    /// Whether a seed is kept for `account`, without reading it (a legacy item is moved first, which reads it once).
+    public static func hasSeed(account: String) -> Bool {
+        migrateLegacySeed(account: account)
+        return exists(key: seedKey(account))
     }
+
+    /// Moves a seed filed per network by an earlier build to the network-free entry: testnet's first (every earlier
+    /// build pinned testnet), then mainnet's. Nothing moves when the entry already exists; the legacy items are deleted
+    /// only once the move is saved, so a failed save loses nothing. Returns whether a seed moved.
+    @discardableResult
+    public static func migrateLegacySeed(account: String) -> Bool {
+        let legacy = legacyNetworks.map { legacySeedKey(account, network: $0) }.filter(exists(key:))
+        guard !legacy.isEmpty else { return false }
+        if !exists(key: seedKey(account)) {
+            guard let data = load(key: legacy[0]), (try? save(data, key: seedKey(account))) != nil else { return false }
+        }
+        for key in legacy { delete(key: key) }
+        return true
+    }
+
+    static let legacyNetworks = ["testnet", "mainnet"]
+    static func seedKey(_ account: String) -> String { "seed.\(account)" }
+    static func legacySeedKey(_ account: String, network: String) -> String { "seed.\(network).\(account)" }
 
     /// The Stellar account whose seed was kept for `owner` (the app's account it belongs to), kept beside that seed: iOS
     /// deletes an app's preferences with the app and keeps its Keychain items, so after a reinstall this is how the app
@@ -80,8 +103,9 @@ public enum StellarKeychain {
     /// Everything Lite stored for `account`, sessions and their refresh tokens included (sign-out, account deletion,
     /// "erase this device").
     public static func erase(account: String) {
-        for network in ["testnet", "mainnet"] {
-            delete(key: "seed.\(network).\(account)")
+        delete(key: seedKey(account))
+        for network in legacyNetworks {
+            delete(key: legacySeedKey(account, network: network))
             delete(key: "session.\(network).\(account)")
         }
     }
@@ -109,6 +133,12 @@ public enum StellarKeychain {
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
         return out as? Data
+    }
+
+    private static func exists(key: String) -> Bool {
+        var q = base(key)
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
     }
 
     private static func delete(key: String) {

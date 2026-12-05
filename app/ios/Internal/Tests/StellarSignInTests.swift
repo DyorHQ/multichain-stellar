@@ -52,7 +52,7 @@ final class StellarSignInTests: XCTestCase {
             StellarKeychain.erase(account: stellar)
         }
         // What the earlier build's import left: the seed in the Keychain and the address in the preferences.
-        try StellarKeychain.saveSeed(seed, account: stellar, network: "testnet")
+        try StellarKeychain.saveSeed(seed, account: stellar)
         DyorHQLiteKeys.store(stellar, for: evm, defaults: updated)
         XCTAssertNil(StellarKeychain.account(owner: evm.checksummed))
 
@@ -81,11 +81,67 @@ final class StellarSignInTests: XCTestCase {
         }
         try StellarKeychain.saveAccount(stellar, owner: evm.checksummed)
         XCTAssertNil(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()), "no seed")
-        try StellarKeychain.saveSeed(seed, account: stellar, network: "testnet")
-        XCTAssertTrue(StellarKeychain.hasSeed(account: stellar, network: "testnet"))
+        try StellarKeychain.saveSeed(seed, account: stellar)
+        XCTAssertTrue(StellarKeychain.hasSeed(account: stellar))
         XCTAssertEqual(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()), stellar)
         try StellarKeychain.saveAccount(stellar.lowercased(), owner: evm.checksummed)
         XCTAssertNil(DyorHQLiteKeys.stellarAddress(for: evm, defaults: try freshDefaults()), "not the exact G…")
+    }
+
+    // MARK: One key for both networks
+
+    /// A seed filed per network by a build before the network toggle (`seed.testnet.<account>`) moves to the network-free
+    /// entry the first time it is read, so the same imported account opens on mainnet and testnet without a second
+    /// import (mainnet plan, section 2). The legacy item is gone after the move, and a move never overwrites a seed
+    /// already in the new entry.
+    func testASeedFiledPerNetworkMovesToTheNetworkFreeEntry() throws {
+        try requireKeychain()
+        let seed = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        let stellar = try StellarSigner(seed: seed).address
+        addTeardownBlock { @MainActor in StellarKeychain.erase(account: stellar) }
+        try saveLegacySeed(seed, account: stellar, network: "testnet")
+        XCTAssertTrue(legacySeedExists(account: stellar, network: "testnet"))
+
+        XCTAssertTrue(StellarKeychain.hasSeed(account: stellar), "found through the legacy item")
+        XCTAssertEqual(StellarKeychain.seed(account: stellar), seed)
+        XCTAssertFalse(legacySeedExists(account: stellar, network: "testnet"), "moved, not copied")
+        XCTAssertFalse(StellarKeychain.migrateLegacySeed(account: stellar), "nothing left to move")
+
+        // A leftover legacy item never replaces the seed already in the new entry; it is only removed.
+        let other = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        try saveLegacySeed(other, account: stellar, network: "mainnet")
+        XCTAssertTrue(StellarKeychain.migrateLegacySeed(account: stellar))
+        XCTAssertEqual(StellarKeychain.seed(account: stellar), seed)
+        XCTAssertFalse(legacySeedExists(account: stellar, network: "mainnet"))
+
+        // Erasing the account removes every form of the seed.
+        try saveLegacySeed(other, account: stellar, network: "testnet")
+        StellarKeychain.erase(account: stellar)
+        XCTAssertNil(StellarKeychain.seed(account: stellar))
+        XCTAssertFalse(legacySeedExists(account: stellar, network: "testnet"))
+    }
+
+    /// A seed item as builds before the toggle wrote it, with the same service and attributes.
+    private func saveLegacySeed(_ seed: [UInt8], account: String, network: String) throws {
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "fun.dyorhq.lite",
+            kSecAttrAccount as String: "seed.\(network).\(account)",
+        ]
+        SecItemDelete(item as CFDictionary)
+        var add = item
+        add[kSecValueData as String] = Data(seed)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        add[kSecAttrSynchronizable as String] = false
+        let status = SecItemAdd(add as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+
+    private func legacySeedExists(account: String, network: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "fun.dyorhq.lite",
+            kSecAttrAccount as String: "seed.\(network).\(account)", kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
     /// These tests keep items in the Keychain, as the app does. A test host built without signing
@@ -235,7 +291,7 @@ final class StellarSignInTests: XCTestCase {
         LiteKeyBootstrap.didImport(privateKey: privateKey, evm: evm)
         let stellar = try XCTUnwrap(DyorHQLiteKeys.stellarAddress(for: evm), "the import keeps the Stellar key")
         XCTAssertEqual(stellar, try StellarDerivation.fromSecp256k1(privateKey: [UInt8](privateKey)).address)
-        XCTAssertNotNil(StellarKeychain.seed(account: stellar, network: "testnet"))
+        XCTAssertNotNil(StellarKeychain.seed(account: stellar))
         let owner = OwnerPrompts()
         func keys() throws -> LiteKeyProvider {
             try XCTUnwrap(DyorHQLiteKeys.make(method: .imported, stellar: stellar, owner: owner.check, phrase: { _ in "" }))
@@ -337,7 +393,7 @@ final class StellarSignInTests: XCTestCase {
         await StellarLiveSession.signOut(owner: evm)
         LiteKeyBootstrap.forget(evm: evm)
         XCTAssertNil(DyorHQLiteKeys.stellarAddress(for: evm))
-        XCTAssertNil(StellarKeychain.seed(account: stellar, network: "testnet"))
+        XCTAssertNil(StellarKeychain.seed(account: stellar))
         XCTAssertNil(StellarKeychain.refreshToken(account: stellar, network: "testnet"))
         XCTAssertFalse(UserDefaults.standard.bool(forKey: LiteSession.activatedKey(stellar)))
 
