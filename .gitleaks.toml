@@ -204,8 +204,8 @@ keywords = ["key", "secret", "token"]
 [[rules]]
 id = "dyorhq-known-secret-variable"
 description = "Known secret variable with a literal value"
-regex = '''(?:APP_JWT_SECRET|PRIVY_APP_SECRET|AURORA_API_KEY|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|PINATA_JWT|PINATA_API_KEY|PINATA_API_SECRET|OPENSEA_API_KEY|ALCHEMY_API_KEY|PIMLICO_API_KEY|TREASURY_KEY|OWNER_KEY|DEPLOYER_KEY|RELAYER_KEY|KEEPER_KEY|OPERATOR_KEY|SIGNER_KEY|MNEMONIC|SEED_PHRASE)["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9_+/=-]{16,})'''
-keywords = ["app_jwt_secret", "privy_app_secret", "aurora_api_key", "service_role_key", "pinata_jwt", "pinata_api_key", "pinata_api_secret", "opensea_api_key", "alchemy_api_key", "pimlico_api_key", "treasury_key", "owner_key", "deployer_key", "relayer_key", "keeper_key", "operator_key", "signer_key", "mnemonic", "seed_phrase"]
+regex = '''(?:APP_JWT_SECRET|PRIVY_APP_SECRET|AURORA_API_KEY|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|PINATA_JWT|PINATA_API_KEY|PINATA_API_SECRET|OPENSEA_API_KEY|ALCHEMY_API_KEY|PIMLICO_API_KEY|SOROSWAP_API_KEY|SIGNER_SECRET|SPONSOR_SECRET|TREASURY_KEY|OWNER_KEY|DEPLOYER_KEY|RELAYER_KEY|KEEPER_KEY|OPERATOR_KEY|SIGNER_KEY|MNEMONIC|SEED_PHRASE)["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9_+/=-]{16,})'''
+keywords = ["app_jwt_secret", "privy_app_secret", "aurora_api_key", "service_role_key", "pinata_jwt", "pinata_api_key", "pinata_api_secret", "opensea_api_key", "alchemy_api_key", "pimlico_api_key", "soroswap_api_key", "signer_secret", "sponsor_secret", "treasury_key", "owner_key", "deployer_key", "relayer_key", "keeper_key", "operator_key", "signer_key", "mnemonic", "seed_phrase"]
 
 [[allowlists]]
 description = "Public values: contract addresses, Stellar public StrKeys (G… accounts, C… contracts, M… muxed accounts), the Stellar key of SEP-5's first published test vector (the shared vectors' test keypair), the Supabase publishable key and anon JWTs, the jwt.io example token, the anvil/hardhat default keys, the fork-only dev keys of app/scripts/dev/seed-moments-fork.mjs, the AWS documentation examples"

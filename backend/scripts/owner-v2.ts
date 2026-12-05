@@ -17,13 +17,25 @@
 //           admin-v2.ts, then asks "Sign and submit? [y/N]" in a terminal, signs, submits and waits. It accepts only
 //           the calls admin-v2.ts writes (its ADMIN_FNS), shows the description it derives from the decoded call, and
 //           escapes every character from the file or the chain that isn't printable ASCII.
+//           --cosign: for a role account that is a multisig (mainnet plan, section 1). The envelope may already carry
+//           other signers' signatures; each must be a valid signature by a signer of the source account, once. It
+//           adds the signature of the key in SIGNER_SECRET (type it with `read -rs SIGNER_SECRET && export
+//           SIGNER_SECRET`), which must be one of the account's signers, then submits once the signatures meet the
+//           threshold the call needs, or saves the envelope back to <file> for the next signer.
+//   multisig <admin|guardian|treasury> --signers <G…,G…,G…> [--decode-only]: turns the role's testnet account into a
+//           2-of-3 multisig (three signer keys of weight 1, its own key at weight 0, every threshold at 2) in one
+//           transaction signed by the role's key, after a yes in a terminal. It shows the plan and checks the account
+//           as it would be after, refuses keys that break the custody rules (custody-testnet.json), and prints the
+//           lines to put in custody-testnet.json. From then on the role signs with sign --cosign.
 //
 // No secret is ever printed: keys are read by the script and only addresses are shown.
 import { Buffer } from "node:buffer";
-import { Address, Asset, FeeBumpTransaction, type Keypair, Operation, scValToNative, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Address, Asset, BASE_FEE, FeeBumpTransaction, type Keypair, Operation, scValToNative, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { TESTNET } from "../supabase/functions/_shared/networks.ts";
 import { ADMIN_FNS, type AdminFn, adminFn, type AdminTarget, type ArgValue, decodeAdminArgs, describeAdminCall, MAX_VALID_FOR } from "./admin-v2.ts";
 import { aquariusLiveCheck, loadAquariusFixtures } from "./lib/aqua-float.ts";
+import { custodyErrors, custodyPath, parseCustody } from "./lib/custody.ts";
+import { afterSetup, checkMultisig, isAccountKey, type MultisigSpec, requiredWeight, setupBlockers, setupOperations, specErrors, tallySignatures, weights } from "./lib/multisig.ts";
 import {
   completeRoles,
   consoleIo,
@@ -80,7 +92,8 @@ export const USAGE = [
   "usage: owner-v2.ts keys",
   "       owner-v2.ts trust",
   "       owner-v2.ts check [--aquarius off|auto] [--fund-aqua-float]   (--aquarius is off by default, O7)",
-  "       owner-v2.ts sign <file> --as admin|governance|guardian|v1-admin [--decode-only]",
+  "       owner-v2.ts sign <file> --as admin|governance|guardian|v1-admin [--decode-only] [--cosign]",
+  "       owner-v2.ts multisig admin|guardian|treasury --signers <G…,G…,G…> [--decode-only]",
   "Testnet only. The secrets directory is $DYOR_SECRETS_DIR, else .secrets/ in the repository.",
 ].join("\n");
 
@@ -139,6 +152,8 @@ export async function main(args: string[], ctx: OwnerCtx): Promise<number> {
         return await check(ctx, rest.slice(1));
       case "sign":
         return await sign(ctx, rest.slice(1));
+      case "multisig":
+        return await multisig(ctx, rest.slice(1));
       default:
         ctx.io.err(USAGE);
         return 2;
@@ -642,9 +657,11 @@ async function sign(ctx: OwnerCtx, args: string[]): Promise<number> {
   let file = "";
   let role = "";
   let decodeOnly = false;
+  let cosign = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--as") role = args[++i] ?? "";
     else if (args[i] === "--decode-only") decodeOnly = true;
+    else if (args[i] === "--cosign") cosign = true;
     else if (!args[i].startsWith("--") && !file) file = args[i];
     else throw new Error(`unknown argument ${safe(args[i])}\n${USAGE}`);
   }
@@ -653,11 +670,16 @@ async function sign(ctx: OwnerCtx, args: string[]): Promise<number> {
 
   const env = parseEnvelope(await Deno.readTextFile(file));
   const known = await knownContracts(ctx.deploymentsDir);
-  labelRoles(known.labels, (await loadRolesFile(ctx.secretsDir).catch(() => null))?.roles ?? {});
-  const { tx, fn, lines, expired } = inspectEnvelope(env, known, Date.now());
+  const rolesFile = await loadRolesFile(ctx.secretsDir).catch(() => null);
+  labelRoles(known.labels, rolesFile?.roles ?? {});
+  // Co-signing: the signatures already on the envelope are set aside, the transaction is inspected exactly as an
+  // unsigned one (signatures aren't part of its hash), and each signature is then checked against the account.
+  const split = cosign ? splitSignatures(env) : { unsigned: env, signatures: [] };
+  const { tx, fn, lines, expired } = inspectEnvelope(split.unsigned, known, Date.now());
   if (!fn.roles.includes(role as SigningRole)) {
     throw new Error(`refused: admin-v2.ts writes ${fn.target} ${fn.fn} for --as ${fn.roles.join(" or ")}, not --as ${role}`);
   }
+  if (cosign) return await cosignEnvelope(ctx, { file, env, role: role as SigningRole, tx, lines, expired, decodeOnly, existing: split.signatures, roles: rolesFile?.roles ?? null });
 
   const { key, addresses, from } = await roleKey(ctx, role as SigningRole);
   if (!addresses.includes(tx.source)) {
@@ -674,6 +696,12 @@ async function sign(ctx: OwnerCtx, args: string[]): Promise<number> {
   if (decodeOnly) return 0;
 
   if (!key) throw new Error(`no key for ${role}: ${from}`);
+  // A role account that became a multisig can't be signed for by its own key any more (its weight is 0, or below the
+  // threshold): say how to sign it instead of sending a transaction the network will refuse.
+  const account = await ctx.chain.account(tx.source);
+  if (account && (weights(account).get(tx.source) ?? 0) < requiredWeight(tx, account)) {
+    throw new Error(`refused: ${tx.source} is a multisig: its own key has weight ${weights(account).get(tx.source) ?? 0} and this call needs ${requiredWeight(tx, account)}. Each signer runs: owner-v2.ts sign ${safe(file)} --as ${role} --cosign`);
+  }
   if (!ctx.isTerminal()) throw new Error("refused: signing asks for a yes in a terminal, and this isn't one (there is no TTY)");
   const answer = (await ctx.ask("Sign and submit? [y/N] "))?.trim().toLowerCase();
   if (answer !== "y" && answer !== "yes") {
@@ -684,6 +712,203 @@ async function sign(ctx: OwnerCtx, args: string[]): Promise<number> {
   const out = await ctx.chain.submit(tx);
   say(`✓ submitted: transaction ${out.hash}, ledger ${out.ledger}, fee ${fmtXlm(out.feeCharged)}`);
   say(`  result: ${out.returnValue ? renderScVal(out.returnValue) : "()"}`);
+  return 0;
+}
+
+/** An envelope file's transaction without its signatures, and the signatures. Anything but a v1 transaction envelope
+ *  is passed on unchanged, for inspectEnvelope to refuse with its own reason. */
+export function splitSignatures(env: UnsignedEnvelope): { unsigned: UnsignedEnvelope; signatures: xdr.DecoratedSignature[] } {
+  let e: xdr.TransactionEnvelope;
+  try {
+    e = xdr.TransactionEnvelope.fromXDR(env.xdr, "base64");
+  } catch {
+    return { unsigned: env, signatures: [] };
+  }
+  if (e.switch().name !== "envelopeTypeTx") return { unsigned: env, signatures: [] };
+  const signatures = [...e.v1().signatures()];
+  e.v1().signatures([]);
+  return { unsigned: { ...env, xdr: e.toXDR("base64") }, signatures };
+}
+
+/** The role's account in the roles file, where co-signed envelopes must come from. */
+function roleAddresses(roles: Record<string, string | undefined>, role: SigningRole): string[] {
+  const names: Record<SigningRole, string[]> = {
+    admin: ["ADMIN_PUBLIC"],
+    governance: ["GOVERNANCE_PUBLIC"],
+    guardian: ["LAUNCHPAD_GUARDIAN_PUBLIC", "MOMENTS_GUARDIAN_PUBLIC"],
+    treasury: ["TREASURY_PUBLIC"],
+    "v1-admin": [],
+  };
+  return names[role].map((n) => roles[n]).filter((a): a is string => !!a);
+}
+
+interface Cosigning {
+  file: string;
+  env: UnsignedEnvelope;
+  role: SigningRole;
+  tx: Transaction;
+  lines: string[];
+  expired: boolean;
+  decodeOnly: boolean;
+  existing: xdr.DecoratedSignature[];
+  roles: Record<string, string | undefined> | null;
+}
+
+/** sign --cosign: shows the call and who has signed, adds SIGNER_SECRET's signature after a yes, and submits once the
+ *  signatures carry the weight the call needs, or saves the envelope for the next signer. Refused: a source that isn't
+ *  the role's account or isn't a multisig; a signature on the envelope that isn't one of the account's signers', or
+ *  repeats one; a key that isn't a signer or has already signed. */
+async function cosignEnvelope(ctx: OwnerCtx, c: Cosigning): Promise<number> {
+  const say = (l = "") => ctx.io.out(l);
+  const { tx } = c;
+  if (c.role === "v1-admin") throw new Error("refused: the v1 admin is a single key; sign without --cosign");
+  const expected = c.roles ? roleAddresses(c.roles, c.role) : [];
+  if (expected.length && !expected.includes(tx.source)) {
+    throw new Error(`refused: the envelope's source is ${tx.source}, not the ${c.role} account (${expected.join(" or ")}) in ${ROLES_FILE}`);
+  }
+  const account = await ctx.chain.account(tx.source);
+  if (!account) throw new Error(`refused: the source account ${tx.source} doesn't exist on testnet`);
+  const w = weights(account);
+  const signers = [...w.entries()].filter(([, v]) => v > 0);
+  if (signers.length < 2) throw new Error(`refused: ${tx.source} isn't a multisig (one key signs for it); sign without --cosign`);
+  const tally = tallySignatures(tx, account, c.existing);
+  if (tally.problems.length) throw new Error(`refused: ${tally.problems.join("; ")}. Don't pass this envelope on: build it again with admin-v2.ts`);
+
+  say(`Envelope ${safe(c.file)}`);
+  if (c.env.role !== c.role) say(`  note: the envelope was built for --as ${safe(String(c.env.role))}`);
+  say(`  source       ${tx.source} (${c.role}, a multisig of ${signers.length} keys) ✓`);
+  for (const l of c.lines) say(l.startsWith("  memo ") ? "  memo         none" : l);
+  say(`  signatures   weight ${tally.weight} of the ${tally.needed} this call needs${tally.signedBy.length ? `, from ${tally.signedBy.join(", ")}` : ", none yet"}`);
+  if (c.expired) throw new Error("refused: the envelope has expired; build it again with admin-v2.ts, and collect every signature within 24 h");
+  if (c.decodeOnly) return 0;
+
+  const key = secretFromEnv(ctx.env, "SIGNER_SECRET");
+  if (!key) throw new Error("no signer key: set SIGNER_SECRET to your own signer key (read -rs SIGNER_SECRET && export SIGNER_SECRET)");
+  const mine = w.get(key.publicKey()) ?? 0;
+  if (mine === 0) throw new Error(`refused: your key ${key.publicKey()} isn't a signer of ${tx.source}`);
+  if (tally.signedBy.includes(key.publicKey())) throw new Error(`refused: your key ${key.publicKey()} has already signed this envelope; pass it to the next signer`);
+  if (tally.weight >= tally.needed) throw new Error("refused: the envelope already carries every signature it needs; nothing to add (submit it with the last signer's run)");
+  const after = tally.weight + mine;
+  const completes = after >= tally.needed;
+  if (!ctx.isTerminal()) throw new Error("refused: signing asks for a yes in a terminal, and this isn't one (there is no TTY)");
+  const question = completes
+    ? `Sign as ${key.publicKey()} and submit (yours is the last signature needed)? [y/N] `
+    : `Sign as ${key.publicKey()} (weight ${after} of ${tally.needed}; it isn't sent yet)? [y/N] `;
+  const answer = (await ctx.ask(question))?.trim().toLowerCase();
+  if (answer !== "y" && answer !== "yes") {
+    say("Not signed. Nothing was sent or saved.");
+    return 1;
+  }
+  for (const s of c.existing) tx.addDecoratedSignature(s);
+  tx.sign(key);
+  if (!completes) {
+    const saved = { ...c.env, xdr: tx.toEnvelope().toXDR("base64") };
+    const tmp = `${c.file}.tmp-${crypto.randomUUID()}`;
+    await Deno.writeTextFile(tmp, JSON.stringify(saved, null, 2) + "\n");
+    await Deno.rename(tmp, c.file);
+    say(`✓ signed (weight ${after} of ${tally.needed}) and saved to ${safe(c.file)}. Nothing was sent.`);
+    say(`  Next: another signer runs owner-v2.ts sign ${safe(c.file)} --as ${c.role} --cosign before ${isoTime(Number(tx.timeBounds?.maxTime ?? 0))}.`);
+    return 0;
+  }
+  const out = await ctx.chain.submit(tx);
+  say(`✓ submitted with weight ${after} of ${tally.needed}: transaction ${out.hash}, ledger ${out.ledger}, fee ${fmtXlm(out.feeCharged)}`);
+  say(`  result: ${out.returnValue ? renderScVal(out.returnValue) : "()"}`);
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ multisig
+
+const MULTISIG_ROLES = ["admin", "guardian", "treasury"] as const;
+type MultisigRole = typeof MULTISIG_ROLES[number];
+
+async function multisig(ctx: OwnerCtx, args: string[]): Promise<number> {
+  const say = (l = "") => ctx.io.out(l);
+  let role = "";
+  let signerList = "";
+  let decodeOnly = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--signers") signerList = args[++i] ?? "";
+    else if (args[i] === "--decode-only") decodeOnly = true;
+    else if (!args[i].startsWith("--") && !role) role = args[i];
+    else throw new Error(`unknown argument ${safe(args[i])}\n${USAGE}`);
+  }
+  if (!(MULTISIG_ROLES as readonly string[]).includes(role) || !signerList) throw new Error(USAGE);
+  refuseRoleEnv(ctx.env);
+  const signers = signerList.split(",").map((k) => k.trim()).filter((k) => k !== "");
+  // The value itself is never echoed: a seed pasted by mistake must not end up in a terminal log.
+  signers.forEach((k, i) => {
+    if (!isAccountKey(k)) throw new Error(`refused: signer ${i + 1} isn't a Stellar public key (G…); give the three signers' public keys, never a secret`);
+  });
+
+  const rolesFile = await loadRolesFile(ctx.secretsDir);
+  if (!rolesFile) throw new Error(`no roles file at ${ctx.secretsDir}/${ROLES_FILE}: run owner-v2.ts keys first`);
+  const roles = requireRoles(rolesFile);
+  const address = role === "admin" ? roles.ADMIN_PUBLIC : role === "guardian" ? roles.LAUNCHPAD_GUARDIAN_PUBLIC : roles.TREASURY_PUBLIC;
+  const spec: MultisigSpec = { policy: "2-of-3", account: address, signers };
+  const errors = specErrors(spec);
+  if (errors.length) throw new Error(`refused:\n  ${errors.join("\n  ")}`);
+
+  // The custody rules against what the rehearsal file already holds (the guardian's keys aren't the admin's, ...).
+  const custodyFile = custodyPath(ctx.root, "testnet");
+  const text = await readIfExists(custodyFile);
+  if (text !== null) {
+    const custody = parseCustody(text, "testnet", "custody-testnet.json");
+    const slot = custody.slots.find((s) => s.role === role)!;
+    slot.policy = "2-of-3";
+    slot.account = address;
+    slot.signers = [...signers];
+    const rules = custodyErrors(custody);
+    if (rules.length) throw new Error(`refused: these keys break the custody rules (custody-testnet.json):\n  ${rules.join("\n  ")}`);
+  }
+
+  const account = await ctx.chain.account(address);
+  if (!account) throw new Error(`refused: the ${role} account ${address} doesn't exist on testnet`);
+  const label = role as MultisigRole;
+  const now = checkMultisig(label, account, spec);
+  if (now.every((l) => l.ok)) {
+    say(`The ${role} account ${address} is already a 2-of-3 multisig of these keys. Nothing to do.`);
+    for (const l of now) say(renderCheck(l));
+    return 0;
+  }
+  const blockers = setupBlockers(account, spec);
+  if (blockers.length) throw new Error(`refused:\n  ${blockers.join("\n  ")}`);
+  const ops = setupOperations(spec);
+  const shared = Object.entries(roles).filter(([, v]) => v === address).map(([k]) => (ROLE_LABELS[k] ?? k));
+
+  say(`Make the ${role} account a 2-of-3 multisig (testnet):`);
+  say(`  account      ${address} (${shared.join(", ")})`);
+  signers.forEach((k, i) => say(`  signer ${i + 1}     ${k}, weight 1`));
+  say(`  its own key  weight 0 (it can't sign after this)`);
+  say(`  thresholds   low 2, medium 2, high 2: any two signers act, one alone can't`);
+  say(`  operations   ${ops.length} SetOptions in one transaction, signed by the ${role} key; ${signers.length} signers lock ${signers.length * 0.5} XLM of reserve`);
+  for (const l of checkMultisig(label, afterSetup(account, spec), spec).filter((l) => l.label.includes(":"))) say(`  after: ${renderCheck(l).trim()}`);
+  if (decodeOnly) return 0;
+
+  const { key, from } = await roleKey(ctx, role as SigningRole);
+  if (!key) throw new Error(`no key for ${role}: ${from}`);
+  if (key.publicKey() !== address) throw new Error(`refused: the ${role} key is ${key.publicKey()}, not the ${role} account ${address}`);
+  if (!ctx.isTerminal()) throw new Error("refused: this asks for a yes in a terminal, and this isn't one (there is no TTY)");
+  const answer = (await ctx.ask(`Make ${address} a 2-of-3 multisig of these three keys? Check them: from now on only two of them can sign for it. [y/N] `))?.trim().toLowerCase();
+  if (answer !== "y" && answer !== "yes") {
+    say("Nothing was sent.");
+    return 1;
+  }
+  const builder = new TransactionBuilder(await ctx.chain.sourceAccount(address), { fee: String(Number(BASE_FEE) * ops.length), networkPassphrase: ctx.chain.passphrase });
+  for (const op of ops) builder.addOperation(op);
+  const tx = builder.setTimeout(300).build();
+  tx.sign(key);
+  const out = await ctx.chain.submit(tx);
+  say(`✓ submitted: transaction ${out.hash}, ledger ${out.ledger}, fee ${fmtXlm(out.feeCharged)}`);
+  const lines = checkMultisig(label, await ctx.chain.account(address), spec);
+  for (const l of lines) say(renderCheck(l));
+  if (!lines.every((l) => l.ok)) {
+    say("✗ The account doesn't read back as planned: check it on StellarExpert before you rely on it.");
+    return 1;
+  }
+  say(`Put these in custody-testnet.json under "${role}":`);
+  say(`  "account": "${address}",`);
+  say(`  "signers": [${signers.map((k) => `"${k}"`).join(", ")}]`);
+  say(`From now on the ${role} signs admin calls with: owner-v2.ts sign <file> --as ${role} --cosign (two of the three signers, each with their own SIGNER_SECRET).`);
   return 0;
 }
 

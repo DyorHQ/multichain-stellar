@@ -150,7 +150,7 @@ add_pattern "Telegram bot token" '(^|[^0-9])[0-9]{8,10}:AA[0-9A-Za-z_-]{33}([^0-
 # NAME=value for the secrets this project uses (also as the end of a longer name, e.g. NEXT_PUBLIC_…), when the value
 # is a literal token: no $VAR, <placeholder>, call or dotted expression (JWTs and URLs are left to the patterns above).
 add_pattern "known secret variable with a literal value" \
-  "(APP_JWT_SECRET|PRIVY_APP_SECRET|AURORA_API_KEY|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|PINATA_JWT|PINATA_API_KEY|PINATA_API_SECRET|OPENSEA_API_KEY|ALCHEMY_API_KEY|PIMLICO_API_KEY|TREASURY_KEY|OWNER_KEY|DEPLOYER_KEY|RELAYER_KEY|KEEPER_KEY|OPERATOR_KEY|SIGNER_KEY|MNEMONIC|SEED_PHRASE)[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[A-Za-z0-9_+/=-]{16,}" \
+  "(APP_JWT_SECRET|PRIVY_APP_SECRET|AURORA_API_KEY|SUPABASE_SERVICE_ROLE_KEY|SERVICE_ROLE_KEY|PINATA_JWT|PINATA_API_KEY|PINATA_API_SECRET|OPENSEA_API_KEY|ALCHEMY_API_KEY|PIMLICO_API_KEY|SOROSWAP_API_KEY|SIGNER_SECRET|SPONSOR_SECRET|TREASURY_KEY|OWNER_KEY|DEPLOYER_KEY|RELAYER_KEY|KEEPER_KEY|OPERATOR_KEY|SIGNER_KEY|MNEMONIC|SEED_PHRASE)[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[A-Za-z0-9_+/=-]{16,}" \
   "(SECRET|_KEY|_JWT|MNEMONIC|SEED_PHRASE)[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[A-Za-z0-9_+/=-]{16,}"
 # let auroraKey = "<uuid>", API_TOKEN: '<uuid>' — the Aurora API key, like many provider keys, is a UUID.
 add_pattern "UUID given to a key-named variable" \

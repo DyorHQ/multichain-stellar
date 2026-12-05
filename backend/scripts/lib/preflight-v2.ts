@@ -164,6 +164,30 @@ export type RpcLike = Pick<
   "getLedgerEntries" | "getLatestLedger" | "simulateTransaction" | "getAccount" | "sendTransaction" | "getTransaction"
 >;
 
+/** An account as Horizon's loadAccount reports it, in the kit's terms (balances in stroops, signers, thresholds). */
+export function accountInfo(id: string, a: any): AccountInfo {
+  const trustlines: Trustline[] = [];
+  let native = 0n;
+  for (const b of a.balances) {
+    if (b.asset_type === "native") native = toStroops(b.balance);
+    else if (b.asset_code && b.asset_issuer) {
+      trustlines.push({ asset: `${b.asset_code}:${b.asset_issuer}`, balance: toStroops(b.balance), authorized: b.is_authorized !== false });
+    }
+  }
+  return {
+    id,
+    sequence: String(a.sequence),
+    xlm: native,
+    trustlines,
+    signers: (a.signers ?? []).map((s: any) => ({ key: s.key, weight: Number(s.weight) })),
+    thresholds: {
+      low: Number(a.thresholds?.low_threshold ?? 0),
+      med: Number(a.thresholds?.med_threshold ?? 0),
+      high: Number(a.thresholds?.high_threshold ?? 0),
+    },
+  };
+}
+
 /** Stellar testnet through its public endpoints (or STELLAR_RPC_URL for RPC, as the functions use it). `deps` replaces
  *  the RPC and Horizon clients (tests). */
 export function testnetChain(urls: TestnetUrls, deps: { server?: RpcLike; horizon?: Pick<Horizon.Server, "loadAccount"> } = {}): Chain {
@@ -185,27 +209,7 @@ export function testnetChain(urls: TestnetUrls, deps: { server?: RpcLike; horizo
     passphrase: TESTNET_PASSPHRASE,
     async account(id) {
       try {
-        const a: any = await horizon.loadAccount(id);
-        const trustlines: Trustline[] = [];
-        let native = 0n;
-        for (const b of a.balances) {
-          if (b.asset_type === "native") native = toStroops(b.balance);
-          else if (b.asset_code && b.asset_issuer) {
-            trustlines.push({ asset: `${b.asset_code}:${b.asset_issuer}`, balance: toStroops(b.balance), authorized: b.is_authorized !== false });
-          }
-        }
-        return {
-          id,
-          sequence: String(a.sequence),
-          xlm: native,
-          trustlines,
-          signers: (a.signers ?? []).map((s: any) => ({ key: s.key, weight: Number(s.weight) })),
-          thresholds: {
-            low: Number(a.thresholds?.low_threshold ?? 0),
-            med: Number(a.thresholds?.med_threshold ?? 0),
-            high: Number(a.thresholds?.high_threshold ?? 0),
-          },
-        };
+        return accountInfo(id, await horizon.loadAccount(id));
       } catch (e: any) {
         if (e?.response?.status === 404 || e?.name === "NotFoundError") return null;
         throw new Error(`Horizon didn't answer for ${id}: ${e?.message ?? e}`);

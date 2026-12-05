@@ -28,6 +28,7 @@ import { TESTNET } from "../supabase/functions/_shared/networks.ts";
 import { main as ownerMain, type OwnerCtx } from "./owner-v2.ts";
 import { contractIdFor, normalize } from "./lib/contract-ids.ts";
 import { KEYS_FILE, QA_KEYS_FILE, recordingIo, ROLES_FILE } from "./lib/owner-files.ts";
+import { tallySignatures } from "./lib/multisig.ts";
 import type { AccountInfo, Chain, TxOutcome } from "./lib/preflight-v2.ts";
 import { sha256Hex } from "./lib/reviewed-hashes.ts";
 import { constructors, RUNTIME_CONSTRUCTORS, WASMS, type WasmKey } from "./lib/v2-constructors.ts";
@@ -263,9 +264,11 @@ class Ledger implements Chain {
   }
   submit(tx: Transaction): Promise<TxOutcome> {
     try {
-      const signer = Keypair.fromPublicKey(tx.source);
-      if (!tx.signatures.some((s) => signer.verify(tx.hash(), s.signature()))) throw new Error("txBadAuth");
+      // As the network does: the signatures' weight on the source account against the operations' thresholds, so a
+      // multisig role account needs its signers and not its own key.
       const a = this.accounts.get(tx.source)!;
+      const tally = tallySignatures(tx, a);
+      if (tally.weight < tally.needed) throw new Error("txBadAuth");
       if (BigInt(tx.sequence) !== BigInt(a.sequence) + 1n) throw new Error("txBadSeq");
       const returnValue = this.apply(tx);
       a.sequence = tx.sequence;
@@ -278,6 +281,22 @@ class Ledger implements Chain {
   }
 
   apply(tx: Transaction): xdr.ScVal | null {
+    if (tx.operations.length && tx.operations.every((o) => o.type === "setOptions")) {
+      const acct = this.accounts.get(tx.source)!;
+      for (const o of tx.operations as any[]) {
+        const set = (key: string, weight: number) => {
+          acct.signers = acct.signers.filter((x) => x.key !== key);
+          if (weight > 0 || key === tx.source) acct.signers.push({ key, weight });
+        };
+        if (o.signer?.ed25519PublicKey) set(o.signer.ed25519PublicKey, Number(o.signer.weight));
+        if (o.masterWeight != null) set(tx.source, Number(o.masterWeight));
+        if (o.lowThreshold != null) acct.thresholds.low = Number(o.lowThreshold);
+        if (o.medThreshold != null) acct.thresholds.med = Number(o.medThreshold);
+        if (o.highThreshold != null) acct.thresholds.high = Number(o.highThreshold);
+      }
+      this.log.push(`setOptions ${tx.operations.length} by ${tx.source}`);
+      return null;
+    }
     const op = tx.operations[0] as any;
     if (op.type === "changeTrust") {
       const asset = op.line as Asset;
@@ -1286,6 +1305,175 @@ Deno.test("sign: refuses another network, another source and a missing TTY; sign
     assertMatch(yes.out, /✓ submitted: transaction [0-9a-f]{64}/);
     assertEquals(k.ledger.log.filter((l) => l === "invoke launchpad-v2.propose_treasury").length, 1);
     await assertNoSecrets(k);
+  } finally {
+    await cleanup(k);
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ multisig and co-signing
+
+/** Three signer keys made here (their seeds go in the kit's env when a test signs with them, so assertNoSecrets
+ *  checks the output never shows them). */
+const signerKeys = () => [Keypair.random(), Keypair.random(), Keypair.random()];
+
+Deno.test("multisig: the admin becomes a 2-of-3 after a yes in a terminal; the plan is shown first and nothing is sent without the yes", async () => {
+  const k = await kit();
+  try {
+    await readyOwner(k);
+    const roles = await rolesOf(k);
+    const keys = signerKeys();
+    const list = keys.map((x) => x.publicKey()).join(",");
+    // A secret instead of a public key: refused, and the secret isn't echoed (assertNoSecrets below checks every output
+    // for anything shaped like a seed).
+    const secret = await owner(k, ["multisig", "admin", "--signers", `${keys[0].secret()},${keys[1].publicKey()},${keys[2].publicKey()}`]);
+    assertEquals(secret.code, 1);
+    assertStringIncludes(secret.out, "signer 1 isn't a Stellar public key");
+    // Two keys, a repeated key, the account itself: refused.
+    assertStringIncludes((await owner(k, ["multisig", "admin", "--signers", keys.slice(0, 2).map((x) => x.publicKey()).join(",")])).out, "needs 3 signer key(s), not 2");
+    assertStringIncludes((await owner(k, ["multisig", "admin", "--signers", [keys[0], keys[0], keys[1]].map((x) => x.publicKey()).join(",")])).out, "is listed twice");
+    assertStringIncludes((await owner(k, ["multisig", "admin", "--signers", `${roles.ADMIN_PUBLIC},${keys[1].publicKey()},${keys[2].publicKey()}`])).out, "can't be one of its own signers");
+    // The plan, read-only.
+    const plan = await owner(k, ["multisig", "admin", "--signers", list, "--decode-only"]);
+    assertEquals(plan.code, 0, plan.out);
+    assertStringIncludes(plan.out, `account      ${roles.ADMIN_PUBLIC} (admin`);
+    assertStringIncludes(plan.out, "thresholds   low 2, medium 2, high 2");
+    assertStringIncludes(plan.out, "after: ✓ admin: no key acts alone");
+    // No terminal, then a no: nothing sent.
+    assertStringIncludes((await owner(k, ["multisig", "admin", "--signers", list])).out, "there is no TTY");
+    assertEquals((await owner(k, ["multisig", "admin", "--signers", list], { terminal: true, answer: "n" })).code, 1);
+    assertEquals(k.ledger.log.filter((l) => l.startsWith("setOptions")), []);
+    // A yes: one transaction of four SetOptions, read back as planned.
+    const yes = await owner(k, ["multisig", "admin", "--signers", list], { terminal: true, answer: "y" });
+    assertEquals(yes.code, 0, yes.out);
+    assertEquals(k.ledger.log.filter((l) => l.startsWith("setOptions")), [`setOptions 4 by ${roles.ADMIN_PUBLIC}`]);
+    const a = k.ledger.accounts.get(roles.ADMIN_PUBLIC)!;
+    assertEquals(a.thresholds, { low: 2, med: 2, high: 2 });
+    assertEquals(a.signers.find((x) => x.key === roles.ADMIN_PUBLIC)?.weight, 0);
+    for (const x of keys) assertEquals(a.signers.find((y) => y.key === x.publicKey())?.weight, 1);
+    assertStringIncludes(yes.out, `"signers": [${keys.map((x) => `"${x.publicKey()}"`).join(", ")}]`);
+    // Again: already done, nothing sent.
+    const again = await owner(k, ["multisig", "admin", "--signers", list], { terminal: true, answer: "y" });
+    assertEquals(again.code, 0);
+    assertStringIncludes(again.out, "already a 2-of-3 multisig of these keys");
+    assertEquals(k.ledger.log.filter((l) => l.startsWith("setOptions")).length, 1);
+    await assertNoSecrets(k);
+  } finally {
+    await cleanup(k);
+  }
+});
+
+Deno.test("multisig: the custody rules hold against custody-testnet.json: the guardian can't share a key with the admin", async () => {
+  const k = await kit();
+  try {
+    await readyOwner(k);
+    const roles = await rolesOf(k);
+    const keys = signerKeys().map((x) => x.publicKey());
+    const dir = `${k.root}backend/supabase/functions/_shared/deployments`;
+    await Deno.mkdir(dir, { recursive: true });
+    const file = JSON.parse(await Deno.readTextFile(`${repo}backend/supabase/functions/_shared/deployments/custody-testnet.json`));
+    file.roles.admin.account = roles.ADMIN_PUBLIC;
+    file.roles.admin.signers = keys;
+    await Deno.writeTextFile(`${dir}/custody-testnet.json`, JSON.stringify(file));
+    const r = await owner(k, ["multisig", "guardian", "--signers", [keys[0], Keypair.random().publicKey(), Keypair.random().publicKey()].join(","), "--decode-only"]);
+    assertEquals(r.code, 1);
+    assertStringIncludes(r.out, `the guardian shares ${keys[0]} with the admin`);
+    const ok = await owner(k, ["multisig", "guardian", "--signers", signerKeys().map((x) => x.publicKey()).join(","), "--decode-only"]);
+    assertEquals(ok.code, 0, ok.out);
+  } finally {
+    await cleanup(k);
+  }
+});
+
+Deno.test("sign --cosign: two of the admin's three signers sign in turn; the first saves, the second submits; every wrong signature or key is refused", async () => {
+  const k = await kit();
+  try {
+    await readyOwner(k);
+    assertEquals((await deploy(k, ["--deployment", "testnet"])).code, 0);
+    const roles = await rolesOf(k);
+    const keys = signerKeys();
+    assertEquals((await owner(k, ["multisig", "admin", "--signers", keys.map((x) => x.publicKey()).join(",")], { terminal: true, answer: "y" })).code, 0);
+
+    const newTreasury = Keypair.random().publicKey();
+    const file = `${k.root}treasury.json`;
+    const built = await admin(k, ["treasury-propose", "--to", newTreasury, "--out", file]);
+    assertEquals(built.code, 0, built.out);
+
+    // The admin's own key no longer signs: refused before any prompt, with the way to sign it.
+    const plain = await owner(k, ["sign", file, "--as", "admin"], { terminal: true, answer: "y" });
+    assertEquals(plain.code, 1);
+    assertStringIncludes(plain.out, `${roles.ADMIN_PUBLIC} is a multisig`);
+    assertStringIncludes(plain.out, "--as admin --cosign");
+    // Decode-only shows who has signed.
+    const shown = await owner(k, ["sign", file, "--as", "admin", "--cosign", "--decode-only"]);
+    assertEquals(shown.code, 0, shown.out);
+    assertStringIncludes(shown.out, "signatures   weight 0 of the 2 this call needs, none yet");
+    assertStringIncludes(shown.out, "a multisig of 3 keys");
+    // No signer key; a key that isn't a signer.
+    assertStringIncludes((await owner(k, ["sign", file, "--as", "admin", "--cosign"], { terminal: true, answer: "y" })).out, "no signer key");
+    const stranger = Keypair.random();
+    k.env.SIGNER_SECRET = stranger.secret();
+    assertStringIncludes((await owner(k, ["sign", file, "--as", "admin", "--cosign"], { terminal: true, answer: "y" })).out, "isn't a signer of");
+
+    // The first signer: saved, nothing sent.
+    k.env.SIGNER_SECRET = keys[0].secret();
+    const first = await owner(k, ["sign", file, "--as", "admin", "--cosign"], { terminal: true, answer: "y" });
+    assertEquals(first.code, 0, first.out);
+    assertStringIncludes(first.out, "signed (weight 1 of 2) and saved");
+    assertEquals(k.ledger.log.filter((l) => l === "invoke launchpad-v2.propose_treasury").length, 0);
+    const saved = JSON.parse(await Deno.readTextFile(file));
+    assertEquals((TransactionBuilder.fromXDR(saved.xdr, PASSPHRASE) as Transaction).signatures.length, 1);
+    // The same signer again.
+    assertStringIncludes((await owner(k, ["sign", file, "--as", "admin", "--cosign"], { terminal: true, answer: "y" })).out, "has already signed");
+
+    // An envelope carrying a stranger's signature: refused, whoever signs next.
+    const tampered = TransactionBuilder.fromXDR(saved.xdr, PASSPHRASE) as Transaction;
+    tampered.sign(stranger);
+    const bad = `${k.root}tampered.json`;
+    await Deno.writeTextFile(bad, JSON.stringify({ ...saved, xdr: tampered.toEnvelope().toXDR("base64") }));
+    k.env.SIGNER_SECRET = keys[1].secret();
+    const refused = await owner(k, ["sign", bad, "--as", "admin", "--cosign"], { terminal: true, answer: "y" });
+    assertEquals(refused.code, 1);
+    assertStringIncludes(refused.out, "isn't a signer of");
+    // The same signature twice.
+    const doubled = TransactionBuilder.fromXDR(saved.xdr, PASSPHRASE) as Transaction;
+    doubled.addDecoratedSignature(doubled.signatures[0]);
+    await Deno.writeTextFile(bad, JSON.stringify({ ...saved, xdr: doubled.toEnvelope().toXDR("base64") }));
+    assertStringIncludes((await owner(k, ["sign", bad, "--as", "admin", "--cosign"], { terminal: true, answer: "y" })).out, "repeats");
+    // The call itself is still checked: an envelope with another call is refused as before.
+    const otherCall = JSON.parse(await Deno.readTextFile(file));
+    otherCall.description = "something else";
+    await Deno.writeTextFile(bad, JSON.stringify(otherCall));
+    assertStringIncludes((await owner(k, ["sign", bad, "--as", "admin", "--cosign"], { terminal: true, answer: "y" })).out, "refused: the file describes the call as");
+
+    // A no from the second signer: nothing sent, the file unchanged.
+    assertEquals((await owner(k, ["sign", file, "--as", "admin", "--cosign"], { terminal: true, answer: "n" })).code, 1);
+    assertEquals(JSON.parse(await Deno.readTextFile(file)).xdr, saved.xdr);
+    // The second signer's yes completes it: submitted once.
+    const second = await owner(k, ["sign", file, "--as", "admin", "--cosign"], { terminal: true, answer: "y" });
+    assertEquals(second.code, 0, second.out);
+    assertMatch(second.out, /✓ submitted with weight 2 of 2: transaction [0-9a-f]{64}/);
+    assertEquals(k.ledger.log.filter((l) => l === "invoke launchpad-v2.propose_treasury").length, 1);
+    await assertNoSecrets(k);
+  } finally {
+    await cleanup(k);
+  }
+});
+
+Deno.test("sign --cosign refuses a single-key account and an envelope from another account than the role's", async () => {
+  const k = await kit();
+  try {
+    await readyOwner(k);
+    assertEquals((await deploy(k, ["--deployment", "testnet"])).code, 0);
+    const file = `${k.root}treasury.json`;
+    assertEquals((await admin(k, ["treasury-propose", "--to", Keypair.random().publicKey(), "--out", file])).code, 0);
+    const single = await owner(k, ["sign", file, "--as", "admin", "--cosign", "--decode-only"]);
+    assertEquals(single.code, 1);
+    assertStringIncludes(single.out, "isn't a multisig");
+    const cancel = `${k.root}cancel.json`;
+    assertEquals((await admin(k, ["treasury-cancel", "--as", "admin", "--out", cancel])).code, 0);
+    const wrong = await owner(k, ["sign", cancel, "--as", "guardian", "--cosign", "--decode-only"]);
+    assertEquals(wrong.code, 1);
+    assertStringIncludes(wrong.out, "not the guardian account");
   } finally {
     await cleanup(k);
   }

@@ -171,6 +171,7 @@ test("every secret pattern and heuristic fires, and no value is printed", () => 
     ["npm token (npm_)", `//registry.npmjs.org/:_authToken=npm_${fake(alnum(36))}`],
     ["Telegram bot token", `bot ${digits(10)}:AA${fake(alnum(33))}`],
     ["known secret variable with a literal value", `AURORA_API_KEY=${fake(alnum(32))}`],
+    ["known secret variable with a literal value", `SOROSWAP_API_KEY="${fake(alnum(40))}"`],
     ["UUID given to a key-named variable", `let auroraKey = "${fake(uuid())}"`],
     ["BIP-39 seed phrase (12+ wordlist words)", `const phrase = "${fake(seedPhrase(12))}";`],
     ["32-byte hex key passed to a key or wallet constructor", `const account = privateKeyToAccount("0x${fake(hex(32))}");`],
