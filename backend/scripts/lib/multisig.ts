@@ -80,8 +80,9 @@ export function specErrors(spec: MultisigSpec): string[] {
 }
 
 /** The operation threshold Stellar applies to an operation (CAP-0007 and the protocol's per-operation table). */
-export function opThreshold(op: Operation): keyof Thresholds {
-  switch (op.type) {
+export function opThreshold(op: Transaction["operations"][number]): keyof Thresholds {
+  // As a string: the SDK's union may not list every operation type the protocol has (TTL operations included).
+  switch (op.type as string) {
     case "allowTrust":
     case "setTrustLineFlags":
     case "bumpSequence":
@@ -91,7 +92,7 @@ export function opThreshold(op: Operation): keyof Thresholds {
     case "accountMerge":
       return "high";
     case "setOptions": {
-      const o = op as Operation.SetOptions;
+      const o = op as unknown as Operation.SetOptions;
       const touchesSigners = o.signer !== undefined || o.masterWeight !== undefined || o.lowThreshold !== undefined ||
         o.medThreshold !== undefined || o.highThreshold !== undefined;
       return touchesSigners ? "high" : "med";
