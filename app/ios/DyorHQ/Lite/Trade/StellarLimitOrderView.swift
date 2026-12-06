@@ -56,7 +56,7 @@ struct StellarLimitOrderView: View {
     /// The price as the server reads it: digits and one point, whatever the keyboard's decimal mark.
     private var price: String? {
         let text = priceText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard text.range(of: #"^[0-9]{1,12}(\.[0-9]{1,14})?$"#, options: .regularExpression) != nil,
+        guard text.range(of: #"^[0-9]{1,10}(\.[0-9]{1,14})?$"#, options: .regularExpression) != nil,
               let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), value > 0 else { return nil }
         return text
     }

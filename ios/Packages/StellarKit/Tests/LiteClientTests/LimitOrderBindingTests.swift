@@ -70,6 +70,19 @@ final class LimitOrderBindingTests: XCTestCase {
         XCTAssertThrowsError(try last.step(trust, spends: false, last: true))
     }
 
+    /// Fails before the fix: each step carrying the order was checked on its own, so a plan with the confirmed order in
+    /// two steps placed it twice and locked its amount twice. Only one step may carry it, and it must be the last.
+    func testAPlanCarriesTheOrderOnceAndLast() throws {
+        let v = try SharedVectors.named("limit sell order ok")
+        var twice = PlanBindings.Check(PlanBindings(order: sell()), user: v.user, pinned: v.pinned)
+        XCTAssertThrowsError(try twice.step(v.intent, spends: false, last: false))
+        var again = PlanBindings.Check(PlanBindings(order: sell()), user: v.user, pinned: v.pinned)
+        XCTAssertNoThrow(try again.step(v.intent, spends: false, last: true))
+        XCTAssertThrowsError(try again.step(v.intent, spends: false, last: true)) { error in
+            XCTAssertEqual(error as? PlanBindings.Refusal, .settings(reason: PlanBindings.orderNotConfirmed))
+        }
+    }
+
     func testTheOrdersListDecodes() throws {
         let json = """
         {"orders":[{"offerId":"12345","selling":"native","buying":"\(usdc)","amount":"100000000","price":{"n":1,"d":5},

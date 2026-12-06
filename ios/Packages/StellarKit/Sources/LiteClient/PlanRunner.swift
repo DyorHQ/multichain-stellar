@@ -332,6 +332,8 @@ public struct PlanBindings: Equatable, Sendable {
         private var restored: [StellarLedgerKey]?
         /// The assets the steps so far name to receive: each at most once in the plan.
         private var received: Set<String> = []
+        /// Whether a step so far carried the order: a plan places, changes or cancels it once, never twice.
+        private var ordered = false
 
         public init(_ bindings: PlanBindings, user: String, pinned: PinnedContracts? = nil) {
             self.bindings = bindings
@@ -353,12 +355,15 @@ public struct PlanBindings: Equatable, Sendable {
 
         /// A step's order (`intent.order`) is the one the user's form had (`bindings.order`): the same operation, assets,
         /// amount and offer, and a price within `priceTolerance` of the one typed. Only an action that binds an order may
-        /// carry one, and its last step must be that order.
-        private func order(_ intent: Intent, last: Bool) throws {
+        /// carry one, only one step may carry it (two would place it twice and lock its amount twice), and that step must
+        /// be the plan's last.
+        private mutating func order(_ intent: Intent, last: Bool) throws {
             guard let order = intent.order else {
                 if bindings.order != nil, last { throw Refusal.settings(reason: PlanBindings.orderNotConfirmed) }
                 return
             }
+            guard !ordered, last else { throw Refusal.settings(reason: PlanBindings.orderNotConfirmed) }
+            ordered = true
             guard let want = bindings.order, intent.kind == "limit_order", order.op == want.op,
                   order.selling == want.selling, order.buying == want.buying,
                   TxVerifier.units(order.amount) == want.amount, order.offerId == (want.offerId ?? "0") else {
